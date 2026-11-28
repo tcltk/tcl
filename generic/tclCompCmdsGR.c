@@ -3514,13 +3514,14 @@ TclCompileObjectSelfCmd(
  *----------------------------------------------------------------------
  */
 
-int
-TclCompileGraphemeCountCmd(
+/* Compiles grapheme ops that take a single argument */
+static int
+TclCompileGraphemeOneArgCmd(
     Tcl_Interp *interp,		/* Used for looking up stuff. */
     Tcl_Parse *parsePtr,	/* Points to a parse structure for the command
 				 * created by Tcl_ParseCommand. */
-    TCL_UNUSED(Command *),
-    CompileEnv *envPtr)		/* Holds resulting instructions. */
+    CompileEnv *envPtr,		/* Holds resulting instructions. */
+    InstGraphemeOp graphemeOp)  /* A grapheme op that takes a single arg */
 {
     DefineLineInformation;	/* TIP #280 */
     Tcl_Token *tokenPtr;
@@ -3532,9 +3533,48 @@ TclCompileGraphemeCountCmd(
     tokenPtr = TokenAfter(parsePtr->tokenPtr);
     SetLineInformation(1);
     CompileTokens(envPtr, tokenPtr, interp);
-    OP1(GRAPHEME, GRAPHEME_OP_COUNT);
+    OP1(GRAPHEME, graphemeOp);
     /* Single argument so no need to call TclAdjustStackDepth */
     return TCL_OK;
+}
+
+/* Compiles grapheme ops that take two arguments */
+static int
+TclCompileGraphemeTwoArgCmd(
+    Tcl_Interp *interp,		/* Used for looking up stuff. */
+    Tcl_Parse *parsePtr,	/* Points to a parse structure for the command
+				 * created by Tcl_ParseCommand. */
+    CompileEnv *envPtr,		/* Holds resulting instructions. */
+    InstGraphemeOp graphemeOp)  /* A grapheme op that takes two args */
+{
+    DefineLineInformation;	/* TIP #280 */
+    Tcl_Token *stringArgPtr, *otherArgPtr;
+
+    if (parsePtr->numWords != 3) {
+	return TCL_ERROR;
+    }
+
+    stringArgPtr = TokenAfter(parsePtr->tokenPtr);
+    otherArgPtr = TokenAfter(stringArgPtr);
+    /* Grapheme byte code implementation always assumes string is TOS */
+    PUSH_TOKEN(			otherArgPtr, 2);
+    PUSH_TOKEN(			stringArgPtr, 1);
+    OP1(GRAPHEME, graphemeOp);
+    /* Adjust stack for the grapheme index taking an additional arg */
+    TclAdjustStackDepth(-1, envPtr);
+    return TCL_OK;
+}
+
+int
+TclCompileGraphemeCountCmd(
+    Tcl_Interp *interp,		/* Used for looking up stuff. */
+    Tcl_Parse *parsePtr,	/* Points to a parse structure for the command
+				 * created by Tcl_ParseCommand. */
+    TCL_UNUSED(Command *),
+    CompileEnv *envPtr)		/* Holds resulting instructions. */
+{
+    return TclCompileGraphemeOneArgCmd(interp, parsePtr, envPtr,
+	    GRAPHEME_OP_COUNT);
 }
 
 int
@@ -3545,7 +3585,8 @@ TclCompileGraphemeIndexCmd(
     TCL_UNUSED(Command *),
     CompileEnv *envPtr)		/* Holds resulting instructions. */
 {
-    return TCL_ERROR;
+    return TclCompileGraphemeTwoArgCmd(interp, parsePtr, envPtr,
+	    GRAPHEME_OP_INDEX);
 }
 
 int
@@ -3556,7 +3597,8 @@ TclCompileGraphemeOffsetCmd(
     TCL_UNUSED(Command *),
     CompileEnv *envPtr)		/* Holds resulting instructions. */
 {
-    return TCL_ERROR;
+    return TclCompileGraphemeTwoArgCmd(interp, parsePtr, envPtr,
+	    GRAPHEME_OP_OFFSET);
 }
 
 int
@@ -3567,7 +3609,24 @@ TclCompileGraphemeRangeCmd(
     TCL_UNUSED(Command *),
     CompileEnv *envPtr)		/* Holds resulting instructions. */
 {
-    return TCL_ERROR;
+    DefineLineInformation;	/* TIP #280 */
+    Tcl_Token *stringArgPtr, *startIndexPtr, *endIndexPtr;
+
+    if (parsePtr->numWords != 4) {
+	return TCL_ERROR;
+    }
+
+    stringArgPtr = TokenAfter(parsePtr->tokenPtr);
+    startIndexPtr = TokenAfter(stringArgPtr);
+    endIndexPtr = TokenAfter(startIndexPtr);
+    /* Grapheme byte code implementation always assumes string is TOS */
+    PUSH_TOKEN(			startIndexPtr, 2);
+    PUSH_TOKEN(			endIndexPtr, 3);
+    PUSH_TOKEN(			stringArgPtr, 1);
+    OP1(GRAPHEME, GRAPHEME_OP_RANGE);
+    /* Adjust stack for the grapheme index taking two additional args */
+    TclAdjustStackDepth(-2, envPtr);
+    return TCL_OK;
 }
 
 int
@@ -3578,7 +3637,8 @@ TclCompileGraphemeReverseCmd(
     TCL_UNUSED(Command *),
     CompileEnv *envPtr)		/* Holds resulting instructions. */
 {
-    return TCL_ERROR;
+    return TclCompileGraphemeOneArgCmd(interp, parsePtr, envPtr,
+	    GRAPHEME_OP_REVERSE);
 }
 
 int
@@ -3589,7 +3649,8 @@ TclCompileGraphemeSplitCmd(
     TCL_UNUSED(Command *),
     CompileEnv *envPtr)		/* Holds resulting instructions. */
 {
-    return TCL_ERROR;
+    return TclCompileGraphemeOneArgCmd(interp, parsePtr, envPtr,
+	    GRAPHEME_OP_SPLIT);
 }
 
 int

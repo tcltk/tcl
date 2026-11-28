@@ -4288,6 +4288,18 @@ MODULE_SCOPE int	TclIndexEncode(Tcl_Interp *interp, Tcl_Obj *objPtr,
 MODULE_SCOPE Tcl_Size	TclIndexDecode(int encoded, Tcl_Size endValue);
 
 /*
+ * TIP 756 - grapheme utilities shared with BCC
+ */
+MODULE_SCOPE int	TclGraphemeIndexFromObj(Tcl_Interp *interp,
+			    Tcl_Obj *objPtr, Tcl_Obj *firstIndexObjPtr,
+			    Tcl_Obj *lastIndexObjPtr, Tcl_Size *grCountPtr,
+			    Tcl_Size *firstIndexPtr, Tcl_Size *lastIndexPtr);
+MODULE_SCOPE Tcl_Obj *	TclGraphemeObjSplit(Tcl_Obj *objPtr);
+MODULE_SCOPE Tcl_Obj *	TclGraphemeObjRange(Tcl_Interp *interp,
+			    Tcl_Obj *objPtr, Tcl_Obj *firstIndexObjPtr,
+			    Tcl_Obj *lastIndexObjPtr);
+
+/*
  * Error message utility functions
  */
 MODULE_SCOPE int	TclListLimitExceededError(Tcl_Interp *interp);
