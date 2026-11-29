@@ -1252,6 +1252,10 @@ ApplyIndexOperator(IndexEnv *env, unsigned char lexeme)
     case OPEN_PAREN:		/* ")" referme le groupe */
 	if (env->nStack > 0) {
 	    env->stack[env->nStack - 1].open = 0;
+	    /* v18h : (*$x) : le dépliage s'est fondu dans la parenthèse, qui
+	     * est son groupe ; refermée, elle est un groupe ordinaire
+	     * ((*$rows).c0 se lit comme (r0,r1,r2).c0) */
+	    env->stack[env->nStack - 1].shape.splat = 0;
 	}
 	return TCL_OK;
     default:			/* START */
@@ -1660,8 +1664,19 @@ static int
 ListIndex(Tcl_Interp *interp, const char *name, Tcl_Size n, Tcl_Size *idxPtr)
 {
     Tcl_Obj *nameObj = Tcl_NewStringObj(name, TCL_AUTO_LENGTH);
-    int rc = TclGetIntForIndexM(interp, nameObj, n - 1, idxPtr);
+    int rc;
 
+    if (n == 0 && strncmp(name, "end", 3) == 0) {
+	/* v18h : une liste vide : end vaut -1, que TclGetIntForIndexM
+	 * prend pour « aucun index » ; end+1 doit valoir 0 (ajouter). On
+	 * compte depuis n et on retire 1. */
+	rc = TclGetIntForIndexM(interp, nameObj, 0, idxPtr);
+	if (rc == TCL_OK && *idxPtr != TCL_INDEX_NONE) {
+	    *idxPtr -= 1;
+	}
+    } else {
+	rc = TclGetIntForIndexM(interp, nameObj, n - 1, idxPtr);
+    }
     TclDiscard(nameObj);
     return rc;
 }

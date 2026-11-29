@@ -1,0 +1,42 @@
+== 2. Lecture (les exemples de la page)
+set L(r0.c0)                                   -> 1
+set L(r0.(c0,c1))                              -> 1 2
+set L((r0,r1,r2).c0)                           -> 1 4 7
+set L((r0,r1).(c0,c1))                         -> {1 2} {4 5}
+set L(r0.c0,r1.c1,r2.c2)                       -> 1 5 9
+set L(r0.(c0,c1),r1.(c1,c2))                   -> {1 2} {5 6}
+set L((r0,r1).c0,(r0,r1).c2)                   -> {1 4} {3 6}
+set L((r0,r1).(c0,c1),(r1,r2).(c1,c2))         -> {{1 2} {4 5}} {{5 6} {8 9}}
+set L(r0,r1,r2)                                -> {1 2 3} {4 5 6} {7 8 9}
+set L((*$rows).c0,(*$rows).c1,(*$rows).c2)     -> {1 4 7} {2 5 8} {3 6 9}
+set rows "r0,r1"; set L($rows)                 -> ERREUR : mat3 has no field "r0,r1"
+== 3. Les étiquettes : construire en lisant (la transposée)
+set L("c0",("r0",r0.c0,"r1",r1.c0,"r2",r2.c0),"c1",("r0",r0.c1,"r1",r1.c1,"r2",r2.c1)) -> c0 {r0 1 r1 4 r2 7} c1 {r0 2 r1 5 r2 8}
+== 4. Ce que le type ajoute
+set L(r0.c3)                                   -> ERREUR : ligne has no field "c3"
+set L(r3)                                      -> ERREUR : mat3 has no field "r3"
+set L(r0.c0) abc                               -> ERREUR : expected integer but got "abc"
+set L((r0,r1).(c0,c1)) 10 20 40 50; set L((r0,r1).(c0,c1)) -> {10 20} {40 50}
+set L(r1) {4 5}                                -> ERREUR : ligne needs 3 values but got 2
+type get $L(r1)                                -> ligne
+== 5. Listes, dicts : le conteneur décide (la question de nem)
+set N(0:end.lexeme)                            -> START DOT COMMA
+set N(1.(left,right))                          -> 0 2
+set N((1,2).lexeme)                            -> DOT COMMA
+set N(*0:1,*2:2)                               -> {START -1 1} {DOT 0 2} {COMMA 1 -1}
+set D(1)                                       -> un
+set D('1',2)                                   -> un deux
+set N(end)                                     -> COMMA 1 -1
+set N(end+1) {PLUS 2 -1}; set N(end.lexeme)    -> PLUS
+set N(1.left) x                                -> ERREUR : expected integer but got "x"
+== 6. La bibliothèque vecteur/matrice de la page, en types
+transpose $u                                   -> 1.0 2.0 3.0
+type get [transpose $u]                        -> rangee
+scalaire [transpose $u] $v                     -> 32.0
+vectoriel $u $v                                -> -3.0 6.0 -3.0
+type get $M                                    -> matrice
+set M(r1.c2)                                   -> 12.0
+set M((r0,r1,r2).(c0,c1,c2))                   -> {4.0 5.0 6.0} {8.0 10.0 12.0} {12.0 15.0 18.0}
+colonnes $M                                    -> {4.0 8.0 12.0} {5.0 10.0 15.0} {6.0 12.0 18.0}
+scalaire $u $v                                 -> ERREUR : argument "U": type mismatch: expected rangee but got colonne (use an explicit cast)
+vectoriel $u {1 2}                             -> ERREUR : argument "V": colonne needs 3 values but got 2
