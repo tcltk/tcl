@@ -21,7 +21,7 @@
  * VAR_* de tclInt.h). La valeur ci-dessous est un PLACEHOLDER. */
 /* Version du prototype TIP 764 (typeparse/VERSION, maj.sh, et
  * tcl::unsupported::typesversion). */
-#define TCL_TYPES_VERSION "v18i"
+#define TCL_TYPES_VERSION "v18j"
 
 #ifndef VAR_TYPED
 #define VAR_TYPED	0x400000
@@ -352,6 +352,7 @@ Tcl_Size TclAnnotFreshMark(Tcl_Interp *interp);
 void	TclAnnotExpireFrom(Tcl_Interp *interp, Tcl_Size mark);
 void	TclAnnotExpire(Tcl_Interp *interp, Tcl_Obj *objPtr);
 void	TclAnnotExpireArg(Tcl_Interp *interp, Tcl_Obj *objPtr);
+Tcl_Obj *	TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text);
 int	TclTypedVarTypeOf(Tcl_Interp *interp, Tcl_Obj *nameObj);
 int	TclTypeCastAnnot(Tcl_Interp *interp, Tcl_Obj *src, TclType *target,
 	    Tcl_Obj **resultPtr);

@@ -608,6 +608,19 @@ les notes de `$parent` dessous, les siennes l'emportent. Rien n'est hérité san
     note get [note merge [note set style.italique x] $v]
                                    ;# lien.cible="https://tcl.tk",style.(couleur=rouge,gras,italique)
 
+**Des valeurs calculées entre accolades (v18j).** Comme celui d'`expr`, le texte d'une
+annotation est littéral pour le parseur ; c'est la machinerie des annotations qui substitue les
+**valeurs de notes** `=$nom`, `=${nom}`, `=[script]`, quand le mot est évalué, dans la portée
+de celui qui l'a écrit. Une substitution est une valeur entière, jamais relue : une virgule ou
+un guillemet dans `$c` reste dans la valeur. Ailleurs (un type, une clé, un chemin), `$` garde
+son sens : `list($n).f64le` désigne toujours un champ.
+
+    set c "bleu,gras"
+    list {style.couleur=$c}5             ;# une note : style.couleur="bleu,gras"
+    list {lien.cible=[url $page]}$x      ;# le résultat de la commande
+    set y {int@unite=$u}5                ;# les notes de {T@notes}
+    list {a,b}5                          ;# écrit dans le source : deux notes, a et b
+
 Une note ne devient jamais un type, même après un `type def` de son nom ; les notes lues dans un
 texte (`type parse`) ou portées par un élément sont des données. Les proto-types de
 `type debug` se posent donc par `note set` (`exemples/mise_au_point/proto_types.tcl`).
