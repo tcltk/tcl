@@ -38,9 +38,9 @@ lset: 0 {} {99 20 30 40}
 copie: 0 list<int>@mm
 string: 0 
 -- erreurs
-usage1: 1 wrong # args: should be "note get|has|delete value ?name? | set|add notes value"
-usage2: 1 wrong # args: should be "note get|has|delete value ?name? | set|add notes value"
-usage3: 1 wrong # args: should be "note get|has|delete value ?name? | set|add notes value"
+usage1: 1 wrong # args: should be "note get|has|delete value ?path? | set|add notes value | dict ?-paths? value | merge from value"
+usage2: 1 wrong # args: should be "note get|has|delete value ?path? | set|add notes value | dict ?-paths? value | merge from value"
+usage3: 1 wrong # args: should be "note get|has|delete value ?path? | set|add notes value | dict ?-paths? value | merge from value"
 local: 0 
 -- type get ne rend que le type résolu
 tg_note: 0 list<int>

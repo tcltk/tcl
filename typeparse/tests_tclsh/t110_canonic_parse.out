@@ -26,7 +26,7 @@ un ensemble trié               {double@alpha,zeta}5.0
 seulement notée                {{@vitesse}5} ≡
 -notes                         double@vitesse
 -notes sans note               pt110
-note encodée                   {{@a%2Cb}x} a,b
+note encodée                   {{@a%2Cb}x} {"a,b"}
 élément noté normalisé         {list.double}{5.0 6.0}
 == refus
 valeur nue                     {bare}5

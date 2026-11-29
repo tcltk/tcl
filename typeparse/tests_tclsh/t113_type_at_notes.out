@@ -1,6 +1,6 @@
 set v {int@this}5                int this 5
 deux notes                       {double alpha,zeta 5.0} {{double@alpha,zeta}5.0}
-note encodée                     a,b
+note encodée                     "a,b"
 note imbriquée (point)           aspect.pente
 aucune note : {int@}             int {} 5
 list.typednoted                  {int this 5} {double that 2.5}

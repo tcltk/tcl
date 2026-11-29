@@ -5345,7 +5345,7 @@ NoteAppendWord(Tcl_Obj *res, Tcl_Obj *w)
 	return;
     }
     Tcl_AppendToObj(res, "\"", 1);
-    for (k = 0; k < l; k++) {
+    for (k = 0; k < l; ) {
 	unsigned char c = UCHAR(s[k]);
 
 	if (c == '\\' || c == '"') {
@@ -5357,9 +5357,17 @@ NoteAppendWord(Tcl_Obj *res, Tcl_Obj *w)
 	    Tcl_AppendToObj(res, "\\t", 2);
 	} else if (c < 32) {
 	    Tcl_AppendPrintfToObj(res, "\\u%04x", c);
+	} else if (c >= 0x80) {
+	    /* v18i : un caractère UTF-8 entier, jamais octet par octet */
+	    const char *nx = Tcl_UtfNext(s + k);
+
+	    Tcl_AppendToObj(res, s + k, nx - (s + k));
+	    k = nx - s;
+	    continue;
 	} else {
 	    Tcl_AppendToObj(res, s + k, 1);
 	}
+	k++;
     }
     Tcl_AppendToObj(res, "\"", 1);
 }
@@ -5532,6 +5540,325 @@ NoteSetAdd(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *v, int add)
  * vide est {} (retirer le type). annotated VALUE : annotate [note get $v] $v,
  * les notes de la valeur remises en attente (ôtées comme données).
  */
+
+/* --------------------------------------------------------------------
+ * v18i : les notes arborescentes. Les feuilles restent rangées à plat
+ * (a.b=v) ; la lecture les regroupe.
+ * -------------------------------------------------------------------- */
+
+/* Les feuilles {chemin aValeur valeur} des notes d'une valeur. */
+static Tcl_Obj *
+LeavesOf(Tcl_Obj *v)
+{
+    Tcl_Obj *notes = NotesOf(v), **nv, *res = Tcl_NewListObj(0, NULL);
+    Tcl_Size n, i;
+
+    Tcl_IncrRefCount(notes);
+    Tcl_ListObjGetElements(NULL, notes, &n, &nv);
+    for (i = 0; i < n; i++) {
+	Tcl_ListObjAppendElement(NULL, res, NoteLeafOf(nv[i]));
+    }
+    Tcl_DecrRefCount(notes);
+    return res;
+}
+
+static int
+StrSortCmp(const void *a, const void *b)
+{
+    return strcmp(Tcl_GetString(*(Tcl_Obj *const *) a),
+	    Tcl_GetString(*(Tcl_Obj *const *) b));
+}
+
+/* Le texte regroupé de feuilles (la forme de te::EcrireNotes) : clés
+ * triées, une branche à un enfant a.b, à plusieurs a.(b,c). */
+static void
+GroupText(Tcl_Obj *leaves, Tcl_Obj *out)
+{
+    Tcl_Obj **lv, *keys = Tcl_NewListObj(0, NULL), **kv;
+    Tcl_Size n, i, nk, k;
+    int first = 1;
+
+    Tcl_IncrRefCount(keys);
+    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
+    for (i = 0; i < n; i++) {
+	Tcl_Obj *path, *k0;
+	Tcl_Size m, j;
+	int dup = 0;
+
+	Tcl_ListObjIndex(NULL, lv[i], 0, &path);
+	Tcl_ListObjIndex(NULL, path, 0, &k0);
+	Tcl_ListObjGetElements(NULL, keys, &m, &kv);
+	for (j = 0; j < m && !dup; j++) {
+	    dup = strcmp(Tcl_GetString(kv[j]), Tcl_GetString(k0)) == 0;
+	}
+	if (!dup) {
+	    Tcl_ListObjAppendElement(NULL, keys, k0);
+	}
+    }
+    Tcl_ListObjGetElements(NULL, keys, &nk, &kv);
+    if (nk > 1) {
+	Tcl_Obj **sorted = (Tcl_Obj **) Tcl_Alloc(nk * sizeof(Tcl_Obj *));
+
+	memcpy(sorted, kv, nk * sizeof(Tcl_Obj *));
+	qsort(sorted, nk, sizeof(Tcl_Obj *), StrSortCmp);
+	Tcl_ListObjReplace(NULL, keys, 0, nk, nk, sorted);
+	Tcl_Free(sorted);
+	Tcl_ListObjGetElements(NULL, keys, &nk, &kv);
+    }
+    for (k = 0; k < nk; k++) {
+	Tcl_Obj *sub = Tcl_NewListObj(0, NULL), *subKeys = Tcl_NewListObj(0, NULL);
+	Tcl_Size ns = 0, nsk = 0;
+
+	Tcl_IncrRefCount(sub);
+	Tcl_IncrRefCount(subKeys);
+	for (i = 0; i < n; i++) {
+	    Tcl_Obj *path, *k0, *has, *val, **pv;
+	    Tcl_Size pn;
+
+	    Tcl_ListObjIndex(NULL, lv[i], 0, &path);
+	    Tcl_ListObjIndex(NULL, path, 0, &k0);
+	    if (strcmp(Tcl_GetString(k0), Tcl_GetString(kv[k])) != 0) {
+		continue;
+	    }
+	    Tcl_ListObjIndex(NULL, lv[i], 1, &has);
+	    Tcl_ListObjIndex(NULL, lv[i], 2, &val);
+	    Tcl_ListObjGetElements(NULL, path, &pn, &pv);
+	    if (pn == 1) {
+		/* la clé seule (ou clé=valeur) : une feuille à ce niveau */
+		if (!first) {
+		    Tcl_AppendToObj(out, ",", 1);
+		}
+		first = 0;
+		{
+		    Tcl_Obj *lt = NoteLeafText(lv[i]);
+
+		    Tcl_AppendObjToObj(out, lt);
+		    TclDiscard(lt);
+		}
+		continue;
+	    } else {
+		Tcl_Obj *leaf = Tcl_NewListObj(0, NULL);
+		Tcl_Size m, j;
+		int dup = 0;
+		Tcl_Obj **skv;
+
+		Tcl_ListObjAppendElement(NULL, leaf, Tcl_NewListObj(pn - 1, pv + 1));
+		Tcl_ListObjAppendElement(NULL, leaf, has);
+		Tcl_ListObjAppendElement(NULL, leaf, val);
+		Tcl_ListObjAppendElement(NULL, sub, leaf);
+		Tcl_ListObjGetElements(NULL, subKeys, &m, &skv);
+		for (j = 0; j < m && !dup; j++) {
+		    dup = strcmp(Tcl_GetString(skv[j]), Tcl_GetString(pv[1])) == 0;
+		}
+		if (!dup) {
+		    Tcl_ListObjAppendElement(NULL, subKeys, pv[1]);
+		}
+	    }
+	}
+	Tcl_ListObjLength(NULL, sub, &ns);
+	Tcl_ListObjLength(NULL, subKeys, &nsk);
+	if (ns > 0) {
+	    if (!first) {
+		Tcl_AppendToObj(out, ",", 1);
+	    }
+	    first = 0;
+	    NoteAppendWord(out, kv[k]);
+	    Tcl_AppendToObj(out, nsk == 1 ? "." : ".(", -1);
+	    GroupText(sub, out);
+	    if (nsk != 1) {
+		Tcl_AppendToObj(out, ")", 1);
+	    }
+	}
+	Tcl_DecrRefCount(subKeys);
+	Tcl_DecrRefCount(sub);
+    }
+    Tcl_DecrRefCount(keys);
+}
+
+/* Un chemin (texte a.b.c, sans valeur) en liste, ou NULL. */
+static Tcl_Obj *
+PathOf(Tcl_Interp *interp, Tcl_Obj *text)
+{
+    Tcl_Obj *l = NotesParse(interp, text), *leaf, *path, *has;
+    Tcl_Size n = 0;
+    int hv = 0;
+
+    if (l == NULL) {
+	return NULL;
+    }
+    Tcl_IncrRefCount(l);
+    Tcl_ListObjLength(NULL, l, &n);
+    if (n == 1) {
+	Tcl_ListObjIndex(NULL, l, 0, &leaf);
+	Tcl_ListObjIndex(NULL, leaf, 1, &has);
+	Tcl_GetBooleanFromObj(NULL, has, &hv);
+    }
+    if (n != 1 || hv) {
+	Tcl_DecrRefCount(l);
+	if (interp != NULL) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("bad note path \"%s\"",
+		    Tcl_GetString(text)));
+	    Tcl_SetErrorCode(interp, "TCL", "NOTE", "PATH", (char *) NULL);
+	}
+	return NULL;
+    }
+    Tcl_ListObjIndex(NULL, leaf, 0, &path);
+    Tcl_IncrRefCount(path);
+    Tcl_DecrRefCount(l);
+    path->refCount--;
+    return path;
+}
+
+/* note get VALUE ?PATH? */
+static int
+NoteGetCmd(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *pathText)
+{
+    Tcl_Obj *leaves = LeavesOf(v), *path, **lv, **pv, *sub, *out;
+    Tcl_Size n, i, pn;
+
+    Tcl_IncrRefCount(leaves);
+    if (pathText == NULL) {
+	out = Tcl_NewObj();
+	GroupText(leaves, out);
+	Tcl_SetObjResult(interp, out);
+	Tcl_DecrRefCount(leaves);
+	return TCL_OK;
+    }
+    path = PathOf(interp, pathText);
+    if (path == NULL) {
+	Tcl_DecrRefCount(leaves);
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(path);
+    Tcl_ListObjGetElements(NULL, path, &pn, &pv);
+    sub = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(sub);
+    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
+    for (i = 0; i < n; i++) {
+	Tcl_Obj *lp, **lpv, *has, *val;
+	Tcl_Size lpn, k;
+
+	Tcl_ListObjIndex(NULL, lv[i], 0, &lp);
+	Tcl_ListObjGetElements(NULL, lp, &lpn, &lpv);
+	if (lpn < pn) {
+	    continue;
+	}
+	for (k = 0; k < pn; k++) {
+	    if (strcmp(Tcl_GetString(lpv[k]), Tcl_GetString(pv[k])) != 0) {
+		break;
+	    }
+	}
+	if (k < pn) {
+	    continue;
+	}
+	Tcl_ListObjIndex(NULL, lv[i], 1, &has);
+	Tcl_ListObjIndex(NULL, lv[i], 2, &val);
+	if (lpn == pn) {		/* la feuille même : sa valeur */
+	    Tcl_SetObjResult(interp, val);
+	    Tcl_DecrRefCount(sub);
+	    Tcl_DecrRefCount(path);
+	    Tcl_DecrRefCount(leaves);
+	    return TCL_OK;
+	} else {
+	    Tcl_Obj *leaf = Tcl_NewListObj(0, NULL);
+
+	    Tcl_ListObjAppendElement(NULL, leaf,
+		    Tcl_NewListObj(lpn - pn, lpv + pn));
+	    Tcl_ListObjAppendElement(NULL, leaf, has);
+	    Tcl_ListObjAppendElement(NULL, leaf, val);
+	    Tcl_ListObjAppendElement(NULL, sub, leaf);
+	}
+    }
+    Tcl_ListObjLength(NULL, sub, &n);
+    if (n == 0) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("no note \"%s\"",
+		Tcl_GetString(pathText)));
+	Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "NOTE",
+		Tcl_GetString(pathText), (char *) NULL);
+	Tcl_DecrRefCount(sub);
+	Tcl_DecrRefCount(path);
+	Tcl_DecrRefCount(leaves);
+	return TCL_ERROR;
+    }
+    out = Tcl_NewObj();
+    GroupText(sub, out);			/* une branche : son sous-arbre */
+    Tcl_SetObjResult(interp, out);
+    Tcl_DecrRefCount(sub);
+    Tcl_DecrRefCount(path);
+    Tcl_DecrRefCount(leaves);
+    return TCL_OK;
+}
+
+/* note dict ?-paths? VALUE : un dict imbriqué (une feuille sans valeur
+ * vaut {}), ou, avec -paths, {chemin {valeur}|{}} (la forme de
+ * te::LireNotes : sans ambiguïté). */
+static int
+NoteDictCmd(Tcl_Interp *interp, Tcl_Obj *v, int paths)
+{
+    Tcl_Obj *leaves = LeavesOf(v), **lv, *d = Tcl_NewDictObj();
+    Tcl_Size n, i;
+
+    Tcl_IncrRefCount(leaves);
+    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
+    for (i = 0; i < n; i++) {
+	Tcl_Obj *path, *has, *val, **pv;
+	Tcl_Size pn;
+	int hv = 0;
+
+	Tcl_ListObjIndex(NULL, lv[i], 0, &path);
+	Tcl_ListObjIndex(NULL, lv[i], 1, &has);
+	Tcl_ListObjIndex(NULL, lv[i], 2, &val);
+	Tcl_GetBooleanFromObj(NULL, has, &hv);
+	if (paths) {
+	    Tcl_DictObjPut(NULL, d, path,
+		    hv ? Tcl_NewListObj(1, &val) : Tcl_NewObj());
+	} else {
+	    Tcl_ListObjGetElements(NULL, path, &pn, &pv);
+	    if (Tcl_DictObjPutKeyList(NULL, d, pn, pv,
+		    hv ? val : Tcl_NewObj()) != TCL_OK) {
+		/* une valeur et une branche au même nom : la branche gagne */
+	    }
+	}
+    }
+    Tcl_DecrRefCount(leaves);
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
+/* note merge FROM VALUE : VALUE avec les notes de FROM dessous ; celles de
+ * VALUE l'emportent (la dernière gagne). Un héritage écrit. */
+static int
+NoteMergeCmd(Tcl_Interp *interp, Tcl_Obj *from, Tcl_Obj *v)
+{
+    Tcl_Obj *a = LeavesOf(from), *b = LeavesOf(v), *merged, **lv, *newN;
+    Tcl_Size n, i;
+
+    Tcl_IncrRefCount(a);
+    Tcl_IncrRefCount(b);
+    merged = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(merged);
+    Tcl_ListObjGetElements(NULL, a, &n, &lv);
+    for (i = 0; i < n; i++) {
+	NoteLeafAdd(merged, lv[i]);
+    }
+    Tcl_ListObjGetElements(NULL, b, &n, &lv);
+    for (i = 0; i < n; i++) {
+	NoteLeafAdd(merged, lv[i]);
+    }
+    newN = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(newN);
+    Tcl_ListObjGetElements(NULL, merged, &n, &lv);
+    for (i = 0; i < n; i++) {
+	Tcl_ListObjAppendElement(NULL, newN, NoteLeafText(lv[i]));
+    }
+    Tcl_SetObjResult(interp, ValueWithNotes(interp, v, newN));
+    Tcl_DecrRefCount(newN);
+    Tcl_DecrRefCount(merged);
+    Tcl_DecrRefCount(b);
+    Tcl_DecrRefCount(a);
+    return TCL_OK;
+}
+
 static int
 AnnotatePush(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *texts)
 {
@@ -5633,13 +5960,26 @@ NoteObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
     (void) clientData;
     if (objc < 3) {
 	Tcl_WrongNumArgs(interp, 1, objv,
-		"get|has|delete value ?name? | set|add notes value");
+		"get|has|delete value ?path? | set|add notes value | dict ?-paths? value | merge from value");
 	return TCL_ERROR;
     }
     sub = Tcl_GetString(objv[1]);
     if ((strcmp(sub, "set") == 0 || strcmp(sub, "add") == 0) && objc == 4) {
 	/* v18h : note set|add NOTES VALUE */
 	return NoteSetAdd(interp, objv[2], objv[3], sub[0] == 'a');
+    }
+    if (strcmp(sub, "get") == 0 && (objc == 3 || objc == 4)) {
+	return NoteGetCmd(interp, objv[2], objc == 4 ? objv[3] : NULL);
+    }					/* v18i : regroupé, ou un chemin */
+    if (strcmp(sub, "dict") == 0 && objc == 3) {
+	return NoteDictCmd(interp, objv[2], 0);
+    }
+    if (strcmp(sub, "dict") == 0 && objc == 4
+	    && strcmp(Tcl_GetString(objv[2]), "-paths") == 0) {
+	return NoteDictCmd(interp, objv[3], 1);
+    }
+    if (strcmp(sub, "merge") == 0 && objc == 4) {
+	return NoteMergeCmd(interp, objv[2], objv[3]);
     }
     norm = objv[2];
     Tcl_IncrRefCount(norm);
@@ -5714,7 +6054,7 @@ NoteObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	}
     } else {
 	Tcl_WrongNumArgs(interp, 1, objv,
-		"get|has|delete value ?name? | set|add notes value");
+		"get|has|delete value ?path? | set|add notes value | dict ?-paths? value | merge from value");
 	rc = TCL_ERROR;
     }
     Tcl_DecrRefCount(notes);

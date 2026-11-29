@@ -382,112 +382,21 @@ proc te::Mot {texte} {
     return \"$res\"
 }
 
+# v18i : la lecture, l'écriture et la règle « la dernière l'emporte » sont
+# celles du noyau (note set, note get, note dict) : la syntaxe des notes de
+# Tcl est celle de cet exemple. Il ne reste ici que la conversion vers le
+# dict plat de l'exemple et la citation des mots (te::Mot).
+
 proc te::EcrireNotes {notes} {
-    set groupes [dict create]
-    foreach chemin [lsort -dictionary [dict keys $notes]] {
-	dict lappend groupes [lindex $chemin 0] \
-	    [list [lrange $chemin 1 end] [dict get $notes $chemin]]
-    }
-    set res {}
-    foreach cle [lsort [dict keys $groupes]] {
-	set g [dict get $groupes $cle]
-	lassign [lindex $g 0] reste val
-	if {[llength $g] == 1 && [llength $reste] == 0} {
-	    lappend res [expr {[llength $val] ? "[te::Mot $cle]=[te::Mot [lindex $val 0]]" : [te::Mot $cle]}]
-	    continue
-	}
-	set sous [dict create]
-	foreach e $g {
-	    dict set sous {*}[list [lindex $e 0]] [lindex $e 1]
-	}
-	set texte [te::EcrireNotes $sous]
-	set premiers [lsort -unique [lmap e $g {lindex $e 0 0}]]
-	if {[llength $premiers] == 1} {
-	    lappend res [te::Mot $cle].$texte
-	} else {
-	    lappend res [te::Mot $cle].($texte)
-	}
-    }
-    return [join $res ,]
+    set plat [lmap {chemin val} $notes {
+	set t [join [lmap k $chemin {te::Mot $k}] .]
+	expr {[llength $val] ? "$t=[te::Mot [lindex $val 0]]" : $t}
+    }]
+    note get [note set [join $plat ,] {}]
 }
 
 proc te::LireNotes {texte} {
-    set i 0
-    set notes [dict create]
-    if {$texte eq ""} {
-	return $notes
-    }
-    te::Suite $texte i {} notes
-    if {$i < [string length $texte]} {
-	return -code error "bad notes \"$texte\": unexpected \"[string index $texte $i]\" at $i"
-    }
-    return $notes
-}
-proc te::Suite {texte iVar prefixe notesVar} {
-    upvar 1 $iVar i $notesVar notes
-    while 1 {
-	te::Note $texte i $prefixe notes
-	if {[string index $texte $i] ne ","} {
-	    return
-	}
-	incr i
-    }
-}
-proc te::Note {texte iVar prefixe notesVar} {
-    upvar 1 $iVar i $notesVar notes
-    set chemin [linsert $prefixe end [te::Jeton $texte i]]
-    while {[string index $texte $i] eq "."} {
-	incr i
-	if {[string index $texte $i] eq "("} {
-	    incr i
-	    te::Suite $texte i $chemin notes
-	    if {[string index $texte $i] ne ")"} {
-		return -code error "bad notes \"$texte\": missing \")\" at $i"
-	    }
-	    incr i
-	    return
-	}
-	lappend chemin [te::Jeton $texte i]
-    }
-    set val {}
-    if {[string index $texte $i] eq "="} {
-	incr i
-	set val [list [te::Jeton $texte i]]
-    }
-    # la dernière l'emporte : retirer ce qui est dessus ou dessous
-    set n [llength $chemin]
-    foreach c [dict keys $notes] {
-	set m [expr {min($n, [llength $c])}]
-	if {[lrange $c 0 $m-1] eq [lrange $chemin 0 $m-1]} {
-	    dict unset notes $c
-	}
-    }
-    dict set notes $chemin $val
-}
-proc te::Jeton {texte iVar} {
-    upvar 1 $iVar i
-    if {[string index $texte $i] eq "\""} {
-	set j [expr {$i + 1}]
-	while {$j < [string length $texte]} {
-	    set c [string index $texte $j]
-	    if {$c eq "\\"} {
-		incr j 2
-	    } elseif {$c eq "\""} {
-		set mot [subst -nocommands -novariables \
-			[string range $texte $i+1 $j-1]]
-		set i [expr {$j + 1}]
-		return $mot
-	    } else {
-		incr j
-	    }
-	}
-	return -code error "bad notes \"$texte\": missing close-quote"
-    }
-    if {![regexp -start $i -indices {\A[\w-]+} $texte r]} {
-	return -code error "bad notes \"$texte\": key expected at $i"
-    }
-    set i [expr {[lindex $r 1] + 1}]
-    return [string range $texte {*}$r]
+    note dict -paths [note set $texte {}]
 }
 
 # te::Tag bloc/titre niveau 2  ->  bloc/titre@niveau=2
