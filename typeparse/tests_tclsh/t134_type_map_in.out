@@ -7,7 +7,7 @@ autre liste : 10.0 40.0 90.0
 longueurs : ERR type map: the lists have different lengths
 nombre valeurs : ERR type map -in: the body gives 1 value, D((0,1)::2) needs 2
 type cible : ERR expected integer but got "0.5"
-annot ok : 0 1 1
+annot ok : 0.0 1.0 1.0
 annot refusée : ERR type map -in: the body gives double, which does not enter int (column 0 of I)
 annot tuple : 3.0 -1.0 7.0 -1.0
 signature : 0.5 1.0 1.5 2.0

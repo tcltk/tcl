@@ -1408,6 +1408,7 @@ BuildProductEx(Tcl_Interp *interp, TclType *tp, Tcl_Size n,
 	    if (slot[i] == NULL) {
 		goto done;
 	    }
+	    slot[i] = TclAnnotCarryData(a[i], slot[i]);	/* v18k */
 	}
     } else if (forceNameValue || n == 0) {
       nameValue:
@@ -1451,6 +1452,7 @@ BuildProductEx(Tcl_Interp *interp, TclType *tp, Tcl_Size n,
 	    if (slot[idx] == NULL) {
 		goto done;
 	    }
+	    slot[idx] = TclAnnotCarryData(a[2 * i + 1], slot[idx]);	/* v18k */
 	}
 	  }
 	}

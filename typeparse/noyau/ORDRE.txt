@@ -62,3 +62,5 @@ membres-barre.patch
 is-affectation.patch
 is-tuple.patch
 notes-substitution.patch
+annot-conversions.patch
+collections-typees.patch

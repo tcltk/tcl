@@ -24,10 +24,12 @@ list.num110                    {{list.num110}{1 2.0 16}} ≡
 une note                       {{double@vitesse}5.0} ≡
 un ensemble trié               {double@alpha,zeta}5.0
 seulement notée                {{@vitesse}5} ≡
--notes                         double@vitesse
--notes sans note               pt110
-note encodée                   {{@a%2Cb}x} {"a,b"}
-élément noté normalisé         {list.double}{5.0 6.0}
+-type -notes                   double@vitesse
+-type -notes sans note         pt110
+-notes (v18k)                  vitesse
+-notes sans note (v18k)        
+note encodée                   {{@%22a%2Cb%22}x} {"a,b"}
+élément noté normalisé         {list.double}{{{@vitesse}5.0} 6.0}
 == refus
 valeur nue                     {bare}5
 pas d'accolade                 ERREUR type parse: "5" is not {TYPE}content, {TYPE@notes}content or {@notes}content
@@ -37,4 +39,4 @@ type inconnu                   ERREUR unknown type "intt"
 contenu refusé                 ERREUR expected integer but got "abc"
 note vide                      ERREUR type parse: "{int@a,,b}5" is not {TYPE}content, {TYPE@notes}content or {@notes}content
 encodage incomplet             ERREUR type parse: "{int@%4}5" is not {TYPE}content, {TYPE@notes}content or {@notes}content
-arguments                      ERREUR wrong # args: should be "type canonic ?-notes? value"
+arguments                      ERREUR wrong # args: should be "type canonic ?-type? ?-notes? ?-value? ?-deep? ?-list? value"

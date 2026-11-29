@@ -50,8 +50,10 @@ puts "== notes"
 t "une note"                  {ar {vitesse}[type cast double 5]}
 t "un ensemble trié"          {type canonic [note add zeta [note set alpha [type cast double 5]]]}
 t "seulement notée"           {ar {vitesse}5}
-t "-notes"                    {type canonic -notes {vitesse}[type cast double 5]}
-t "-notes sans note"          {type canonic -notes [type cast pt110 {1 2}]}
+t "-type -notes"              {type canonic -type -notes {vitesse}[type cast double 5]}
+t "-type -notes sans note"    {type canonic -type -notes [type cast pt110 {1 2}]}
+t "-notes (v18k)"             {type canonic -notes {vitesse}[type cast double 5]}
+t "-notes sans note (v18k)"   {type canonic -notes [type cast pt110 {1 2}]}
 t "note encodée"              {set c [type canonic [type parse {{@a%2Cb}x}]]; list $c [note get [type parse $c]]}
 t "élément noté normalisé"    {type canonic [type cast list.double [list {vitesse}5 6]]}
 

@@ -12,7 +12,7 @@ projection absente : ERR type map: projection: no input variable "z"
 somme typée : 6.0
 somme produit : ERR type map: -sum needs a scalar result, not a product
 nombre de valeurs : ERR type map: the body must be an expression in parentheses, {(...)}
-tuple imbriqué : {2 2.0 3.0} {2.0 3.0 4.0}
+tuple imbriqué : {2.0 2.0 3.0} {2.0 3.0 4.0}
 produit nommé : {0.5 1.0} {1.5 2.0} {2.5 3.0}
 type du produit : list<point>
 types des colonnes : list<double> list<int>

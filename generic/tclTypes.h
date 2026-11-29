@@ -21,7 +21,7 @@
  * VAR_* de tclInt.h). La valeur ci-dessous est un PLACEHOLDER. */
 /* Version du prototype TIP 764 (typeparse/VERSION, maj.sh, et
  * tcl::unsupported::typesversion). */
-#define TCL_TYPES_VERSION "v18j"
+#define TCL_TYPES_VERSION "v18k"
 
 #ifndef VAR_TYPED
 #define VAR_TYPED	0x400000
@@ -353,6 +353,27 @@ void	TclAnnotExpireFrom(Tcl_Interp *interp, Tcl_Size mark);
 void	TclAnnotExpire(Tcl_Interp *interp, Tcl_Obj *objPtr);
 void	TclAnnotExpireArg(Tcl_Interp *interp, Tcl_Obj *objPtr);
 Tcl_Obj *	TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text);
+/* v18k : texte canonique, ses modalités (type canonic / type parse) */
+#ifndef TCL_CANON_VALUE
+#define TCL_CANON_VALUE	1	/* la valeur */
+#define TCL_CANON_TYPE	2	/* le type */
+#define TCL_CANON_NOTES	4	/* les notes */
+#define TCL_CANON_DEEP	8	/* aussi les éléments et les champs */
+#define TCL_CANON_ALL	15
+#define TCL_CANON_LIST	16	/* une liste {type notes valeur} */
+#endif
+Tcl_Obj *	TclAnnotNotesText(Tcl_Obj *v);
+int		TclAnnotLostObjCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc,
+		    Tcl_Obj *const objv[]);
+void		TclAnnotLostInit(Tcl_Interp *interp);
+Tcl_Obj *	TclAnnotElemLike(Tcl_Obj *coll, Tcl_Obj *e, int loop);
+Tcl_Obj *	TclAnnotCollLike(Tcl_Interp *interp, Tcl_Obj *coll, Tcl_Obj *list,
+		    int asList);
+Tcl_Obj *	TclTypeCanonicObj(Tcl_Interp *interp, Tcl_Obj *val, int flags);
+int		TclTypeParseCanonic(Tcl_Interp *interp, Tcl_Obj *text, int flags,
+		    Tcl_Obj **resPtr);
+Tcl_Obj *	TclAnnotCarryData(Tcl_Obj *from, Tcl_Obj *to);
+Tcl_Obj *	TclAnnotAddNotes(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *texts);
 int	TclTypedVarTypeOf(Tcl_Interp *interp, Tcl_Obj *nameObj);
 int	TclTypeCastAnnot(Tcl_Interp *interp, Tcl_Obj *src, TclType *target,
 	    Tcl_Obj **resultPtr);

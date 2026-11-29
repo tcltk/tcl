@@ -370,7 +370,8 @@ type cast TYPE VALUE           ;# a constructor's resolver, without a variable
 type {T}WORD                   ;# the same cast, written as an annotation (v16m)
 type convert FROM TO LAMBDA    ;# declares an explicit conversion
 type deref VALUE               ;# snapshot: each var link replaced by its value
-type canonic ?-notes? VALUE    ;# the canonical text: {T}content, {T@notes}content (v17c)
+type canonic ?-type? ?-notes? ?-value? ?-deep? ?-list? VALUE
+                               ;# the canonical text and its modes (v17c, v18k)
 type parse TEXT                ;# reads a canonical text back into a typed value (v17c)
 type meta VALUE                ;# bare, typed, noted, typednoted; note: type or representation (v17e)
 type binary TYPE ...           ;# binary representation, encoding, decoding (§ 9)
@@ -747,7 +748,9 @@ The `catch … m` trap of earlier versions is therefore gone.
 
 #### 6.3b `type canonic` and `type parse`: the text form of a typed value (v17c)
 
-The type is never in a value's string (EIAS). Where only text is kept (a file, a Tk tag, a key), `type canonic V` gives a text that keeps it: `{T}content`, with `T` the type's text (its name when it is named, qualified for a namespace's type; without the variant: a tagged sum carries it in its content, a union reads it from its own) and the content in its canonical form (numbers normalised, lists, dicts, products and sums rebuilt by the type), quoted as one list element. Notes are a set: `{double@alpha,zeta}5.0`, sorted, without duplicates, comma-separated; in a note any ASCII character other than letters, digits, `_` and `.` is written `%XX`. A value with notes only gives `{@vitesse}5`; a bare value `{bare}5`. `-notes` gives `T@notes` without the content.
+The type is never in a value's string (EIAS). Where only text is kept (a file, a Tk tag, a key), `type canonic V` gives a text that keeps it: `{T}content`, with `T` the type's text (its name when it is named, qualified for a namespace's type; without the variant: a tagged sum carries it in its content, a union reads it from its own) and the content in its canonical form (numbers normalised, lists, dicts, products and sums rebuilt by the type), quoted as one list element. Notes are a set: `{double@alpha,zeta}5.0`, sorted, without duplicates, comma-separated; in a note any ASCII character other than letters, digits, `_` and `.` is written `%XX`. A value with notes only gives `{@vitesse}5`; a bare value `{bare}5`. `-type -notes` gives `T@notes` without the content (v18k: `-notes` alone, the notes alone).
+
+**Modes and depth (v18k).** `-type`, `-notes`, `-value`, `-deep`, `-list`, the same options for `type parse`; with none, everything at any depth: an element writes as a prefix its notes (`{list.mm}{{{@ok}5} 7}`) and, under `any`, its type (`{list.any}{{{mm}3} x}`). `-list` gives `{type notes value}` (notes in the form of `note get`). `type parse -value` gives the ordinary string, `-notes` reads without the types (an unknown type is not an error), `type parse -list` splits the text by syntax alone. See MANUAL, "Notes and types together".
 
 `type parse TEXT` reads `{T}content`, `{T@notes}content` or `{@notes}content`: the type must exist (checked against the current definition), the content must fit it, then the notes are added. Two laws: `type parse [type canonic $v]` is `$v`, and `type canonic [type parse $t]` is `$t` when `$t` is canonical.
 
