@@ -3116,8 +3116,16 @@ TclAnnotateValue(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
 	Tcl_Obj **resultPtr)
 {
     Tcl_Obj *notes = TclAnnotNotes(value);
+    Tcl_Obj *tt = TclAnnotSubstText(interp, typeText);	/* v18j */
+    int rc;
 
-    if (AnnotateCore(interp, typeText, value, resultPtr) != TCL_OK) {
+    if (tt == NULL) {
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(tt);
+    rc = AnnotateCore(interp, tt, value, resultPtr);
+    Tcl_DecrRefCount(tt);
+    if (rc != TCL_OK) {
 	return TCL_ERROR;
     }
     if (notes != NULL && *resultPtr != value
@@ -3384,7 +3392,9 @@ AtSplit(const char *text, Tcl_Size len)
 	} else if (text[i] == '"') {
 	    return -1;			/* un littéral : pas de forme T@notes */
 	} else if (text[i] == '@' && depth == 0) {
-	    at = i;
+	    at = i;			/* v18j : le premier @ ; les notes qui
+					 * suivent peuvent citer "…" */
+	    break;
 	}
     }
     return (at > 0) ? at : -1;		/* {int@} : aucune note */
@@ -3396,6 +3406,9 @@ HexDigit(int c)
     return (c >= '0' && c <= '9') ? c - '0' : (c >= 'A' && c <= 'F')
 	    ? c - 'A' + 10 : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : -1;
 }
+
+static Tcl_Obj *NotesParse(Tcl_Interp *interp, Tcl_Obj *textObj);
+static Tcl_Obj *NoteLeafText(Tcl_Obj *leaf);
 
 /* Les notes de {T@notes} (liste, compte 0), ou NULL. */
 static Tcl_Obj *
@@ -3409,6 +3422,27 @@ AtNotes(Tcl_Obj *textObj)
     if (memchr(text, '@', len) == NULL
 	    || (at = AtSplit(text, len)) < 0) {
 	return NULL;
+    }
+    if (memchr(text + at + 1, '"', len - at - 1) != NULL
+	    || memchr(text + at + 1, '(', len - at - 1) != NULL) {
+	/* v18j : la syntaxe des notes (valeurs citées, groupes) */
+	Tcl_Obj *part = Tcl_NewStringObj(text + at + 1, len - at - 1), *lv0;
+	Tcl_Obj **lv;
+	Tcl_Size ln, li;
+
+	Tcl_IncrRefCount(part);
+	lv0 = NotesParse(NULL, part);
+	Tcl_DecrRefCount(part);
+	if (lv0 != NULL) {
+	    Tcl_IncrRefCount(lv0);
+	    res = Tcl_NewListObj(0, NULL);
+	    Tcl_ListObjGetElements(NULL, lv0, &ln, &lv);
+	    for (li = 0; li < ln; li++) {
+		Tcl_ListObjAppendElement(NULL, res, NoteLeafText(lv[li]));
+	    }
+	    Tcl_DecrRefCount(lv0);
+	    return res;
+	}
     }
     res = Tcl_NewListObj(0, NULL);
     Tcl_DStringInit(&nd);
@@ -4543,6 +4577,38 @@ DropOnExpire(Tcl_Interp *interp, Tcl_Obj *text, int keepLabels)
     return IsEphemeral(interp, text);
 }
 
+/*
+ * v18j : une annotation qui devient une note : si son texte se lit comme
+ * plusieurs notes (a,b ; style.(gras,couleur=x)), elle est rangée feuille
+ * par feuille, comme note set ; sinon (un type, int@a, un texte quelconque)
+ * telle quelle. Rend le nombre de notes ajoutées.
+ */
+static int
+NoteAppendSplit(Tcl_Obj *newN, Tcl_Obj *text)
+{
+    const char *s = Tcl_GetString(text);
+    Tcl_Obj *leaves, **lv;
+    Tcl_Size n = 0, i;
+
+    if (strchr(s, '@') == NULL && (strchr(s, ',') != NULL
+	    || strchr(s, '(') != NULL)) {
+	leaves = NotesParse(NULL, text);
+	if (leaves != NULL) {
+	    Tcl_IncrRefCount(leaves);
+	    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
+	    for (i = 0; i < n; i++) {
+		Tcl_ListObjAppendElement(NULL, newN, NoteLeafText(lv[i]));
+	    }
+	    Tcl_DecrRefCount(leaves);
+	    if (n > 0) {
+		return (int) n;
+	    }
+	}
+    }
+    Tcl_ListObjAppendElement(NULL, newN, Tcl_DuplicateObj(text));
+    return 1;
+}
+
 static void
 AnnotExpireEx(Tcl_Interp *interp, Tcl_Obj *objPtr, int keepLabels)
 {
@@ -4576,8 +4642,7 @@ AnnotExpireEx(Tcl_Interp *interp, Tcl_Obj *objPtr, int keepLabels)
 	if (len > 0) {
 	    newT = NULL;		/* {int}5 brut : devient une note */
 	    if (!DropOnExpire(interp, t, keepLabels)) {
-		Tcl_ListObjAppendElement(NULL, newN, Tcl_DuplicateObj(t));
-		kept++;
+		kept += NoteAppendSplit(newN, t);
 	    }
 	}
     }
@@ -4585,6 +4650,8 @@ AnnotExpireEx(Tcl_Interp *interp, Tcl_Obj *objPtr, int keepLabels)
 	Tcl_ListObjGetElements(NULL, n, &nn, &elv);
 	for (i = fs; i < nn; i++) {
 	    if (!DropOnExpire(interp, elv[i], keepLabels)) {
+		/* une note déjà dans la pile (annotate, texte relu) : telle
+		 * quelle ; seul le texte écrit sur le mot se découpe */
 		Tcl_ListObjAppendElement(NULL, newN, elv[i]);
 		kept++;
 	    }
@@ -4668,6 +4735,10 @@ TclAnnotCastText(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
 
     if (TclIsAnnotated(value) && !TclAnnotIsSettled(value)) {
 	goto general;			/* la valeur a déjà des notes */
+    }
+    if (strstr(Tcl_GetString(typeText), "=$") != NULL
+	    || strstr(Tcl_GetString(typeText), "=[") != NULL) {
+	goto general;			/* v18j : TclAnnotateValue substitue */
     }
     cls = ClassifyAnnot(interp, typeText, NULL, &tp, &v);
     if (cls == ANN_BAD) {
@@ -4974,7 +5045,16 @@ AnnotRawObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_WrongNumArgs(interp, 1, objv, "type value");
 	return TCL_ERROR;
     }
-    res = TclNewRawAnnotation(objv[1], objv[2]);
+    {
+	Tcl_Obj *tt = TclAnnotSubstText(interp, objv[1]);	/* v18j */
+
+	if (tt == NULL) {
+	    return TCL_ERROR;
+	}
+	Tcl_IncrRefCount(tt);
+	res = TclNewRawAnnotation(tt, objv[2]);
+	Tcl_DecrRefCount(tt);
+    }
     TclAnnotRegisterFresh(interp, res);
     Tcl_SetObjResult(interp, res);
     return TCL_OK;
@@ -5127,7 +5207,84 @@ typedef struct {
     Tcl_Size len, i;
     Tcl_Obj *leaves;		/* liste de {chemin aValeur valeur} */
     const char *err;
+    Tcl_Interp *subst;		/* v18j : =$nom, =[script] substitués (une
+				 * valeur entière, jamais relue), dans la
+				 * portée courante ; NULL : littéral */
+    int failed;			/* l'erreur est dans subst (variable,
+				 * script) */
 } NoteParse;
+
+/* v18i : une valeur =$nom, =${nom} ou =[script]. NULL en cas d'erreur. */
+static Tcl_Obj *
+NoteSubstValue(NoteParse *np)
+{
+    const char *s = np->s;
+    Tcl_Size i = np->i, j;
+    Tcl_Obj *r;
+
+    if (s[i] == '$') {
+	Tcl_Obj *name;
+
+	if (i + 1 < np->len && s[i + 1] == '{') {
+	    for (j = i + 2; j < np->len && s[j] != '}'; j++) {
+	    }
+	    if (j >= np->len) {
+		np->err = "missing close-brace for variable name";
+		return NULL;
+	    }
+	    name = Tcl_NewStringObj(s + i + 2, j - i - 2);
+	    j++;
+	} else {
+	    for (j = i + 1; j < np->len && (isalnum(UCHAR(s[j]))
+		    || s[j] == '_' || s[j] == ':' || UCHAR(s[j]) >= 0x80); j++) {
+	    }
+	    if (j == i + 1) {
+		np->err = "variable name expected";
+		return NULL;
+	    }
+	    name = Tcl_NewStringObj(s + i + 1, j - i - 1);
+	}
+	Tcl_IncrRefCount(name);
+	r = Tcl_ObjGetVar2(np->subst, name, NULL, TCL_LEAVE_ERR_MSG);
+	Tcl_DecrRefCount(name);
+	if (r == NULL) {
+	    np->failed = 1;
+	    return NULL;
+	}
+	np->i = j;
+	return Tcl_DuplicateObj(r);
+    } else {			/* [script] : jusqu'au crochet apparié */
+	int depth = 0, braces = 0;
+
+	for (j = i; j < np->len; j++) {
+	    if (s[j] == '\\') {
+		j++;
+		continue;
+	    }
+	    if (s[j] == '{') {
+		braces++;
+	    } else if (s[j] == '}' && braces > 0) {
+		braces--;
+	    } else if (braces == 0 && s[j] == '[') {
+		depth++;
+	    } else if (braces == 0 && s[j] == ']' && --depth == 0) {
+		break;
+	    }
+	}
+	if (j >= np->len) {
+	    np->err = "missing close-bracket";
+	    return NULL;
+	}
+	if (Tcl_EvalEx(np->subst, s + i + 1, j - i - 1, 0) != TCL_OK) {
+	    np->failed = 1;
+	    return NULL;
+	}
+	r = Tcl_DuplicateObj(Tcl_GetObjResult(np->subst));
+	Tcl_ResetResult(np->subst);
+	np->i = j + 1;
+	return r;
+    }
+}
 
 static Tcl_Obj *
 NoteToken(NoteParse *np)
@@ -5257,7 +5414,9 @@ NoteOne(NoteParse *np, Tcl_Obj *prefix)
     }
     if (np->i < np->len && np->s[np->i] == '=') {
 	np->i++;
-	val = NoteToken(np);
+	val = (np->subst != NULL && np->i < np->len
+		&& (np->s[np->i] == '$' || np->s[np->i] == '['))
+		? NoteSubstValue(np) : NoteToken(np);
 	if (val == NULL) {
 	    Tcl_DecrRefCount(path);
 	    return 0;
@@ -5290,8 +5449,17 @@ NoteSuite(NoteParse *np, Tcl_Obj *prefix)
 
 /* Lit un texte de notes en feuilles (liste neuve, sans référence), ou NULL
  * (message dans interp s'il n'est pas NULL). Un texte vide : aucune feuille. */
+static Tcl_Obj *NotesParseEx(Tcl_Interp *interp, Tcl_Obj *textObj,
+	Tcl_Interp *subst);
+
 static Tcl_Obj *
 NotesParse(Tcl_Interp *interp, Tcl_Obj *textObj)
+{
+    return NotesParseEx(interp, textObj, NULL);
+}
+
+static Tcl_Obj *
+NotesParseEx(Tcl_Interp *interp, Tcl_Obj *textObj, Tcl_Interp *subst)
 {
     NoteParse np;
     Tcl_Obj *prefix;
@@ -5300,6 +5468,8 @@ NotesParse(Tcl_Interp *interp, Tcl_Obj *textObj)
     np.s = Tcl_GetStringFromObj(textObj, &np.len);
     np.i = 0;
     np.err = NULL;
+    np.subst = subst;
+    np.failed = 0;
     np.leaves = Tcl_NewListObj(0, NULL);
     Tcl_IncrRefCount(np.leaves);
     if (np.len == 0) {
@@ -5315,7 +5485,9 @@ NotesParse(Tcl_Interp *interp, Tcl_Obj *textObj)
 	ok = 0;
     }
     if (!ok) {
-	if (interp != NULL) {
+	if (np.failed) {
+	    /* le message de la variable ou du script est dans subst */
+	} else if (interp != NULL) {
 	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
 		    "bad notes \"%s\": %s at %" TCL_SIZE_MODIFIER "d",
 		    np.s, np.err, np.i));
@@ -5336,8 +5508,9 @@ NoteAppendWord(Tcl_Obj *res, Tcl_Obj *w)
     int bare = l > 0;
 
     for (k = 0; k < l && bare; k++) {
-	if (NoteDelim(UCHAR(s[k])) || UCHAR(s[k]) < 32) {
-	    bare = 0;
+	if (NoteDelim(UCHAR(s[k])) || UCHAR(s[k]) < 32
+		|| s[k] == '$' || s[k] == '[') {
+	    bare = 0;		/* v18j : jamais resubstitué */
 	}
     }
     if (bare) {
@@ -5440,6 +5613,57 @@ NoteMatches(Tcl_Obj *note, Tcl_Obj *name)
 	return 1;
     }
     return nl > ml && memcmp(n, m, ml) == 0 && (n[ml] == '=' || n[ml] == '.');
+}
+
+/*
+ * v18j : le texte d'une annotation écrite, {…}mot. Comme le texte d'expr,
+ * il est littéral pour le parseur ; c'est la machinerie des annotations qui
+ * substitue les valeurs de notes =$nom et =[script], au moment où le mot
+ * est évalué, dans la portée de celui qui l'a écrit. Chaque substitution
+ * est une valeur entière, jamais relue. Ailleurs (un type, un chemin, une
+ * clé), $ garde son sens : list($n).f64le. Rend le texte (le même objet si
+ * rien n'est à substituer), ou NULL (message dans interp).
+ */
+Tcl_Obj *
+TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text)
+{
+    Tcl_Size len, at = -1, k;
+    const char *s = Tcl_GetStringFromObj(text, &len);
+    Tcl_Obj *notesPart, *leaves, **lv, *res;
+    Tcl_Size n, i;
+
+    if ((strstr(s, "=$") == NULL && strstr(s, "=[") == NULL)
+	    || interp == NULL) {
+	return text;
+    }
+    /* {T@notes} : seules les notes (après le premier @ qui précède tout =) */
+    for (k = 0; k < len && s[k] != '='; k++) {
+	if (s[k] == '@') {
+	    at = k;
+	    break;
+	}
+    }
+    notesPart = Tcl_NewStringObj(s + at + 1, len - at - 1);
+    Tcl_IncrRefCount(notesPart);
+    leaves = NotesParseEx(interp, notesPart, interp);
+    Tcl_DecrRefCount(notesPart);
+    if (leaves == NULL) {
+	return NULL;
+    }
+    Tcl_IncrRefCount(leaves);
+    res = Tcl_NewStringObj(s, at + 1);		/* "T@" ou "" */
+    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
+    for (i = 0; i < n; i++) {
+	Tcl_Obj *lt = NoteLeafText(lv[i]);
+
+	if (i > 0) {
+	    Tcl_AppendToObj(res, ",", 1);
+	}
+	Tcl_AppendObjToObj(res, lt);
+	TclDiscard(lt);
+    }
+    Tcl_DecrRefCount(leaves);
+    return res;
 }
 
 /* La valeur v avec les notes newN (liste de textes), toutes expirées (des

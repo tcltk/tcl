@@ -2970,3 +2970,15 @@ v16z ; TclOO, v17j, `MethodSig`). Trois copies du même code.
   (avant : au « : » final).
 
 Le reste (étiquettes, `X/m`, messages) est dans les fichiers du prototype ; voir `REPRISE.md`.
+
+## notes-substitution.patch (v18j)
+
+`TclSubstTokens` (évaluation directe) : pour un mot annoté dont le suffixe est littéral,
+`{style.couleur=$c}5`, le texte de l'annotation passe par `TclAnnotSubstText` avant
+`TclNewRawAnnotation`. Comme le texte d'`expr`, celui d'une annotation est littéral pour le
+parseur (le jeton `TCL_TOKEN_ANNOT` ne change pas, il n'a toujours pas de composants) ; c'est la
+machinerie des annotations (tclAnnotObj.c) qui substitue les valeurs de notes `=$nom`,
+`=${nom}` et `=[script]`, une fois, quand le mot est évalué, dans la portée de celui qui l'a
+écrit. Le chemin compilé (`::tcl::annotraw`, `::tcl::annotate`) et le suffixe non littéral
+passent par tclAnnotObj.c, sans patch.
+

@@ -20,3 +20,20 @@ sans notes
 l'enfant l'emporte             lien.cible="https://tcl.tk",police=serif,style.(couleur=rouge,gras,italique),taille=12
 la valeur reste l'enfant       5
 type gardé                     int
+== valeurs calculées entre accolades : =$nom, =[script] (v18j)
+variable                       style.couleur=rouge
+une virgule reste une valeur   bleu,gras
+commande                       lien.cible="https://tcl.tk/a.b"
+dans un groupe                 style.(couleur="bleu,gras",gras)
+${nom}                         k=x
+variable absente               ERREUR can't read "nulle": no such variable
+script en erreur               ERREUR boum
+portée de l'auteur             k=local
+vers un paramètre non typé     bleu,gras
+{T@notes}                      int bleu,gras
+un champ dépendant intact      1 2
+$ cité : littéral              $c
+relayé sans resubstituer       $c
+évalué une seule fois          1
+compilé                        k=z k=z
+a,b écrit : deux notes         a {} b {}

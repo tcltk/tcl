@@ -61,3 +61,4 @@ boucles-vectorisables-compilees.patch
 membres-barre.patch
 is-affectation.patch
 is-tuple.patch
+notes-substitution.patch
