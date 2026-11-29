@@ -1,0 +1,19 @@
+L(r0.c0)                                     -> 1
+L(r0.(c0,c1))                                -> 1 2
+L((r0,r1,r2).c0)                             -> 1 4 7
+L((r0,r1).(c0,c1))                           -> {1 2} {4 5}
+L(r0.c0,r1.c1,r2.c2)                         -> 1 5 9
+L(r0.(c0,c1),r1.(c1,c2))                     -> {1 2} {5 6}
+L((r0,r1).c0,(r0,r1).c2)                     -> {1 4} {3 6}
+L((r0,r1).(c0,c1),(r1,r2).(c1,c2))           -> {{1 2} {4 5}} {{5 6} {8 9}}
+L(r0,r1,r2)                                  -> {c0 1 c1 2 c2 3} {c0 4 c1 5 c2 6} {c0 7 c1 8 c2 9}
+L("c0",("r0",r0.c0,"r1",r1.c0,"r2",r2.c0),"c1",("r0",r0.c1,"r1",r1.c1,"r2",r2.c1)) -> c0 {r0 1 r1 4 r2 7} c1 {r0 2 r1 5 r2 8}
+N(0:end.lexeme)                              -> START DOT COMMA
+N(1:2.lexeme)                                -> DOT COMMA
+L(r1.c0)                                     -> 4
+L(r0.c0))                                    -> ERREUR : unbalanced ")" in "r0.c0)"
+L((r0.c0)                                    -> ERREUR : missing ")" in "(r0.c0"
+L(r0..c0)                                    -> ERREUR : missing operand before dot
+lmap e3 [list [dict get [set L] r0] [dict get [set L] r1]] {list [dict get $e3 c0] [dict get $e3 c1]}
+list [string cat c0] [list [string cat r0] [dict get [dict get [set L] r0] c0] [string cat r1] [dict get [dict get [set L] r1] c0]]
+lmap e2 [lrange [set N] 0 end] {dict get $e2 lexeme}
