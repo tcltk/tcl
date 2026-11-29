@@ -1,0 +1,24 @@
+tuple typé : {5.0 7.0 9.0} {4.0 10.0 18.0}
+types : list<double> list<double>
+variables : 2.0 5.0
+trois : {4.0 6.0} {-2.0 -2.0} {3.0 8.0}
+fixes : {0.6 -0.8} {0.8 0.6}
+entiers : {4 6} {3 8}
+mêlés : {4.0 6.5} {3.0 10.0}
+non fini : {1.0 -1.0} {Inf -0.5}
+texte : ERR type map: result "u": expected floating-point number but got "abc"
+fixe texte : ERR type map: result "v": expected floating-point number but got "abc"
+longueurs : ERR type map: the lists have different lengths
+une colonne : {3.0 5.0 7.0} list<double> 3.5
+rotation 600 : identique (2)
+colonne 600 : identique (600)
+-in 600 : identique (1200)
+-in petit : 3.0 -1.0 7.0 -1.0
+-in tout ou rien : {domain error: argument not in valid range} {1.0 2.0 -3.0 4.0}
+-in cases : {2.0 1.0 4.0 3.0} pd
+-in partagée : {1.0 2.0 3.0 4.0 5.0 6.0} {10.0 20.0 3.0 40.0 50.0 6.0}
+-in recouvrement : 101.0 1002.0 1003.0 1004.0
+-in annot int : {type map: result "a": type mismatch: expected list<int> but got list<double> (use an explicit cast)} {1.0 2.0 3.0 4.0}
+-in échec : {domain error: argument not in valid range} {1.0 2.0 -3.0 4.0}
+-in cases 600 : identique (1200)
+-in fenêtre 600 : identique (1200)

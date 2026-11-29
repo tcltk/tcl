@@ -2982,3 +2982,27 @@ machinerie des annotations (tclAnnotObj.c) qui substitue les valeurs de notes `=
 écrit. Le chemin compilé (`::tcl::annotraw`, `::tcl::annotate`) et le suffixe non littéral
 passent par tclAnnotObj.c, sans patch.
 
+
+## annot-conversions.patch (v18k)
+
+Une conversion du noyau ne remplace plus la représentation d'une valeur annotée (elle y perdait
+son type et ses notes ; la chaîne restait). Chaque lecteur travaille sur le contenu
+(`TCL_ANNOT_CONV`, `TCL_ANNOT_UNWRAP`), où la représentation est mise en cache, la valeur
+annotée restant intacte : `TclGetWideBitsFromObj` (`binary format i/w`, `wide()`),
+`TclNarrowToBytes` (`binary format a*`), `Tcl_GetRegExpFromObj` (`regexp`, `regsub`,
+`switch -regexp`, `lsearch -regexp`), `TclCompileObj` et `CompileExprObj` (un script ou une
+expression), `Tcl_GetCommandFromObj` (un nom de commande), `Tcl_GetIndexFromObjStruct` (une
+option, `after info` ; `objPtr` peut être NULL), la sous-commande d'un ensemble
+(`tclEnsemble.c`), `TclGetChannelFromObj`, `Tcl_GetEncodingFromObj`, `GetNamespaceFromObj`, les
+formats de `clock`. Trouvés par le détecteur `::tcl::unsupported::annotlost` (tclAnnotObj.c).
+Corrigé en route, un bogue de Tcl 9 : `lsort` testait `getElementsProc` sur `objv[1]` (la
+première option) au lieu de la liste ; avec une option annotée, l'appel visait NULL.
+
+## collections-typees.patch (v18k)
+
+Ce qui sort d'une collection typée garde son type. `lsort` (hors `-indices`) et
+`lsearch -all -inline` rendent la collection typée (`TclAnnotCollLike`), `lsearch -inline`
+l'élément typé (`TclAnnotElemLike`) ; `dict get` et `dict for` (`Tcl_DictObjGet`,
+`Tcl_DictObjFirst`) typent la valeur sur place dans le contenu privé du dict (la chaîne ne
+change pas), comme les éléments d'une `list.T` ; `dict values` rend une `list.T`,
+`dict filter` un `dict.T`. `lrange` et `lreverse` passent par tclAnnotObj.c, sans patch.

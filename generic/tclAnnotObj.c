@@ -633,8 +633,29 @@ TclAnnotNoteList(Tcl_Interp *interp, Tcl_Obj *objPtr)
  * 0), est consommé. Rend TO tel quel si FROM n'a pas de notes, ou si TO en a
  * déjà.
  */
+static Tcl_Size FreshStart(Tcl_Obj *n);
+static Tcl_Obj *CarryNotesEx(Tcl_Obj *from, Tcl_Obj *to, int dataOnly);
+
 Tcl_Obj *
 TclAnnotCarryNotes(Tcl_Obj *from, Tcl_Obj *to)
+{
+    return CarryNotesEx(from, to, 0);
+}
+
+/*
+ * v18k : seulement les notes-données de FROM (expirées, sous la marque) :
+ * une annotation encore en attente ({point/x}1, étiquette d'un champ) est
+ * pour le constructeur, elle ne suit pas la valeur. Champs d'un produit,
+ * écriture par chemin.
+ */
+Tcl_Obj *
+TclAnnotCarryData(Tcl_Obj *from, Tcl_Obj *to)
+{
+    return CarryNotesEx(from, to, 1);
+}
+
+static Tcl_Obj *
+CarryNotesEx(Tcl_Obj *from, Tcl_Obj *to, int dataOnly)
 {
     Tcl_Obj *n = TclAnnotNotes(from), *t = NULL, *old = NULL, *content = to;
     Tcl_Obj *res;
@@ -653,6 +674,9 @@ TclAnnotCarryNotes(Tcl_Obj *from, Tcl_Obj *to)
 	    return to;
 	}
 	keep = Tcl_NewListObj(0, NULL);
+	if (dataOnly) {
+	    nn = FreshStart(n);
+	}
 	for (k = 0; k < nn; k++) {
 	    Tcl_Size len;
 	    const char *txt = Tcl_GetStringFromObj(nv[k], &len);
@@ -877,10 +901,207 @@ SelfCell(Tcl_Obj *aPtr)
     return (Tcl_Obj **) Tcl_GetHashValue(hPtr);
 }
 
+/*
+ * v18k : le détecteur de pertes. Une valeur annotée dont la représentation
+ * est remplacée (une conversion, pas une libération : length != -1, voir
+ * TclFreeObj) perd son type et ses notes ; la chaîne reste. Allumé par
+ * TCL_TYPE_TRACE=lost (rapport sur stderr) ou ::tcl::unsupported::annotlost
+ * on (relevé lu par annotlost get). Chaque perte : la commande en cours (le
+ * cadre de l'interpréteur), le type, les notes, la valeur.
+ */
+typedef struct LostData {
+    int on;			/* relevé allumé dans ce thread */
+    int toStderr;		/* TCL_TYPE_TRACE=lost */
+    int busy;			/* (pas de récursion) */
+    Tcl_Interp *interp;		/* pour la commande en cours */
+    Tcl_Obj *list;		/* les pertes relevées */
+} LostData;
+static Tcl_ThreadDataKey lostKey;
+static int lostEver = -1;	/* -1 : l'environnement pas encore lu */
+
+static LostData *
+LostThread(void)
+{
+    return (LostData *) Tcl_GetThreadData(&lostKey, sizeof(LostData));
+}
+
+static int
+LostEnvOn(void)
+{
+    const char *e = getenv("TCL_TYPE_TRACE");
+
+    return e != NULL && strstr(e, "lost") != NULL;
+}
+
+/* La commande en cours de interp (sa première ligne, 80 caractères). */
+static Tcl_Obj *
+LostCurrentCmd(Tcl_Interp *interp)
+{
+    Interp *iPtr = (Interp *) interp;
+    CmdFrame *f, copy;
+    const char *c, *e;
+    Tcl_Size len;
+
+    if (interp == NULL || (f = iPtr->cmdFramePtr) == NULL) {
+	return Tcl_NewObj();
+    }
+    if (f->type == TCL_LOCATION_PREBC) {
+	return Tcl_NewObj();		/* précompilé : rien à dire */
+    }
+    if (f->type == TCL_LOCATION_BC) {
+	/* comme info frame : sur une copie (le cadre garde son type) ; la
+	 * référence au chemin que pose TclGetSrcInfoForPc est rendue */
+	copy = *f;
+	f = &copy;
+	TclGetSrcInfoForPc(f);
+	if (f->type == TCL_LOCATION_SOURCE && f->data.eval.path != NULL) {
+	    Tcl_DecrRefCount(f->data.eval.path);
+	}
+    }
+    if (f->cmd == NULL) {
+	return Tcl_NewObj();
+    }
+    c = f->cmd;
+    len = f->len;
+    e = (const char *) memchr(c, '\n', len);
+    if (e != NULL) {
+	len = e - c;
+    }
+    if (len > 80) {
+	len = 80;
+    }
+    return Tcl_NewStringObj(c, len);
+}
+
+static void
+LostRecord(Tcl_Obj *objPtr)
+{
+    LostData *ld = LostThread();
+    Tcl_Obj *t0 = NULL, *n0 = NULL, *content, *rec, *typeName = NULL;
+    Tcl_Size nn = 0, i;
+    Tcl_Obj **nv;
+    int notes = 0;
+
+    if (ld->on == 0 && lostEver == 1 && LostEnvOn()) {
+	ld->on = ld->toStderr = 1;
+    }
+    if (!ld->on || ld->busy) {
+	return;
+    }
+    SplitT((Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2, &t0, &n0);
+    if (n0 != NULL && Tcl_ListObjGetElements(NULL, n0, &nn, &nv) == TCL_OK) {
+	for (i = 0; i < nn; i++) {
+	    if (Tcl_GetCharLength(nv[i]) > 0) {
+		notes++;
+	    }
+	}
+    }
+    if (!IsTypeRef(t0) && notes == 0) {
+	return;				/* rien à perdre */
+    }
+    ld->busy = 1;
+    if (IsTypeRef(t0)) {
+	TclType *tp = (TclType *) t0->internalRep.twoPtrValue.ptr1;
+
+	typeName = Tcl_NewStringObj(tp->name, TCL_AUTO_LENGTH);
+    } else {
+	typeName = Tcl_NewObj();
+    }
+    content = (Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr1;
+    rec = Tcl_NewListObj(0, NULL);
+    Tcl_ListObjAppendElement(NULL, rec, Tcl_NewStringObj("cmd", 3));
+    Tcl_ListObjAppendElement(NULL, rec, LostCurrentCmd(ld->interp));
+    Tcl_ListObjAppendElement(NULL, rec, Tcl_NewStringObj("type", 4));
+    Tcl_ListObjAppendElement(NULL, rec, typeName);
+    Tcl_ListObjAppendElement(NULL, rec, Tcl_NewStringObj("notes", 5));
+    Tcl_ListObjAppendElement(NULL, rec, Tcl_NewWideIntObj(notes));
+    Tcl_ListObjAppendElement(NULL, rec, Tcl_NewStringObj("value", 5));
+    Tcl_ListObjAppendElement(NULL, rec, Tcl_NewStringObj(
+	    Tcl_GetString(content), content->length > 60 ? 60
+	    : content->length));
+    if (ld->toStderr) {
+	fprintf(stderr, "[annotation perdue] %s\n", Tcl_GetString(rec));
+    }
+    if (ld->list == NULL) {
+	ld->list = Tcl_NewListObj(0, NULL);
+	Tcl_IncrRefCount(ld->list);
+    }
+    if (Tcl_IsShared(ld->list)) {
+	Tcl_Obj *c = Tcl_DuplicateObj(ld->list);
+
+	Tcl_DecrRefCount(ld->list);
+	ld->list = c;
+	Tcl_IncrRefCount(c);
+    }
+    Tcl_ListObjAppendElement(NULL, ld->list, rec);
+    ld->busy = 0;
+}
+
+/* ::tcl::unsupported::annotlost on|off|get|clear */
+int
+TclAnnotLostObjCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    static const char *const subs[] = {"clear", "get", "off", "on", NULL};
+    LostData *ld = LostThread();
+    int idx;
+
+    (void) cd;
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "on|off|get|clear");
+	return TCL_ERROR;
+    }
+    if (Tcl_GetIndexFromObj(interp, objv[1], subs, "subcommand", 0, &idx)
+	    != TCL_OK) {
+	return TCL_ERROR;
+    }
+    switch (idx) {
+    case 3:				/* on */
+	ld->on = 1;
+	ld->interp = interp;
+	lostEver = 1;
+	break;
+    case 2:				/* off */
+	ld->on = 0;
+	break;
+    case 1:				/* get : et vider */
+	Tcl_SetObjResult(interp, ld->list != NULL ? ld->list : Tcl_NewObj());
+	/* FALLTHRU */
+    case 0:				/* clear */
+	if (ld->list != NULL) {
+	    Tcl_DecrRefCount(ld->list);
+	    ld->list = NULL;
+	}
+	break;
+    }
+    return TCL_OK;
+}
+
+/* Au chargement : TCL_TYPE_TRACE=lost allume le relevé de cet interp. */
+void
+TclAnnotLostInit(Tcl_Interp *interp)
+{
+    if (lostEver == -1) {
+	lostEver = LostEnvOn() ? 1 : 0;
+    }
+    if (lostEver == 1 && LostEnvOn()) {
+	LostData *ld = LostThread();
+
+	ld->on = ld->toStderr = 1;
+	if (ld->interp == NULL) {
+	    ld->interp = interp;
+	}
+    }
+}
+
 static void
 FreeAnnotated(Tcl_Obj *objPtr)
 {
     SelfCells *sc;
+
+    if (lostEver == 1 && objPtr->length != TCL_INDEX_NONE) {
+	LostRecord(objPtr);		/* v18k : une conversion, pas une fin */
+    }
 
     if (!selfCellsEver) {
 	FreeAnnotatedReps(objPtr);
@@ -1008,6 +1229,7 @@ AnnotListView(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj **contentPtr)
 
 static TclType *
 AnnotListElemTypeAt(Tcl_Obj *aPtr, Tcl_Size index);
+static Tcl_Obj *TypeNotesOnly(Tcl_Obj *e, TclType *et);
 
 /*
  * v17e : un élément lu dans un conteneur prend le type de ses éléments ;
@@ -1255,7 +1477,12 @@ AnnotWrapElems(Tcl_Obj *aPtr, Tcl_Obj *v, Tcl_Size from, Tcl_Size to)
 	for (i = from, k = 0; i <= to; i++, k++) {
 	    e = ev[i];
 	    nv[k] = e;
-	    if (e == NULL || TCL_ANNOT_P(e)) {
+	    if (e != NULL && TCL_ANNOT_P(e)) {
+		/* v18k : un élément noté prend aussi le type de la liste */
+		nv[k] = TypeNotesOnly(e, et);
+		continue;
+	    }
+	    if (e == NULL) {
 		continue;
 	    }
 	    variant = -1;
@@ -1270,8 +1497,15 @@ AnnotWrapElems(Tcl_Obj *aPtr, Tcl_Obj *v, Tcl_Size from, Tcl_Size to)
 	return;
     }
     for (i = from; i <= to; i++) {
-	if (Tcl_ListObjIndex(NULL, v, i, &e) != TCL_OK || e == NULL
-		|| TCL_ANNOT_P(e)) {
+	if (Tcl_ListObjIndex(NULL, v, i, &e) != TCL_OK || e == NULL) {
+	    continue;
+	}
+	if (TCL_ANNOT_P(e)) {
+	    /* v18k : un élément noté prend aussi le type de la liste */
+	    w = TypeNotesOnly(e, et);
+	    if (w != e) {
+		Tcl_ListObjReplace(NULL, v, i, 1, 1, &w);
+	    }
 	    continue;
 	}
 	variant = -1;
@@ -1674,9 +1908,122 @@ AnnotListGetElements(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size *objcPtr,
     return TCL_OK;
 }
 
+/*
+ * v18k : ce qui sort d'une collection typée garde son type. CollElemType :
+ * le type des éléments de COLL (list.T, dict.T, T pas any), et dans *ctPtr
+ * le type de la collection ; NULL sinon.
+ */
+static TclType *
+CollElemType(Tcl_Obj *coll, TclType **ctPtr)
+{
+    Tcl_Obj *t0, *n0;
+    TclType *ct;
+
+    if (coll == NULL || coll->typePtr != &annotatedObjType) {
+	return NULL;
+    }
+    SplitT((Tcl_Obj *) coll->internalRep.twoPtrValue.ptr2, &t0, &n0);
+    if (!IsTypeRef(t0)) {
+	return NULL;
+    }
+    ct = (TclType *) t0->internalRep.twoPtrValue.ptr1;
+    if ((ct->kind != TCLT_LIST && ct->kind != TCLT_DICT) || ct->elem == NULL
+	    || TclTypeIsAny(ct->elem)) {
+	return NULL;
+    }
+    if (ctPtr != NULL) {
+	*ctPtr = ct;
+    }
+    return ct->elem;
+}
+
+/*
+ * v18k : l'élément E sorti de COLL, dans le type des éléments (un élément
+ * noté aussi). loop : pour une boucle (dict for), un scalaire simple reste
+ * nu (v16s, comme foreach). Rend E, ou un objet neuf (compte 0).
+ */
+Tcl_Obj *
+TclAnnotElemLike(Tcl_Obj *coll, Tcl_Obj *e, int loop)
+{
+    TclType *et = CollElemType(coll, NULL);
+    int variant = -1;
+
+    if (et == NULL || e == NULL || TclTypeIsPlainString(et)
+	    || (loop && BareLoopElem(et))) {
+	return e;
+    }
+    if (TCL_ANNOT_P(e)) {
+	return TypeNotesOnly(e, et);
+    }
+    if (et->kind == TCLT_SUM
+	    && TclTypeValidate(NULL, et, e, -1, &variant) != TCL_OK) {
+	return e;
+    }
+    return WrapElem(e, et, variant);
+}
+
+/*
+ * v18k : LIST (neuve, compte 0), tirée de COLL (une tranche, un tri, un
+ * filtre), garde le type de COLL ; asList : une liste des éléments (dict
+ * values : list.T d'un dict.T). Rend LIST, ou la valeur typée (compte 0).
+ */
+Tcl_Obj *
+TclAnnotCollLike(Tcl_Interp *interp, Tcl_Obj *coll, Tcl_Obj *list, int asList)
+{
+    TclType *ct = NULL, *et = CollElemType(coll, &ct), *rt;
+
+    if (et == NULL || list == NULL || Tcl_IsShared(list)) {
+	return list;
+    }
+    rt = TclTypeListOf(interp, et);
+    if (rt == NULL) {
+	Tcl_ResetResult(interp);
+	return list;
+    }
+    if (!asList && ct != rt) {
+	/* une collection nominale (poly), à longueur ou à prédicat : la
+	 * tranche, le tri, le filtre gardent son type s'ils y entrent
+	 * (validés), sinon list.T ; dict.T reste dict.T */
+	Tcl_Obj *r;
+	Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+
+	int variant = -1;
+
+	Tcl_IncrRefCount(list);
+	r = (TclTypeValidate(NULL, ct, list, -1, &variant) == TCL_OK)
+		? TclNewAnnotated(interp, ct, variant, list) : NULL;
+	Tcl_RestoreInterpState(interp, st);
+	if (r != NULL) {
+	    Tcl_DecrRefCount(list);
+	    return r;
+	}
+	list->refCount--;
+	if (ct->kind == TCLT_DICT) {
+	    return list;
+	}
+    }
+    return TclNewAnnotatedOwn(list, TclTypeRefFor(interp, rt, -1));
+}
+
+static int
+AnnotListSlice0(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size from,
+	Tcl_Size to, Tcl_Obj **newPtr);
+
 static int
 AnnotListSlice(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size from, Tcl_Size to,
 	Tcl_Obj **newPtr)
+{
+    int rc = AnnotListSlice0(interp, aPtr, from, to, newPtr);
+
+    if (rc == TCL_OK && *newPtr != NULL && (*newPtr)->refCount == 0) {
+	*newPtr = TclAnnotCollLike(interp, aPtr, *newPtr, 0);	/* v18k */
+    }
+    return rc;
+}
+
+static int
+AnnotListSlice0(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size from,
+	Tcl_Size to, Tcl_Obj **newPtr)
 {
     Tcl_Obj **elv, *v;
     Tcl_Size n, i;
@@ -1740,7 +2087,7 @@ AnnotListReverse(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj **newPtr)
     for (i = n; i > 0; i--) {
 	Tcl_ListObjAppendElement(NULL, l, elv[i - 1]);
     }
-    *newPtr = l;
+    *newPtr = TclAnnotCollLike(interp, aPtr, l, 0);	/* v18k */
     return TCL_OK;
 }
 
@@ -2407,8 +2754,34 @@ NormContent(TclType *tp, int variant, Tcl_Obj *v)
     Tcl_Size n;
     Tcl_Obj **ev;
 
-    if (tp == NULL || v == NULL || v->typePtr == &annotatedObjType) {
+    if (tp == NULL || v == NULL) {
 	return NULL;
+    }
+    if (v->typePtr == &annotatedObjType) {
+	/* v18k : un élément noté (notes seules, ou du même type) prend aussi
+	 * l'écriture canonique ; ses notes restent */
+	Tcl_Obj *st = (Tcl_Obj *) v->internalRep.twoPtrValue.ptr2, *t0, *n0;
+	Tcl_Obj *inner = (Tcl_Obj *) v->internalRep.twoPtrValue.ptr1, *nc, *r;
+	Tcl_ObjInternalRep ir;
+
+	SplitT(st, &t0, &n0);
+	if (n0 == NULL || (t0 != NULL && !(IsTypeRef(t0)
+		&& (TclType *) t0->internalRep.twoPtrValue.ptr1 == tp))
+		|| inner->typePtr == &annotatedObjType) {
+	    return NULL;
+	}
+	nc = NormContent(tp, variant, inner);
+	if (nc == NULL) {
+	    return NULL;
+	}
+	r = Tcl_NewObj();
+	Tcl_IncrRefCount(nc);
+	Tcl_IncrRefCount(st);
+	ir.twoPtrValue.ptr1 = nc;
+	ir.twoPtrValue.ptr2 = st;
+	Tcl_StoreInternalRep(r, &annotatedObjType, &ir);
+	TclInvalidateStringRep(r);
+	return r;
     }
     switch (tp->kind) {
     case TCLT_INT: {
@@ -2434,6 +2807,13 @@ NormContent(TclType *tp, int variant, Tcl_Obj *v)
 
 	char buf[TCL_DOUBLE_SPACE];
 
+	if (v->bytes == NULL && (TclHasInternalRep(v, &tclIntType)
+		|| TclHasInternalRep(v, &tclBignumType))
+		&& Tcl_GetDoubleFromObj(NULL, v, &d) == TCL_OK) {
+	    /* v18k : un entier sans texte (expr) : sa chaîne serait 7, un
+	     * double s'écrit 7.0 */
+	    return Tcl_NewDoubleObj(d);
+	}
 	if (v->bytes == NULL || CanonDoubleText(v->bytes)
 		|| Tcl_GetDoubleFromObj(NULL, v, &d) != TCL_OK) {
 	    return NULL;
@@ -5715,6 +6095,60 @@ NotesOf(Tcl_Obj *v)
     return res;
 }
 
+/*
+ * v18k : la valeur v avec, en plus de ses notes, les notes de la liste
+ * texts (des données, expirées, jamais lues comme des types) ; la dernière
+ * l'emporte. Chaque élément de texts : {arbre texte}. Pour type parse, qui
+ * relit {T@notes}. Objet neuf.
+ */
+Tcl_Obj *
+TclAnnotAddNotes(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *texts)
+{
+    Tcl_Obj *merged = Tcl_NewListObj(0, NULL), *old = NotesOf(v), **ev;
+    Tcl_Obj *newN, *res, **lv;
+    Tcl_Size n, i;
+
+    Tcl_IncrRefCount(merged);
+    Tcl_IncrRefCount(old);
+    Tcl_ListObjGetElements(NULL, old, &n, &ev);
+    for (i = 0; i < n; i++) {
+	NoteLeafAdd(merged, NoteLeafOf(ev[i]));
+    }
+    Tcl_ListObjGetElements(NULL, texts, &n, &ev);
+    for (i = 0; i < n; i++) {
+	/* {arbre texte} : arbre, le texte écrit avec des groupes ou des
+	 * guillemets, relu en syntaxe de notes ; sinon une seule note */
+	Tcl_Obj *flag, *txt, *l = NULL, **lv2;
+	int tree = 0;
+	Tcl_Size nl = 0, k;
+
+	Tcl_ListObjIndex(NULL, ev[i], 0, &flag);
+	Tcl_ListObjIndex(NULL, ev[i], 1, &txt);
+	Tcl_GetBooleanFromObj(NULL, flag, &tree);
+	if (tree && (l = NotesParse(NULL, txt)) != NULL) {
+	    Tcl_IncrRefCount(l);
+	    Tcl_ListObjGetElements(NULL, l, &nl, &lv2);
+	    for (k = 0; k < nl; k++) {
+		NoteLeafAdd(merged, lv2[k]);
+	    }
+	    Tcl_DecrRefCount(l);
+	} else {
+	    NoteLeafAdd(merged, NoteLeafOf(txt));
+	}
+    }
+    newN = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(newN);
+    Tcl_ListObjGetElements(NULL, merged, &n, &lv);
+    for (i = 0; i < n; i++) {
+	Tcl_ListObjAppendElement(NULL, newN, NoteLeafText(lv[i]));
+    }
+    res = ValueWithNotes(interp, v, newN);
+    Tcl_DecrRefCount(newN);
+    Tcl_DecrRefCount(old);
+    Tcl_DecrRefCount(merged);
+    return res;
+}
+
 /* note set NOTES v, note add NOTES v. */
 static int
 NoteSetAdd(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *v, int add)
@@ -5931,6 +6365,18 @@ PathOf(Tcl_Interp *interp, Tcl_Obj *text)
     Tcl_DecrRefCount(l);
     path->refCount--;
     return path;
+}
+
+/* v18k : le texte des notes de v, comme note get (compte 0). */
+Tcl_Obj *
+TclAnnotNotesText(Tcl_Obj *v)
+{
+    Tcl_Obj *leaves = LeavesOf(v), *out = Tcl_NewObj();
+
+    Tcl_IncrRefCount(leaves);
+    GroupText(leaves, out);
+    Tcl_DecrRefCount(leaves);
+    return out;
 }
 
 /* note get VALUE ?PATH? */

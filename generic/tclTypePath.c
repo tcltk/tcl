@@ -2730,7 +2730,9 @@ TypedListOf(Tcl_Interp *interp, Tcl_Obj **v, Tcl_Size n)
 	    }
 	    common = (common == NULL) ? tp : TclTypeCommon(interp, common, tp);
 	}
-	TclVecAdd(&contents, content);
+	/* v18k : un élément noté garde ses notes dans la collecte */
+	TclVecAdd(&contents, content != v[i]
+		? TclAnnotCarryNotes(v[i], content) : content);
     }
     if (mixed) {
 	/* Types différents (les champs d'un produit, $P(*)) : list.any,
@@ -3484,6 +3486,9 @@ SetIn(Tcl_Interp *interp, Tcl_Obj *a, const IndexPath *chain, Tcl_Size i,
 	if (childContent == NULL) {
 	    return NULL;
 	}
+	/* v18k : les notes de la valeur écrite la suivent dans la partie,
+	 * comme pour lset (set L(0) $n) */
+	childContent = TclAnnotCarryData(val, childContent);
     } else {
 	Tcl_Obj *old = NULL, *nc;
 
@@ -4349,11 +4354,12 @@ FastFieldRead(Tcl_Interp *interp, Tcl_Obj *a, Tcl_Obj *part2Ptr)
 static Tcl_Obj *
 FieldAt(Tcl_Interp *interp, Tcl_Obj *v, TclType *ft, Tcl_Size idx)
 {
-    Tcl_Obj *e;
+    Tcl_Obj *e, *orig;
 
     if (Tcl_ListObjIndex(NULL, v, idx, &e) != TCL_OK || e == NULL) {
 	return NULL;
     }
+    orig = e;
     if (TclIsAnnotated(e)) {
 	TclType *et = NULL;
 
@@ -4366,6 +4372,10 @@ FieldAt(Tcl_Interp *interp, Tcl_Obj *v, TclType *ft, Tcl_Size idx)
     {
 	Tcl_Obj *w = TclNewAnnotatedShared(interp, ft, -1, e);
 
+	/* v18k : les notes du champ le suivent, comme celles d'un élément */
+	if (orig != e) {
+	    w = TclAnnotCarryNotes(orig, w);
+	}
 	/*
 	 * Le champ est typé une fois pour toutes dans le contenu du produit,
 	 * comme les éléments d'une liste typée (la chaîne ne change pas) : la
@@ -5788,7 +5798,8 @@ FastAllParts(Tcl_Interp *interp, Tcl_Obj *a, Tcl_Obj *part2Ptr)
 	    return NULL;
 	}
 	if (!mixed && TclIsAnnotated(f)) {
-	    Tcl_Obj *c = TCL_ANNOT_CONTENT(f);
+	    /* v18k : un champ noté garde ses notes dans la collecte */
+	    Tcl_Obj *c = TclAnnotCarryNotes(f, TCL_ANNOT_CONTENT(f));
 
 	    Tcl_IncrRefCount(c);
 	    TclDiscard(f);

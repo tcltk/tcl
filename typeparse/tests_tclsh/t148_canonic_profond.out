@@ -1,0 +1,43 @@
+== écriture
+list.any typé et noté              {list.any}{{{mm}3} x {{pt}{1 2}} {{mm@z}4}}
+list.mm, élément noté              {list.mm}{{{@ok}5} 7}
+produit, champ noté                {pt}{{{@ok}5} 7}
+variante notée                     {list.temp}{{{/celsius}1.0} {{/fahrenheit@q}2.0}}
+dict.any                           {dict.any}{a {{mm}3} b {{mm@ok}5}}
+chaîne en forme de préfixe         {list.string}{{{}{{a}b}} {x y}}
+liste de listes                    {list.list.mm}{{{{@ok}5} 2} 3}
+liste sans type, notée             {list}{{{@a}1} 2}
+== modalités de type canonic
+-type -notes                       mm@ok
+-type                              mm
+-notes                             ok
+-value                             3 x {1 2} 4
+-type -value                       {list.any}{3 x {1 2} 4}
+-type -value -deep                 {list.any}{{{mm}3} x {{pt}{1 2}} {{mm}4}}
+-notes -value -deep                {list}{3 x {1 2} {{@z}4}}
+option inconnue                    ERREUR bad option "-zz": must be -deep, -list, -notes, -type, or -value
+== modalités de type parse
+tout                               mm z
+-value                             3 x {1 2} 4
+-type (sans notes)                 {list.any}{{{mm}3} x {{pt}{1 2}} {{mm}4}}
+-notes (sans types)                {} {} z
+type inconnu                       ERREUR unknown type "inconnu"
+type inconnu, -value               5
+type inconnu, -notes               5 a
+rien n'est exécuté                 a="[boom]",b="$tcl_version"
+== -list : {type notes valeur}
+canonic -list                      mm ok,src=capteur 5
+lassign, puis refaire              1
+affectation par tuple              mm ok,src=capteur 5
+-list d'une liste                  list.mm {} {5 7}
+-list -deep                        list.mm {} {{{@ok}5} 7}
+-list -type -value                 list.mm {5 7}
+-list valeur nue                   {} {} x
+-list variante                     temp/fahrenheit {} 3.0
+parse -list                        mm ok,src=capteur 5
+parse -list, type inconnu          inconnu a,b=1 5
+parse -list -deep                  list.mm {} {{{@ok}5} 7}
+parse -list nue                    {} {} x
+parse -list, pas canonique         ERREUR type parse: "zz" is not {TYPE}content, {TYPE@notes}content or {@notes}content
+== aller-retour au hasard
+300 valeurs, 0 écarts

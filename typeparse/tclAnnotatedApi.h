@@ -221,5 +221,80 @@ Tcl_AnnotatedGetCells(Tcl_Interp *interp, Tcl_Obj *valuePtr,
     return TCL_OK;
 }
 
+/*
+ * v18k : le texte canonique et ses modalités. flags : TCL_CANON_VALUE (la
+ * valeur), TCL_CANON_TYPE (le type), TCL_CANON_NOTES (les notes),
+ * TCL_CANON_DEEP (aussi les éléments et les champs) ; TCL_CANON_ALL ;
+ * TCL_CANON_LIST : une liste des parties demandées, dans l'ordre type,
+ * notes (forme de note get), valeur (lassign, affectation par tuple).
+ *   Tcl_GetCanonicObj : VALUE seul, la chaîne ordinaire ; sans VALUE, le
+ *     préfixe seul (mm, ok, mm@ok) ; sinon {T@N}contenu.
+ *   Tcl_ParseCanonicObj : ce que la valeur relue garde (TYPE, NOTES ; ni
+ *     l'un ni l'autre : la chaîne ordinaire) ; toujours en profondeur ;
+ *     sans TYPE, un type inconnu n'est pas une erreur.
+ * *resultPtr : compte 0. (La cale passe par type canonic / type parse.)
+ */
+#ifndef TCL_CANON_VALUE
+#define TCL_CANON_VALUE	1
+#define TCL_CANON_TYPE	2
+#define TCL_CANON_NOTES	4
+#define TCL_CANON_DEEP	8
+#define TCL_CANON_ALL	15
+#define TCL_CANON_LIST	16	/* une liste {type notes valeur} */
+#endif
+
+static inline int
+TclCanonShim(Tcl_Interp *interp, const char *sub, int flags, Tcl_Obj *arg,
+	Tcl_Obj **resultPtr)
+{
+    static const char *const names[] = {
+	"-value", "-type", "-notes", "-deep", "-list"
+    };
+    Tcl_Obj *cmd[8];
+    int n = 0, i, rc;
+
+    cmd[n++] = Tcl_NewStringObj("type", -1);
+    cmd[n++] = Tcl_NewStringObj(sub, -1);
+    if (flags != TCL_CANON_ALL) {
+	for (i = 0; i < 5; i++) {
+	    if (flags & (1 << i)) {
+		cmd[n++] = Tcl_NewStringObj(names[i], -1);
+	    }
+	}
+    }
+    cmd[n++] = arg;
+    for (i = 0; i < n; i++) {
+	Tcl_IncrRefCount(cmd[i]);
+    }
+    rc = Tcl_EvalObjv(interp, n, cmd, 0);
+    if (rc == TCL_OK) {
+	*resultPtr = Tcl_DuplicateObj(Tcl_GetObjResult(interp));
+	Tcl_ResetResult(interp);
+    }
+    for (i = 0; i < n; i++) {
+	Tcl_DecrRefCount(cmd[i]);
+    }
+    return rc;
+}
+
+static inline int
+Tcl_GetCanonicObj(Tcl_Interp *interp, Tcl_Obj *valuePtr, int flags,
+	Tcl_Obj **resultPtr)
+{
+    return TclCanonShim(interp, "canonic", flags, valuePtr, resultPtr);
+}
+
+static inline int
+Tcl_ParseCanonicObj(Tcl_Interp *interp, Tcl_Obj *textPtr, int flags,
+	Tcl_Obj **resultPtr)
+{
+    /* parse : -value seul = la chaîne ; VALUE est implicite sinon */
+    if ((flags & (TCL_CANON_TYPE | TCL_CANON_NOTES)) != 0
+	    && !(flags & TCL_CANON_LIST)) {
+	flags &= ~TCL_CANON_VALUE;
+    }
+    return TclCanonShim(interp, "parse", flags, textPtr, resultPtr);
+}
+
 #endif /* pas encore de vraies fonctions de stub */
 #endif /* TCL_ANNOTATED_API_H */

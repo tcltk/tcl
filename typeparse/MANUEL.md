@@ -629,6 +629,79 @@ texte (`type parse`) ou portées par un élément sont des données. Les proto-t
 `lmap`, `lassign`, `dict for`, `dict map`) : elles lisent un produit comme une liste ou un
 dictionnaire. Ailleurs : `type cast list $p`.
 
+## Notes et types ensemble ; le texte canonique (v18k)
+
+**Les notes suivent la valeur, à toute profondeur.** Écrite par un chemin (`set L(0) $n`,
+`set P(y) $n`, `set LP(1.x) $n`), placée dans un champ à la construction (`set {pt}P $n 2`), lue
+par un chemin (`$P(x)`, `$P(x,y)`, `$P(*)`), une valeur garde ses notes comme dans une liste
+(`lset`, `lappend`). Seules les notes-données suivent : une annotation encore en attente
+(`{point/x}1`, l'étiquette d'un champ) est pour le constructeur. Un élément noté prend
+l'écriture canonique des nombres (`1.0`) comme les autres.
+
+**Ce qui sort d'une collection typée garde son type.** Le type d'élément est porté une fois par
+la collection et posé à la sortie (pas de copie par élément, la forme compacte reste) :
+
+| sortie de `{list.mm}M` / `{dict.mm}D` | résultat |
+|---|---|
+| `lindex`, `$M(i)`, `lassign`, `foreach`, `lsearch -inline`, `dict get`, `dict for`, `$D(k)` | un `mm` (ses notes comprises) |
+| `lrange`, `lreverse`, `lsort` (`-unique`, `-command` compris), `lsearch -all -inline`, `$M(i:j)` | une `list.mm` |
+| `dict values` | une `list.mm` |
+| `dict filter` | un `dict.mm` |
+| `lmap`, `lappend` sur le résultat, `linsert`… | un calcul : valeur ordinaire |
+
+Une collection nominale (`poly`, de `list.double`), à longueur fixe ou à prédicat garde son type
+si la tranche y entre, sinon `list.T`. Le comparateur de `lsort -command` reçoit des valeurs
+typées : un paramètre libre les accepte toutes (il vaut `any`), un paramètre `{kg}` refuse un
+`mm`. Les scalaires de base (`list.int`, `list.double`) restent nus dans une boucle (v16s) : un
+`5` nu et un `int` 5 entrent aux mêmes endroits. Dans `expr`, `x is T` répond comme `type is T $x` : une
+variable `{kg}c` n'est pas un `mm`, même si les deux types sont des `int`.
+
+**`type canonic` et `type parse`, leurs modalités.** Les deux commandes prennent les mêmes
+options, dans n'importe quel ordre : `-type`, `-notes`, `-value`, `-deep`, `-list`. Sans option :
+tout, à toute profondeur.
+
+| `type canonic …` sur `mm` noté `ok`, valeur 5 | rend |
+|---|---|
+| (rien) | `{mm@ok}5` |
+| `-value` | `5` (la chaîne ordinaire) |
+| `-type` / `-notes` / `-type -notes` | `mm` / `ok` / `mm@ok` (le préfixe seul) |
+| `-type -value` | `{mm}5` (sans `-deep` : les éléments restent nus) |
+| `-list` | `mm ok 5` : type, notes (forme de `note get`), valeur |
+
+Dans une structure, un élément écrit en préfixe ce que la structure ne dit pas : ses notes
+(`{list.mm}{{{@ok}5} 7}`), son propre type sous `any` (`{list.any}{{{mm}3} x}`), les notes d'une
+variante (`{/fahrenheit@q}2.0`) ; un scalaire qui aurait la forme d'un préfixe s'écrit
+`{}texte`. Une liste sans type dont des éléments sont annotés s'écrit `{list}`. Sans `-type`,
+une structure s'écrit `{list}` ou `{dict}`, connus de tous. `type parse` relit tout cela
+exactement (aller-retour vérifié au hasard, t148) ; ses options disent ce que la valeur relue
+garde : `-value` la chaîne ordinaire, `-type` sans les notes, `-notes` sans les types (et un
+type inconnu n'est alors pas une erreur). Rien n'est jamais exécuté : `[cmd]` et `$v` d'un
+texte relu restent du texte.
+
+`-list` rend les parties dans l'ordre type, notes, valeur, pour `lassign` ou une affectation
+par tuple ; `type parse -list` coupe un texte canonique par la syntaxe seule (le type peut être
+inconnu du destinataire, qui décide) :
+
+    lassign [type canonic -list $v] t n val      ;# mm ok,src=capteur 5
+    expr {(t, n, val) = [type canonic -list $v]}
+    note set $n [type cast $t $val]             ;# la valeur refaite
+    type parse -list {{inconnu@a}5}             ;# inconnu a 5
+
+La chaîne d'une valeur typée reste sa valeur nue partout (EIAS) ; le texte canonique est le
+format déclaré des échanges entre deux mondes typés (interpréteurs, threads, fichiers). Côté C :
+`Tcl_GetCanonicObj(interp, v, flags, &res)` et `Tcl_ParseCanonicObj(interp, text, flags,
+&res)`, drapeaux `TCL_CANON_VALUE`, `_TYPE`, `_NOTES`, `_DEEP`, `_LIST`, `_ALL`
+(tclAnnotatedApi.h).
+
+**Les conversions du noyau ne perdent plus l'annotation.** Une commande qui lit un nombre, un
+motif, un script, un nom de commande, une option, une sous-commande, un canal, un encodage, un
+espace de noms ou un format d'horloge dans une valeur typée travaille sur son contenu : la
+valeur garde son type et ses notes (noyau/annot-conversions.patch). Le détecteur
+`::tcl::unsupported::annotlost on|off|get|clear` (ou `TCL_TYPE_TRACE=lost`, sur stderr) relève
+chaque perte restante : la commande, le type, les notes, la valeur. Limites connues : une
+valeur typée prise comme nom de variable (`set $vn`), et le type d'une extension qui range sa
+représentation dans l'objet (`Tcl_ConvertToType`) ; la chaîne reste juste, l'annotation part.
+
 ## Types binaires : lire et écrire des octets (`type binary`, `chan binary`)
 
 Un champ dit, par son TYPE, comment il s'écrit en octets. Rien d'autre à apprendre :

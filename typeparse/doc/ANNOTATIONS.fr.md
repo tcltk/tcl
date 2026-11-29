@@ -370,7 +370,8 @@ type cast TYPE VALEUR          ;# le résolveur d'un constructeur, sans variable
 type {T}MOT                    ;# le même cast, écrit comme une annotation (v16m)
 type convert DE VERS LAMBDA    ;# déclare une conversion explicite
 type deref VALEUR              ;# instantané : chaque lien var remplacé par sa valeur
-type canonic ?-notes? VALEUR   ;# le texte canonique : {T}contenu, {T@notes}contenu (v17c)
+type canonic ?-type? ?-notes? ?-value? ?-deep? ?-list? VALEUR
+                               ;# le texte canonique et ses modalités (v17c, v18k)
 type parse TEXTE               ;# relit un texte canonique en valeur typée (v17c)
 type meta VALEUR               ;# bare, typed, noted, typednoted ; note : type ou représentation (v17e)
 type binary TYPE ...           ;# représentation binaire, encodage, décodage (§ 9)
@@ -744,7 +745,9 @@ Le piège de `catch … m` des versions antérieures n'existe donc plus.
 
 #### 6.3b `type canonic` et `type parse` : la forme texte d'une valeur typée (v17c)
 
-Le type n'est jamais dans la chaîne d'une valeur (EIAS). Là où seul un texte est gardé (un fichier, un tag Tk, une clé), `type canonic V` donne un texte qui le garde : `{T}contenu`, `T` étant le texte du type (son nom s'il est nommé, qualifié pour un type d'espace ; sans la variante : une somme étiquetée la porte dans son contenu, une union la lit dans le sien) et le contenu sa forme canonique (nombres normalisés ; listes, dicts, produits, sommes reconstruits selon le type), mis en forme d'un élément de liste. Les notes sont un ensemble : `{double@alpha,zeta}5.0`, triées, sans doublon, séparées par des virgules ; dans une note, tout caractère ASCII hors lettres, chiffres, `_` et `.` s'écrit `%XX`. Une valeur seulement notée donne `{@vitesse}5` ; une valeur nue `{bare}5`. `-notes` donne `T@notes`, sans le contenu.
+Le type n'est jamais dans la chaîne d'une valeur (EIAS). Là où seul un texte est gardé (un fichier, un tag Tk, une clé), `type canonic V` donne un texte qui le garde : `{T}contenu`, `T` étant le texte du type (son nom s'il est nommé, qualifié pour un type d'espace ; sans la variante : une somme étiquetée la porte dans son contenu, une union la lit dans le sien) et le contenu sa forme canonique (nombres normalisés ; listes, dicts, produits, sommes reconstruits selon le type), mis en forme d'un élément de liste. Les notes sont un ensemble : `{double@alpha,zeta}5.0`, triées, sans doublon, séparées par des virgules ; dans une note, tout caractère ASCII hors lettres, chiffres, `_` et `.` s'écrit `%XX`. Une valeur seulement notée donne `{@vitesse}5` ; une valeur nue `{bare}5`. `-type -notes` donne `T@notes`, sans le contenu (v18k : `-notes` seul, les notes seules).
+
+**Modalités et profondeur (v18k).** `-type`, `-notes`, `-value`, `-deep`, `-list`, mêmes options pour `type parse` ; sans option, tout, à toute profondeur : un élément écrit en préfixe ses notes (`{list.mm}{{{@ok}5} 7}`) et, sous `any`, son type (`{list.any}{{{mm}3} x}`). `-list` rend `{type notes valeur}` (notes dans la forme de `note get`). `type parse -value` rend la chaîne ordinaire, `-notes` relit sans les types (un type inconnu n'est pas une erreur), `type parse -list` coupe le texte par la syntaxe seule. Voir MANUEL, « Notes et types ensemble ».
 
 `type parse TEXTE` relit `{T}contenu`, `{T@notes}contenu` ou `{@notes}contenu` : le type doit exister (vérifié contre sa définition actuelle), le contenu doit y entrer, puis les notes sont posées. Deux lois : `type parse [type canonic $v]` est `$v`, et `type canonic [type parse $t]` est `$t` quand `$t` est canonique.
 
