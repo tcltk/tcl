@@ -1,0 +1,22 @@
+== note get : regroupé
+tout                           lien.cible="https://tcl.tk",style.(couleur=rouge,gras),taille=12
+une branche                    couleur=rouge,gras
+une valeur                     rouge
+une feuille sans valeur        
+chemin absent                  ERREUR no note "police"
+chemin invalide                ERREUR bad note path "a=1"
+trois niveaux                  a.(b.(c=1,d=2),e=3)
+une branche profonde           c.d=1
+notes à plat                   hello,mm
+une note qui n'est pas un mot  "int(u,8)"
+relu à l'identique             1
+UTF-8 cité                     "une clé"="é \"q\""
+== note dict
+imbriqué                       style {gras {} couleur rouge} lien {cible https://tcl.tk} taille 12
+dict get                       rouge
+-paths (sans ambiguïté)        {style gras} {} {style couleur} rouge {lien cible} https://tcl.tk taille 12
+sans notes                     
+== note merge : un héritage écrit
+l'enfant l'emporte             lien.cible="https://tcl.tk",police=serif,style.(couleur=rouge,gras,italique),taille=12
+la valeur reste l'enfant       5
+type gardé                     int

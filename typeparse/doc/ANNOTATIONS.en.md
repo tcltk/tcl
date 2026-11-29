@@ -222,6 +222,9 @@ note get VALUE               ;# the notes: a set, sorted, joined by "," (v17h)
 note has VALUE NAME          ;# 1 if NAME is one of the notes, else 0
 note delete VALUE ?NAME?     ;# the value without the note (or branch) NAME, or without any note
 note set NOTES VALUE         ;# v18h: the value with these notes only (data)
+note get VALUE PATH          ;# v18i: a branch, or a leaf's value
+note dict ?-paths? VALUE     ;# v18i: a nested dict, or flat {path {value}|{}}
+note merge FROM VALUE        ;# v18i: a written inheritance, VALUE wins
 note add NOTES VALUE         ;# v18h: merged; the later leaf wins
 ```
 

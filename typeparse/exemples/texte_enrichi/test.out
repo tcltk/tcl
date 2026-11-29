@@ -9,7 +9,7 @@ style inconnu -> ERREUR value "grass" matches no variant of ::te::nomstyle
 titre de niveau 4 -> ERREUR value "4" matches no variant of ::te::niveau
 bloc inconnu -> ERREUR value "pas un bloc" fits variants puces, para and code of ::te::bloc: write {/puces}{pas un bloc}
 --- rendu
-  insert {Texte enrichi}              bloc/titre@niveau=1 aspect@couleur=\"#1d2433\",police.(poids=bold,taille=18)
+  insert {Texte enrichi}              bloc/titre@niveau=1 aspect@couleur=#1d2433,police.(poids=bold,taille=18)
   insert {
 
 }                         
@@ -29,15 +29,15 @@ bloc inconnu -> ERREUR value "pas un bloc" fits variants puces, para and code of
   insert {• }                         bloc/puces aspect@marge=16
   insert {second, avec un }           bloc/puces aspect@marge=16
   tag bind segment/lien@cible=\"https://tcl.tk\" <1> {ouvrir https://tcl.tk}
-  insert lien                         bloc/puces segment/lien@cible=\"https://tcl.tk\" aspect@couleur=\"#2b5c8a\",marge=16,souligne=1
+  insert lien                         bloc/puces segment/lien@cible=\"https://tcl.tk\" aspect@couleur=#2b5c8a,marge=16,souligne=1
   insert {
 
 }                         
-  insert {set {style}s(poids) bold}   bloc/code aspect@couleur=\"#4a5468\",police.(famille=Courier,taille=10)
+  insert {set {style}s(poids) bold}   bloc/code aspect@couleur=#4a5468,police.(famille=Courier,taille=10)
   insert {
 
 }                         
-  tags configurés : aspect@couleur=\"#1d2433\",police.(poids=bold,taille=18) aspect aspect@police.poids=bold aspect@police.pente=italic aspect@police.(pente=italic,poids=bold) aspect@marge=16 aspect@couleur=\"#2b5c8a\",marge=16,souligne=1 aspect@couleur=\"#4a5468\",police.(famille=Courier,taille=10)
+  tags configurés : aspect@couleur=#1d2433,police.(poids=bold,taille=18) aspect aspect@police.poids=bold aspect@police.pente=italic aspect@police.(pente=italic,poids=bold) aspect@marge=16 aspect@couleur=#2b5c8a,marge=16,souligne=1 aspect@couleur=#4a5468,police.(famille=Courier,taille=10)
 --- changer la table des styles
 nouvelle table -> gras rouge
 ancien document -> ::te::document ::te::bloc/para
@@ -69,10 +69,10 @@ cible relue à l'identique -> 1
   a.b.(c=1,d=2),a.e=3 -> a.(b.(c=1,d=2),e=3) {{a b c} 1 {a b d} 2 {a e} 3}
   cible="https://tcl.tk/a,b.c?x=(1)" -> cible=\"https://tcl.tk/a,b.c?x=(1)\" {cible https://tcl.tk/a,b.c?x=(1)}
   "une clé"="é\u00e9 \"q\" \\ fin" -> {"une clé"="éé \"q\" \\ fin"} {{{une clé}} {{éé "q" \ fin}}}
-  a=( -> ERREUR bad notes "a=(": key expected at 2
+  a=( -> ERREUR bad notes "a=(": name expected at 2
   a.(b=1 -> ERREUR bad notes "a.(b=1": missing ")" at 6
-  a="sans fin -> ERREUR bad notes "a="sans fin": missing close-quote
-  ,a -> ERREUR bad notes ",a": key expected at 0
+  a="sans fin -> ERREUR bad notes "a="sans fin": missing close-quote at 2
+  ,a -> ERREUR bad notes ",a": name expected at 0
 forme canonique stable -> 1
 la sélection est ignorée -> 1
 deux textes voisins fusionnent -> ab

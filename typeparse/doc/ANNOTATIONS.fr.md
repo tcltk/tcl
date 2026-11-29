@@ -222,6 +222,9 @@ note get VALEUR              ;# les notes : un ensemble, trié, joint par « , �
 note has VALEUR NOM          ;# 1 si NOM est l'une des notes, sinon 0
 note delete VALEUR ?NOM?     ;# la valeur sans la note (ou la branche) NOM, ou sans aucune note
 note set NOTES VALEUR        ;# v18h : la valeur avec ces notes seules (des données)
+note get VALEUR CHEMIN       ;# v18i : une branche, ou la valeur d'une feuille
+note dict ?-paths? VALEUR    ;# v18i : un dict imbriqué, ou plat {chemin {valeur}|{}}
+note merge DE VALEUR         ;# v18i : un héritage écrit, VALEUR l'emporte
 note add NOTES VALEUR        ;# v18h : fusionnées ; la dernière feuille l'emporte
 ```
 
@@ -1587,7 +1590,6 @@ Le codec C, qui **vérifie** en plus chaque valeur contre son type, est 2 à 3 f
 
 **Pas encore fait**
 
-- Notes arborescentes complètes (v18i) : `note get` regroupé par branches (`style.(gras,couleur=rouge)`), lecture d'une sous-arborescence (`note get $v style`), héritage des notes d'un nœud à ses enfants dans une valeur arborescente ; `note has`/`delete` par chemin existent depuis la v18h.
 
 - Valeur « inexistante » en général : `opt(T)` couvre les liens binaires, il n'y a pas de forme générale.
 - Union binaire (deux lectures des mêmes octets, l'`union` du C : refus voulu, à ne pas confondre avec l'union `|` des types), champs de bits partagés, liste « jusqu'à la fin du fichier ».

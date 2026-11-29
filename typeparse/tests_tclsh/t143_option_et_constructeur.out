@@ -34,14 +34,14 @@ annotate {} : retirer le type      {} {}
 annotate list(2).int               list(2)<int>
 le premier set reçoit              ERREUR local annotation {/cote} cannot be stored by "set": it only applies between a caller and the command it calls
 == note set|add|get|has|delete : des données
-note set (syntaxe)                 lien.cible="https://tcl.tk",style.couleur=rouge,style.gras
+note set (syntaxe)                 lien.cible="https://tcl.tk",style.(couleur=rouge,gras)
 la valeur est inchangée            5 {}
 note has (chemins)                 1 1 0
-note add                           lien.cible="https://tcl.tk",style.couleur=rouge,style.gras,style.italique
+note add                           lien.cible="https://tcl.tk",style.(couleur=rouge,gras,italique)
 la dernière l'emporte              lien.cible="https://tcl.tk",style
 note delete (une branche)          lien.cible="https://tcl.tk"
-rangée par set : une donnée        lien.cible="https://tcl.tk",style.couleur=rouge,style.gras
-dans un constructeur typé          int lien.cible=\"https://tcl.tk\",style.couleur=rouge,style.gras
+rangée par set : une donnée        lien.cible="https://tcl.tk",style.(couleur=rouge,gras)
+dans un constructeur typé          int lien.cible=\"https://tcl.tk\",style.(couleur=rouge,gras)
 sur une valeur typée               mm zz
 note set {} : plus de note         {} {}
 syntaxe fausse                     ERREUR bad notes "a,(": name expected at 2

@@ -566,6 +566,22 @@ l'interprète. Un paramètre typé `{T}x` est un constructeur.
     mk {/cote}2.0            ;# cote
     set tmp [annotate /cote 2.0]   ;# erreur : c'est ce set qui reçoit le mot
 
+**Une chaîne typée est un élément, pas une liste.** Les commandes de liste voient une valeur
+typée scalaire (`string`, un nombre, un nominal de chaîne) comme un seul élément, quels que soient
+ses espaces ou ses accolades : `llength $s` vaut 1, `lindex $s 0` rend la chaîne entière, tout
+autre indice est hors de la liste (vide, comme partout en Tcl), `foreach` fait une seule itération.
+La seule porte vers la liste est `split`, qui part de la chaîne et rend une liste nue :
+
+    set s [type cast string "a {b c"]
+    llength $s               ;# 1 (sans type : erreur, unmatched open brace in list)
+    split $s                 ;# a \{b c : trois morceaux, nus
+
+C'est le conseil répété depuis toujours aux programmeurs Tcl, « ne pas utiliser de commande de
+liste sur une chaîne arbitraire, passer par split », dont l'oubli touche aussi tout ce qui
+embarque Tcl (Tkinter, produits industriels : « unmatched open brace in list »). Une valeur
+typée `string` le garantit au lieu de le demander. Les valeurs nues ne changent pas :
+`foreach x "a b c"` et `lindex $argv 0` restent des listes.
+
 **Les notes : des données, en texte arborescent.** `note set NOTES $v` et `note add NOTES $v`
 posent des notes (jamais des types) ; la syntaxe est celle de `exemples/texte_enrichi` : `,`
 sépare des sœurs, `.` descend, `(…)` groupe, `=` donne une valeur, `"…"` cite. La dernière
@@ -577,6 +593,20 @@ propriétés détaillées).
     note has $v style        ;# 1 : un chemin
     note get [note add style $v]     ;# lien.cible="https://tcl.tk",style
     note get [note delete $v style]  ;# lien.cible="https://tcl.tk"
+
+**Lire l'arbre (v18i).** `note get $v` rend le texte regroupé (clés triées, `a.b` pour une
+branche à un enfant, `a.(b,c)` sinon) ; `note get $v CHEMIN` rend une branche (son sous-arbre) ou
+une valeur, et une erreur pour un chemin absent (`note has` pour tester). `note dict $v` rend un
+dict imbriqué (une feuille sans valeur y vaut `{}`) ; `note dict -paths $v` le dict plat
+`{chemin {valeur}|{}}`, sans ambiguïté. `note merge $parent $v` écrit un héritage : `$v` avec
+les notes de `$parent` dessous, les siennes l'emportent. Rien n'est hérité sans être écrit.
+
+    note get $v                    ;# lien.cible="https://tcl.tk",style.(couleur=rouge,gras)
+    note get $v style              ;# couleur=rouge,gras
+    note get $v style.couleur      ;# rouge
+    dict get [note dict $v] style couleur        ;# rouge
+    note get [note merge [note set style.italique x] $v]
+                                   ;# lien.cible="https://tcl.tk",style.(couleur=rouge,gras,italique)
 
 Une note ne devient jamais un type, même après un `type def` de son nom ; les notes lues dans un
 texte (`type parse`) ou portées par un élément sont des données. Les proto-types de

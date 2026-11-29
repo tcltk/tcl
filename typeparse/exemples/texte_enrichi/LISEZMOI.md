@@ -132,6 +132,8 @@ Un ensemble de chemins, dans la syntaxe des sommes et des chemins de la TIP :
   se relit à l'identique.
 * `te::Tag T ?clé valeur…?` écrit un nom (une clé peut être un chemin : `police.taille`) ;
   `te::LireNotes` / `te::EcrireNotes` passent du texte au dict plat `chemin → {} | {valeur}`.
+  Depuis la v18i, ce sont deux lignes chacune : la syntaxe est celle des notes du noyau
+  (`note set`, `note get` regroupé, `note dict -paths`), et le parseur de l'exemple a disparu.
 * `te::Tete nom` relit un tag sans `eval` et rend `{sorte attribut}`, `{}` pour un tag étranger
   (`sel`, un tag de l'application), une erreur pour un tag du document mal formé. `te::lire`
   valide ensuite l'attribut contre le type **actuel** (`type cast niveau`, `type cast nomstyle`) :
