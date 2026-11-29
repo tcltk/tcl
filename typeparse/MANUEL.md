@@ -437,6 +437,7 @@ question :
 |---|---|
 | cette variable est-elle de type T ? | `x is T` (dans `expr`) ; `(r = valeur) is T` |
 | cette valeur peut-elle entrer dans T, et comment ? | `type match T $v` : `auto`, `cast` ou `mismatch` |
+| quel est le type de cette variable (son contrat) ? | `type var x` (v18h) ; le type de sa valeur : `type get $x` |
 | cette valeur est-elle de type T ? | `type is T $v` (comme `string is` : un type qui entre dans T, ou une valeur nue valide pour T) |
 | ces deux valeurs ont-elles le même type ? | `type eq $a $b` (deux valeurs typées ; une valeur nue est une erreur) |
 | toute valeur de T entre-t-elle dans U ? | `type include U T` (deux types ; une valeur est une erreur qui renvoie à `type is`) |
@@ -509,6 +510,81 @@ Ne pas confondre trois situations pour une valeur pointée par un lien (type `*(
 Un défaut de champ (`= {}`) ne distingue pas les deux dernières. Une somme avec une variante
 sans valeur (`{{T}some, {}none}`) les distingue. Ce n'est pas encore implémenté, voir la note
 de conception.
+
+## L'annotation, une option (v18h)
+
+Une annotation sur une valeur est comme une **option** : elle s'adresse à la commande qui reçoit
+le mot, et c'est cette commande qui décide de son sens. Une commande ne sait pas d'où vient un
+objet (variable, commande, littéral : EIAS) ; elle sait si l'annotation a été écrite sur le mot
+de cet appel, et le rôle de chacun de ses arguments. Sa documentation dit, argument par
+argument, ce qu'elle fait de l'annotation, comme pour ses options. Six comportements types :
+
+| comportement | sens de `{T}` | exemples |
+|---|---|---|
+| nom | le type de la variable (son contrat) | 1er argument de `set`, variables de `foreach`, `lassign`, paramètre `{T}x` |
+| valeur construite | le type de la valeur : un type connu ; une valeur nue le prend, une valeur typée y entre telle quelle | valeur de `set`, argument typé, `x = v` et `x is T = v`, retour typé, `type {T}mot` |
+| option | passée telle quelle, lue par la commande (`note get`) | paramètre non typé d'une procédure |
+| conservée | gardée en note sur ce que la commande range | `list`, éléments de `lappend`, `linsert`, `lreplace`, `lset`, valeurs de `dict` |
+| ignorée | expire avec la commande | `string length`, `puts` |
+| étiquette | un champ, une variante | `{/nom}` |
+
+**Dans un constructeur, une annotation donne un type, elle ne convertit jamais.**
+
+    type def mm int; type def m double
+    type convert mm m {{{mm}x} {expr {$x/1000.0}}}
+    set y {mm}1500           ;# la valeur nue prend le type mm
+    set {mm}t 1500
+    set y {int}$t            ;# int : la base d'un nominal
+    set y {m}$t              ;# erreur : type mismatch ... use type cast m
+    set y [type cast m $t]   ;# 1.5 : la conversion s'écrit
+    set y {zz}5              ;# erreur : unknown type "zz"
+    type {mm}1500            ;# donner un type, sans variable (sans convertir)
+
+Ce qu'une annotation accepte sur une valeur typée : ce qui garde la chaîne (élargissement, base
+d'un nominal, prédicat tenu, variante vers sa somme, toute valeur vers `string`, une liste
+structurelle vers son nominal). Une règle `type convert`, une famille, une autre variante, une
+troncature : `type cast`. `type match T $v` dit d'avance lequel des deux (`auto` ou `cast`).
+
+**Deux types : celui de la variable, celui de la valeur.** `set y {m}1500` laisse `y` libre et
+range un `m` ; `set {m}y 1500` donne à `y` un contrat. `type var y` dit le type de la variable,
+`type get $y` celui de la valeur.
+
+**`list` garde l'annotation.** Une liste de valeurs annotées est une donnée : `list {mm}1500
+{zz}3` rend deux éléments nus notés `mm` et `zz` (même si `mm` est un type), qu'on filtre :
+`lmap e $L {if {[note has $e mm]} {set e} else continue}`. Pour un élément typé :
+`list [type {mm}1500]`.
+
+**Un paramètre non typé reçoit une option.** Ce qui est écrit sur le mot expire à la liaison : la
+procédure le lit comme note (`note get`), étiquettes comprises, et aucun `set` de son corps ne
+l'interprète. Un paramètre typé `{T}x` est un constructeur.
+
+**Le relais s'écrit : `annotate`, `annotated`.** `annotate NOTES $v` est la forme calculée de
+`{NOTES}$v` : son résultat s'adresse à la commande qui reçoit le mot, et expire avec elle.
+`annotated $v` vaut `annotate [note get $v] $v` : la valeur, ses notes remises en attente.
+
+    proc mk {v} { set {forme}S [annotated $v]; type variant $S }
+    mk {/cote}2.0            ;# cote
+    set tmp [annotate /cote 2.0]   ;# erreur : c'est ce set qui reçoit le mot
+
+**Les notes : des données, en texte arborescent.** `note set NOTES $v` et `note add NOTES $v`
+posent des notes (jamais des types) ; la syntaxe est celle de `exemples/texte_enrichi` : `,`
+sépare des sœurs, `.` descend, `(…)` groupe, `=` donne une valeur, `"…"` cite. La dernière
+feuille l'emporte sur ce qui est sur son chemin (comme un raccourci CSS remet à zéro ses
+propriétés détaillées).
+
+    set v [note set {style.(gras,couleur=rouge),lien.cible="https://tcl.tk"} 5]
+    note get $v              ;# lien.cible="https://tcl.tk",style.couleur=rouge,style.gras
+    note has $v style        ;# 1 : un chemin
+    note get [note add style $v]     ;# lien.cible="https://tcl.tk",style
+    note get [note delete $v style]  ;# lien.cible="https://tcl.tk"
+
+Une note ne devient jamais un type, même après un `type def` de son nom ; les notes lues dans un
+texte (`type parse`) ou portées par un élément sont des données. Les proto-types de
+`type debug` se posent donc par `note set` (`exemples/mise_au_point/proto_types.tcl`).
+
+**`{list}` et `{dict}`** sont des options des commandes qui consomment une valeur (`foreach`,
+`lmap`, `lassign`, `dict for`, `dict map`) : elles lisent un produit comme une liste ou un
+dictionnaire. Ailleurs : `type cast list $p`.
 
 ## Types binaires : lire et écrire des octets (`type binary`, `chan binary`)
 

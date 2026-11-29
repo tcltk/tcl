@@ -20,7 +20,7 @@ puts "9 [montre {set {paire}p {/nom}a {taille}3}]"
 # qu'entre l'appelant et le constructeur
 puts "10 [montre {set v {/age}21}]"
 # étiquette sur une valeur déjà annotée : la plus récente compte
-set w {mm}12
+set w [note set mm 12]
 puts "11 [montre {set {paire}p {/nom}lu {/age}$w}]"
 # v16l : une étiquette {/age} ne peut pas être confondue avec le type global age
 type def age int

@@ -68,6 +68,15 @@ Le script garde sa forme : on ajoute des annotations là où l'on veut des garan
 
 Une annotation s'écrit toujours `{texte}mot`. Selon ce que dit le texte et selon **qui le lit**, elle joue trois rôles.
 
+#### 2.0 Depuis la v18h : l'annotation, une option
+
+Ce qui suit (§ 2.1 à 2.3) décrit les mécanismes ; la v18h en change le sens sur quatre points, qui priment sur le texte des paragraphes suivants :
+
+* **Une annotation est une option**, adressée à la commande qui reçoit le mot ; chaque commande dit ce qu'elle en fait (nom, valeur construite, option, conservée, ignorée, étiquette : MANUEL, « L'annotation, une option »).
+* **Dans un constructeur, une annotation sur la valeur est un type connu.** Un nom inconnu est une erreur (`unknown type "zz"`), il ne devient plus une note. Une valeur nue prend le type ; une valeur typée y est **vérifiée, jamais convertie** : `set y {m}$a` (a en mm) est une erreur qui renvoie à `type cast m $a`, seul convertisseur. `type {T}mot` donne un type sans convertir.
+* **Une note est une donnée**, posée par `note set` ou `note add` (syntaxe arborescente : `style.(gras,couleur=rouge)`), gardée par `list`, lue par `note get`. Elle ne devient jamais un type, même après le `type def` de son nom.
+* **Un paramètre non typé reçoit une option** : ce qui est écrit sur le mot expire à la liaison et se lit comme note, étiquettes comprises. Le relais vers un constructeur s'écrit : `annotate NOTES $v` (la forme calculée de `{NOTES}$v`), `annotated $v`.
+
 #### 2.1 La note : l'annotation brute
 
 Une **note** est une annotation qu'aucun constructeur n'a résolue. Elle suit la valeur : copie, argument de procédure, élément de liste. Depuis la v16m, c'est une **métadonnée** : elle se lit (`note get`, `type get` avec `@`), mais une annotation n'agit que sur la commande qui reçoit le mot (§ 2.2) ; passé cette commande, ce qui n'a pas été résolu reste une note pour toujours.
@@ -211,8 +220,12 @@ type meta [list a b]                     ;# bare, note list
 ```
 note get VALEUR              ;# les notes : un ensemble, trié, joint par « , » (v17h)
 note has VALEUR NOM          ;# 1 si NOM est l'une des notes, sinon 0
-note delete VALEUR ?NOM?     ;# la valeur sans la note NOM, ou sans aucune note
+note delete VALEUR ?NOM?     ;# la valeur sans la note (ou la branche) NOM, ou sans aucune note
+note set NOTES VALEUR        ;# v18h : la valeur avec ces notes seules (des données)
+note add NOTES VALEUR        ;# v18h : fusionnées ; la dernière feuille l'emporte
 ```
+
+Depuis la v18h, `note has` reconnaît aussi un chemin (`style` pour `style.gras`, `a` pour `a=v`), et les notes s'écrivent dans la syntaxe arborescente de `exemples/texte_enrichi` (§ 2.0).
 
 Les valeurs Tcl sont immuables : `note delete` **rend** une nouvelle valeur, il ne modifie pas une variable.
 
@@ -1558,7 +1571,7 @@ Le codec C, qui **vérifie** en plus chaque valeur contre son type, est 2 à 3 f
 | annotations locales reconnues à leurs caractères | un nom de type ne peut pas contenir `-` ou `?` : aucune collision possible |
 | `type def` nominal, `type alias` structurel | distinguer des unités (`mm`, `kg`) sans changer les valeurs |
 | élargissement automatique, rétrécissement explicite | aucune perte d'information silencieuse |
-| conversions explicites entre nominaux | `mm` → `m` demande `{m}$a` ou `type cast` |
+| conversions explicites entre nominaux | `mm` → `m` demande `type cast m $a` (v18h : une annotation ne convertit pas, `{m}$a` est refusé) |
 | forme nom/valeur nue supprimée | `set {png}p chunks $l` se lisait de deux façons ; désormais les noms sont écrits dans le source (`{chunks}…` ou `p(chunks)`), jamais devinés dans les données |
 | étiquettes de champ : tout ou rien | un mélange serait une forme positionnelle déguisée |
 | le chemin ne substitue rien | une donnée contenant `[script]` n'est jamais exécutée par le parseur de chemins (la double substitution disparaît) ; même règle qu'un tableau |
@@ -1573,6 +1586,8 @@ Le codec C, qui **vérifie** en plus chaque valeur contre son type, est 2 à 3 f
 - **`namespace path` et caches.** La résolution d'un nom suit le chemin de l'espace courant ; un changement de chemin invalide les caches (`resolverEpoch`). Un espace d'objet TclOO a ses types comme un autre ; ils disparaissent avec l'objet.
 
 **Pas encore fait**
+
+- Notes arborescentes complètes (v18i) : `note get` regroupé par branches (`style.(gras,couleur=rouge)`), lecture d'une sous-arborescence (`note get $v style`), héritage des notes d'un nœud à ses enfants dans une valeur arborescente ; `note has`/`delete` par chemin existent depuis la v18h.
 
 - Valeur « inexistante » en général : `opt(T)` couvre les liens binaires, il n'y a pas de forme générale.
 - Union binaire (deux lectures des mêmes octets, l'`union` du C : refus voulu, à ne pas confondre avec l'union `|` des types), champs de bits partagés, liste « jusqu'à la fin du fichier ».

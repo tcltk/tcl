@@ -21,7 +21,7 @@
  * VAR_* de tclInt.h). La valeur ci-dessous est un PLACEHOLDER. */
 /* Version du prototype TIP 764 (typeparse/VERSION, maj.sh, et
  * tcl::unsupported::typesversion). */
-#define TCL_TYPES_VERSION "v18g"
+#define TCL_TYPES_VERSION "v18h"
 
 #ifndef VAR_TYPED
 #define VAR_TYPED	0x400000
@@ -351,6 +351,10 @@ void	TclAnnotRegisterFresh(Tcl_Interp *interp, Tcl_Obj *objPtr);
 Tcl_Size TclAnnotFreshMark(Tcl_Interp *interp);
 void	TclAnnotExpireFrom(Tcl_Interp *interp, Tcl_Size mark);
 void	TclAnnotExpire(Tcl_Interp *interp, Tcl_Obj *objPtr);
+void	TclAnnotExpireArg(Tcl_Interp *interp, Tcl_Obj *objPtr);
+int	TclTypedVarTypeOf(Tcl_Interp *interp, Tcl_Obj *nameObj);
+int	TclTypeCastAnnot(Tcl_Interp *interp, Tcl_Obj *src, TclType *target,
+	    Tcl_Obj **resultPtr);
 int	TclAnnotHasFresh(Tcl_Obj *objPtr);
 int	TclAnnotCastText(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
 	    Tcl_Obj **resultPtr);
@@ -381,6 +385,15 @@ int	TclAnnotateValue(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
  * type résolu et les annotations locales.
  */
 #define TCLA_SETTLE_KEEP	1
+/* v18h : TCLA_SETTLE_CAST : type cast, type parse, type canonic : un nom
+ * inconnu reste une note, une valeur typée se convertit (règles, familles,
+ * variantes). Sans ce drapeau (les constructeurs : set, argument typé,
+ * déclaration, retour typé), le type doit exister et une valeur typée doit
+ * y entrer telle quelle (type match ... auto). */
+#define TCLA_SETTLE_CAST	2
+/* v18h : TCLA_SETTLE_VIEW : une commande qui consomme une valeur (foreach,
+ * lassign...) lit {list} ou {dict} comme une vue d'un produit. */
+#define TCLA_SETTLE_VIEW	4
 Tcl_Obj	*TclAnnotPush(Tcl_Obj *value, Tcl_Obj *typeText);
 int	TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	    int flags, Tcl_Obj **resultPtr);

@@ -38,7 +38,7 @@ namespace delete geom
 t "après namespace delete" {list [type get $keep] $keep [catch {set {geom::point}Y 1 2} m] $m}
 namespace eval geom { type def point {{int}i} }
 t "redéfini"               {set {geom::point}N 7; list [type get $N] [type def ::geom::point] [type get $keep]}
-t "convert"                {type def ::vec {{double}x; {double}y}; namespace eval geom2 {type def p {{double}x; {double}y}}; type convert vec geom2::p {{v} {set v}}; set {vec}V 1 2; type get [type {geom2::p}$V]}
+t "convert"                {type def ::vec {{double}x; {double}y}; namespace eval geom2 {type def p {{double}x; {double}y}}; type convert vec geom2::p {{v} {set v}}; set {vec}V 1 2; type get [type cast geom2::p $V]}
 interp create c
 c eval {namespace eval k {type def kp {{int}a; {int}b}; set {kp}V 1 2}}
 set kv [c eval {set k::V}]

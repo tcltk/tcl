@@ -18,18 +18,18 @@ nom calculé : déclaration: int
 nom calculé : [set nom]: double
 étiquettes: 3.0 4.0
 contrat: 1 {expected integer but got "3.0"}
---- type {T}mot : le cast explicite
+--- type {T}mot : donner un type (v18h : sans convertir ; type cast convertit)
 type {int}$s: 1 {expected integer but got "3.0"}
 type {double}$s: 3.0 double {}
-type {list}$p: {1.0 2.0} list {}
-type {dict}$p: {x 1.0 y 2.0} dict {}
+type {list}$p: ERREUR type mismatch: the value is pt, the annotation says list (an annotation does not convert: use type cast list)
+type {dict}$p: ERREUR type mismatch: the value is pt, the annotation says dict (an annotation does not convert: use type cast dict)
 type {int}[cmd]: 5 int {}
 type {int}[(expr)]: 5 int {}
 type {int}"…": 44 int {}
 type {int}5: 5 int {}
 nom inconnu: 1 {unknown type "zz"}
 annotation locale: 1 {"-v" is not a type: "type" casts to a type}
-sans annotation: 1 {bad subcommand "5": must be def, alias, call, canonic, cast, convert, debug, deref, eq, export, forget, get, include, is, literal, map, match, meta, ops, parse, proc, repeat, variant or binary}
+sans annotation: 1 {bad subcommand "5": must be def, alias, call, canonic, cast, convert, debug, deref, eq, export, forget, get, include, is, literal, map, match, meta, ops, parse, proc, repeat, var, variant or binary}
 dans un catch: 1 {unmatched open brace in list}
 --- les boucles reçoivent leurs listes
 foreach {list}$p: 1.0/2.0
@@ -46,7 +46,7 @@ au niveau global: int string
 --- notes expirées : des métadonnées
 note posée, passée par concat: 5 {} mm
 type def ensuite: 5 {} mm2
-rangée par set: 5 {} mm3
+rangée par set: ERREUR unknown type "mm3": an annotation on a value received by a constructor must be a known type
 note delete: 5 {} b
 --- boucles compilées : {T}mot casté une fois (annotCast)
-castes: {} 1 {expected integer but got "a"} 1 {list(3)<int> needs exactly 3 elements but got 2} 1 {unmatched open brace in list} {a {} b {}} 1 2 30.0
+castes: ERREUR unknown type "mm": an annotation on a value received by a constructor must be a known type

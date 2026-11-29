@@ -568,14 +568,14 @@ TclTypedVarBindArg(Tcl_Interp *interp, Var *varPtr)
     Tcl_Obj *v = varPtr->value.objPtr, *settled;
 
     if (v != NULL && TclIsAnnotated(v)) {
-	if (TclAnnotSettle(interp, v, NULL, 0, &settled) != TCL_OK) {
-	    return TCL_ERROR;
-	}
-	if (settled != v) {
-	    Tcl_IncrRefCount(settled);
-	    varPtr->value.objPtr = settled;
-	    Tcl_DecrRefCount(v);
-	}
+	/*
+	 * v18h : un paramètre non typé n'est pas un constructeur : l'annotation
+	 * écrite sur le mot est une option, que la procédure lit (note get).
+	 * Elle expire ici, comme à la fin d'une commande : une écriture dans
+	 * le corps ne la résout plus.
+	 */
+	(void) settled;
+	TclAnnotExpireArg(interp, v);
     }
     TclTypedVarAfterStore(varPtr);
     return TCL_OK;
@@ -633,6 +633,51 @@ TclTypedVarForgetByName(Tcl_Interp *interp, Tcl_Obj *nameObj)
 	varPtr = varPtr->value.linkPtr;
     }
     TclTypedVarForget(varPtr);
+}
+
+/*
+ * v18h : type var NOM : le type de la VARIABLE (son contrat, posé par
+ * set {T}nom, un paramètre {T}nom, une déclaration), distinct du type de
+ * sa valeur (type get $nom). Chaîne vide : une variable sans contrat.
+ */
+int
+TclTypedVarTypeOf(Tcl_Interp *interp, Tcl_Obj *nameObj)
+{
+    Var *varPtr, *arrayPtr;
+    TclType *contract = NULL;
+
+    varPtr = TclObjLookupVarEx(interp, nameObj, NULL, TCL_LEAVE_ERR_MSG,
+	    "read", 0, 1, &arrayPtr);
+    if (varPtr == NULL) {
+	return TCL_ERROR;
+    }
+    while (TclIsVarLink(varPtr)) {
+	varPtr = varPtr->value.linkPtr;
+    }
+    if (TclIsVarArray(varPtr)) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		"can't read \"%s\": variable is array",
+		Tcl_GetString(nameObj)));
+	Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "VARNAME",
+		Tcl_GetString(nameObj), (char *) NULL);
+	return TCL_ERROR;
+    }
+    if (TclIsVarUndefined(varPtr)) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		"can't read \"%s\": no such variable",
+		Tcl_GetString(nameObj)));
+	Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "VARNAME",
+		Tcl_GetString(nameObj), (char *) NULL);
+	return TCL_ERROR;
+    }
+    if ((varPtr->flags & VAR_CONTRACT) && varPtr->value.objPtr != NULL
+	    && TclAnnotInfo(varPtr->value.objPtr, NULL, &contract, NULL, NULL)
+		== 1 && contract != NULL) {
+	Tcl_SetObjResult(interp, Tcl_NewStringObj(contract->name, -1));
+    } else {
+	Tcl_ResetResult(interp);
+    }
+    return TCL_OK;
 }
 
 /* --------------------------------------------------------------------
@@ -869,8 +914,10 @@ BuildList(Tcl_Interp *interp, TclType *tp, Tcl_Size n, Tcl_Obj *const a[],
 		}
 		TclVecAdd(&vec, TclAnnotCarryNotes(a[i], e0));
 	    } else {
+		/* v18h : {}$x retire le type ; des notes (données) restent */
 		TclVecAdd(&vec, Tcl_DuplicateObj(
-			status == TCLA_EMPTY ? content : a[i]));
+			status == TCLA_EMPTY && TclAnnotIsCleared(a[i])
+			? content : a[i]));
 	    }
 	    continue;
 	}

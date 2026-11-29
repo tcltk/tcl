@@ -64,9 +64,9 @@ t "beaucoup de lambdas"     {set ok 1; for {set i 0} {$i < 600} {incr i} { if {[
 puts "--- type convert : une règle est une lambda"
 type def celsius double
 type def kelvin double
-t "règle typée"             {type convert celsius kelvin {{{celsius}c} {expr {$c + 273.15}}}; set {celsius}c 20; set k {kelvin}$c}
+t "règle typée"             {type convert celsius kelvin {{{celsius}c} {expr {$c + 273.15}}}; set {celsius}c 20; set k [type cast kelvin $c]}
 type def polaire {{double}r; {double}a}
-t "produit vers produit"    {type convert pt polaire {{{pt}p} {list [expr {hypot($p(x), $p(y))}] [expr {atan2($p(y), $p(x))}]}}; set {pt}p 3 4; set q {polaire}$p; set q(r)}
+t "produit vers produit"    {type convert pt polaire {{{pt}p} {list [expr {hypot($p(x), $p(y))}] [expr {atan2($p(y), $p(x))}]}}; set {pt}p 3 4; set q [type cast polaire $p]; set q(r)}
 
 puts "--- erreurs"
 t "signature invalide"      {apply {{{int}a {int}b} {list}} 1 2}

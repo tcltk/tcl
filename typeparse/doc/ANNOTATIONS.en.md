@@ -68,6 +68,15 @@ The script keeps its shape: you add annotations where you want guarantees, and n
 
 An annotation is always written `{text}word`. Depending on what the text says and on **who reads it**, it plays three roles.
 
+#### 2.0 Since v18h: an annotation is an option
+
+What follows (§ 2.1 to 2.3) describes the mechanisms; v18h changes their meaning on four points, which take precedence over the text of the following paragraphs:
+
+* **An annotation is an option**, addressed to the command that receives the word; each command says what it does with it (name, constructed value, option, kept, ignored, label: see doc/764.md, "An annotation is an option").
+* **In a constructor, an annotation on a value is a known type.** An unknown name is an error (`unknown type "zz"`); it no longer becomes a note. A bare value takes the type; a typed value is **checked, never converted**: `set y {m}$a` (a in mm) is an error that points to `type cast m $a`, the only conversion. `type {T}word` gives a type without converting.
+* **A note is data**, set by `note set` or `note add` (tree syntax: `style.(bold,color=red)`), kept by `list`, read by `note get`. It never becomes a type, even after its name is defined by `type def`.
+* **An untyped parameter receives an option**: what was written on the word expires at the binding and is read as notes, labels included. A relay to a constructor is written: `annotate NOTES $v` (the computed form of `{NOTES}$v`), `annotated $v`.
+
 #### 2.1 The note: the raw annotation
 
 A **note** is an annotation that no constructor has resolved. It follows the value: copies, procedure arguments, list elements. Since v16m it is **metadata**: it can be read (`note get`, `type get` with `@`), but an annotation acts only on the command that receives the word (§ 2.2); past that command, what was not resolved stays a note for good.
@@ -211,8 +220,12 @@ type meta [list a b]                     ;# bare, note list
 ```
 note get VALUE               ;# the notes: a set, sorted, joined by "," (v17h)
 note has VALUE NAME          ;# 1 if NAME is one of the notes, else 0
-note delete VALUE ?NAME?     ;# the value without the note NAME, or without any note
+note delete VALUE ?NAME?     ;# the value without the note (or branch) NAME, or without any note
+note set NOTES VALUE         ;# v18h: the value with these notes only (data)
+note add NOTES VALUE         ;# v18h: merged; the later leaf wins
 ```
+
+Since v18h, `note has` also recognises a path (`style` for `style.bold`, `a` for `a=v`), and notes are written in the tree syntax of `exemples/texte_enrichi` (§ 2.0).
 
 Tcl values are immutable: `note delete` **returns** a new value, it does not modify a variable.
 
@@ -1555,7 +1568,7 @@ The C codec, which also **checks** every value against its type, is 2 to 3 times
 | local annotations recognised by their characters | a type name cannot contain `-` or `?`: no collision possible |
 | `type def` nominal, `type alias` structural | tell units apart (`mm`, `kg`) without changing values |
 | automatic widening, explicit narrowing | no silent loss of information |
-| explicit conversions between nominal types | `mm` → `m` needs `{m}$a` or `type cast` |
+| explicit conversions between nominal types | `mm` → `m` needs `type cast m $a` (v18h: an annotation never converts, `{m}$a` is refused) |
 | bare name/value form removed | `set {png}p chunks $l` could be read two ways; names are now written in the source (`{chunks}…` or `p(chunks)`), never guessed from the data |
 | field labels: all or nothing | a mix would be a disguised positional form |
 | a path substitutes nothing | data containing `[script]` is never executed by the path parser (double substitution is gone); same rule as an array |

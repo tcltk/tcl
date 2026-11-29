@@ -48,7 +48,7 @@ t "list.num110"               {ar [type cast list.num110 {1 2.0 0x10}]}
 
 puts "== notes"
 t "une note"                  {ar {vitesse}[type cast double 5]}
-t "un ensemble trié"          {type canonic {zeta}[set x {alpha}[type cast double 5]]}
+t "un ensemble trié"          {type canonic [note add zeta [note set alpha [type cast double 5]]]}
 t "seulement notée"           {ar {vitesse}5}
 t "-notes"                    {type canonic -notes {vitesse}[type cast double 5]}
 t "-notes sans note"          {type canonic -notes [type cast pt110 {1 2}]}

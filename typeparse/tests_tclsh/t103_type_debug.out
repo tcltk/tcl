@@ -43,28 +43,28 @@ in expression "$value <_@_"
 retirée: deux {$hits == 2}
 --- proto-types
 notes: angle pointt vitesse
-vitesse: count 2 where t103_type_debug.tcl:87 commands set samples {{12.5 t103_type_debug.tcl:87} {abc t103_type_debug.tcl:88}} status note
-angle: seen 1 time, first at t103_type_debug.tcl:89, via set
+vitesse: count 2 where t103_type_debug.tcl:89 commands set samples {{12.5 t103_type_debug.tcl:89} {abc t103_type_debug.tcl:90}} status note
+angle: seen 1 time, first at t103_type_debug.tcl:91, via set
     values: 0.5
     not a type yet
-pointt: seen 3 times, first at t103_type_debug.tcl:85, via set, norme, lindex
+pointt: seen 3 times, first at t103_type_debug.tcl:87, via set, norme, lindex
     values: 3 4 | 3.0 4.0
     not a type yet
-vitesse: seen 2 times, first at t103_type_debug.tcl:87, via set
+vitesse: seen 2 times, first at t103_type_debug.tcl:89, via set
     values: 12.5 | abc
     not a type yet
 -- après définition
-angle: seen 1 time, first at t103_type_debug.tcl:89, via set
+angle: seen 1 time, first at t103_type_debug.tcl:91, via set
     values: 0.5
     now a type, but:
-      0.5 (t103_type_debug.tcl:89): angle needs 2 values but got 1
-pointt: seen 3 times, first at t103_type_debug.tcl:85, via set, norme, lindex
+      0.5 (t103_type_debug.tcl:91): angle needs 2 values but got 1
+pointt: seen 3 times, first at t103_type_debug.tcl:87, via set, norme, lindex
     values: 3 4 | 3.0 4.0
     not a type yet
-vitesse: seen 2 times, first at t103_type_debug.tcl:87, via set
+vitesse: seen 2 times, first at t103_type_debug.tcl:89, via set
     values: 12.5 | abc
     now a type, but:
-      abc (t103_type_debug.tcl:88): expected floating-point number but got "abc"
+      abc (t103_type_debug.tcl:90): expected floating-point number but got "abc"
 statut: mismatch note mismatch
 vidé: no notes seen
 --- erreurs

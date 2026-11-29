@@ -20,7 +20,7 @@ type global age : aucun conflit: int
 --- étiquettes de variante
 {/i}5: S/i
 {/i}$x: S/i
-ancienne écriture {i}5: ERREUR {i} is not a type: to name the variant "i" of S, write {/i}
+ancienne écriture {i}5: ERREUR unknown type "i": an annotation on a value received by a constructor must be a known type
 {S/s}$n, un type: ana {} S/s
 contrat : set v {S/s}abc: S/s
 type cast S {/s}abc: S/s

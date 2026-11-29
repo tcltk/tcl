@@ -9,8 +9,10 @@ proc t {nom script} {
 }
 set i 1; incr i
 set {int}ty 3
-set no {mm}3
-set {int}tno {mm}3
+# v18h : une note est une donnée, posée par note set (un constructeur
+# n'accepte que des types connus)
+set no [note set mm 3]
+set {int}tno [note set mm 3]
 set s abc
 
 puts "== type meta"
@@ -35,9 +37,9 @@ t "le cast de l'appel d'abord"   {fb {int}$i}
 puts "== any : l'identité"
 t "type cast any (typée, notée)" {tn [type cast any $tno]}
 t "type cast any (nue)"          {tn [type cast any 5]}
-t "{any}\$x"                     {tn {any}$tno}
+t "{any}\$x"                     {tn [type {any}$tno]}
 t "set {any}v"                   {set {any}v $tno; tn $v}
-t "list.any"                     {set {list.any}P 5 {this}6 $tno; lmap x $P {tn $x}}
+t "list.any"                     {set {list.any}P 5 [note set this 6] $tno; lmap x $P {tn $x}}
 t "dict.any"                     {set {dict.any}D a 5 b $tno; dict map {k x} $D {tn $x}}
 
 puts "== set et conteneurs"

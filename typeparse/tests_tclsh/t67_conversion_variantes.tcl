@@ -6,13 +6,13 @@ type def temp {{double}celsius, {double}fahrenheit}
 type def S {{int}i, {string}s}
 set {temp}t {/celsius}100
 t "sans règle"            {set t(fahrenheit)}
-t "cast sans règle"       {set u {temp/fahrenheit}$t}
+t "cast sans règle"       {set u [type cast temp/fahrenheit $t]}
 type convert temp/celsius temp/fahrenheit {{x} {expr {$x*9/5.0 + 32}}}
 type convert temp/fahrenheit temp/celsius {{x} {expr {($x - 32)*5/9.0}}}
 t "t(fahrenheit)"         {list $t(fahrenheit) [type get $t(fahrenheit)]}
 t "t(celsius)"            {set t(celsius)}
-t "cast"                  {set u {temp/fahrenheit}$t; list $u [type get $u]}
-t "cast retour"           {set w {temp/celsius}$u; list $w [type get $w]}
+t "cast"                  {set u [type cast temp/fahrenheit $t]; list $u [type get $u]}
+t "cast retour"           {set w [type cast temp/celsius $u]; list $w [type get $w]}
 t "cast même variante"    {set w {temp/celsius}$t; list $w [type get $w]}
 t "type cast"             {set u [type cast temp/fahrenheit $t]; list $u [type get $u]}
 t "t inchangé"            {list $t [type get $t]}

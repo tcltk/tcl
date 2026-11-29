@@ -4775,6 +4775,26 @@ TclTypeCastImplicit(Tcl_Interp *interp, Tcl_Obj *src, TclType *target,
     return TypeCastEx(interp, src, target, 1, resultPtr);
 }
 
+/*
+ * v18h : une annotation reçue par un constructeur, sur une valeur typée
+ * d'un autre type : ce que TclTypeCastImplicit accepte, plus les
+ * conversions intégrées qui ne changent pas la chaîne (un nominal reçoit
+ * sa base, une liste structurelle devient un nominal de liste, une valeur
+ * se lit comme chaîne). Jamais une règle (type convert), jamais une
+ * troncature : TCL_CONTINUE, à l'appelant de dire type cast.
+ */
+int
+TclTypeCastAnnot(Tcl_Interp *interp, Tcl_Obj *src, TclType *target,
+	Tcl_Obj **resultPtr)
+{
+    int rc = TypeCastEx(interp, src, target, 1, resultPtr);
+
+    if (rc != TCL_CONTINUE) {
+	return rc;
+    }
+    return TypeCastEx(interp, src, target, 2, resultPtr);
+}
+
 static int
 TypeCastEx(Tcl_Interp *interp, Tcl_Obj *src, TclType *target, int implicit,
 	Tcl_Obj **resultPtr)
@@ -4786,6 +4806,12 @@ TypeCastEx(Tcl_Interp *interp, Tcl_Obj *src, TclType *target, int implicit,
     Tcl_HashEntry *hPtr;
     char key[256];
     Tcl_Size i;
+    int annot = 0;
+
+    if (implicit == 2) {
+	annot = 1;			/* v18h : TclTypeCastAnnot */
+	implicit = 0;
+    }
 
     if (TclTypeIsAny(target)) {
 	/* v17e : any, un méta-type : la valeur telle quelle, si son état y
@@ -4872,7 +4898,8 @@ TypeCastEx(Tcl_Interp *interp, Tcl_Obj *src, TclType *target, int implicit,
 	    return TCL_ERROR;
 	}
 	Tcl_IncrRefCount(tmp);
-	rc = TypeCastEx(interp, tmp, target, implicit, resultPtr);
+	rc = TypeCastEx(interp, tmp, target, annot ? 2 : implicit,
+		resultPtr);
 	if (rc == TCL_OK && *resultPtr == tmp) {
 	    tmp->refCount--;		/* (rendu : la référence passe) */
 	} else {
@@ -4960,8 +4987,15 @@ TypeCastEx(Tcl_Interp *interp, Tcl_Obj *src, TclType *target, int implicit,
     if (implicit) {
 	return TCL_CONTINUE;		/* v17d : les règles restent explicites */
     }
-    /* Conversion déclarée par "type convert". */
-    if (from != NULL) {
+    if (annot) {
+	if (from != NULL && TclTypeFamily(from) == TclTypeFamily(target)
+		&& from != target) {
+	    return TCL_CONTINUE;	/* deux formes : un cast écrit */
+	}
+    }
+    /* Conversion déclarée par "type convert" (v18h : jamais pour une
+     * annotation). */
+    if (from != NULL && !annot) {
 	snprintf(key, sizeof(key), "%s\1%s", from->name, target->name);
 	hPtr = Tcl_FindHashEntry(&d->converts, key);
 	if (hPtr != NULL) {
@@ -5020,7 +5054,8 @@ TypeCastEx(Tcl_Interp *interp, Tcl_Obj *src, TclType *target, int implicit,
 	    int crc;
 
 	    Tcl_IncrRefCount(cur);
-	    crc = TypeCastEx(interp, cur, target, implicit, resultPtr);
+	    crc = TypeCastEx(interp, cur, target, annot ? 2 : implicit,
+		    resultPtr);
 	    if (crc == TCL_OK && *resultPtr == cur) {
 		*resultPtr = TclNewAnnotated(interp, from->fields[av].type,
 			-1, content);
@@ -5215,6 +5250,9 @@ TypeCastEx(Tcl_Interp *interp, Tcl_Obj *src, TclType *target, int implicit,
      */
     if (from != NULL && from->nominal && !from->refine && target->nominal
 	    && !target->refine) {
+	if (annot) {
+	    return TCL_CONTINUE;	/* v18h : l'appelant dit type cast */
+	}
 	ERR(interp, "CAST", "unknown way to cast the value from %s to %s",
 		from->name, target->name);
 	return TCL_ERROR;
@@ -5274,6 +5312,10 @@ TypeCastEx(Tcl_Interp *interp, Tcl_Obj *src, TclType *target, int implicit,
   validate:
     if (res == NULL) {
 	return TCL_ERROR;
+    }
+    if (annot && strcmp(Tcl_GetString(res), Tcl_GetString(content)) != 0) {
+	TclDiscard(res);		/* v18h : la chaîne changerait */
+	return TCL_CONTINUE;
     }
     if (TclTypeComplete(interp, target, res, outVariant, &variant)
 	    != TCL_OK) {
@@ -10409,7 +10451,7 @@ TypeMatchCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 	res = NULL;
 	pushed = TclAnnotPush(objv[3], objv[2]);
 	Tcl_IncrRefCount(pushed);
-	rc = TclAnnotSettle(interp, pushed, NULL, 0, &res);
+	rc = TclAnnotSettle(interp, pushed, NULL, TCLA_SETTLE_CAST, &res);
 	if (rc == TCL_OK && res != NULL) {
 	    Tcl_SetObjResult(interp, res);	/* libéré par la restauration */
 	}
@@ -17439,7 +17481,7 @@ TypeObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	}
 	pushed = TclAnnotPush(objv[3], objv[2]);
 	Tcl_IncrRefCount(pushed);
-	rc = TclAnnotSettle(interp, pushed, NULL, 0, &res);
+	rc = TclAnnotSettle(interp, pushed, NULL, TCLA_SETTLE_CAST, &res);
 	if (rc == TCL_OK) {
 	    Tcl_SetObjResult(interp, res);
 	}
@@ -17448,6 +17490,13 @@ TypeObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
     }
     if (strcmp(sub, "match") == 0) {
 	return TypeMatchCmd(interp, objc, objv);	/* v18g */
+    }
+    if (strcmp(sub, "var") == 0) {
+	if (objc != 3) {
+	    Tcl_WrongNumArgs(interp, 2, objv, "varName");
+	    return TCL_ERROR;
+	}
+	return TclTypedVarTypeOf(interp, objv[2]);	/* v18h */
     }
     if (strcmp(sub, "deref") == 0) {
 	return TypeDerefCmd(interp, objc, objv);
@@ -17749,7 +17798,7 @@ TypeObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	return TCL_OK;
     }
     ERR(interp, "SUBCMD", "bad subcommand \"%s\": must be def, alias, "
-	    "call, canonic, cast, convert, debug, deref, eq, export, forget, get, include, is, literal, map, match, meta, ops, parse, proc, repeat, variant "
+	    "call, canonic, cast, convert, debug, deref, eq, export, forget, get, include, is, literal, map, match, meta, ops, parse, proc, repeat, var, variant "
 	    "or binary", sub);
     return TCL_ERROR;
 }
@@ -19087,7 +19136,7 @@ TypeCanonicCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 	/* le mot reçu est réglé d'abord : type canonic {int@a}$x (v17f) */
 	Tcl_Obj *sv = NULL;
 
-	if (TclAnnotSettle(interp, val, NULL, 0, &sv) != TCL_OK) {
+	if (TclAnnotSettle(interp, val, NULL, TCLA_SETTLE_CAST, &sv) != TCL_OK) {
 	    return TCL_ERROR;
 	}
 	val = sv;
@@ -19350,8 +19399,25 @@ ParseLabels(Tcl_Interp *interp, TclType *tp, Tcl_Obj *v, int depth,
     }
 }
 
+static int TypeParseCmd0(Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[]);
+
+/* v18h : les notes lues dans un texte sont des données : la valeur rendue
+ * les porte expirées, jamais en annotation fraîche (un constructeur qui la
+ * reçoit n'y voit pas un type à résoudre). */
 static int
 TypeParseCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    int rc = TypeParseCmd0(interp, objc, objv);
+
+    if (rc == TCL_OK && TclAnnotHasFresh(Tcl_GetObjResult(interp))) {
+	TclAnnotExpire(interp, Tcl_GetObjResult(interp));
+    }
+    return rc;
+}
+
+static int
+TypeParseCmd0(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     Tcl_Size len, i, close = -1, at = -1, nc;
     const char *text;
@@ -19458,7 +19524,7 @@ TypeParseCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 	    Tcl_IncrRefCount(pushed);
 	    Tcl_DecrRefCount(tx);
 	}
-	rc = TclAnnotSettle(interp, pushed, NULL, 0, &typed);
+	rc = TclAnnotSettle(interp, pushed, NULL, TCLA_SETTLE_CAST, &typed);
 	if (rc == TCL_OK) {
 	    Tcl_IncrRefCount(typed);
 	}
@@ -19529,8 +19595,13 @@ TypeParseCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     } else {
 	Tcl_IncrRefCount(pushed);
     }
-    rc = TclAnnotSettle(interp, pushed, NULL, 0, &res);
+    rc = TclAnnotSettle(interp, pushed, NULL, TCLA_SETTLE_CAST, &res);
     if (rc == TCL_OK) {
+	/* v18h : les notes lues dans le texte sont des données : expirées,
+	 * jamais une annotation fraîche pour le constructeur suivant */
+	if (res != pushed && res->refCount == 0) {
+	    TclAnnotExpire(interp, res);
+	}
 	Tcl_SetObjResult(interp, res);
     }
     Tcl_DecrRefCount(pushed);

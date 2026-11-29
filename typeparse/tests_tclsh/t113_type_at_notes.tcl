@@ -10,11 +10,11 @@ t "set v {int@this}5"            {set v {int@this}5; tn $v}
 t "deux notes"                   {set v {double@zeta,alpha}5; list [tn $v] [type canonic $v]}
 t "note encodée"                 {set v {int@a%2Cb}1; note get $v}
 t "note imbriquée (point)"       {set v {int@aspect.pente}1; note get $v}
-t "aucune note : {int@}"         {tn {int@}5}
+t "aucune note : {int@}"         {tn [type {int@}5]}
 t "list.typednoted"              {set {list.typednoted}L {int@this}5 {double@that}2.5; lmap e $L {tn $e}}
 t "list.int : la note suit"      {set {list.int}L {int@a}5 6; lmap e $L {note get $e}}
 t "argument {typednoted}"        {proc f {{typednoted}x} {tn $x}; f {int@this}5}
-t "le cast se fait"              {tn {int@n}0x10}
+t "le cast se fait"              {tn [type {int@n}0x10]}
 t "type canonic reçoit le mot"   {type canonic {double@vitesse}5}
 type def pt113 {{int}x; {int}y}
 t "aller-retour (produit)"       {set c [type canonic {pt113@a}[list 1 2]]; list $c [tn [type parse $c]]}

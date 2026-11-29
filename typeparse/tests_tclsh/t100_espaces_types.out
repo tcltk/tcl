@@ -5,7 +5,7 @@ qualifié relatif                   ::geom::point
 qualifié absolu                    ::rgb::point
 list. qualifié                     list<::geom::point> ::geom::point
 relire le nom affiché              list<::geom::point>
-nominal: deux formes égales        ERREUR: unknown way to cast the value from ::rgb2::point to ::geom::point
+nominal: deux formes égales        ERREUR: type mismatch: the value is ::rgb2::point, the annotation says ::geom::point (an annotation does not convert: use type cast ::geom::point)
 seg utilise geom::point            ::geom::point {{::geom::point}a; {::geom::point}b}
 inconnu                            ERREUR: unknown type "nowhere::point"
 espace inconnu (def)               ERREUR: type "nowhere::x": unknown namespace "nowhere"

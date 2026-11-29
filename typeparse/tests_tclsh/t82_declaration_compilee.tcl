@@ -24,7 +24,9 @@ set {point}q 3.0 4.0
 puts "déjà typée : [p6 $q]"
 proc p7 {} {( N is nuage = ((1.0, 2.0), (3.0, 4.0)); [list $N [expr {[tcl::unsupported::compact info $N] ne ""}]] )}
 puts "compacte : [p7]"
-proc p8 {s} {( S is forme = $s; [list $S [type get $S]] )}
+# v18h : l'étiquette reçue par un paramètre non typé y est une note ; le
+# relais vers la déclaration s'écrit : [annotated $s]
+proc p8 {s} {( S is forme = [annotated $s]; [list $S [type get $S]] )}
 puts "somme : [p8 {/cote}2.0] [p8 {/nom}carré]"
 proc p9 {} {
     upvar 0 B A

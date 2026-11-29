@@ -12,7 +12,7 @@ t "set \$r (non compilé)" {eval [list set $r]}
 set {int}n 7
 type def nom string
 set nm {nom}n
-set nm2 {mm}n
+set nm2 [note set mm n]
 t "set {int}x (sans valeur)" {set {int}x}
 t "set \$nm (nom annoté en var)" {set $nm}
 t "set \$nm2 (note mm)" {set $nm2}
