@@ -22,10 +22,12 @@ t "double : division réelle" {set {double}x 5; expr {$x / 2}}
 t "égalité de texte"        {set {int}a 0x10; set {int}b 16; expr {$a eq $b}}
 
 puts "== notes gardées"
+# v18h : dans un constructeur, une annotation sur la valeur est un type
+# connu ; une note est une donnée, posée par note set
 t "list (commande)"         {set L [list {int}5 {this}6]; lmap x $L {tn $x}}
-t "{list}"                  {set {list}P 5 {this}6; lmap x $P {tn $x}}
-t "list.double, lindex"     {set {list.double}D {vitesse}12.5 3; list [tn [lindex $D 0]] [tn [lindex $D 1]]}
-t "dict.int, chemin"        {set {dict.int}M a {poids}3 b 4; list [tn $M(a)] [tn $M(b)]}
-t "{dict}, dict get"        {set {dict}N a {poids}3; tn [dict get $N a]}
-t "scalaire typé et noté"   {set a {mm}3; set {int}b $a; tn $b}
+t "{list}"                  {set {list}P 5 [note set this 6]; lmap x $P {tn $x}}
+t "list.double, lindex"     {set {list.double}D [note set vitesse 12.5] 3; list [tn [lindex $D 0]] [tn [lindex $D 1]]}
+t "dict.int, chemin"        {set {dict.int}M a [note set poids 3] b 4; list [tn $M(a)] [tn $M(b)]}
+t "{dict}, dict get"        {set {dict}N a [note set poids 3]; tn [dict get $N a]}
+t "scalaire typé et noté"   {set a [note set mm 3]; set {int}b $a; tn $b}
 t "étiquette : pas une note" {type def S2 {{int}i, {string}s}; set {list.S2}L {/i}1 {/s}a; lmap e $L {type get $e}}

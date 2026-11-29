@@ -36,7 +36,7 @@ t "nom calculé : \[set nom\]"    {set nom c2; set {double}[set nom] 2; type get
 t "étiquettes"                   {set {pt}q {/y}4 {/x}3; list $q(x) $q(y)}
 t "contrat"                      {set {int}k 1; list [catch {set k {int}$s} e] $e}
 
-puts "--- type {T}mot : le cast explicite"
+puts "--- type {T}mot : donner un type (v18h : sans convertir ; type cast convertit)"
 t "type {int}\$s"                {list [catch {type {int}$s} r] $r}
 t "type {double}\$s"             {show [type {double}$s]}
 t "type {list}\$p"               {show [type {list}$p]}

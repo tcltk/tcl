@@ -82,11 +82,13 @@ puts "--- proto-types"
 type debug clear
 type debug hook rec
 type debug on
-set a {pointt}{3 4}
+# v18h : un constructeur n'accepte plus un nom inconnu ; un proto-type est
+# une note posée par note set (une donnée, jamais un type)
+set a [note set pointt {3 4}]
 norme $a
-set v {vitesse}12.5
-set w {vitesse}abc
-set t {angle}0.5
+set v [note set vitesse 12.5]
+set w [note set vitesse abc]
+set t [note set angle 0.5]
 type debug off
 t "notes"                        {lsort [dict keys [type debug notes]]}
 t "vitesse"                      {dict get [type debug notes] vitesse}

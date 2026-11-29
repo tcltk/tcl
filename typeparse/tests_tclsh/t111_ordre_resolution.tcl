@@ -52,7 +52,7 @@ set cas {
   "nu : nominal refusé"        Jour       {10/11}
   "nu : nominal numérique"     Pos        {-3}
   "nu : 2.5 vers int"          int        {2.5}
-  "noté (note inconnue)"       Pt         {[set _ {zz}[string cat (1,2)]]}
+  "noté (note inconnue)"       Pt         {[note set zz [string cat (1,2)]]}
 }
 foreach {nom T expr} $cas {
     set x [subst $expr]
@@ -60,6 +60,7 @@ foreach {nom T expr} $cas {
 }
 
 puts "== le cast s'écrit à l'appel"
+# v18h : une annotation ne convertit plus (ni troncature, ni règle) : type cast
 proc VeutEntier {{int}i} {list $i [type get $i]}
 proc VeutF {{Fahrenheit}f} {list $f [type get $f]}
 set {double}d 2.5

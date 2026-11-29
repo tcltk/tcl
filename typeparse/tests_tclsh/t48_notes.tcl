@@ -41,6 +41,8 @@ set s abc
 attempt note_seule {show [keep {mm}$s]}
 attempt litterale  {show [keep {mm}5]}
 attempt litt_note  {note get [keep {mm}5]}
+# v18h : un paramètre non typé reçoit l'annotation comme une option : elle
+# y devient une note, même si c'est un type connu
 attempt litt_type  {show [keep {int}5]}
 attempt litt_notenote {note get [keep {int}5]}
 
@@ -56,9 +58,9 @@ puts "-- {} retire le type, pas les notes"
 attempt vide      {show [keep {}$A]}
 
 puts "-- le cast garde les notes"
-attempt cast      {show [keep {list.int}$A]}
+attempt cast      {show [keep [type {list.int}$A]]}
 set X [keep {mm}$s]
-attempt X_string  {show [keep {string}$X]}
+attempt X_string  {show [keep [type {string}$X]]}
 
 puts "-- type def donne un sens à la note"
 # v16m : seulement à une note encore en attente ; une note expirée (passée par

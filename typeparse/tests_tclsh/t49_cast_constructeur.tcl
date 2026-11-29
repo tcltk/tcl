@@ -41,6 +41,9 @@ T N7  {set {mm}y 5; set {}y abc; list [show $y] [set y xyz]}
 T N8  {set {Shape}y {/circle}3.0; show $y}
 
 puts "-- côté valeur, variable libre : set y {A}\$x"
+# v18h : sur la valeur, un constructeur n'accepte qu'un type connu (V4, V7,
+# V8, V9 : erreur) ; sur une valeur typée, il vérifie sans convertir (V13,
+# K1, K2, K5, F9 : type cast). Une note se pose par note set.
 T V1  {set y 5; show $y}
 T V2  {set x 5; set y {mm}$x; show $y}
 T V3  {set x abc; set y {mm}$x}
@@ -104,10 +107,10 @@ set k 0
 foreach {nom code} {
     nu      {set x 5}
     mm@     {set {mm}x 5}
-    @zz     {set x {zz}5}
-    @px     {set x {PX}5; type def PX int}
-    mm@zz   {set {mm}x0 5; set x {zz}$x0}
-    mm@px   {set {mm}x0 5; set x {PX}$x0; type def PX int}
+    @zz     {set x [note set zz 5]}
+    @px     {set x [note set PX 5]; type def PX int}
+    mm@zz   {set {mm}x0 5; set x [note set zz $x0]}
+    mm@px   {set {mm}x0 5; set x [note set PX $x0]; type def PX int}
 } {
     incr k
     set code [string map [list PX px$k] $code]
@@ -122,7 +125,7 @@ foreach {nom code} {
         list nom=$r1 libre=$r2 typée=$r3 hors=$r4
     }]
 }
-T E-suite {set y {pxs}5; type def pxs int; set {}a $y; set z $a; list [note get $a] [type get $a] [type get $z]}
+T E-suite {set y [note set pxs 5]; type def pxs int; set {}a $y; set z $a; list [note get $a] [type get $a] [type get $z]}
 
 puts "-- type cast"
 T TC1 {set x 5; show [type cast px $x]}

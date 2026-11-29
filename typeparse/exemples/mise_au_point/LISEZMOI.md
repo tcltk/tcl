@@ -3,7 +3,8 @@
 - `pas_a_pas.tcl` : une valeur notée `{@step}` est suivie dans `list`, `foreach`, jusqu'au
   paramètre d'une procédure typée ; l'invite `step>` (`h` pour l'aide) permet de continuer,
   d'avancer pas à pas (`s`), d'afficher une variable (`p NOM`), d'exécuter une commande sur place.
-- `proto_types.tcl` : des notes (`{pointt}`, `{vitesse}`) posées avant que les types existent ;
+- `proto_types.tcl` : des notes (`pointt`, `vitesse`, posées par `note set` : depuis v18h, un
+  constructeur n'accepte plus un nom inconnu) avant que les types existent ;
   `type debug report` dit où elles ont été vues, propose `point` pour `pointt`, et vérifie les
   valeurs vues quand `vitesse` est défini.
 - `console.tcl` : la même chose dans la console Tk (`type debug console`) : la pile, les

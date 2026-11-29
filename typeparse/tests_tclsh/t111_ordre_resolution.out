@@ -77,12 +77,12 @@ noté (note inconnue)
 == le cast s'écrit à l'appel
 VeutEntier 2.5                   ERREUR argument "i": expected integer but got "2.5"
 VeutEntier $d                    ERREUR argument "i": type mismatch: expected int but got double (use an explicit cast)
-VeutEntier {int}$d               2 int
+VeutEntier {int}$d               ERREUR argument "i": type mismatch: the value is double, the annotation says int (an annotation does not convert: use type cast int)
 VeutEntier [type cast int $d]    2 int
 VeutF $c                         ERREUR argument "f": type mismatch: expected Fahrenheit but got Celsius (use an explicit cast)
-VeutF {Fahrenheit}$c             50.0 Fahrenheit
+VeutF {Fahrenheit}$c             ERREUR argument "f": type mismatch: the value is Celsius, the annotation says Fahrenheit (an annotation does not convert: use type cast Fahrenheit)
 set {Fahrenheit}f $c             ERREUR type mismatch: expected Fahrenheit but got Celsius (use an explicit cast)
-set f {Fahrenheit}$c             50.0
+set f {Fahrenheit}$c             ERREUR type mismatch: the value is Celsius, the annotation says Fahrenheit (an annotation does not convert: use type cast Fahrenheit)
 == set : un seul argument pour un produit
 {1.0 2.0} Pt
 {3.0 4.0} Pt
