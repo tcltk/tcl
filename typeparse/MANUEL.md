@@ -1115,6 +1115,14 @@ commande redéfinie, rend le corps impur ; `command` la nomme.
     ::tcl::unsupported::scriptprofile {if {$x > 0} {incr p} else {incr n}}
     ;# pure 1 … conditional {p n} expr {($x > 0) ? (p = $p + 1) : (n = $n + 1)} integers {p n}
 
+Un `foreach` dont le corps est pur s'exécute en nombres bruts (v18l) : plusieurs accumulateurs,
+temporaires, `incr`, chaînes `if/elseif/else`, `expr {a = …; b = …}`. Rien n'est écrit avant la
+fin ; chaque variable reçoit alors sa dernière valeur par son contrat. Au moindre écart (un
+élément qui n'est pas un nombre, une division par zéro, un `incr` d'un double, une écriture
+refusée), la boucle ordinaire reprend depuis le début et donne le résultat ou l'erreur à sa
+place. `mapreport` le dit : `pass script`. Gain mesuré : ×2 à ×4 sur 2·10⁵ éléments.
+`TCL_TYPE_NOSCRIPTLOOP=1` l'éteint.
+
 **Où est la falaise : `-report` et `mapreport`.** Les voies rapides se
 retirent sans rien dire quand elles ne peuvent pas rendre le même résultat ;
 le calcul reste juste, mais beaucoup plus lent. Deux moyens de voir ce qui

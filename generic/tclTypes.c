@@ -10877,14 +10877,16 @@ typedef struct MNum {
 enum {
     MN_CONST, MN_VAR, MN_NEG, MN_POS, MN_NOT, MN_ADD, MN_SUB, MN_MUL, MN_DIV,
     MN_MOD, MN_POW, MN_LT, MN_LE, MN_GT, MN_GE, MN_EQ, MN_NE, MN_AND, MN_OR,
-    MN_COND, MN_FUNC
+    MN_COND, MN_FUNC,
+    MN_ASSIGN, MN_SEQ		/* v18l : v = E (slot, a), a ; b (corps) */
 };
 
 enum {
     MF_ABS, MF_SQRT, MF_SIN, MF_COS, MF_TAN, MF_ASIN, MF_ACOS, MF_ATAN,
     MF_SINH, MF_COSH, MF_TANH, MF_EXP, MF_LOG, MF_LOG10, MF_FLOOR, MF_CEIL,
     MF_ROUND, MF_INT, MF_DOUBLE, MF_POWF, MF_ATAN2, MF_FMOD, MF_HYPOT,
-    MF_MIN, MF_MAX
+    MF_MIN, MF_MAX,
+    MF_INCR			/* v18l : vecIncr(v, n), l'incr d'un corps */
 };
 
 static const struct {
@@ -10902,6 +10904,7 @@ static const struct {
     {"pow", MF_POWF, 2, 2}, {"atan2", MF_ATAN2, 2, 2},
     {"fmod", MF_FMOD, 2, 2}, {"hypot", MF_HYPOT, 2, 2},
     {"min", MF_MIN, 1, 8}, {"max", MF_MAX, 1, 8},
+    {"vecIncr", MF_INCR, 2, 2},
     {NULL, 0, 0, 0}
 };
 
@@ -10920,6 +10923,7 @@ typedef struct MProg {
     const char *p;		/* lecture */
     int bad;			/* hors du sous-ensemble */
     const char *badAt;		/* là où la lecture s'est arrêtée */
+    int stmts;			/* v18l : affectations et ; admises */
 } MProg;
 
 /* hors du sous-ensemble compilé : la première position est gardée (pour
@@ -10953,6 +10957,7 @@ MSkip(MProg *g)
 }
 
 static int MExpr(MProg *g);
+static int MSeq(MProg *g);
 
 static int
 MSlot(MProg *g, const char *s, Tcl_Size len)
@@ -10995,7 +11000,7 @@ MPrimary(MProg *g)
     }
     if (*g->p == '(') {
 	g->p++;
-	r = MExpr(g);
+	r = g->stmts ? MSeq(g) : MExpr(g);
 	MSkip(g);
 	if (*g->p != ')') {
 	    MBAD(g);
@@ -11125,7 +11130,10 @@ MUnary(MProg *g)
 	kind = (*g->p == '-') ? MN_NEG : (*g->p == '+') ? MN_POS : MN_NOT;
 	g->p++;
 	r = MNew(g, kind);
-	g->n[r].a = MUnary(g);
+	{
+	    int sub_ = MUnary(g);	/* v18l : MNew peut déplacer g->n */
+	    g->n[r].a = sub_;
+	}
 	return r;
     }
     return MPrimary(g);
@@ -11141,7 +11149,10 @@ MPower(MProg *g)
 	g->p += 2;
 	r = MNew(g, MN_POW);
 	g->n[r].a = a;
-	g->n[r].b = MPower(g);		/* à droite */
+	{
+	    int sub_ = MPower(g);	/* v18l : MNew peut déplacer g->n */
+	    g->n[r].b = sub_;		/* à droite */
+	}
 	return r;
     }
     return a;
@@ -11166,7 +11177,10 @@ MMul(MProg *g)
 	g->p++;
 	r = MNew(g, kind);
 	g->n[r].a = a;
-	g->n[r].b = MPower(g);
+	{
+	    int sub_ = MPower(g);	/* v18l : MNew peut déplacer g->n */
+	    g->n[r].b = sub_;
+	}
 	a = r;
     }
 }
@@ -11188,7 +11202,10 @@ MAdd(MProg *g)
 	g->p++;
 	r = MNew(g, kind);
 	g->n[r].a = a;
-	g->n[r].b = MMul(g);
+	{
+	    int sub_ = MMul(g);	/* v18l : MNew peut déplacer g->n */
+	    g->n[r].b = sub_;
+	}
 	a = r;
     }
 }
@@ -11219,7 +11236,10 @@ MRel(MProg *g)
 	}
 	r = MNew(g, kind);
 	g->n[r].a = a;
-	g->n[r].b = MAdd(g);
+	{
+	    int sub_ = MAdd(g);	/* v18l : MNew peut déplacer g->n */
+	    g->n[r].b = sub_;
+	}
 	a = r;
     }
 }
@@ -11248,7 +11268,10 @@ MEqual(MProg *g)
 	g->p += 2;
 	r = MNew(g, kind);
 	g->n[r].a = a;
-	g->n[r].b = MRel(g);
+	{
+	    int sub_ = MRel(g);	/* v18l : MNew peut déplacer g->n */
+	    g->n[r].b = sub_;
+	}
 	a = r;
     }
 }
@@ -11266,7 +11289,10 @@ MAnd(MProg *g)
 	g->p += 2;
 	r = MNew(g, MN_AND);
 	g->n[r].a = a;
-	g->n[r].b = MEqual(g);
+	{
+	    int sub_ = MEqual(g);	/* v18l : MNew peut déplacer g->n */
+	    g->n[r].b = sub_;
+	}
 	a = r;
     }
 }
@@ -11284,7 +11310,10 @@ MOr(MProg *g)
 	g->p += 2;
 	r = MNew(g, MN_OR);
 	g->n[r].a = a;
-	g->n[r].b = MAnd(g);
+	{
+	    int sub_ = MAnd(g);	/* v18l : MNew peut déplacer g->n */
+	    g->n[r].b = sub_;
+	}
 	a = r;
     }
 }
@@ -11301,14 +11330,79 @@ MExpr(MProg *g)
     g->p++;
     r = MNew(g, MN_COND);
     g->n[r].a = c;
-    g->n[r].b = MExpr(g);
+    {
+        int sub_ = MExpr(g);	/* v18l : MNew peut déplacer g->n */
+        g->n[r].b = sub_;
+    }
     MSkip(g);
     if (*g->p != ':') {
 	MBAD(g);
 	return -1;
     }
     g->p++;
-    g->n[r].c = MExpr(g);
+    {
+        int sub_ = MExpr(g);	/* v18l : MNew peut déplacer g->n */
+        g->n[r].c = sub_;
+    }
+    return r;
+}
+
+/*
+ * v18l : un corps (g->stmts) : des affectations v = E (associatives à
+ * droite, sous ?:) et des instructions séparées par ; (aussi entre
+ * parenthèses, comme la TIP 759).
+ */
+static int
+MAssign(MProg *g)
+{
+    MSkip(g);
+    if (g->stmts && (isalpha(UCHAR(*g->p)) || *g->p == '_')) {
+	const char *s = g->p, *e;
+
+	while (MIdent(*g->p)) {
+	    g->p++;
+	}
+	e = g->p;
+	MSkip(g);
+	if (*g->p == '=' && g->p[1] != '=') {
+	    int r, slot, a;
+
+	    g->p++;
+	    slot = MSlot(g, s, e - s);
+	    a = MAssign(g);
+	    r = MNew(g, MN_ASSIGN);
+	    g->n[r].slot = slot;
+	    g->n[r].a = a;
+	    return r;
+	}
+	g->p = s;
+    }
+    return MExpr(g);
+}
+
+static int
+MSeq(MProg *g)
+{
+    int r = MAssign(g);
+
+    while (g->stmts && !g->bad) {
+	int q, b;
+
+	MSkip(g);
+	if (*g->p != ';') {
+	    break;
+	}
+	g->p++;
+	MSkip(g);
+	if (*g->p == ')' || *g->p == '\0') {
+	    break;
+	}
+	b = MAssign(g);
+	q = MNew(g, MN_SEQ);
+	g->n[q].a = r;
+	g->n[q].b = b;
+	r = q;
+    }
     return r;
 }
 
@@ -11369,6 +11463,16 @@ MEvalFunc(const MProg *g, const MNode *nd, const MNum *vars, MNum *out)
 	d = MD(v[0]);
 	out->isD = 1;
 	switch (nd->fn) {
+	case MF_INCR:
+	    /* incr : deux entiers, sans débordement ; sinon la boucle
+	     * ordinaire (qui donne l'erreur d'incr, ou le grand entier) */
+	    if (v[0].isD || v[1].isD || (v[1].w > 0 && v[0].w > WIDE_MAX - v[1].w)
+		    || (v[1].w < 0 && v[0].w < WIDE_MIN - v[1].w)) {
+		return 0;
+	    }
+	    out->isD = 0;
+	    out->w = v[0].w + v[1].w;
+	    return 1;
 	case MF_ABS:
 	    if (!v[0].isD) {
 		if (v[0].w == WIDE_MIN) {
@@ -11554,6 +11658,18 @@ MEval(const MProg *g, int i, const MNum *vars, MNum *out)
 	return MEval(g, MTruth(a) ? nd->b : nd->c, vars, out);
     case MN_FUNC:
 	return MEvalFunc(g, nd, vars, out);
+    case MN_ASSIGN:
+	/* v18l : les variables d'un corps sont à nous (VecScriptLoop) */
+	if (!MEval(g, nd->a, vars, out)) {
+	    return 0;
+	}
+	((MNum *) vars)[nd->slot] = *out;
+	return 1;
+    case MN_SEQ:
+	if (!MEval(g, nd->a, vars, &a)) {
+	    return 0;
+	}
+	return MEval(g, nd->b, vars, out);
     default:
 	break;
     }
@@ -16439,6 +16555,7 @@ TclVecRegister(const char *name, TclVecEachloopProc *proc, int priority)
 }
 
 static TclVecEachloopProc VecTypeMap;
+static TclVecEachloopProc VecScriptLoop;	/* v18l */
 
 int
 TclVecEachloop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
@@ -16449,6 +16566,7 @@ TclVecEachloop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 
     if (!init) {
 	TclVecRegister("typemap", VecTypeMap, 0);
+	TclVecRegister("script", VecScriptLoop, -1);	/* après typemap */
 	init = 1;
     }
     for (k = 0; k < nVec; k++) {
@@ -16750,9 +16868,9 @@ ProfIncrCmd(Tcl_Interp *interp, Tcl_Parse *parse, ScriptProf *sp)
     SpStatement(sp);
     mark = Tcl_DStringLength(&sp->ex);
     Tcl_DStringAppend(&sp->ex, n, nl);
-    Tcl_DStringAppend(&sp->ex, " = $", 4);
+    Tcl_DStringAppend(&sp->ex, " = vecIncr($", 12);
     Tcl_DStringAppend(&sp->ex, n, nl);
-    Tcl_DStringAppend(&sp->ex, " + ", 3);
+    Tcl_DStringAppend(&sp->ex, ", ", 2);
     if (parse->numWords == 2) {
 	Tcl_DStringAppend(&sp->ex, "1", 1);
     } else if (!SpValue(interp, SpWord(parse, 2), &sp->ex)) {
@@ -16761,6 +16879,7 @@ ProfIncrCmd(Tcl_Interp *interp, Tcl_Parse *parse, ScriptProf *sp)
 		"number", NULL, 0);
 	return 0;
     }
+    Tcl_DStringAppend(&sp->ex, ")", 1);
     Tcl_ListObjAppendElement(NULL, sp->integers, Tcl_NewStringObj(n, nl));
     return 1;
 }
@@ -17021,6 +17140,19 @@ TclScriptProfile(Tcl_Interp *interp, const char *script, Tcl_Size len,
     Tcl_IncrRefCount(sp.collects);
     Tcl_IncrRefCount(sp.integers);
     ok = ScriptProfileInto(interp, script, len, &sp);
+    if (ok) {
+	/* vecIncr est la traduction d'incr : écrit par l'utilisateur, ce
+	 * serait une fonction inconnue pour expr */
+	Tcl_Size k;
+
+	for (k = 0; k + 7 <= len; k++) {
+	    if (memcmp(script + k, "vecIncr", 7) == 0) {
+		ok = 0;
+		SpImpure(&sp, "the reserved name vecIncr", NULL, 0);
+		break;
+	    }
+	}
+    }
     if (ok && sp.n > 0) {
 	if (TclExprProfile(interp, Tcl_DStringValue(&sp.ex),
 		Tcl_DStringLength(&sp.ex), &d) != TCL_OK) {
@@ -17094,6 +17226,491 @@ TclScriptProfile(Tcl_Interp *interp, const char *script, Tcl_Size len,
     Tcl_DStringFree(&sp.ex);
     *profilePtr = d;
     return TCL_OK;
+}
+
+/*
+ * v18l, étape 3 : un foreach dont le corps est pur au sens du profil des
+ * commandes (TclScriptProfile) s'exécute en nombres bruts, élément par
+ * élément : l'expression équivalente est lue par l'analyseur de type map
+ * avec affectations et séquences (MSeq), et évaluée par MEval sur un
+ * tableau de variables à nous. Aucune variable Tcl n'est touchée avant la
+ * fin ; à la fin, chaque variable écrite reçoit sa dernière valeur par
+ * Tcl_ObjSetVar2 (donc par son contrat), et chaque variable de boucle son
+ * dernier élément tel quel. Dès qu'une garde échoue (un élément qui n'est
+ * pas un nombre, un débordement, une division par zéro, un incr devenu
+ * double, une écriture finale refusée), rien n'a changé (ou tout est remis)
+ * et la boucle ordinaire reprend depuis le début : elle donne le résultat
+ * ou l'erreur à sa place.
+ */
+
+static int VecPlainVar(Tcl_Interp *interp, Tcl_Obj *name);
+static int VecNumericContract(Tcl_Interp *interp, Tcl_Obj *name);
+#define VEC_MIN 16		/* en dessous : la boucle ordinaire */
+
+/* la chaîne de o est-elle l'écriture canonique de son nombre (celle
+ * qu'aurait un résultat d'expr) ? sans chaîne : oui */
+static int
+MCanonText(Tcl_Obj *o)
+{
+    MNum v;
+    char buf[TCL_DOUBLE_SPACE + 2];
+
+    o = TCL_ANNOT_CONTENT(o);
+    if (o->bytes == NULL) {
+	return 1;
+    }
+    if (!MNumOf(o, &v)) {
+	return 0;
+    }
+    if (v.isD) {
+	Tcl_PrintDouble(NULL, v.d, buf);
+    } else {
+	snprintf(buf, sizeof(buf), "%" TCL_LL_MODIFIER "d", (long long) v.w);
+    }
+    return strcmp(buf, o->bytes) == 0;
+}
+
+/* toute affectation rend-elle une valeur neuve ? (v = $w garde la chaîne
+ * de w, v = 0x10 son écriture : la boucle ordinaire) */
+static int
+MAllAssignFresh(const MProg *g)
+{
+    int i;
+
+    for (i = 0; i < g->nn; i++) {
+	if (g->n[i].kind == MN_ASSIGN && !MFresh(g, g->n[i].a)) {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+static int
+VecListHas(Tcl_Obj *list, Tcl_Obj *name)
+{
+    Tcl_Obj **ev;
+    Tcl_Size n, k;
+
+    if (list == NULL
+	    || Tcl_ListObjGetElements(NULL, list, &n, &ev) != TCL_OK) {
+	return 0;
+    }
+    for (k = 0; k < n; k++) {
+	if (strcmp(Tcl_GetString(ev[k]), Tcl_GetString(name)) == 0) {
+	    return 1;
+	}
+    }
+    return 0;
+}
+
+static Tcl_Obj *
+VecDictList(Tcl_Obj *d, const char *key)
+{
+    Tcl_Obj *k = Tcl_NewStringObj(key, -1), *v = NULL;
+
+    Tcl_IncrRefCount(k);
+    Tcl_DictObjGet(NULL, d, k, &v);
+    Tcl_DecrRefCount(k);
+    return v;
+}
+
+/*
+ * v18l : le corps analysé une fois. Le cache de l'interpréteur garde, par
+ * espace de noms et par texte de corps, le programme lu (MProg), ses
+ * variables classées, ou la raison du refus ; il est valable tant que
+ * l'époque de compilation n'a pas bougé (une commande redéfinie la fait
+ * avancer). Au plus VEC_CACHE corps ; au-delà, le cache est vidé.
+ */
+#define VEC_CACHE 512
+
+typedef struct VecScriptEntry {
+    Tcl_Size epoch;
+    const char *why;		/* NULL : le corps se compile */
+    MProg g;
+    int root, asIs;
+    int *written, *temp, *isInt;	/* par variable de g.names */
+} VecScriptEntry;
+
+static void
+VecScriptEntryFree(VecScriptEntry *ce)
+{
+    MProgFree(&ce->g);
+    if (ce->written != NULL) {
+	Tcl_Free(ce->written);
+	Tcl_Free(ce->temp);
+	Tcl_Free(ce->isInt);
+    }
+    Tcl_Free(ce);
+}
+
+static void
+VecScriptCacheClear(Tcl_HashTable *t)
+{
+    Tcl_HashSearch hs;
+    Tcl_HashEntry *h;
+
+    for (h = Tcl_FirstHashEntry(t, &hs); h != NULL;
+	    h = Tcl_NextHashEntry(&hs)) {
+	VecScriptEntryFree((VecScriptEntry *) Tcl_GetHashValue(h));
+    }
+    Tcl_DeleteHashTable(t);
+    Tcl_InitHashTable(t, TCL_STRING_KEYS);
+}
+
+static void
+VecScriptCacheDelete(void *cd, TCL_UNUSED(Tcl_Interp *))
+{
+    Tcl_HashTable *t = (Tcl_HashTable *) cd;
+
+    VecScriptCacheClear(t);
+    Tcl_DeleteHashTable(t);
+    Tcl_Free(t);
+}
+
+static VecScriptEntry *
+VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
+{
+    Tcl_HashTable *t = (Tcl_HashTable *) Tcl_GetAssocData(interp,
+	    "tclVecScript", NULL);
+    Tcl_Namespace *ns = Tcl_GetCurrentNamespace(interp);
+    Tcl_Size epoch = ((Interp *) interp)->compileEpoch, blen;
+    Tcl_DString key;
+    Tcl_HashEntry *h;
+    VecScriptEntry *ce;
+    const char *body = Tcl_GetStringFromObj(bodyObj, &blen);
+    Tcl_Obj *prof = NULL, *writes, *temps, *ints, *collects, *exo, *pure;
+    int isNew, b = 0, i;
+
+    if (t == NULL) {
+	t = (Tcl_HashTable *) Tcl_Alloc(sizeof(Tcl_HashTable));
+	Tcl_InitHashTable(t, TCL_STRING_KEYS);
+	Tcl_SetAssocData(interp, "tclVecScript", VecScriptCacheDelete, t);
+    }
+    Tcl_DStringInit(&key);
+    Tcl_DStringAppend(&key, ns->fullName, TCL_AUTO_LENGTH);
+    Tcl_DStringAppend(&key, "\n", 1);
+    Tcl_DStringAppend(&key, body, blen);
+    h = Tcl_FindHashEntry(t, Tcl_DStringValue(&key));
+    if (h != NULL) {
+	ce = (VecScriptEntry *) Tcl_GetHashValue(h);
+	if (ce->epoch == epoch) {
+	    Tcl_DStringFree(&key);
+	    return ce;
+	}
+	VecScriptEntryFree(ce);
+	Tcl_DeleteHashEntry(h);
+    }
+    if (t->numEntries >= VEC_CACHE) {
+	VecScriptCacheClear(t);
+    }
+    ce = (VecScriptEntry *) Tcl_Alloc(sizeof(VecScriptEntry));
+    memset(ce, 0, sizeof(VecScriptEntry));
+    ce->epoch = epoch;
+    h = Tcl_CreateHashEntry(t, Tcl_DStringValue(&key), &isNew);
+    Tcl_SetHashValue(h, ce);
+    Tcl_DStringFree(&key);
+
+    TclScriptProfile(interp, body, blen, &prof);
+    Tcl_IncrRefCount(prof);
+    pure = VecDictList(prof, "pure");
+    if (pure == NULL || Tcl_GetBooleanFromObj(NULL, pure, &b) != TCL_OK
+	    || !b) {
+	ce->why = "the body is not pure (scriptprofile)";
+	goto done;
+    }
+    writes = VecDictList(prof, "writes");
+    temps = VecDictList(prof, "temps");
+    ints = VecDictList(prof, "integers");
+    collects = VecDictList(prof, "collects");
+    exo = VecDictList(prof, "expr");
+    if (collects != NULL && collects->length > 0) {
+	ce->why = "a list collected by lappend (not yet compiled)";
+	goto done;
+    }
+    if (exo == NULL || exo->length == 0) {
+	ce->why = "an empty body";
+	goto done;
+    }
+    /* l'expression équivalente, lue avec affectations et séquences */
+    ce->g.p = Tcl_GetString(exo);
+    ce->g.stmts = 1;
+    ce->root = MSeq(&ce->g);
+    MSkip(&ce->g);
+    if (ce->g.bad || *ce->g.p != '\0' || ce->root < 0) {
+	ce->why = "the equivalent expression is outside the compiled subset";
+	goto done;
+    }
+    ce->g.p = NULL;
+    /* une affectation qui peut garder un opérande tel quel (v = $w,
+     * max, ?:) : la chaîne d'un nombre lu doit alors être son écriture
+     * canonique, sinon la boucle ordinaire (qui garderait "03", "1.50") */
+    ce->asIs = !MAllAssignFresh(&ce->g);
+    ce->written = (int *) Tcl_Alloc(sizeof(int) * (size_t) (ce->g.nnames + 1));
+    ce->temp = (int *) Tcl_Alloc(sizeof(int) * (size_t) (ce->g.nnames + 1));
+    ce->isInt = (int *) Tcl_Alloc(sizeof(int) * (size_t) (ce->g.nnames + 1));
+    for (i = 0; i < ce->g.nnames; i++) {
+	ce->written[i] = VecListHas(writes, ce->g.names[i]);
+	ce->temp[i] = VecListHas(temps, ce->g.names[i]);
+	ce->isInt[i] = VecListHas(ints, ce->g.names[i]);
+    }
+  done:
+    Tcl_DecrRefCount(prof);
+    return ce;
+}
+
+static int
+VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
+	const char **whyPtr, Tcl_Size *nPtr)
+{
+    Tcl_Obj **lists = NULL, ***elems = NULL, **saved = NULL;
+    Tcl_Size nl = (objc - 2) / 2, n = -1, k, e;
+    int *loopOf = NULL, *written, i, rc = TCL_CONTINUE, root, asIs;
+    MNum *vars = NULL;
+    const MProg *gp;
+    VecScriptEntry *ce;
+
+    if (objc < 4 || (objc % 2) != 0) {
+	return TCL_CONTINUE;
+    }
+    for (k = 0; k < nl; k++) {
+	Tcl_Size len;
+
+	/* d'abord le moins cher : assez d'éléments, même longueur */
+	if (Tcl_ListObjLength(NULL, objv[2 + 2 * k], &len) != TCL_OK
+		|| len < VEC_MIN || (n >= 0 && len != n)) {
+	    return TCL_CONTINUE;
+	}
+	n = len;
+    }
+    n = -1;
+    ce = VecScriptGet(interp, objv[objc - 1]);
+    if (ce->why != NULL) {
+	*whyPtr = ce->why;
+	return TCL_CONTINUE;
+    }
+    gp = &ce->g;
+    root = ce->root;
+    asIs = ce->asIs;
+    written = ce->written;
+    /* les listes : une variable simple chacune, même longueur */
+    lists = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * (size_t) nl);
+    elems = (Tcl_Obj ***) Tcl_Alloc(sizeof(Tcl_Obj **) * (size_t) nl);
+    memset(lists, 0, sizeof(Tcl_Obj *) * (size_t) nl);
+    for (k = 0; k < nl; k++) {
+	Tcl_Obj **vv;
+	Tcl_Size nv, len;
+
+	lists[k] = NULL;
+	if (Tcl_ListObjGetElements(NULL, objv[1 + 2 * k], &nv, &vv) != TCL_OK
+		|| nv != 1 || !VecPlainVar(interp, vv[0])) {
+	    *whyPtr = "one simple untraced variable per list";
+	    goto done;
+	}
+	lists[k] = Tcl_DuplicateObj(objv[2 + 2 * k]);
+	Tcl_IncrRefCount(lists[k]);
+	if (Tcl_ListObjGetElements(NULL, lists[k], &len, &elems[k])
+		!= TCL_OK || (n >= 0 && len != n)) {
+	    *whyPtr = "lists of one length";
+	    goto done;
+	}
+	n = len;
+    }
+    if (n < VEC_MIN) {
+	*whyPtr = "short lists";
+	goto done;
+    }
+    /* les variables du corps */
+    vars = (MNum *) Tcl_Alloc(sizeof(MNum) * (size_t) (gp->nnames + 1));
+    loopOf = (int *) Tcl_Alloc(sizeof(int) * (size_t) (gp->nnames + 1));
+    saved = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * (size_t) (gp->nnames + 1));
+    memset(vars, 0, sizeof(MNum) * (size_t) (gp->nnames + 1));
+    memset(saved, 0, sizeof(Tcl_Obj *) * (size_t) (gp->nnames + 1));
+    for (i = 0; i < gp->nnames; i++) {
+	Tcl_Obj *name = gp->names[i], *cur;
+
+	saved[i] = NULL;
+	loopOf[i] = -1;
+	for (k = 0; k < nl; k++) {
+	    Tcl_Obj *vn;
+
+	    Tcl_ListObjIndex(NULL, objv[1 + 2 * k], 0, &vn);
+	    if (strcmp(Tcl_GetString(vn), Tcl_GetString(name)) == 0) {
+		loopOf[i] = (int) k;
+	    }
+	}
+	if (!VecPlainVar(interp, name) && !(written[i]
+		&& VecNumericContract(interp, name))) {
+	    *whyPtr = "a variable traced, or typed beyond a plain number";
+	    goto done;
+	}
+	if (loopOf[i] >= 0) {
+	    continue;
+	}
+	cur = Tcl_ObjGetVar2(interp, name, NULL, 0);
+	if (cur != NULL) {
+	    saved[i] = cur;
+	    Tcl_IncrRefCount(cur);
+	    if (!MNumOf(cur, &vars[i]) || (asIs && !MCanonText(cur))) {
+		*whyPtr = "a variable that is not a number (in canonical "
+			"form)";
+		goto done;
+	    }
+	} else if (!ce->temp[i]) {
+	    *whyPtr = "a variable read before it exists";
+	    goto done;
+	}
+	if (ce->isInt[i] && cur != NULL && vars[i].isD) {
+	    *whyPtr = "incr: a variable that is not an integer";
+	    goto done;
+	}
+    }
+    /* la boucle, en nombres bruts */
+    for (e = 0; e < n; e++) {
+	MNum out;
+
+	for (i = 0; i < gp->nnames; i++) {
+	    if (loopOf[i] >= 0 && (!MNumOf(elems[loopOf[i]][e], &vars[i])
+		    || (asIs && !MCanonText(elems[loopOf[i]][e])))) {
+		*whyPtr = "an element that is not a number (in canonical "
+			"form)";
+		goto done;
+	    }
+	}
+	if (!MEval(gp, root, vars, &out)) {
+	    *whyPtr = "an element errs (overflow, division by zero...)";
+	    goto done;
+	}
+
+    }
+    /* la fin : les variables écrites par leurs contrats, les variables de
+     * boucle à leur dernier élément ; un refus remet tout */
+    for (i = 0; i < gp->nnames; i++) {
+	Tcl_Obj *v;
+
+	if (written[i]) {
+	    v = vars[i].isD ? Tcl_NewDoubleObj(vars[i].d)
+		    : Tcl_NewWideIntObj(vars[i].w);
+	} else if (loopOf[i] >= 0) {
+	    v = elems[loopOf[i]][n - 1];
+	} else {
+	    continue;
+	}
+	if (Tcl_ObjSetVar2(interp, gp->names[i], NULL, v, 0) == NULL) {
+	    int j;
+
+	    for (j = 0; j < i; j++) {
+		if (written[j] || loopOf[j] >= 0) {
+		    if (saved[j] != NULL) {
+			Tcl_ObjSetVar2(interp, gp->names[j], NULL, saved[j], 0);
+		    } else {
+			Tcl_UnsetVar2(interp, Tcl_GetString(gp->names[j]), NULL,
+				0);
+		    }
+		}
+	    }
+	    Tcl_ResetResult(interp);
+	    *whyPtr = "a final write refused (a contract)";
+	    goto done;
+	}
+    }
+    /* une variable de boucle absente du corps prend aussi son dernier
+     * élément */
+    for (k = 0; k < nl; k++) {
+	Tcl_Obj *vn;
+
+	Tcl_ListObjIndex(NULL, objv[1 + 2 * k], 0, &vn);
+	for (i = 0; i < gp->nnames; i++) {
+	    if (loopOf[i] == (int) k) {
+		break;
+	    }
+	}
+	if (i == gp->nnames) {
+	    Tcl_ObjSetVar2(interp, vn, NULL, elems[k][n - 1], 0);
+	}
+    }
+    Tcl_ResetResult(interp);
+    *nPtr = n;
+    rc = TCL_OK;
+
+  done:
+    if (saved != NULL) {
+	for (i = 0; i < gp->nnames; i++) {
+	    if (saved[i] != NULL) {
+		Tcl_DecrRefCount(saved[i]);
+	    }
+	}
+	Tcl_Free(saved);
+    }
+    if (lists != NULL) {
+	for (k = 0; k < nl; k++) {
+	    if (lists[k] != NULL) {
+		Tcl_DecrRefCount(lists[k]);
+	    }
+	}
+	Tcl_Free(lists);
+	Tcl_Free(elems);
+    }
+    if (vars != NULL) {
+	Tcl_Free(vars);
+	Tcl_Free(loopOf);
+    }
+    return rc;
+}
+
+static int VecBodyForm(Tcl_Interp *interp, int isLmap, Tcl_Obj *body,
+	Tcl_Obj **exprPtr, Tcl_Obj **foldPtr, int *assignPtr);
+
+/* le corps a-t-il une forme que type map prend (VecBodyForm) ? */
+static int
+VecTypemapForm(Tcl_Interp *interp, Tcl_Obj *body)
+{
+    Tcl_Obj *ex = NULL, *fv = NULL;
+    int assign = 0, ok;
+
+    ok = VecBodyForm(interp, 0, body, &ex, &fv, &assign);
+    if (ex != NULL) {
+	TclDiscard(ex);
+    }
+    if (fv != NULL) {
+	TclDiscard(fv);
+    }
+    return ok;
+}
+
+static int
+VecScriptLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    MapRep rep, *save;
+    MapLog *l;
+    const char *why = NULL;
+    Tcl_Size n = 0;
+    int rc;
+
+    if (isLmap || TclTypeOpsMode() == TCL_TYPE_OPS_OFF
+	    || getenv("TCL_TYPE_NOVECLOOP") != NULL
+	    || getenv("TCL_TYPE_NOSCRIPTLOOP") != NULL) {
+	return TCL_CONTINUE;
+    }
+    l = MapRepEnter(interp, &rep, &save, 0);
+    rc = VecScriptRun(interp, objc, objv, &why, &n);
+    MapRepLeave(save);
+    if (l != NULL) {
+	if (rc == TCL_OK) {
+	    rep.pass = "script";
+	    rep.elements = n;
+	    rep.elementwise = n;
+	    MapLogAdd(interp, l, "foreach", &rep, NULL);
+	} else if (why != NULL && !VecTypemapForm(interp, objv[objc - 1])) {
+	    /* (un corps de la forme de type map : son relevé suffit) */
+	    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+
+	    MapLogAdd(interp, l, "foreach", NULL, why);
+	    Tcl_RestoreInterpState(interp, st);
+	}
+	MapRepFree(&rep);
+    }
+    return rc;
 }
 
 /* ::tcl::unsupported::scriptprofile SCRIPT (v18l) */
@@ -17649,6 +18266,19 @@ TclVecCompilable(Tcl_Interp *interp, int isLmap, const char *body,
 	ok = MapExprPure(Tcl_GetString(ex), &fresh)
 		&& !(assign == 1 && !fresh);
 	Tcl_DecrRefCount(ex);
+    }
+    if (!ok && !isLmap) {
+	/* v18l : un corps pur au sens du profil des commandes */
+	Tcl_Obj *d = NULL, *pure, *col;
+	int pb = 0;
+
+	TclScriptProfile(interp, body, len, &d);
+	Tcl_IncrRefCount(d);
+	pure = VecDictList(d, "pure");
+	col = VecDictList(d, "collects");
+	ok = pure != NULL && Tcl_GetBooleanFromObj(NULL, pure, &pb) == TCL_OK
+		&& pb && (col == NULL || col->length == 0);
+	Tcl_DecrRefCount(d);
     }
     if (fv != NULL) {
 	TclDiscard(fv);
