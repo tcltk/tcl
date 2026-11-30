@@ -16547,6 +16547,574 @@ VecSimpleWord(Tcl_Token *t, int *braced)
     return Tcl_NewStringObj(t[1].start, t[1].size);
 }
 
+/*
+ * v18l, étape 2 : chaque commande rend le diagnostic de sa vectorisabilité.
+ * Un script (un corps de boucle) est traduit, commande par commande, en
+ * une expression de la TIP 759 équivalente, que le profil d'expr analyse :
+ *
+ *   set v [expr {E}]      v = (E)          set v $w     v = $w
+ *   incr v ?N?            v = $v + (N)     (v entier : relevé)
+ *   expr {E}  ou  (E)     (E)
+ *   if {c} {B} ?elseif {c2} {B2}? ?else {B3}?
+ *                         (c) ? (B') : ((c2) ? (B2') : (B3'))
+ *   lappend L W...        une collecte : L relevée, les W comptés comme lus
+ *
+ * Une commande est reconnue par sa procédure C (une commande redéfinie
+ * n'a plus de profil) ; toute autre commande rend le script impur, avec
+ * sa raison. Une table à part, indexée par la procédure C, sans toucher la
+ * structure Command : une extension pourra y inscrire les siennes.
+ */
+typedef struct ScriptProf {
+    Tcl_DString ex;		/* l'expression équivalente */
+    int n;			/* instructions écrites */
+    const char *why;		/* la première raison d'impureté */
+    Tcl_Obj *whyCmd;		/* la commande en cause */
+    Tcl_Obj *collects;		/* listes collectées (lappend) */
+    Tcl_Obj *integers;		/* variables d'incr : entières */
+    int depth;
+} ScriptProf;
+
+typedef int (CmdProfileProc)(Tcl_Interp *interp, Tcl_Parse *parse,
+	ScriptProf *sp);
+
+static int ScriptProfileInto(Tcl_Interp *interp, const char *script,
+	Tcl_Size len, ScriptProf *sp);
+
+static void
+SpImpure(ScriptProf *sp, const char *why, const char *cmd, Tcl_Size len)
+{
+    if (sp->why == NULL) {
+	sp->why = why;
+	if (cmd != NULL) {
+	    sp->whyCmd = Tcl_NewStringObj(cmd, len);
+	    Tcl_IncrRefCount(sp->whyCmd);
+	}
+    }
+}
+
+static void
+SpStatement(ScriptProf *sp)
+{
+    if (sp->n++ > 0) {
+	Tcl_DStringAppend(&sp->ex, "; ", 2);
+    }
+}
+
+/* the i-th word token of a parsed command */
+static Tcl_Token *
+SpWord(Tcl_Parse *parse, int i)
+{
+    Tcl_Token *t = parse->tokenPtr;
+    int k;
+
+    for (k = 0; k < i; k++) {
+	t += t->numComponents + 1;
+    }
+    return t;
+}
+
+/* a literal word (braced or bare, no substitution): its text */
+static int
+SpLiteral(Tcl_Token *t, const char **sPtr, Tcl_Size *lenPtr)
+{
+    if (t->type != TCL_TOKEN_SIMPLE_WORD) {
+	return 0;
+    }
+    *sPtr = t[1].start;
+    *lenPtr = t[1].size;
+    return 1;
+}
+
+/*
+ * A value word, as an expression operand: [expr {E}] -> (E), $v -> $v, a
+ * number -> itself. 0: none of these.
+ */
+static int
+SpValue(Tcl_Interp *interp, Tcl_Token *t, Tcl_DString *out)
+{
+    const char *s;
+    Tcl_Size len;
+
+    if (SpLiteral(t, &s, &len)) {
+	Tcl_Obj *o = Tcl_NewStringObj(s, len);
+	void *num;
+	int type, ok;
+
+	Tcl_IncrRefCount(o);
+	ok = Tcl_GetNumberFromObj(NULL, o, &num, &type) == TCL_OK;
+	Tcl_DecrRefCount(o);
+	if (ok) {
+	    Tcl_DStringAppend(out, s, len);
+	}
+	return ok;
+    }
+    if (t->type == TCL_TOKEN_WORD && t->numComponents == 2
+	    && t[1].type == TCL_TOKEN_VARIABLE && t[1].numComponents == 1) {
+	Tcl_DStringAppend(out, t[1].start, t[1].size);	/* $v */
+	return 1;
+    }
+    if (t->type == TCL_TOKEN_WORD && t->numComponents == 1
+	    && t[1].type == TCL_TOKEN_COMMAND) {
+	/* [expr {E}] : one command, expr, one braced word */
+	Tcl_Parse inner;
+	const char *b = t[1].start + 1, *e = t[1].start + t[1].size - 1;
+	int ok = 0;
+
+	if (Tcl_ParseCommand(NULL, b, e - b, 0, &inner) != TCL_OK) {
+	    return 0;
+	}
+	if (inner.numWords == 2 && inner.commandStart + inner.commandSize
+		>= e - 1) {
+	    Tcl_Token *w0 = inner.tokenPtr, *w1 = SpWord(&inner, 1);
+	    const char *n;
+	    Tcl_Size nl;
+	    Tcl_CmdInfo info;
+	    Tcl_Obj *nm;
+
+	    if (SpLiteral(w0, &n, &nl) && w1->type == TCL_TOKEN_SIMPLE_WORD
+		    && w1[1].start[-1] == '{') {
+		nm = Tcl_NewStringObj(n, nl);
+		Tcl_IncrRefCount(nm);
+		if (Tcl_GetCommandInfo(interp, Tcl_GetString(nm), &info)
+			&& info.objProc == Tcl_ExprObjCmd) {
+		    Tcl_DStringAppend(out, "(", 1);
+		    Tcl_DStringAppend(out, w1[1].start, w1[1].size);
+		    Tcl_DStringAppend(out, ")", 1);
+		    ok = 1;
+		}
+		Tcl_DecrRefCount(nm);
+	    }
+	}
+	Tcl_FreeParse(&inner);
+	return ok;
+    }
+    return 0;
+}
+
+/* a variable name word: literal and simple */
+static int
+SpName(Tcl_Token *t, const char **sPtr, Tcl_Size *lenPtr)
+{
+    Tcl_Size k;
+
+    if (!SpLiteral(t, sPtr, lenPtr) || *lenPtr == 0) {
+	return 0;
+    }
+    for (k = 0; k < *lenPtr; k++) {
+	char c = (*sPtr)[k];
+
+	if (c == ':' || c == '(' || c == ')' || c == '{' || c == '}') {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+static int
+ProfSetCmd(Tcl_Interp *interp, Tcl_Parse *parse, ScriptProf *sp)
+{
+    const char *n;
+    Tcl_Size nl, mark;
+
+    if (parse->numWords == 2) {
+	return 1;			/* set v : une lecture, sans effet */
+    }
+    if (parse->numWords != 3 || !SpName(SpWord(parse, 1), &n, &nl)) {
+	SpImpure(sp, "set: a name that is not a simple scalar", NULL, 0);
+	return 0;
+    }
+    SpStatement(sp);
+    mark = Tcl_DStringLength(&sp->ex);
+    Tcl_DStringAppend(&sp->ex, n, nl);
+    Tcl_DStringAppend(&sp->ex, " = ", 3);
+    if (!SpValue(interp, SpWord(parse, 2), &sp->ex)) {
+	Tcl_DStringSetLength(&sp->ex, mark);
+	SpImpure(sp, "set: a value that is not [expr {...}], $v or a number",
+		NULL, 0);
+	return 0;
+    }
+    return 1;
+}
+
+static int
+ProfIncrCmd(Tcl_Interp *interp, Tcl_Parse *parse, ScriptProf *sp)
+{
+    const char *n;
+    Tcl_Size nl, mark;
+
+    if ((parse->numWords != 2 && parse->numWords != 3)
+	    || !SpName(SpWord(parse, 1), &n, &nl)) {
+	SpImpure(sp, "incr: a name that is not a simple scalar", NULL, 0);
+	return 0;
+    }
+    SpStatement(sp);
+    mark = Tcl_DStringLength(&sp->ex);
+    Tcl_DStringAppend(&sp->ex, n, nl);
+    Tcl_DStringAppend(&sp->ex, " = $", 4);
+    Tcl_DStringAppend(&sp->ex, n, nl);
+    Tcl_DStringAppend(&sp->ex, " + ", 3);
+    if (parse->numWords == 2) {
+	Tcl_DStringAppend(&sp->ex, "1", 1);
+    } else if (!SpValue(interp, SpWord(parse, 2), &sp->ex)) {
+	Tcl_DStringSetLength(&sp->ex, mark);
+	SpImpure(sp, "incr: an increment that is not [expr {...}], $v or a "
+		"number", NULL, 0);
+	return 0;
+    }
+    Tcl_ListObjAppendElement(NULL, sp->integers, Tcl_NewStringObj(n, nl));
+    return 1;
+}
+
+static int
+ProfExprCmd(TCL_UNUSED(Tcl_Interp *), Tcl_Parse *parse, ScriptProf *sp)
+{
+    Tcl_Token *w = SpWord(parse, 1);
+
+    if (parse->numWords != 2 || w->type != TCL_TOKEN_SIMPLE_WORD
+	    || w[1].start[-1] != '{') {
+	SpImpure(sp, "expr: an expression that is not one braced word",
+		NULL, 0);
+	return 0;
+    }
+    SpStatement(sp);
+    Tcl_DStringAppend(&sp->ex, "(", 1);
+    Tcl_DStringAppend(&sp->ex, w[1].start, w[1].size);
+    Tcl_DStringAppend(&sp->ex, ")", 1);
+    return 1;
+}
+
+/* a braced script word, translated: (B') ; an empty one: 0 */
+static int
+SpBody(Tcl_Interp *interp, Tcl_Token *t, ScriptProf *sp)
+{
+    ScriptProf in;
+    int ok;
+
+    if (t->type != TCL_TOKEN_SIMPLE_WORD || t[1].start[-1] != '{') {
+	SpImpure(sp, "if: a body that is not one braced word", NULL, 0);
+	return 0;
+    }
+    memset(&in, 0, sizeof(in));
+    Tcl_DStringInit(&in.ex);
+    in.collects = sp->collects;
+    in.integers = sp->integers;
+    in.depth = sp->depth + 1;
+    ok = ScriptProfileInto(interp, t[1].start, t[1].size, &in);
+    if (!ok) {
+	SpImpure(sp, in.why, in.whyCmd ? Tcl_GetString(in.whyCmd) : NULL,
+		TCL_AUTO_LENGTH);
+    } else {
+	Tcl_DStringAppend(&sp->ex, "(", 1);
+	if (in.n == 0) {
+	    Tcl_DStringAppend(&sp->ex, "0", 1);
+	} else {
+	    Tcl_DStringAppend(&sp->ex, Tcl_DStringValue(&in.ex),
+		    Tcl_DStringLength(&in.ex));
+	}
+	Tcl_DStringAppend(&sp->ex, ")", 1);
+    }
+    if (in.whyCmd != NULL) {
+	Tcl_DecrRefCount(in.whyCmd);
+    }
+    Tcl_DStringFree(&in.ex);
+    return ok;
+}
+
+static int
+ProfIfCmd(Tcl_Interp *interp, Tcl_Parse *parse, ScriptProf *sp)
+{
+    int i = 1, closes = 0;
+    const char *s;
+    Tcl_Size len;
+
+    SpStatement(sp);
+    while (1) {
+	Tcl_Token *c;
+
+	if (i >= parse->numWords) {
+	    goto bad;
+	}
+	c = SpWord(parse, i++);
+	if (c->type != TCL_TOKEN_SIMPLE_WORD || c[1].start[-1] != '{') {
+	    SpImpure(sp, "if: a condition that is not one braced word",
+		    NULL, 0);
+	    return 0;
+	}
+	Tcl_DStringAppend(&sp->ex, "(", 1);
+	Tcl_DStringAppend(&sp->ex, c[1].start, c[1].size);
+	Tcl_DStringAppend(&sp->ex, ") ? ", 4);
+	if (i < parse->numWords && SpLiteral(SpWord(parse, i), &s, &len)
+		&& len == 4 && memcmp(s, "then", 4) == 0) {
+	    i++;
+	}
+	if (i >= parse->numWords) {
+	    goto bad;
+	}
+	if (!SpBody(interp, SpWord(parse, i++), sp)) {
+	    return 0;
+	}
+	Tcl_DStringAppend(&sp->ex, " : ", 3);
+	if (i >= parse->numWords) {
+	    Tcl_DStringAppend(&sp->ex, "0", 1);
+	    break;
+	}
+	if (!SpLiteral(SpWord(parse, i), &s, &len)) {
+	    goto bad;
+	}
+	if (len == 6 && memcmp(s, "elseif", 6) == 0) {
+	    i++;
+	    Tcl_DStringAppend(&sp->ex, "(", 1);
+	    closes++;
+	    continue;
+	}
+	if (len == 4 && memcmp(s, "else", 4) == 0) {
+	    i++;
+	}
+	if (i != parse->numWords - 1) {
+	    goto bad;
+	}
+	if (!SpBody(interp, SpWord(parse, i), sp)) {
+	    return 0;
+	}
+	break;
+    }
+    while (closes-- > 0) {
+	Tcl_DStringAppend(&sp->ex, ")", 1);
+    }
+    return 1;
+  bad:
+    SpImpure(sp, "if: a form not understood", NULL, 0);
+    return 0;
+}
+
+static int
+ProfLappendCmd(Tcl_Interp *interp, Tcl_Parse *parse, ScriptProf *sp)
+{
+    const char *n;
+    Tcl_Size nl;
+    int i;
+
+    if (parse->numWords < 2 || !SpName(SpWord(parse, 1), &n, &nl)) {
+	SpImpure(sp, "lappend: a name that is not a simple scalar", NULL, 0);
+	return 0;
+    }
+    Tcl_ListObjAppendElement(NULL, sp->collects, Tcl_NewStringObj(n, nl));
+    for (i = 2; i < parse->numWords; i++) {
+	Tcl_Size mark;
+
+	SpStatement(sp);
+	mark = Tcl_DStringLength(&sp->ex);
+	if (!SpValue(interp, SpWord(parse, i), &sp->ex)) {
+	    Tcl_DStringSetLength(&sp->ex, mark);
+	    SpImpure(sp, "lappend: a value that is not [expr {...}], $v or "
+		    "a number", NULL, 0);
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+static const struct {
+    const char *name;		/* (pour le relevé) */
+    Tcl_ObjCmdProc *proc;
+    CmdProfileProc *profile;
+} cmdProfiles[] = {
+    {"set", Tcl_SetObjCmd, ProfSetCmd},
+    {"incr", Tcl_IncrObjCmd, ProfIncrCmd},
+    {"expr", Tcl_ExprObjCmd, ProfExprCmd},
+    {"if", Tcl_IfObjCmd, ProfIfCmd},
+    {"lappend", Tcl_LappendObjCmd, ProfLappendCmd},
+    {NULL, NULL, NULL}
+};
+
+static int
+ScriptProfileInto(Tcl_Interp *interp, const char *script, Tcl_Size len,
+	ScriptProf *sp)
+{
+    const char *p = script, *end = script + len;
+    Tcl_Parse parse;
+
+    if (sp->depth > 32) {
+	SpImpure(sp, "too deep", NULL, 0);
+	return 0;
+    }
+    while (p < end) {
+	const char *n;
+	Tcl_Size nl;
+	Tcl_CmdInfo info;
+	Tcl_Obj *nm;
+	int k, found = -1;
+
+	if (Tcl_ParseCommand(NULL, p, end - p, 0, &parse) != TCL_OK) {
+	    SpImpure(sp, "a script that does not parse", NULL, 0);
+	    return 0;
+	}
+	p = parse.commandStart + parse.commandSize;
+	if (parse.numWords == 0) {
+	    Tcl_FreeParse(&parse);
+	    continue;
+	}
+	if (parse.tokenPtr[0].type == TCL_TOKEN_WORD
+		&& parse.tokenPtr[0].numComponents == 1
+		&& parse.tokenPtr[1].type == TCL_TOKEN_SUB_EXPR) {
+	    /* (E) : une expression de la TIP 759 */
+	    SpStatement(sp);
+	    Tcl_DStringAppend(&sp->ex, parse.tokenPtr[1].start,
+		    parse.tokenPtr[1].size);
+	    Tcl_FreeParse(&parse);
+	    continue;
+	}
+	if (!SpLiteral(parse.tokenPtr, &n, &nl)) {
+	    SpImpure(sp, "a command name that is computed", NULL, 0);
+	    Tcl_FreeParse(&parse);
+	    return 0;
+	}
+	nm = Tcl_NewStringObj(n, nl);
+	Tcl_IncrRefCount(nm);
+	if (Tcl_GetCommandInfo(interp, Tcl_GetString(nm), &info)) {
+	    for (k = 0; cmdProfiles[k].name != NULL; k++) {
+		if (info.objProc == cmdProfiles[k].proc) {
+		    found = k;
+		    break;
+		}
+	    }
+	}
+	if (found < 0) {
+	    SpImpure(sp, "a command without a profile", n, nl);
+	    Tcl_DecrRefCount(nm);
+	    Tcl_FreeParse(&parse);
+	    return 0;
+	}
+	if (!cmdProfiles[found].profile(interp, &parse, sp)) {
+	    if (sp->whyCmd == NULL) {
+		sp->whyCmd = nm;
+		Tcl_IncrRefCount(nm);
+	    }
+	    Tcl_DecrRefCount(nm);
+	    Tcl_FreeParse(&parse);
+	    return 0;
+	}
+	Tcl_DecrRefCount(nm);
+	Tcl_FreeParse(&parse);
+    }
+    return 1;
+}
+
+/*
+ * The profile of a script: the profile of its equivalent expression
+ * (TclExprProfile), with "expr" (that expression), "collects" (lists
+ * filled by lappend, which must not be read as numbers) and "integers"
+ * (incr variables). Impure: "why" and "command".
+ */
+int
+TclScriptProfile(Tcl_Interp *interp, const char *script, Tcl_Size len,
+	Tcl_Obj **profilePtr)
+{
+    ScriptProf sp;
+    Tcl_Obj *d = NULL;
+    int ok;
+
+    memset(&sp, 0, sizeof(sp));
+    Tcl_DStringInit(&sp.ex);
+    sp.collects = Tcl_NewListObj(0, NULL);
+    sp.integers = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(sp.collects);
+    Tcl_IncrRefCount(sp.integers);
+    ok = ScriptProfileInto(interp, script, len, &sp);
+    if (ok && sp.n > 0) {
+	if (TclExprProfile(interp, Tcl_DStringValue(&sp.ex),
+		Tcl_DStringLength(&sp.ex), &d) != TCL_OK) {
+	    /* (une expression qui ne s'analyse pas : la boucle le dira) */
+	    Tcl_ResetResult(interp);
+	    d = NULL;
+	    ok = 0;
+	    SpImpure(&sp, "an expression that does not parse", NULL, 0);
+	}
+    }
+    if (d == NULL) {
+	d = Tcl_NewDictObj();
+	TclDictPut(NULL, d, "pure", Tcl_NewBooleanObj(ok));
+	TclDictPut(NULL, d, "why", Tcl_NewStringObj(sp.why ? sp.why : "",
+		-1));
+    } else {
+	/* lappend L : L ne doit être ni lue ni écrite comme un nombre */
+	Tcl_Obj **cv, *w, *r;
+	Tcl_Size nc, k;
+
+	Tcl_Obj *kw = Tcl_NewStringObj("writes", -1);
+	Tcl_Obj *kr = Tcl_NewStringObj("reads", -1);
+	Tcl_Obj *km = Tcl_NewStringObj("mapexpr", -1);
+
+	Tcl_IncrRefCount(kw);
+	Tcl_IncrRefCount(kr);
+	Tcl_IncrRefCount(km);
+	Tcl_DictObjGet(NULL, d, kw, &w);
+	Tcl_DictObjGet(NULL, d, kr, &r);
+	Tcl_ListObjGetElements(NULL, sp.collects, &nc, &cv);
+	for (k = 0; k < nc; k++) {
+	    Tcl_Obj *both[2] = {w, r};
+	    int j;
+
+	    for (j = 0; j < 2; j++) {
+		Tcl_Obj **ev;
+		Tcl_Size ne, m;
+
+		if (both[j] == NULL) {
+		    continue;
+		}
+		Tcl_ListObjGetElements(NULL, both[j], &ne, &ev);
+		for (m = 0; m < ne; m++) {
+		    if (strcmp(Tcl_GetString(ev[m]),
+			    Tcl_GetString(cv[k])) == 0) {
+			SpImpure(&sp, "a collected list also used as a number",
+				NULL, 0);
+		    }
+		}
+	    }
+	}
+	if (sp.why != NULL) {
+	    TclDictPut(NULL, d, "pure", Tcl_NewBooleanObj(0));
+	    TclDictPut(NULL, d, "why", Tcl_NewStringObj(sp.why, -1));
+	}
+	Tcl_DictObjRemove(NULL, d, km);
+	Tcl_DecrRefCount(kw);
+	Tcl_DecrRefCount(kr);
+	Tcl_DecrRefCount(km);
+    }
+    TclDictPut(NULL, d, "command", sp.whyCmd ? sp.whyCmd : Tcl_NewObj());
+    TclDictPut(NULL, d, "expr", Tcl_NewStringObj(Tcl_DStringValue(&sp.ex),
+	    Tcl_DStringLength(&sp.ex)));
+    TclDictPut(NULL, d, "collects", sp.collects);
+    TclDictPut(NULL, d, "integers", sp.integers);
+    if (sp.whyCmd != NULL) {
+	Tcl_DecrRefCount(sp.whyCmd);
+    }
+    Tcl_DecrRefCount(sp.collects);
+    Tcl_DecrRefCount(sp.integers);
+    Tcl_DStringFree(&sp.ex);
+    *profilePtr = d;
+    return TCL_OK;
+}
+
+/* ::tcl::unsupported::scriptprofile SCRIPT (v18l) */
+static int
+ScriptProfileObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Tcl_Obj *d;
+    Tcl_Size len;
+    const char *s;
+
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "script");
+	return TCL_ERROR;
+    }
+    s = Tcl_GetStringFromObj(objv[1], &len);
+    TclScriptProfile(interp, s, len, &d);
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
 static int VecBodyForm(Tcl_Interp *interp, int isLmap, Tcl_Obj *body,
 	Tcl_Obj **exprPtr, Tcl_Obj **foldPtr, int *assignPtr);
 
@@ -18790,6 +19358,8 @@ TclTypesInit(Tcl_Interp *interp)
 	    TclAnnotLostObjCmd, NULL, NULL);	/* v18k */
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::exprprofile",
 	    TclExprProfileObjCmd, NULL, NULL);	/* v18l */
+    Tcl_CreateObjCommand2(interp, "::tcl::unsupported::scriptprofile",
+	    ScriptProfileObjCmd, NULL, NULL);	/* v18l */
     TclAnnotLostInit(interp);
     {
 	/*

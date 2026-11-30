@@ -1107,6 +1107,14 @@ sommable par colonnes) et `conditional` (sous `?:`, `&&`, `||`).
 C'est la première étape d'un plan : faire décider la compilation des boucles par ce profil plutôt
 que par la lecture du texte du corps.
 
+`::tcl::unsupported::scriptprofile SCRIPT` fait de même pour un corps de boucle : chaque
+commande qui a un profil (`set`, `incr`, `expr`, `(E)`, `if`, `lappend`) est traduite en son
+expression équivalente, et le tout est analysé comme une expression. Toute autre commande, ou une
+commande redéfinie, rend le corps impur ; `command` la nomme.
+
+    ::tcl::unsupported::scriptprofile {if {$x > 0} {incr p} else {incr n}}
+    ;# pure 1 … conditional {p n} expr {($x > 0) ? (p = $p + 1) : (n = $n + 1)} integers {p n}
+
 **Où est la falaise : `-report` et `mapreport`.** Les voies rapides se
 retirent sans rien dire quand elles ne peuvent pas rendre le même résultat ;
 le calcul reste juste, mais beaucoup plus lent. Deux moyens de voir ce qui

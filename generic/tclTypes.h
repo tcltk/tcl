@@ -573,6 +573,8 @@ int		TclMapFuncKnown(const char *name, Tcl_Size len);
 int		TclMapExprPure(const char *text);
 int		TclExprProfile(Tcl_Interp *interp, const char *script,
 		    Tcl_Size numBytes, Tcl_Obj **profilePtr);
+int		TclScriptProfile(Tcl_Interp *interp, const char *script,
+		    Tcl_Size len, Tcl_Obj **profilePtr);
 int		TclExprProfileObjCmd(void *cd, Tcl_Interp *interp,
 		    Tcl_Size objc, Tcl_Obj *const objv[]);
 int TclVecCompilable(Tcl_Interp *interp, int isLmap, const char *body,
