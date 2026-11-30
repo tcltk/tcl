@@ -755,6 +755,33 @@ DictCopyForWrite(
     (Tcl_IsShared(dictPtr) || TCL_ANNOT_P(dictPtr))
 
 
+/*
+ * v18k : la valeur d'une entrée d'un dict typé (dict.T) sort dans le type
+ * T, typée sur place dans le contenu quand il est privé (la chaîne ne
+ * change pas), comme les éléments d'une list.T. loop : une boucle laisse
+ * nus les scalaires simples.
+ */
+static Tcl_Obj *
+TypedDictValue(
+    Tcl_Obj *dictPtr,
+    Tcl_HashEntry *hPtr,
+    int loop)
+{
+    Tcl_Obj *v = (Tcl_Obj *) Tcl_GetHashValue(hPtr), *w;
+
+    if (!TCL_ANNOT_P(dictPtr)
+	    || Tcl_IsShared((Tcl_Obj *) dictPtr->internalRep.twoPtrValue.ptr1)) {
+	return v;
+    }
+    w = TclAnnotElemLike(dictPtr, v, loop);
+    if (w != v) {
+	Tcl_IncrRefCount(w);
+	Tcl_SetHashValue(hPtr, w);
+	TclDecrRefCount(v);
+    }
+    return w;
+}
+
 static Dict *
 GetDictFromObj(
     Tcl_Interp *interp,
@@ -1044,7 +1071,7 @@ Tcl_DictObjGet(
     if (hPtr == NULL) {
 	*valuePtrPtr = NULL;
     } else {
-	*valuePtrPtr = (Tcl_Obj *)Tcl_GetHashValue(hPtr);
+	*valuePtrPtr = TypedDictValue(dictPtr, hPtr, 0);	/* v18k */
     }
     return TCL_OK;
 }
@@ -1197,6 +1224,14 @@ Tcl_DictObjFirst(
     }
 
     cPtr = dict->entryChainHead;
+    if (cPtr != NULL && valuePtrPtr != NULL && TCL_ANNOT_P(dictPtr)) {
+	/* v18k : les valeurs d'un dict.T, typées une fois (dict for) */
+	ChainEntry *ePtr;
+
+	for (ePtr = cPtr; ePtr != NULL; ePtr = ePtr->nextPtr) {
+	    TypedDictValue(dictPtr, &ePtr->entry, 1);
+	}
+    }
     if (cPtr == NULL) {
 	searchPtr->epoch = 0;
 	*donePtr = 1;
@@ -2219,6 +2254,7 @@ DictValuesCmd(
     }
     Tcl_DictObjDone(&search);
 
+    listPtr = TclAnnotCollLike(interp, objv[1], listPtr, 1);	/* v18k */
     Tcl_SetObjResult(interp, listPtr);
     return TCL_OK;
 }
@@ -3408,6 +3444,7 @@ DictFilterCmd(
 		Tcl_DictObjNext(&search, &keyObj, &valueObj, &done);
 	    }
 	}
+	resultObj = TclAnnotCollLike(interp, objv[1], resultObj, 0);	/* v18k */
 	Tcl_SetObjResult(interp, resultObj);
 	return TCL_OK;
 
@@ -3433,6 +3470,7 @@ DictFilterCmd(
 	    }
 	    Tcl_DictObjNext(&search, &keyObj, &valueObj, &done);
 	}
+	resultObj = TclAnnotCollLike(interp, objv[1], resultObj, 0);	/* v18k */
 	Tcl_SetObjResult(interp, resultObj);
 	return TCL_OK;
 
@@ -3568,6 +3606,7 @@ DictFilterCmd(
 	Tcl_DictObjDone(&search);
 
 	if (result == TCL_OK) {
+	    resultObj = TclAnnotCollLike(interp, objv[1], resultObj, 0);
 	    Tcl_SetObjResult(interp, resultObj);
 	} else {
 	    TclDecrRefCount(resultObj);

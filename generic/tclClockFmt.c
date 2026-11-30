@@ -11,6 +11,7 @@
  */
 
 #include "tclInt.h"
+#include "tclTypes.h"	/* v18k : TCL_ANNOT_CONV */
 #include "tclStrIdxTree.h"
 #include "tclDate.h"
 
@@ -763,6 +764,7 @@ ClockFrmObjGetLocFmtKey(
 {
     Tcl_Obj *keyObj;
 
+    objPtr = TCL_ANNOT_CONV(objPtr);	/* v18k */
     if (objPtr->typePtr != &ClockFmtObjType) {
 	if (ClockFmtObj_SetFromAny(interp, objPtr) != TCL_OK) {
 	    return NULL;
@@ -877,6 +879,9 @@ Tcl_GetClockFrmScnFromObj(
     Tcl_Obj *objPtr)
 {
     ClockFmtScnStorage *fss;
+
+    objPtr = TCL_ANNOT_CONV(objPtr);	/* v18k : la représentation va au
+					 * contenu, la valeur annotée reste */
 
     if (objPtr->typePtr != &ClockFmtObjType) {
 	if (ClockFmtObj_SetFromAny(interp, objPtr) != TCL_OK) {

@@ -13,6 +13,7 @@
  */
 
 #include "tclInt.h"
+#include "tclTypes.h"	/* v18k : TCL_ANNOT_CONV */
 #include "tclIO.h"
 
 /*
@@ -1522,6 +1523,9 @@ TclGetChannelFromObj(
     if (interp == NULL) {
 	return TCL_ERROR;
     }
+
+    objPtr = TCL_ANNOT_CONV(objPtr);	/* v18k : la représentation va au
+					 * contenu, la valeur annotée reste */
 
     ChanGetInternalRep(objPtr, resPtr);
     if (resPtr) {

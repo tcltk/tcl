@@ -3181,6 +3181,7 @@ TclGetWideBitsFromObj(
     Tcl_Obj *objPtr,            /* Object from which to get a wide int. */
     Tcl_WideInt *wideIntPtr)    /* Place to store resulting wide integer. */
 {
+    TCL_ANNOT_UNWRAP(interp, objPtr, TCLWANT_INT);	/* v18k */
     do {
 	if (TclHasInternalRep(objPtr, &tclIntType)) {
 	    *wideIntPtr = objPtr->internalRep.wideValue;
@@ -4343,6 +4344,9 @@ Tcl_GetCommandFromObj(
 				 * global namespace. */
 {
     ResolvedCmdName *resPtr;
+
+    objPtr = TCL_ANNOT_CONV(objPtr);	/* v18k : la représentation va au
+					 * contenu, la valeur annotée reste */
 
     /*
      * Get the internal representation, converting to a command type if

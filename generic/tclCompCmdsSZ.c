@@ -164,14 +164,14 @@ TclCompileSetCmd(
 
 	if (numWords == 3) {
 	    /* set x {-v}$mot : annotation locale écrite sur la valeur. Une
-	     * étiquette {i:} est permise quand le nom est annoté : le
-	     * constructeur la lit (set {S}v {i:}5, v16l). */
+	     * étiquette {/i} est permise quand le nom est annoté : le
+	     * constructeur la lit (set {S}v {/i}5, v16l, v18a). */
 	    Tcl_Obj *lt = TclAnnotLocalWordText(interp, TokenAfter(nameTok));
 
 	    if (lt != NULL && nameTok->numComponents > 0
 		    && nameTok[1].type == TCL_TOKEN_ANNOT
-		    && Tcl_GetString(lt)[0] != '\0'
-		    && Tcl_GetString(lt)[strlen(Tcl_GetString(lt)) - 1] == ':') {
+		    && Tcl_GetString(lt)[0] == '/'
+		    && Tcl_GetString(lt)[1] != '\0') {
 		Tcl_DecrRefCount(lt);
 		lt = NULL;
 	    }

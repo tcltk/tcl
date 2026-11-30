@@ -10,3 +10,10 @@ déclaration                          1
 déclaration en procédure             non result/err
 is ordinaire inchangé                1
 sans parenthèses : k = (5 is int)    0
+== v18d : tuple à gauche de is : la valeur affectée est testée
+((a,b) = $Z) is Complex              1 3.0 4.0
+liste nue valide / non               1 0
+autre type                           0
+en procédure                         {ok 3.0 4.0} non
+(a,b) = Z is Complex : ambigu        ERREUR: ambiguous: (a,b) = Z is T assigns the result of "is" to the tuple; write ((a,b) = $Z) is T to test the value, or Z is T = (a,b) to declare Z
+Z is Complex = (a,b) : déclaration   {5.0 6.0} Complex

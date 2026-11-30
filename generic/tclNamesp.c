@@ -3006,6 +3006,9 @@ GetNamespaceFromObj(
 {
     ResolvedNsName *resNamePtr;
 
+    objPtr = TCL_ANNOT_CONV(objPtr);	/* v18k : la représentation va au
+					 * contenu, la valeur annotée reste */
+
     NsNameGetInternalRep(objPtr, resNamePtr);
     if (resNamePtr) {
 	Namespace *nsPtr, *refNsPtr;

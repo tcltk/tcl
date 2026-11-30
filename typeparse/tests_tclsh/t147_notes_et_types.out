@@ -27,7 +27,9 @@ global                               23 commandes, rien de perdu
 dans un proc                         23 commandes, rien de perdu
 motifs, scripts, noms                15 commandes, rien de perdu
 noms, dans un proc                   15 commandes, rien de perdu
-limite : un nom de variable          {uplevel 1 $script}
+limite : nom de variable (proc)      {} 1
+repli : copie nue                    string ok 0
+string cat ne copie pas              {} 1
 == ce qui sort d'une collection typée garde son type (v18k)
 lrange                               list<mm> {}
 lsort                                list<mm> {}
@@ -62,3 +64,9 @@ vi is double                         0 0
 vp is poly2                          1 1
 vp is list.double                    1 1
 va is any                            1 1
+== accumulateur typé : la boucle cumulée reste compilée (v18k)
+double                               compilée {300.0 double {}} {= boucle ordinaire}
+mm nominal                           compilée {300 mm {}} {= boucle ordinaire}
+int, doubles                         ordinaire {ERREUR expected integer but got "1.5"} {= boucle ordinaire}
+double noté                          compilée {300.0 double {}} {= boucle ordinaire}
+prédicat                             ordinaire {ERREUR value "-2" is not of type pos147: ($>=0) is false} {= boucle ordinaire}

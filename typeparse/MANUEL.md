@@ -582,6 +582,17 @@ embarque Tcl (Tkinter, produits industriels : « unmatched open brace in list »
 typée `string` le garantit au lieu de le demander. Les valeurs nues ne changent pas :
 `foreach x "a b c"` et `lindex $argv 0` restent des listes.
 
+Le défaut que cela corrige se voit aussi ailleurs que dans les chaînes. VecTcl (Christian
+Gollwitzer), qui déduit le type d'un tableau de sa seule chaîne, doit interdire l'espace dans
+l'écriture d'un scalaire : sans cette règle, le complexe `{3.0+4.0i}` et le vecteur de deux
+éléments `{3.0 +4.0i}` ne se distingueraient pas, car « due to EIAS, a string containing a
+space is indistinguishable from a list consisting of two elements » (page de conception du type
+NumArray, <https://auriocus.github.io/VecTcl/design/20.html>). La convention inverse, celle de
+`math::complexnumbers` (tcllib), qui écrit un complexe comme une liste de deux nombres, le
+confond avec un vecteur de dimension 2. Une valeur typée est un élément : un `complex` peut
+s'écrire avec un espace, il reste un seul élément d'une `list.complex`, et la notation n'a
+plus à porter le type.
+
 **Les notes : des données, en texte arborescent.** `note set NOTES $v` et `note add NOTES $v`
 posent des notes (jamais des types) ; la syntaxe est celle de `exemples/texte_enrichi` : `,`
 sépare des sœurs, `.` descend, `(…)` groupe, `=` donne une valeur, `"…"` cite. La dernière
@@ -698,9 +709,27 @@ motif, un script, un nom de commande, une option, une sous-commande, un canal, u
 espace de noms ou un format d'horloge dans une valeur typée travaille sur son contenu : la
 valeur garde son type et ses notes (noyau/annot-conversions.patch). Le détecteur
 `::tcl::unsupported::annotlost on|off|get|clear` (ou `TCL_TYPE_TRACE=lost`, sur stderr) relève
-chaque perte restante : la commande, le type, les notes, la valeur. Limites connues : une
-valeur typée prise comme nom de variable (`set $vn`), et le type d'une extension qui range sa
-représentation dans l'objet (`Tcl_ConvertToType`) ; la chaîne reste juste, l'annotation part.
+chaque perte restante : la commande, le type, les notes, la valeur.
+
+Limites connues, où la chaîne reste juste mais l'annotation part :
+
+* une valeur typée prise comme nom de variable dans un proc (`set $vn`, accès compilé ; au
+  niveau global, l'annotation reste) ;
+* le type d'une extension (Tk, une bibliothèque en C) qui range sa propre représentation dans
+  l'objet (`Tcl_ConvertToType`) : l'extension lit ensuite l'objet lui-même, on ne peut pas lui
+  faire lire le contenu.
+
+Le contrat de la variable survit (ses écritures restent contrôlées) ; seule la valeur courante
+perd son type et ses notes. **Le repli** : garder les valeurs typées et notées côté Tcl, et ne
+passer à l'extension qu'une copie nue :
+
+    .b configure -background [type canonic -value $fond]
+    set [type canonic -value $vn]
+
+`type canonic -value` fabrique toujours un objet neuf qui ne porte que la chaîne ; l'original
+garde son annotation. Il faut une vraie copie : `string cat $v` d'un seul argument rend le même
+objet et ne protège rien. Coût : une copie de chaîne par appel, et l'extension reconvertit la
+copie à chaque fois (négligeable pour une option de Tk, à éviter dans une boucle serrée).
 
 ## Types binaires : lire et écrire des octets (`type binary`, `chan binary`)
 
@@ -1064,6 +1093,19 @@ d'éléments : `foreach v $s {incr c $v}` 34 → 2,5 ms (octets en cases),
 produit scalaire `set d [expr {$d + $u*$v}]` sur deux listes ordinaires
 84 → 10 ms ; une boucle courte (moins de 16 éléments) ne coûte rien de
 mesurable de plus.
+
+**Ce qu'`expr` sait de lui-même (v18l).** `::tcl::unsupported::exprprofile EXPR` rend le profil
+qu'`expr` tire de sa propre analyse : `pure` (le sous-ensemble compilé en nombres bruts) ou
+`why`, la raison du refus ; les variables lues (`reads`) et écrites (`writes`) ; parmi les
+écrites, `carried` (lues avant d'être écrites, ou écrites sous condition : leur valeur passe
+d'une évaluation à la suivante), `temps`, `folds` (`s = $s + E`, `s` lu nulle part ailleurs :
+sommable par colonnes) et `conditional` (sous `?:`, `&&`, `||`).
+
+    ::tcl::unsupported::exprprofile {d = $x - 1; s = $s + $d*$d}
+    ;# pure 1 … reads x writes {d s} carried s temps d folds s …
+
+C'est la première étape d'un plan : faire décider la compilation des boucles par ce profil plutôt
+que par la lecture du texte du corps.
 
 **Où est la falaise : `-report` et `mapreport`.** Les voies rapides se
 retirent sans rien dire quand elles ne peuvent pas rendre le même résultat ;

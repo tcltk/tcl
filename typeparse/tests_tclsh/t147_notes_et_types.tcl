@@ -78,7 +78,9 @@ t "global"                          {balaye $cmds}
 t "dans un proc"                    {apply {{c} {balaye $c}} $cmds}
 t "motifs, scripts, noms"           {balaye $cmds2}
 t "noms, dans un proc"              {apply {{c} {balaye $c}} $cmds2}
-t "limite : un nom de variable"     {set {string}vn [note set ok [type cast string zz]]; set zz 1; set $vn; lmap e [::tcl::unsupported::annotlost get] {dict get $e cmd}}
+t "limite : nom de variable (proc)" {apply {{} {set {string}vn [note set ok [type cast string zz]]; set zz 1; set $vn; list [type get $vn] [llength [::tcl::unsupported::annotlost get]]}}}
+t "repli : copie nue"               {apply {{} {set {string}vn [note set ok [type cast string zz]]; set zz 1; set [type canonic -value $vn]; list [type get $vn] [note get $vn] [llength [::tcl::unsupported::annotlost get]]}}}
+t "string cat ne copie pas"         {apply {{} {set {string}vn [note set ok [type cast string zz]]; set zz 1; set [string cat $vn]; list [type get $vn] [llength [::tcl::unsupported::annotlost get]]}}}
 ::tcl::unsupported::annotlost off
 
 puts "== ce qui sort d'une collection typée garde son type (v18k)"
@@ -109,4 +111,32 @@ type def poly2 list.double
 set {mm}va 5; set {kg}vc 3; set {int}vi 2; set vn 7; set {poly2}vp 1 2
 foreach {v T} {vc mm va kg va mm va int vi mm vn mm vn kg vi double vp poly2 vp list.double va any} {
     t "$v is $T" [list apply {{v T} {upvar 1 $v x; list [expr "x is $T"] [type is $T $x]}} $v $T]
+}
+
+puts "== accumulateur typé : la boucle cumulée reste compilée (v18k)"
+type def pos147 int(($>=0))
+set L147 [lrepeat 100 3]
+proc acc {T init L body} {
+    proc acc0 {L} "set {$T}s $init
+	if {\[catch {foreach x \$L {$body}} e\]} {return \"ERREUR \$e\"}
+	list \$s \[type get \$s\] \[note get \$s\]"
+    acc0 $L
+}
+foreach {lab T init body} {
+    double        double {0.0}                 {set s [expr {$s + $x}]}
+    {mm nominal}  mm     0                     {set s [expr {$s + $x}]}
+    {int, doubles} int   0                     {set s [expr {$s + $x * 0.5}]}
+    {double noté} double {[note set ok 0.0]}   {set s [expr {$s + $x}]}
+    {prédicat}    pos147 10                    {set s [expr {$s - $x}]}
+} {
+    ::tcl::unsupported::mapreport clear
+    ::tcl::unsupported::mapreport on
+    set r [acc $T $init $L147 $body]
+    set rep [::tcl::unsupported::mapreport get]
+    ::tcl::unsupported::mapreport off
+    set pass [expr {[string match "*pass fold*" $rep] ? "compilée" : "ordinaire"}]
+    set env(TCL_TYPE_NOVECLOOP) 1
+    set r0 [acc $T $init $L147 $body]
+    unset env(TCL_TYPE_NOVECLOOP)
+    t $lab [list list $pass $r [expr {$r eq $r0 ? "= boucle ordinaire" : "DIFFÉRENT : $r0"}]]
 }

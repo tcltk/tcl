@@ -10,6 +10,7 @@
  */
 
 #include "tclInt.h"
+#include "tclTypes.h"	/* v18k : TCL_ANNOT_CONV */
 
 typedef size_t (LengthProc)(const char *src);
 
@@ -316,8 +317,11 @@ Tcl_GetEncodingFromObj(
     Tcl_Encoding *encodingPtr)
 {
     Tcl_Encoding encoding;
-    const char *name = TclGetString(objPtr);
+    const char *name;
 
+    objPtr = TCL_ANNOT_CONV(objPtr);	/* v18k : la représentation va au
+					 * contenu, la valeur annotée reste */
+    name = TclGetString(objPtr);
     EncodingGetInternalRep(objPtr, encoding);
     if (encoding == NULL) {
 	encoding = Tcl_GetEncoding(interp, name);

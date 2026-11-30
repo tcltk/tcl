@@ -2553,8 +2553,21 @@ TclSubstTokens(
 		line, clNextOuter, outerScript);
 	if (code == TCL_OK) {
 	    if (TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1)) {
-		annotated = TclNewRawAnnotation(typeText,
-			Tcl_GetObjResult(interp));	/* {int}5 : brute */
+		/* v18j : =$nom, =[script] dans les valeurs de notes */
+		Tcl_Obj *val = Tcl_GetObjResult(interp);
+		Tcl_Obj *tt;
+
+		Tcl_IncrRefCount(val);
+		tt = TclAnnotSubstText(interp, typeText);
+		if (tt == NULL) {
+		    Tcl_DecrRefCount(val);
+		    code = TCL_ERROR;
+		} else {
+		    Tcl_IncrRefCount(tt);
+		    annotated = TclNewRawAnnotation(tt, val);	/* {int}5 : brute */
+		    Tcl_DecrRefCount(tt);
+		    Tcl_DecrRefCount(val);
+		}
 	    } else {
 		code = TclAnnotateValue(interp, typeText,
 			Tcl_GetObjResult(interp), &annotated);
