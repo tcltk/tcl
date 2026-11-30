@@ -1,9 +1,9 @@
 == formes nouvelles
-expr {s = ...; m = max(...)}             compilée {= ordinaire} {0 {} s 89 {} m 4 {} x 3 {} y 3 {}}
-temporaire puis cumul                    compilée {= ordinaire} {0 {} s 75 {} d 2 {} x 3 {} y 3 {}}
-if/elseif/else, incr                     compilée {= ordinaire} {0 {} n 6 {} p 11 {} z 3 {} x 3 {} y 3 {}}
-if, deux affectations                    compilée {= ordinaire} {0 {} s 38.7350466375992 {} c 17 {} x 9.5 {} y 9.5 {}}
-deux listes                              {pli (type map)} {= ordinaire} {0 {} s 107.0 {} x 3 {} y 9.5 {}}
+expr {s = ...; m = max(...)}             complexe {= ordinaire} {0 {} s 89 {} m 4 {} x 3 {} y 3 {}}
+temporaire puis cumul                    complexe {= ordinaire} {0 {} s 75 {} d 2 {} x 3 {} y 3 {}}
+if/elseif/else, incr                     complexe {= ordinaire} {0 {} n 6 {} p 11 {} z 3 {} x 3 {} y 3 {}}
+if, deux affectations                    complexe {= ordinaire} {0 {} s 38.7350466375992 {} c 17 {} x 9.5 {} y 9.5 {}}
+deux listes                              simple {= ordinaire} {0 {} s 107.0 {} x 3 {} y 9.5 {}}
 == gardes : la boucle ordinaire reprend, même résultat
 incr d'un double                         ordinaire {= ordinaire} {1 {expected integer but got "0.0"} t 0 {} x 0.0 {} y 0.0 {}}
 division par zéro                        ordinaire {= ordinaire} {1 {divide by zero} s -2 {} x 0 {} y 0 {}}
@@ -13,8 +13,8 @@ variable absente                         ordinaire {= ordinaire} {1 {can't read 
 variable tracée                          ordinaire {= ordinaire} {0 {} s 17 {} x 3 {} y 3 {}}
 listes courtes                           ordinaire {= ordinaire} {0 {} s 6 {} x 3 {} y 3 {}}
 == accumulateurs typés
-{mm}s                                    compilée {= ordinaire} {0 {} s 17 mm t 34 {} x 3 {} y 3 {}}
-{double}s noté                           compilée {= ordinaire} {0 {} s 95.0 double x 9.5 {} y 9.5 {}}
+{mm}s                                    complexe {= ordinaire} {0 {} s 17 mm t 34 {} x 3 {} y 3 {}}
+{double}s noté                           complexe {= ordinaire} {0 {} s 95.0 double x 9.5 {} y 9.5 {}}
 {pos}s (prédicat) : ordinaire            ordinaire {= ordinaire} {0 {} s 117 pos x 3 {} y 3 {}}
 {int}s reçoit un double                  ordinaire {= ordinaire} {1 {expected integer but got "0.0"} s 0 int x 0.0 {} y 0.0 {}}
 == le corps analysé une fois, revu si une commande change
@@ -22,4 +22,4 @@ première fois                            20
 deuxième fois (le cache)                 20
 incr redéfinie dans l'espace             1000
 == au hasard
-150 corps, 55 compilés, 0 écarts
+150 corps, 55 vectorisés (complexe), 0 écarts

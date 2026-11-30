@@ -999,8 +999,8 @@ Les listes avancent ensemble (même longueur) ; une liste de K variables
 prend une liste de K colonnes, ce que rend un chemin à plusieurs champs. Le
 corps est une expression entre parenthèses (la forme de la TIP 759). Faite
 de nombres, de variables, d'arithmétique, de comparaisons, de `&&`, `||`,
-`!`, `?:` et des fonctions mathématiques usuelles, elle est compilée une
-fois et évaluée en C, sans objets ; sinon (ou pour un élément qui
+`!`, `?:` et des fonctions mathématiques usuelles, elle est vectorisée :
+traduite une fois en un petit programme, puis évaluée en C, sans objets ; sinon (ou pour un élément qui
 déborderait, diviserait par zéro...) par `expr` : le résultat est toujours
 celui d'`expr`. Comme `lmap`, les variables gardent le dernier élément. Avec `-sum`,
 la somme des résultats (comme `::tcl::mathop::+`) ; avec `-min`, `-max`, le plus
@@ -1061,6 +1061,27 @@ rend la nouvelle valeur de la variable, comme `lset` ou `ledit`.
   tout quand le chemin couvre chaque case (`(0,1)::2` sur une liste paire) ;
   les résultats sont écrits à leur pas dans les cases.
 
+**Évalué, compilé, vectorisé.** Une boucle s'exécute de trois façons. *Évaluée* : la
+commande est appelée par son nom et fait son travail en C, sans bytecode en ligne (un corps
+non littéral, une commande sans procédure de compilation). *Compilée* : traduite en bytecode,
+au sens habituel de Tcl ; chaque tour exécute le bytecode du corps et passe par les variables.
+*Vectorisée* : la boucle entière est prise comme une seule opération sur la liste, en C, sur
+des nombres bruts, sans écrire de variable Tcl pendant la boucle. « Compilé » ne désigne ici
+que le bytecode.
+
+La vectorisation est de deux sortes, que le latin nomme : *simplex*, d'un seul pli, et
+*complexus*, plié ensemble. Une boucle est un pli (le *fold* de la programmation
+fonctionnelle) : les variables écrites forment un état, que chaque élément transforme.
+**Simple** : les éléments sont indépendants (un *map*), ou l'état ne fait que combiner
+chaque élément par une seule opération (`s ⊕ e` : somme, min, max, comptes) ; ce qui dépend
+des éléments se calcule d'un seul tenant, par blocs, et seule la combinaison reste en boucle
+serrée, dans l'ordre (le résultat reste celui de la boucle, au bit près). C'est `type map`,
+`-sum`, `-min`, `-max`, les cumuls `s = $s + E`. **Complexe** : l'état d'un tour dépend du précédent sans
+regroupement possible ; le pli se fait pli par pli, élément par élément, dans l'ordre. C'est
+la boucle au corps pur de la v18l (`if` qui écrit deux variables, `max` avec une somme…).
+Quand la vectorisation échoue, la boucle se *replie* sur la boucle ordinaire, depuis le
+début.
+
 **foreach et lmap vectorisés.** `foreach` et `lmap` demandent, à chaque
 appel, à un registre de boucles vectorisables si une entrée sait faire cet
 appel-là à l'identique ; sinon, la boucle ordinaire. L'entrée intégrée
@@ -1072,7 +1093,7 @@ s'appuie sur `type map` et n'accepte que :
 
 avec une variable par liste (ni tracée, ni typée, ni tableau), des listes de
 même longueur (au moins 16 éléments), un corps fait d'une expression pure
-(le sous-ensemble compilé de `type map`), `expr` et `set` intégrés, et, pour
+(le sous-ensemble vectorisable de `type map`), `expr` et `set` intégrés, et, pour
 le cumul, `s` existante. Le résultat, les erreurs (message et `errorInfo` :
 en cas d'erreur, la boucle ordinaire est refaite depuis le début, le corps
 étant pur) et les variables après la boucle sont ceux de la boucle
@@ -1083,7 +1104,7 @@ entière au départ, `E` un entier écrit, `$v` ou `[expr {…}]` ; si une
 valeur n'est pas entière, la boucle ordinaire refaite donne l'erreur
 d'`incr`. `TCL_TYPE_NOVECLOOP=1` désactive le registre.
 
-Le registre sert aussi aux boucles compilées en ligne (corps littéral dans
+Le registre sert aussi aux boucles compilées en ligne, en bytecode (corps littéral dans
 une procédure) : quand le corps a l'une de ces formes, la compilation place
 devant la boucle un appel à `::tcl::unsupported::vecloop`, qui rend
 `{1 résultat}` ou `{0 L1 L2 …}` (les listes, déjà évaluées, pour la boucle
@@ -1095,7 +1116,7 @@ produit scalaire `set d [expr {$d + $u*$v}]` sur deux listes ordinaires
 mesurable de plus.
 
 **Ce qu'`expr` sait de lui-même (v18l).** `::tcl::unsupported::exprprofile EXPR` rend le profil
-qu'`expr` tire de sa propre analyse : `pure` (le sous-ensemble compilé en nombres bruts) ou
+qu'`expr` tire de sa propre analyse : `pure` (le sous-ensemble vectorisable, en nombres bruts) ou
 `why`, la raison du refus ; les variables lues (`reads`) et écrites (`writes`) ; parmi les
 écrites, `carried` (lues avant d'être écrites, ou écrites sous condition : leur valeur passe
 d'une évaluation à la suivante), `temps`, `folds` (`s = $s + E`, `s` lu nulle part ailleurs :
@@ -1104,7 +1125,7 @@ sommable par colonnes) et `conditional` (sous `?:`, `&&`, `||`).
     ::tcl::unsupported::exprprofile {d = $x - 1; s = $s + $d*$d}
     ;# pure 1 … reads x writes {d s} carried s temps d folds s …
 
-C'est la première étape d'un plan : faire décider la compilation des boucles par ce profil plutôt
+C'est la première étape d'un plan : faire décider la vectorisation des boucles par ce profil plutôt
 que par la lecture du texte du corps.
 
 `::tcl::unsupported::scriptprofile SCRIPT` fait de même pour un corps de boucle : chaque
@@ -1115,12 +1136,12 @@ commande redéfinie, rend le corps impur ; `command` la nomme.
     ::tcl::unsupported::scriptprofile {if {$x > 0} {incr p} else {incr n}}
     ;# pure 1 … conditional {p n} expr {($x > 0) ? (p = $p + 1) : (n = $n + 1)} integers {p n}
 
-Un `foreach` dont le corps est pur s'exécute en nombres bruts (v18l) : plusieurs accumulateurs,
+Un `foreach` dont le corps est pur est vectorisé, de façon complexe (v18l) : plusieurs accumulateurs,
 temporaires, `incr`, chaînes `if/elseif/else`, `expr {a = …; b = …}`. Rien n'est écrit avant la
 fin ; chaque variable reçoit alors sa dernière valeur par son contrat. Au moindre écart (un
 élément qui n'est pas un nombre, une division par zéro, un `incr` d'un double, une écriture
 refusée), la boucle ordinaire reprend depuis le début et donne le résultat ou l'erreur à sa
-place. `mapreport` le dit : `pass script`. Gain mesuré : ×2 à ×4 sur 2·10⁵ éléments.
+place. `mapreport` le dit : `pass script`, `vectorized complex`. Gain mesuré : ×2 à ×4 sur 2·10⁵ éléments.
 `TCL_TYPE_NOSCRIPTLOOP=1` l'éteint.
 
 **Où est la falaise : `-report` et `mapreport`.** Les voies rapides se
@@ -1135,19 +1156,23 @@ d'habitude et range dans `varName` un dictionnaire, même si la commande
     type map -report r -in pl((0,1)::2) {x y} {($c*$x - $s*$y, $s*$x + $c*$y)}
     # elements 100000
     # inputs   x {cells double(64) stride 16} y {cells double(64) stride 16}
-    # body     {compiled double} {compiled double}
+    # body     {vectorized double} {vectorized double}
     # pass     single
+    # vectorized simple
     # blocks 200000  elementwise 0  expr 0
     # write    direct
     # why      {}
 
 * `inputs` : chaque variable et la forme de sa colonne (`cells …` avec le
   pas en octets, `objects`, `objects view stride N`).
-* `body` : pour chaque composante, `compiled double`, `compiled int`,
-  `compiled double int`, ou `expr: …` avec la raison (`not compiled near
+* `body` : pour chaque composante, `vectorized double`, `vectorized int`,
+  `vectorized double int`, ou `expr: …` avec la raison (`not vectorizable near
   "foo($y)"`, `variable "k" is not a number`).
 * `pass` : `single` (le tuple en une passe), `per-component`, `tuple by
-  expr` (le corps entier, élément par élément), `column`, `fold`, `reduce`.
+  expr` (le corps entier, élément par élément), `column`, `fold`, `reduce`,
+  `script` (le corps pur d'un `foreach`, v18l).
+* `vectorized` : `simple` (d'un seul pli, par blocs), `complex` (pli par
+  pli) ou `no` (tout par `expr`).
 * `blocks`, `elementwise`, `expr` : les évaluations faites par blocs, une à
   une en C, et par `expr` (une par élément et par composante).
 * `write` (avec `-in`) : `direct` (bloc par bloc dans des cases neuves),
@@ -1162,9 +1187,9 @@ d'habitude et range dans `varName` un dictionnaire, même si la commande
 tout un programme, par lieu d'appel (procédure et ligne, ou fichier et
 ligne) : `type map`, et les `foreach`/`lmap` candidats du registre, avec
 la raison d'un refus (`declined: short lists`, `declined: the expression
-is not in the compiled subset`, `declined: an element errs: the ordinary
+is not in the vectorizable subset`, `declined: an element errs: the ordinary
 loop, from the start`…). `get` rend un dictionnaire lieu → statistiques
-(`calls`, `pass …`, `elements`, `blocks`, `elementwise`, `expr`,
+(`calls`, `pass …`, `vectorized …`, `elements`, `blocks`, `elementwise`, `expr`,
 `write …`, le premier `body` et le premier `why` vus à ce lieu) :
 
     ::tcl::unsupported::mapreport on
@@ -1174,9 +1199,9 @@ loop, from the start`…). `get` rend un dictionnaire lieu → statistiques
     #     body {{expr: variable "k" is not a number}}
 
 Une boucle qui n'a pas la forme d'une boucle vectorisable n'est pas
-relevée (elle ne l'a jamais été). Une boucle compilée en ligne (corps
-littéral dans une procédure) dont l'expression sort du sous-ensemble est
-compilée en boucle ordinaire dès la compilation : elle n'est pas relevée
+relevée (elle ne l'a jamais été). Une boucle compilée en ligne, en bytecode (corps
+littéral dans une procédure), dont l'expression sort du sous-ensemble
+vectorisable est compilée en boucle ordinaire dès ce moment : elle n'est pas relevée
 non plus ; `type map -report` sur la même expression dit pourquoi. Sans
 relevé demandé, le coût est un test par appel.
 
@@ -1243,7 +1268,7 @@ procédure, et le corps peut dire ce qu'il rend :
   convertis ; pas renommés : un nom absent est une erreur).
 - Sans annotation nulle part : `type map` comme avant (le sens d'`expr`).
 
-Les composantes d'un tuple sont compilées chacune (et calculées par blocs)
+Les composantes d'un tuple sont vectorisées chacune (calculées par blocs)
 quand elles le peuvent ; sinon le corps entier est évalué par `expr`,
 élément par élément, puis ses tuples rangés en colonnes. Quand toutes les
 composantes se calculent en flottants (entrées en cases ou en objets
