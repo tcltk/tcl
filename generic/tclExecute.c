@@ -1442,6 +1442,9 @@ CompileExprObj(
      * is valid in the current context.
      */
 
+    objPtr = TCL_ANNOT_CONV(objPtr);	/* v18k : la représentation va au
+					 * contenu, la valeur annotée reste */
+
     ByteCodeGetInternalRep(objPtr, &tclExprCodeType, codePtr);
 
     if (codePtr != NULL) {
@@ -1592,6 +1595,9 @@ TclCompileObj(
      * the compilation flags in the interpreter; this should be done after any
      * compilation). Otherwise, check that it is "fresh" enough.
      */
+
+    objPtr = TCL_ANNOT_CONV(objPtr);	/* v18k : la représentation va au
+					 * contenu, la valeur annotée reste */
 
     ByteCodeGetInternalRep(objPtr, &tclByteCodeType, codePtr);
     if (codePtr != NULL) {

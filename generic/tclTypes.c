@@ -16480,6 +16480,31 @@ MFresh(const MProg *g, int i)
     }
 }
 
+static int MapExprPure(const char *text, int *freshPtr);
+
+/* v18l : le verdict de l'analyseur de type map sur un texte (le profil
+ * d'expr le donne à côté du sien, pour les comparer) */
+int
+TclMapExprPure(const char *text)
+{
+    return MapExprPure(text, NULL);
+}
+
+/* v18l : une fonction de l'évaluateur compilé (le profil d'expr) */
+int
+TclMapFuncKnown(const char *name, Tcl_Size len)
+{
+    int k;
+
+    for (k = 0; mapFuncs[k].name != NULL; k++) {
+	if ((Tcl_Size) strlen(mapFuncs[k].name) == len
+		&& memcmp(mapFuncs[k].name, name, len) == 0) {
+	    return 1;
+	}
+    }
+    return 0;
+}
+
 /* le texte est-il une expression pure (le sous-ensemble compilé) ? Et rend-
  * elle toujours une valeur neuve (*freshPtr) ? */
 static int
@@ -16794,6 +16819,48 @@ VecPlainVar(Tcl_Interp *interp, Tcl_Obj *name)
     return 1;
 }
 
+/*
+ * v18k : un accumulateur typé d'un scalaire numérique simple ({double}s,
+ * {int}s, un nominal sur eux comme {mm}s : ni prédicat, ni représentation
+ * binaire, ni bornes, ni famille). Le cumul se fait en nombres nus ; seule
+ * la dernière valeur s'écrit, par le contrat. Une valeur intermédiaire ne
+ * peut pas le violer sans que la dernière le viole aussi (pas de
+ * prédicat) ; si la dernière échoue, la boucle ordinaire reprend depuis le
+ * début et donne l'erreur à sa place.
+ */
+static int
+VecNumericContract(Tcl_Interp *interp, Tcl_Obj *name)
+{
+    Var *varPtr, *arrayPtr = NULL;
+    const char *n = Tcl_GetString(name);
+    TclType *tp;
+    int depth;
+
+    if (strchr(n, '(') != NULL || *n == '\0') {
+	return 0;
+    }
+    varPtr = TclObjLookupVarEx(interp, name, NULL, 0, NULL, 0, 0, &arrayPtr);
+    if (varPtr == NULL || TclIsVarArray(varPtr) || TclIsVarTraced(varPtr)
+	    || arrayPtr != NULL
+	    || !(varPtr->flags & (VAR_TYPED | VAR_CONTRACT))) {
+	return 0;
+    }
+    tp = TclVarRefType(interp, n);
+    Tcl_ResetResult(interp);
+    for (depth = 0; tp != NULL && depth < 16; depth++) {
+	if ((tp->kind != TCLT_INT && tp->kind != TCLT_DOUBLE)
+		|| tp->pred != NULL || tp->binLink != NULL || tp->binKind != 0
+		|| tp->bitWidth != 0 || tp->refine || tp->family != NULL) {
+	    return 0;
+	}
+	if (tp->under == NULL || tp->under == tp) {
+	    return 1;
+	}
+	tp = tp->under;
+    }
+    return 0;
+}
+
 #define VEC_MIN 16		/* en dessous : la boucle ordinaire */
 
 /* un entier (grand ou non), au sens d'incr */
@@ -16911,11 +16978,23 @@ VecTypeMapRun(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	goto decline;
     }
     if (fv != NULL) {
-	/* le cumul : s doit exister (sa valeur de départ), sans témoin */
+	/* le cumul : s doit exister (sa valeur de départ), sans témoin ;
+	 * v18k : ou typé d'un scalaire numérique simple (VecNumericContract) */
+	int typedAcc = 0;
+
 	if (!VecPlainVar(interp, fv)
-		|| (init = Tcl_ObjGetVar2(interp, fv, NULL, 0)) == NULL) {
+		&& !(typedAcc = VecNumericContract(interp, fv))) {
+	    *whyPtr = "the accumulator is traced, or typed beyond a plain "
+		    "number";
+	    goto decline;
+	}
+	if ((init = Tcl_ObjGetVar2(interp, fv, NULL, 0)) == NULL) {
 	    *whyPtr = "the accumulator does not exist (or is traced)";
 	    goto decline;
+	}
+	if (typedAcc && TclIsAnnotated(init)) {
+	    /* le cumul part du nombre nu ; la fin s'écrit par le contrat */
+	    init = TCL_ANNOT_CONTENT(init);
 	}
 	Tcl_IncrRefCount(init);
 	if (assign == 2 && !VecIsInt(init)) {
@@ -18709,6 +18788,8 @@ TclTypesInit(Tcl_Interp *interp)
 	    MapReportObjCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::annotlost",
 	    TclAnnotLostObjCmd, NULL, NULL);	/* v18k */
+    Tcl_CreateObjCommand2(interp, "::tcl::unsupported::exprprofile",
+	    TclExprProfileObjCmd, NULL, NULL);	/* v18l */
     TclAnnotLostInit(interp);
     {
 	/*

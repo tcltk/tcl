@@ -260,6 +260,31 @@ MakeTyped(Tcl_Interp *interp, TclType *tp, Tcl_Obj *arg, int prefer)
  * Tcl_DecrRefCount(*tmpPtrPtr) APRÈS le stockage.
  * -------------------------------------------------------------------- */
 
+/*
+ * v18k : int, double, ou un nominal sur eux ({mm}, type def mm int) sans
+ * prédicat, bornes, représentation binaire, famille ni méta : un nombre nu
+ * du bon genre y entre sans autre vérification (écrit sur place).
+ */
+static int
+SimpleNumericContract(const TclType *tp)
+{
+    int depth;
+
+    for (depth = 0; tp != NULL && depth < 16; depth++) {
+	if ((tp->kind != TCLT_INT && tp->kind != TCLT_DOUBLE)
+		|| tp->refine || tp->bitWidth != 0 || tp->binKind != 0
+		|| tp->binLink != NULL || tp->pred != NULL
+		|| tp->metaMask != 0 || tp->family != NULL) {
+	    return 0;
+	}
+	if (!tp->nominal || tp->under == NULL || tp->under == tp) {
+	    return !tp->nominal;
+	}
+	tp = tp->under;
+    }
+    return 0;
+}
+
 int
 TclTypedVarPrepareWrite(Tcl_Interp *interp, Var *varPtr,
 	Tcl_Obj **valuePtrPtr, int *flagsPtr, Tcl_Obj **tmpPtrPtr)
@@ -293,9 +318,7 @@ TclTypedVarPrepareWrite(Tcl_Interp *interp, Var *varPtr,
      * aucune vérification à refaire (un double est un double).
      */
     if (contract != NULL && variant < 0 && !(*flagsPtr & TCL_APPEND_VALUE)
-	    && !contract->nominal && !contract->refine
-	    && contract->bitWidth == 0 && contract->binKind == 0
-	    && contract->metaMask == 0 && curContent != NULL
+	    && SimpleNumericContract(contract) && curContent != NULL
 	    && !Tcl_IsShared(cur) && !Tcl_IsShared(curContent)
 	    && TclAnnotIsSettled(cur) && !TclIsAnnotated(value)
 	    && ((contract->kind == TCLT_DOUBLE

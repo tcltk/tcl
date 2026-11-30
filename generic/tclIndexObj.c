@@ -14,6 +14,7 @@
  */
 
 #include "tclInt.h"
+#include "tclTypes.h"	/* v18k : TCL_ANNOT_CONV */
 
 /*
  * Prototypes for functions defined later in this file:
@@ -200,6 +201,9 @@ Tcl_GetIndexFromObjStruct(
     Tcl_Obj *resultPtr;
     IndexRep *indexRep;
     const Tcl_ObjInternalRep *irPtr;
+
+    objPtr = objPtr ? TCL_ANNOT_CONV(objPtr) : NULL;	/* v18k : au
+					 * contenu, la valeur annotée reste */
 
     if (offset < (Tcl_Size)sizeof(char *)) {
 	if (interp) {

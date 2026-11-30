@@ -12,6 +12,7 @@
  */
 
 #include "tclInt.h"
+#include "tclTypes.h"	/* v18k : TCL_ANNOT_CONV */
 #include "tclRegexp.h"
 #include "tclTomMath.h"
 
@@ -596,6 +597,9 @@ Tcl_GetRegExpFromObj(
     Tcl_Size length;
     TclRegexp *regexpPtr;
     const char *pattern;
+
+    objPtr = TCL_ANNOT_CONV(objPtr);	/* v18k : la représentation va au
+					 * contenu, la valeur annotée reste */
 
     RegexpGetInternalRep(objPtr, regexpPtr);
 

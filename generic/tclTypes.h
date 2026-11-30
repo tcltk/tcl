@@ -21,7 +21,7 @@
  * VAR_* de tclInt.h). La valeur ci-dessous est un PLACEHOLDER. */
 /* Version du prototype TIP 764 (typeparse/VERSION, maj.sh, et
  * tcl::unsupported::typesversion). */
-#define TCL_TYPES_VERSION "v18k"
+#define TCL_TYPES_VERSION "v18l"
 
 #ifndef VAR_TYPED
 #define VAR_TYPED	0x400000
@@ -568,6 +568,13 @@ int TclTypePathWriteCellColumns(Tcl_Interp *interp, Tcl_Obj *nameObj,
 Tcl_Obj *TclCompactRepeat(TclType *ltp, Tcl_Obj *value, Tcl_Size n);
 int TclCompactFillFrom(Tcl_Obj *v, Tcl_Size idx, Tcl_Size first,
 	Tcl_Size count, Tcl_Size step);
+/* v18l : expr diagnostique sa vectorisabilité */
+int		TclMapFuncKnown(const char *name, Tcl_Size len);
+int		TclMapExprPure(const char *text);
+int		TclExprProfile(Tcl_Interp *interp, const char *script,
+		    Tcl_Size numBytes, Tcl_Obj **profilePtr);
+int		TclExprProfileObjCmd(void *cd, Tcl_Interp *interp,
+		    Tcl_Size objc, Tcl_Obj *const objv[]);
 int TclVecCompilable(Tcl_Interp *interp, int isLmap, const char *body,
 	Tcl_Size len);
 int TclVecEachloop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,

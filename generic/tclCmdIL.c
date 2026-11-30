@@ -4021,6 +4021,10 @@ Tcl_LsearchObjCmd(
      */
 
     if (allMatches) {
+	if (inlineReturn && !returnSubindices) {
+	    /* v18k : les éléments d'une list.T trouvés restent une list.T */
+	    listPtr = TclAnnotCollLike(interp, objv[objc - 2], listPtr, 0);
+	}
 	Tcl_SetObjResult(interp, listPtr);
     } else if (!inlineReturn) {
 	if (returnSubindices) {
@@ -4053,7 +4057,9 @@ Tcl_LsearchObjCmd(
 	} else if (groupSize > 1) {
 	    Tcl_SetObjResult(interp, Tcl_NewListObj(groupSize, &listv[index]));
 	} else {
-	    Tcl_SetObjResult(interp, listv[index]);
+	    /* v18k : l'élément trouvé, dans le type des éléments */
+	    Tcl_SetObjResult(interp, TclAnnotElemLike(objv[objc - 2],
+		    listv[index], 0));
 	}
     }
     result = TCL_OK;
@@ -4808,7 +4814,8 @@ Tcl_LsortObjCmd(
 	sortInfo.compareCmdPtr = newCommandPtr;
     }
 
-    if (TclObjTypeHasProc(objv[1], getElementsProc)) {
+    if (TclObjTypeHasProc(listObj, getElementsProc)) {	/* v18k : la liste,
+				 * pas objv[1] (une option, peut-être annotée) */
 	sortInfo.resultCode =
 	    TclObjTypeGetElements(interp, listObj, &length, &listObjPtrs);
     } else {
@@ -5034,6 +5041,10 @@ Tcl_LsortObjCmd(
 	if (listRep.spanPtr) {
 	    listRep.spanPtr->spanStart = listRep.storePtr->firstUsed;
 	    listRep.spanPtr->spanLength = listRep.storePtr->numUsed;
+	}
+	if (!indices) {
+	    /* v18k : un tri d'une list.T reste une list.T */
+	    resultPtr = TclAnnotCollLike(interp, listObj, resultPtr, 0);
 	}
 	Tcl_SetObjResult(interp, resultPtr);
     }

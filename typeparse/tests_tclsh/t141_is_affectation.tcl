@@ -29,3 +29,14 @@ proc q {} { if {(e is result = [ouvrir /nulle/part]) is result/ok} {return oui};
 t "déclaration en procédure"    {q}
 t "is ordinaire inchangé"       {expr {r is result/err}}
 t "sans parenthèses : k = (5 is int)" {expr {k = 5 is int}}
+
+puts "== v18d : tuple à gauche de is : la valeur affectée est testée"
+type def Complex {{double}re; {double}im}
+set {Complex}Z 3 4
+t "((a,b) = \$Z) is Complex"            {list [expr {((a,b) = $Z) is Complex}] $a $b}
+t "liste nue valide / non"              {list [expr {((a,b) = [list 1 2]) is Complex}] [expr {((a,b) = [list 1 x]) is Complex}]}
+t "autre type"                          {expr {((a,b) = $Z) is int}}
+proc pt {Z} { if {((x,y) = $Z) is Complex} {return "ok $x $y"}; return non }
+t "en procédure"                        {list [pt $Z] [pt {a b}]}
+t "(a,b) = Z is Complex : ambigu"       {expr {(a,b) = Z is Complex}}
+t "Z is Complex = (a,b) : déclaration"  {list [expr {Z2 is Complex = (5,6)}] [type get $Z2]}

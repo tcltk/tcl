@@ -3006,3 +3006,16 @@ l'élément typé (`TclAnnotElemLike`) ; `dict get` et `dict for` (`Tcl_DictObjG
 `Tcl_DictObjFirst`) typent la valeur sur place dans le contenu privé du dict (la chaîne ne
 change pas), comme les éléments d'une `list.T` ; `dict values` rend une `list.T`,
 `dict filter` un `dict.T`. `lrange` et `lreverse` passent par tclAnnotObj.c, sans patch.
+
+## expr-profil.patch (v18l)
+
+`expr` diagnostique sa vectorisabilité : `TclExprProfile` (tclCompExpr.c) reprend l'arbre que
+`ParseExpr` construit pour compiler, et le parcourt dans l'ordre d'évaluation (celui où
+`CompileExprTree` consomme littéraux, fonctions et jetons). Il rend un profil : pur ou la
+raison du refus (le sous-ensemble que l'évaluateur de `type map` compile en nombres bruts),
+variables lues et écrites, et parmi les écrites les accumulateurs (lus avant d'être écrits),
+les temporaires, les cumuls additifs (`s = $s + E`, `s` lu nulle part ailleurs), les écritures
+conditionnelles (sous `?:`, `&&`, `||`). Commande de diagnostic :
+`::tcl::unsupported::exprprofile EXPR` (enregistrée par tclTypes.c). Étape 1 : le profil n'est
+pas encore utilisé par la compilation des boucles. La liste des fonctions vient de `type map`
+(`TclMapFuncKnown`), une seule source.

@@ -545,6 +545,8 @@ static Tcl_Obj *
 TclNarrowToBytes(
     Tcl_Obj *objPtr)
 {
+    objPtr = TCL_ANNOT_CONV(objPtr);	/* v18k : le contenu, pas la valeur
+					 * annotée (son type, ses notes) */
     if (NULL == TclFetchInternalRep(objPtr, &properByteArrayType)) {
 	Tcl_ObjInternalRep ir;
 	ByteArray *byteArrayPtr;
