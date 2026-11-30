@@ -113,7 +113,7 @@ foreach {v T} {vc mm va kg va mm va int vi mm vn mm vn kg vi double vp poly2 vp 
     t "$v is $T" [list apply {{v T} {upvar 1 $v x; list [expr "x is $T"] [type is $T $x]}} $v $T]
 }
 
-puts "== accumulateur typé : la boucle cumulée reste compilée (v18k)"
+puts "== accumulateur typé : la boucle cumulée reste vectorisée (v18k)"
 type def pos147 int(($>=0))
 set L147 [lrepeat 100 3]
 proc acc {T init L body} {
@@ -134,7 +134,7 @@ foreach {lab T init body} {
     set r [acc $T $init $L147 $body]
     set rep [::tcl::unsupported::mapreport get]
     ::tcl::unsupported::mapreport off
-    set pass [expr {[string match "*pass fold*" $rep] ? "compilée" : "ordinaire"}]
+    set pass [expr {[string match "*vectorized simple*" $rep] ? "simple" : "ordinaire"}]
     set env(TCL_TYPE_NOVECLOOP) 1
     set r0 [acc $T $init $L147 $body]
     unset env(TCL_TYPE_NOVECLOOP)

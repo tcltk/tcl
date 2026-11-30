@@ -25,7 +25,7 @@ proc essai {decl body X {Y {}}} {
 	lappend res [p $X $Y]
 	set rep [::tcl::unsupported::mapreport get]
 	::tcl::unsupported::mapreport off
-	if {!$off} {set pass [expr {[regexp {pass script} $rep] ? "compilée" : [regexp {pass fold} $rep] ? "pli (type map)" : "ordinaire"}]}
+	if {!$off} {set pass [expr {[regexp {vectorized complex} $rep] ? "complexe" : [regexp {vectorized simple} $rep] ? "simple" : "ordinaire"}]}
     }
     unset -nocomplain ::env(TCL_TYPE_NOSCRIPTLOOP)
     list $pass [expr {[lindex $res 0] eq [lindex $res 1] ? "= ordinaire" : "DIFFÉRENT"}] [lindex $res 0]
@@ -95,7 +95,7 @@ for {set i 0} {$i < 150} {incr i} {
     }
     set r [essai "set s [pick {0 1 2.0}]; set t [pick {0 3}]" $body $X $Y]
     incr n
-    if {[lindex $r 0] eq "compilée"} {incr comp}
+    if {[lindex $r 0] eq "complexe"} {incr comp}
     if {[lindex $r 1] ne "= ordinaire"} {incr bad; puts "ÉCART : $body"}
 }
-puts "$n corps, $comp compilés, $bad écarts"
+puts "$n corps, $comp vectorisés (complexe), $bad écarts"

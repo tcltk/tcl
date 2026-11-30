@@ -13393,7 +13393,7 @@ RepBody(MapRep *r, Tcl_Obj *desc)
     Tcl_ListObjReplace(NULL, r->body, c, 1, 1, &desc);
 }
 
-/* « not compiled near "…" » : là où la lecture s'est arrêtée */
+/* « not vectorizable near "…" » : là où la lecture s'est arrêtée */
 static Tcl_Obj *
 RepNotCompiled(const MProg *g, const char *text)
 {
@@ -13409,9 +13409,9 @@ RepNotCompiled(const MProg *g, const char *text)
 	at++;
     }
     if (*at == '\0') {
-	return Tcl_NewStringObj("expr: not compiled (unbalanced)", -1);
+	return Tcl_NewStringObj("expr: not vectorizable (unbalanced)", -1);
     }
-    return Tcl_ObjPrintf("expr: not compiled near \"%.24s%s\"", at,
+    return Tcl_ObjPrintf("expr: not vectorizable near \"%.24s%s\"", at,
 	    strlen(at) > 24 ? "..." : "");
 }
 
@@ -13422,6 +13422,21 @@ MapRepFree(MapRep *r)
     RepSetObj(&r->body, NULL);
     RepSetObj(&r->why, NULL);
     RepSetObj(&r->write, NULL);
+}
+
+/*
+ * La sorte de vectorisation : simple (d'un seul pli : éléments
+ * indépendants ou cumul associatif, par blocs), complexe (pli par pli :
+ * l'état d'un tour dépend du précédent, élément par élément), ou aucune
+ * (tout par expr).
+ */
+static const char *
+MapRepVecKind(const MapRep *r)
+{
+    if (r->pass != NULL && strcmp(r->pass, "script") == 0) {
+	return "complex";
+    }
+    return (r->blocks > 0 || r->elementwise > 0) ? "simple" : "no";
 }
 
 /* le relevé en dictionnaire */
@@ -13435,6 +13450,7 @@ MapRepDict(const MapRep *r)
     RD_PUT("inputs", r->inputs ? r->inputs : Tcl_NewObj());
     RD_PUT("body", r->body ? r->body : Tcl_NewObj());
     RD_PUT("pass", Tcl_NewStringObj(r->pass ? r->pass : "none", -1));
+    RD_PUT("vectorized", Tcl_NewStringObj(MapRepVecKind(r), -1));
     RD_PUT("blocks", Tcl_NewWideIntObj(r->blocks));
     RD_PUT("elementwise", Tcl_NewWideIntObj(r->elementwise));
     RD_PUT("expr", Tcl_NewWideIntObj(r->expr));
@@ -13597,6 +13613,10 @@ MapLogAdd(Tcl_Interp *interp, MapLog *l, const char *what, const MapRep *r,
     } else if (r != NULL) {
 	Tcl_Obj *pk = Tcl_ObjPrintf("pass %s", r->pass ? r->pass : "none");
 
+	Tcl_IncrRefCount(pk);
+	MapLogIncr(e, Tcl_GetString(pk), 1);
+	Tcl_DecrRefCount(pk);
+	pk = Tcl_ObjPrintf("vectorized %s", MapRepVecKind(r));
 	Tcl_IncrRefCount(pk);
 	MapLogIncr(e, Tcl_GetString(pk), 1);
 	Tcl_DecrRefCount(pk);
@@ -14025,7 +14045,7 @@ TypeMapTyped(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		RepSetObj(&rp->body, NULL);
 		rp->blocks = rp->elementwise = rp->expr = 0;
 		RepWhy(rp, Tcl_NewStringObj("tuple: the components do not "
-			"split or compile, by expr", -1));
+			"split or vectorize, by expr", -1));
 	    }
 	    av[ac] = content;
 	    if (TypeMapPlain(interp, ac + 1, av) != TCL_OK) {
@@ -16014,7 +16034,7 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		    && strncmp(Tcl_GetString(rWhy), "expr:", 5) == 0)
 		    ? rWhy : Tcl_NewStringObj("expr", -1);
 	} else {
-	    desc = Tcl_ObjPrintf("compiled%s%s", dp.ok ? " double" : "",
+	    desc = Tcl_ObjPrintf("vectorized%s%s", dp.ok ? " double" : "",
 		    mi.ok ? " int" : (dp.ok ? "" : " (scalar)"));
 	}
 	RepBody(rep, desc);
@@ -16438,7 +16458,7 @@ MapTupleFast(Tcl_Interp *interp, Tcl_Size ac, Tcl_Obj *const av[],
 	    rep->elements = n;
 	    for (j = 0; j < K; j++) {
 		rep->comp = (K > 1) ? (int) j : c0;
-		RepBody(rep, Tcl_NewStringObj("compiled double", -1));
+		RepBody(rep, Tcl_NewStringObj("vectorized double", -1));
 	    }
 	    rep->comp = c0;
 	    rep->blocks += (Tcl_WideInt) n * K;
@@ -17424,7 +17444,7 @@ VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
     collects = VecDictList(prof, "collects");
     exo = VecDictList(prof, "expr");
     if (collects != NULL && collects->length > 0) {
-	ce->why = "a list collected by lappend (not yet compiled)";
+	ce->why = "a list collected by lappend (not yet vectorized)";
 	goto done;
     }
     if (exo == NULL || exo->length == 0) {
@@ -17437,7 +17457,7 @@ VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
     ce->root = MSeq(&ce->g);
     MSkip(&ce->g);
     if (ce->g.bad || *ce->g.p != '\0' || ce->root < 0) {
-	ce->why = "the equivalent expression is outside the compiled subset";
+	ce->why = "the equivalent expression is outside the vectorizable subset";
 	goto done;
     }
     ce->g.p = NULL;
@@ -18133,7 +18153,7 @@ VecTypeMapRun(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	Tcl_IncrRefCount(fv);
     }
     if (!MapExprPure(Tcl_GetString(ex), &fresh)) {
-	*whyPtr = "the expression is not in the compiled subset";
+	*whyPtr = "the expression is not in the vectorizable subset";
 	goto decline;
     }
     if (assign == 1 && !fresh) {

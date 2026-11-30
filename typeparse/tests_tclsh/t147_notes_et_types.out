@@ -64,9 +64,9 @@ vi is double                         0 0
 vp is poly2                          1 1
 vp is list.double                    1 1
 va is any                            1 1
-== accumulateur typé : la boucle cumulée reste compilée (v18k)
-double                               compilée {300.0 double {}} {= boucle ordinaire}
-mm nominal                           compilée {300 mm {}} {= boucle ordinaire}
+== accumulateur typé : la boucle cumulée reste vectorisée (v18k)
+double                               simple {300.0 double {}} {= boucle ordinaire}
+mm nominal                           simple {300 mm {}} {= boucle ordinaire}
 int, doubles                         ordinaire {ERREUR expected integer but got "1.5"} {= boucle ordinaire}
-double noté                          compilée {300.0 double {}} {= boucle ordinaire}
+double noté                          simple {300.0 double {}} {= boucle ordinaire}
 prédicat                             ordinaire {ERREUR value "-2" is not of type pos147: ($>=0) is false} {= boucle ordinaire}
