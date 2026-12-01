@@ -108,6 +108,7 @@ to the userbase.
  - [directory creation does not use default acl](https://core.tcl-lang.org/tcl/tktview/623585)
  - [Windows: "file readlink" failed on symbolic links](https://core.tcl-lang.org/tcl/tktview/c8d4f0)
  - [Clock format fails on NetBSD 11.1 on Sparc64](https://core.tcl-lang.org/tcl/tktview/8afd93)
+ - [close of a pending socket -async fails and loses the buffered output](https://core.tcl-lang.org/tcl/tktview/251f46)
 
 # Updated bundled packages, libraries, standards, data
  - http 2.10.3
