@@ -106,6 +106,7 @@ to the userbase.
  - [Crash on invalid Unicode code points](https://core.tcl-lang.org/tcl/tktview/28de50)
  - [Crash on use-after-free in Windows socket thread](https://core.tcl-lang.org/tcl/tktview/06f19c)
  - [AfterDelay overflow](https://core.tcl-lang.org/tcl/tktview/180289)
+ - [Transchan loses input data when written to](https://core.tcl-lang.org/tcl/tktview/6141c1)
 
 # Updated bundled packages, libraries, standards, data
  - http 2.10.3
