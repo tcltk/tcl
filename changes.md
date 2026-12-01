@@ -18,6 +18,7 @@ to the userbase.
  - ["binary format" with huge counts or offsets](https://core.tcl-lang.org/tcl/tktview/278858)
  - [directory creation temporarily changes the umask](https://core.tcl-lang.org/tcl/tktview/cd6092)
  - [directory creation does not use default acl](https://core.tcl-lang.org/tcl/tktview/623585)
+ - [Clock format fails on NetBSD 11.1 on Sparc64](https://core.tcl-lang.org/tcl/tktview/8afd93)
 
 Release Tcl 9.0.5 arises from the check-in with tag `core-9-0-5`.
 
