@@ -161,7 +161,7 @@ static const Tcl_ObjType properByteArrayType = {
     FreeProperByteArrayInternalRep,
     DupProperByteArrayInternalRep,
     UpdateStringOfByteArray,
-    NULL,
+    NULL,			// SetFromAny
     TCL_OBJTYPE_V0
 };
 
@@ -383,7 +383,7 @@ Tcl_GetBytesFromObj(
     return baPtr->bytes;
 }
 
-#if !defined(TCL_NO_DEPRECATED)
+#ifndef TCL_NO_DEPRECATED
 unsigned char *
 TclGetBytesFromObj(
     Tcl_Interp *interp,		/* For error reporting */
@@ -511,7 +511,7 @@ MakeByteArray(
 
     for (; src < srcEnd && dst < dstEnd; ) {
 	int ch;
-	int count = TclUtfToUniChar(src, &ch);
+	Tcl_Size count = TclUtfToUniChar(src, &ch);
 
 	if (ch > 255) {
 	    proper = 0;
@@ -546,7 +546,7 @@ TclNarrowToBytes(
 	Tcl_ObjInternalRep ir;
 	ByteArray *byteArrayPtr;
 
-	if (0 == MakeByteArray(NULL, objPtr, TCL_INDEX_NONE, 0, &byteArrayPtr)) {
+	if (!MakeByteArray(NULL, objPtr, TCL_INDEX_NONE, 0, &byteArrayPtr)) {
 	    TclNewObj(objPtr);
 	    TclInvalidateStringRep(objPtr);
 	}
@@ -582,7 +582,7 @@ SetByteArrayFromAny(
     ByteArray *byteArrayPtr;
     Tcl_ObjInternalRep ir;
 
-    if (0 == MakeByteArray(interp, objPtr, limit, 1, &byteArrayPtr)) {
+    if (!MakeByteArray(interp, objPtr, limit, 1, &byteArrayPtr)) {
 	return TCL_ERROR;
     }
 
@@ -769,12 +769,9 @@ TclAppendBytesToByteArray(
     needed = byteArrayPtr->used + len;
     if (needed > byteArrayPtr->allocated) {
 	Tcl_Size newCapacity;
-	byteArrayPtr =
-	    (ByteArray *)TclReallocElemsEx(byteArrayPtr,
-					   needed,
-					   1,
-					   offsetof(ByteArray, bytes),
-					   &newCapacity);
+	byteArrayPtr = (ByteArray *)
+		TclReallocElemsEx(byteArrayPtr, needed, 1,
+		offsetof(ByteArray, bytes), &newCapacity);
 	byteArrayPtr->allocated = newCapacity;
 	SET_BYTEARRAY(irPtr, byteArrayPtr);
     }
@@ -831,12 +828,25 @@ TclInitBinaryCmd(
  *----------------------------------------------------------------------
  */
 
+/*
+ * Advance the offset in the first pass of [binary format], reporting an
+ * error instead of overflowing. [Bugs 2788582, ce4483c2cb]
+ */
+
+#define ADD_OFFSET(n) \
+    do {								\
+	if ((n) > BYTEARRAY_MAX_LEN - offset) {				\
+	    goto tooLong;						\
+	}								\
+	offset += (n);							\
+    } while (0)
+
 static int
 BinaryFormatCmd(
     TCL_UNUSED(void *),
     Tcl_Interp *interp,		/* Current interpreter. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument objects. */
+    Tcl_Obj *const *objv)	/* Argument objects. */
 {
     int arg;			/* Index of next argument to consume. */
     int value = 0;		/* Current integer value to be packed.
@@ -901,11 +911,11 @@ BinaryFormatCmd(
 	    }
 	    arg++;
 	    if (cmd == 'a' || cmd == 'A') {
-		offset += count;
+		ADD_OFFSET(count);
 	    } else if (cmd == 'b' || cmd == 'B') {
-		offset += (count + 7) / 8;
+		ADD_OFFSET(count / 8 + (count % 8 != 0));
 	    } else {
-		offset += (count + 1) / 2;
+		ADD_OFFSET(count / 2 + (count % 2));
 	    }
 	    break;
 	case 'c':
@@ -977,7 +987,10 @@ BinaryFormatCmd(
 		}
 		arg++;
 	    }
-	    offset += count*size;
+	    if (count > BYTEARRAY_MAX_LEN / size) {
+		goto tooLong;
+	    }
+	    ADD_OFFSET(count * size);
 	    break;
 
 	case 'x':
@@ -988,7 +1001,7 @@ BinaryFormatCmd(
 	    } else if (count == BINARY_NOCOUNT) {
 		count = 1;
 	    }
-	    offset += count;
+	    ADD_OFFSET(count);
 	    break;
 	case 'X':
 	    if (count == BINARY_NOCOUNT) {
@@ -1024,6 +1037,9 @@ BinaryFormatCmd(
     }
     if (length == 0) {
 	return TCL_OK;
+    }
+    if (length > BYTEARRAY_MAX_LEN) {
+	goto tooLong;
     }
 
     /*
@@ -1295,22 +1311,29 @@ BinaryFormatCmd(
     Tcl_SetObjResult(interp, resultPtr);
     return TCL_OK;
 
- badValue:
+  badValue:
     Tcl_ResetResult(interp);
     Tcl_SetObjResult(interp, Tcl_ObjPrintf(
 	    "expected %s string but got \"%s\" instead",
 	    errorString, errorValue));
     return TCL_ERROR;
 
- badCount:
+  badCount:
     errorString = "missing count for \"@\" field specifier";
     goto error;
 
- badIndex:
+  badIndex:
     errorString = "not enough arguments for all format specifiers";
     goto error;
 
- badField:
+  tooLong:
+    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+	    "max size for a Tcl value (%" TCL_SIZE_MODIFIER "d bytes) exceeded",
+	    BYTEARRAY_MAX_LEN));
+    Tcl_SetErrorCode(interp, "TCL", "MEMORY", (char *)NULL);
+    return TCL_ERROR;
+
+  badField:
     {
 	Tcl_UniChar ch = 0;
 	char buf[5] = "";
@@ -1322,7 +1345,7 @@ BinaryFormatCmd(
 	return TCL_ERROR;
     }
 
- error:
+  error:
     Tcl_SetObjResult(interp, Tcl_NewStringObj(errorString, -1));
     return TCL_ERROR;
 }
@@ -1348,7 +1371,7 @@ BinaryScanCmd(
     TCL_UNUSED(void *),
     Tcl_Interp *interp,		/* Current interpreter. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument objects. */
+    Tcl_Obj *const *objv)	/* Argument objects. */
 {
     int arg;			/* Index of next argument to consume. */
     int value = 0;		/* Current integer value to be packed.
@@ -1677,21 +1700,21 @@ BinaryScanCmd(
      * Set the result to the last position of the cursor.
      */
 
- done:
+  done:
     Tcl_SetObjResult(interp, Tcl_NewWideIntObj(arg - 3));
     DeleteScanNumberCache(numberCachePtr);
 
     return TCL_OK;
 
- badCount:
+  badCount:
     errorString = "missing count for \"@\" field specifier";
     goto error;
 
- badIndex:
+  badIndex:
     errorString = "not enough arguments for all format specifiers";
     goto error;
 
- badField:
+  badField:
     {
 	Tcl_UniChar ch = 0;
 	char buf[5] = "";
@@ -1703,7 +1726,7 @@ BinaryScanCmd(
 	return TCL_ERROR;
     }
 
- error:
+  error:
     Tcl_SetObjResult(interp, Tcl_NewStringObj(errorString, -1));
     return TCL_ERROR;
 }
@@ -2039,7 +2062,7 @@ FormatNumber(
 	    if (fabs(dvalue) > (FLT_MAX + pow(2, (FLT_MAX_EXP - FLT_MANT_DIG - 1)))) {
 		fvalue = (dvalue >= 0.0) ? INFINITY : -INFINITY;	// c99
 	    } else {
-	    fvalue = (dvalue >= 0.0) ? FLT_MAX : -FLT_MAX;
+		fvalue = (dvalue >= 0.0) ? FLT_MAX : -FLT_MAX;
 	    }
 	} else {
 	    fvalue = (float) dvalue;
@@ -2432,7 +2455,7 @@ BinaryEncodeHex(
     TCL_UNUSED(void *),
     Tcl_Interp *interp,
     int objc,
-    Tcl_Obj *const objv[])
+    Tcl_Obj *const *objv)
 {
     Tcl_Obj *resultObj = NULL;
     unsigned char *data = NULL;
@@ -2480,7 +2503,7 @@ BinaryDecodeHex(
     TCL_UNUSED(void *),
     Tcl_Interp *interp,
     int objc,
-    Tcl_Obj *const objv[])
+    Tcl_Obj *const *objv)
 {
     Tcl_Obj *resultObj = NULL;
     unsigned char *data, *datastart, *dataend;
@@ -2607,15 +2630,15 @@ BinaryEncode64(
     TCL_UNUSED(void *),
     Tcl_Interp *interp,
     int objc,
-    Tcl_Obj *const objv[])
+    Tcl_Obj *const *objv)
 {
     Tcl_Obj *resultObj;
     unsigned char *data, *limit;
     Tcl_WideInt maxlen = 0;
     const char *wrapchar = "\n";
-    Tcl_Size wrapcharlen = 1;
+    Tcl_Size i, wrapcharlen = 1;
     int index, purewrap = 1;
-    Tcl_Size i, offset, size, outindex = 0, count = 0;
+    Tcl_Size offset, size, outindex = 0, count = 0;
     enum { OPT_MAXLEN, OPT_WRAPCHAR };
     static const char *const optStrings[] = { "-maxlen", "-wrapchar", NULL };
 
@@ -2668,7 +2691,7 @@ BinaryEncode64(
 
 	size = (((count * 4) / 3) + 3) & ~3;	/* ensure 4 byte chunks */
 	if (maxlen > 0 && size > maxlen) {
-	    int adjusted = size + (wrapcharlen * (size / maxlen));
+	    Tcl_Size adjusted = size + (wrapcharlen * (size / maxlen));
 
 	    if (size % maxlen == 0) {
 		adjusted -= wrapcharlen;
@@ -2735,7 +2758,7 @@ BinaryEncodeUu(
     TCL_UNUSED(void *),
     Tcl_Interp *interp,
     int objc,
-    Tcl_Obj *const objv[])
+    Tcl_Obj *const *objv)
 {
     Tcl_Obj *resultObj;
     unsigned char *data, *start, *cursor;
@@ -2774,7 +2797,7 @@ BinaryEncodeUu(
 	    }
 	    lineLength = ((lineLength - 1) & -4) + 1; /* 5, 9, 13 ... */
 	    break;
-	case OPT_WRAPCHAR:
+	case OPT_WRAPCHAR: {
 	    wrapchar = (const unsigned char *)TclGetStringFromObj(
 		    objv[i + 1], &wrapcharlen);
 	    const unsigned char *p = wrapchar;
@@ -2794,12 +2817,12 @@ BinaryEncodeUu(
 		    goto end_check_loop;
 		default:
 		badwrap:
-			Tcl_SetObjResult(interp, Tcl_NewStringObj(
-				"invalid wrapchar; will defeat decoding",
-				-1));
-			Tcl_SetErrorCode(interp, "TCL", "BINARY",
-				"ENCODE", "WRAPCHAR", (char *)NULL);
-			return TCL_ERROR;
+		    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+			    "invalid wrapchar; will defeat decoding",
+			    -1));
+		    Tcl_SetErrorCode(interp, "TCL", "BINARY",
+			    "ENCODE", "WRAPCHAR", (char *)NULL);
+		    return TCL_ERROR;
 		}
 	    }
 	    end_check_loop:
@@ -2807,6 +2830,7 @@ BinaryEncodeUu(
 		goto badwrap;
 	    }
 	    break;
+	}
 	}
     }
 
@@ -2898,7 +2922,7 @@ BinaryDecodeUu(
     TCL_UNUSED(void *),
     Tcl_Interp *interp,
     int objc,
-    Tcl_Obj *const objv[])
+    Tcl_Obj *const *objv)
 {
     Tcl_Obj *resultObj = NULL;
     unsigned char *data, *datastart, *dataend;
@@ -2988,14 +3012,14 @@ BinaryDecodeUu(
 	 */
 
 	if (lineLen > 0) {
-	    *cursor++ = (((d[0] - 0x20) & 0x3F) << 2)
+	    *cursor++ = (unsigned char)(((d[0] - 0x20) & 0x3F) << 2)
 		    | (((d[1] - 0x20) & 0x3F) >> 4);
 	    if (--lineLen > 0) {
-		*cursor++ = (((d[1] - 0x20) & 0x3F) << 4)
+		*cursor++ = (unsigned char)(((d[1] - 0x20) & 0x3F) << 4)
 			| (((d[2] - 0x20) & 0x3F) >> 2);
 		if (--lineLen > 0) {
-		    *cursor++ = (((d[2] - 0x20) & 0x3F) << 6)
-			    | (((d[3] - 0x20) & 0x3F));
+		    *cursor++ = (unsigned char)((((d[2] - 0x20) & 0x3F) << 6)
+			    | (((d[3] - 0x20) & 0x3F)));
 		    lineLen--;
 		}
 	    }
@@ -3074,7 +3098,7 @@ BinaryDecode64(
     TCL_UNUSED(void *),
     Tcl_Interp *interp,
     int objc,
-    Tcl_Obj *const objv[])
+    Tcl_Obj *const *objv)
 {
     Tcl_Obj *resultObj = NULL;
     unsigned char *data, *datastart, *dataend, c = '\0';
