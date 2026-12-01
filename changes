@@ -9587,4 +9587,6 @@ Many code fixes to avoid overflow or undefined behavior.  Thanks chrstphrchvz.
 
 2026-12-01 arguments to TclCreatePipeline cannot start with '|' (storchaka)
 
+2026-12-01 Call mkdir(path, 0777) and let the kernel apply the umask or ACL (storchaka)
+
 - Released 8.6.19, Dec ??, 2026 - details at https://core.tcl-lang.org/tcl/ -
