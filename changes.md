@@ -107,6 +107,8 @@ to the userbase.
  - [Crash on use-after-free in Windows socket thread](https://core.tcl-lang.org/tcl/tktview/06f19c)
  - [AfterDelay overflow](https://core.tcl-lang.org/tcl/tktview/180289)
  - [Transchan loses input data when written to](https://core.tcl-lang.org/tcl/tktview/6141c1)
+ - [execing command that starts with 2 fails](https://core.tcl-lang.org/tcl/tktview/233990)
+ - [arguments to TclCreatePipeline cannot start with '|'](https://core.tcl-lang.org/tcl/tktview/186235)
 
 # Updated bundled packages, libraries, standards, data
  - http 2.10.3
