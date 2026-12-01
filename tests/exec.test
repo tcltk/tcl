@@ -758,16 +758,16 @@ test exec-19.1 {exec >> uses O_APPEND} -constraints {exec unix notValgrind noosx
 
 # Tests to ensure batch files and .CMD (Bug 9ece99d58b)
 # can be executed on Windows
-test exec-20.0 {exec .bat file} -constraints {win} -body {
+test exec-20.1 {exec .bat file} -constraints {win} -body {
     set log [makeFile {} exec20.log]
-    exec [makeFile "echo %1> $log" exec20.bat] "Testing exec-20.0"
-    viewFile $log
-} -result "\"Testing exec-20.0\""
-test exec-20.1 {exec .CMD file} -constraints {win} -body {
-    set log [makeFile {} exec201.log]
-    exec [makeFile "echo %1> $log" exec201.CMD] "Testing exec-20.1"
+    exec [makeFile "echo %1> \"$log\"" exec20.bat] "Testing exec-20.1"
     viewFile $log
 } -result "\"Testing exec-20.1\""
+test exec-20.2 {exec .CMD file} -constraints {win} -body {
+    set log [makeFile {} exec201.log]
+    exec [makeFile "echo %1> \"$log\"" exec201.CMD] "Testing exec-20.2"
+    viewFile $log
+} -result "\"Testing exec-20.2\""
 
 # Test with encoding mismatches (Bug 0f1ddc0df7fb7)
 test exec-21.1 {exec encoding mismatch on stdout} -setup {
@@ -830,6 +830,15 @@ test exec-23.1 {exec with stdin and stdout closed} -constraints {exec unix} -set
     removeFile closedstd.tcl
     unset -nocomplain ::closedstd script f id
 } -result hi
+test exec-23.2 {command word starting with 2 [Bug 2339907]} -constraints {exec} -body {
+    exec [interpreter] $path(echo) a | 2nosuchcommand
+} -returnCodes error -result {couldn't execute "2nosuchcommand": no such file or directory}
+test exec-23.3 {arguments starting with | [Bug 1862356]} -constraints {exec} -body {
+    exec [interpreter] $path(echo) |foo |&bar
+} -result {|foo |&bar}
+test exec-23.4 {command word starting with | [Bug 1862356]} -constraints {exec} -body {
+    exec [interpreter] $path(echo) a | |nosuchcommand
+} -returnCodes error -result {couldn't execute "|nosuchcommand": no such file or directory}
 
 test exec-bug-4f0b5767ac {exec App Execution Alias} -setup {
     # Ensure winget is on the PATH
