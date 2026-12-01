@@ -19,6 +19,7 @@ to the userbase.
  - [directory creation temporarily changes the umask](https://core.tcl-lang.org/tcl/tktview/cd6092)
  - [directory creation does not use default acl](https://core.tcl-lang.org/tcl/tktview/623585)
  - [Clock format fails on NetBSD 11.1 on Sparc64](https://core.tcl-lang.org/tcl/tktview/8afd93)
+ - [close of a pending socket -async fails and loses the buffered output](https://core.tcl-lang.org/tcl/tktview/251f46)
 
 Release Tcl 9.0.5 arises from the check-in with tag `core-9-0-5`.
 
