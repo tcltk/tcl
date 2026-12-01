@@ -4,6 +4,21 @@ changes to the Tcl source code at
 
 > [Tcl Source Code](https://core.tcl-lang.org/tcl/timeline)
 
+Release Tcl 9.0.6 arises from the check-in with tag `core-9-0-6`.
+
+Tcl patch releases have the primary purpose of delivering bug fixes
+to the userbase.
+
+# Bug fixes
+ - [Transchan loses input data when written to](https://core.tcl-lang.org/tcl/tktview/6141c1)
+ - [execing command that starts with 2 fails](https://core.tcl-lang.org/tcl/tktview/233990)
+ - [arguments to TclCreatePipeline cannot start with '|'](https://core.tcl-lang.org/tcl/tktview/186235)
+ - [Tcl_GetInterpPath() and Tcl_GetParent() used freed memory](https://core.tcl-lang.org/tcl/tktview/257742)
+ - [an error in an execution trace lost the frame of the traced command](https://core.tcl-lang.org/tcl/tktview/afa8c9)
+ - ["binary format" with huge counts or offsets](https://core.tcl-lang.org/tcl/tktview/278858)
+ - [directory creation temporarily changes the umask](https://core.tcl-lang.org/tcl/tktview/cd6092)
+ - [directory creation does not use default acl](https://core.tcl-lang.org/tcl/tktview/623585)
+
 Release Tcl 9.0.5 arises from the check-in with tag `core-9-0-5`.
 
 Tcl patch releases have the primary purpose of delivering bug fixes
@@ -106,14 +121,6 @@ to the userbase.
  - [Crash on invalid Unicode code points](https://core.tcl-lang.org/tcl/tktview/28de50)
  - [Crash on use-after-free in Windows socket thread](https://core.tcl-lang.org/tcl/tktview/06f19c)
  - [AfterDelay overflow](https://core.tcl-lang.org/tcl/tktview/180289)
- - [Transchan loses input data when written to](https://core.tcl-lang.org/tcl/tktview/6141c1)
- - [execing command that starts with 2 fails](https://core.tcl-lang.org/tcl/tktview/233990)
- - [arguments to TclCreatePipeline cannot start with '|'](https://core.tcl-lang.org/tcl/tktview/186235)
- - [Tcl_GetInterpPath() and Tcl_GetParent() used freed memory](https://core.tcl-lang.org/tcl/tktview/257742)
- - [an error in an execution trace lost the frame of the traced command](https://core.tcl-lang.org/tcl/tktview/afa8c9)
- - ["binary format" with huge counts or offsets](https://core.tcl-lang.org/tcl/tktview/278858)
- - [directory creation temporarily changes the umask](https://core.tcl-lang.org/tcl/tktview/cd6092)
- - [directory creation does not use default acl](https://core.tcl-lang.org/tcl/tktview/623585)
 
 # Updated bundled packages, libraries, standards, data
  - http 2.10.3
