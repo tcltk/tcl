@@ -34,14 +34,14 @@
  * the same as NULL.
  */
 
-#define MakeFile(fd)	((TclFile) INT2PTR(((int) (fd)) + 1))
+#define MakeFile(fd)	((TclFile)INT2PTR(((int)(fd)) + 1))
 #define GetFd(file)	(PTR2INT(file) - 1)
 
 /*
  * This structure describes per-instance state of a pipe based channel.
  */
 
-typedef struct PipeState {
+typedef struct {
     Tcl_Channel channel;	/* Channel associated with this file. */
     TclFile inFile;		/* Output from pipe. */
     TclFile outFile;		/* Input to pipe. */
@@ -97,6 +97,46 @@ static const Tcl_ChannelType pipeChannelType = {
     NULL			/* Truncation proc. */
 };
 
+/*
+ *----------------------------------------------------------------------
+ *
+ * CloseOnExecAboveStdio --
+ *
+ *	Sets the close-on-exec flag of a file descriptor created for a
+ *	pipeline, first moving it above 2 if it is a standard descriptor.
+ *	TclpCloseFile() never closes 0, 1 and 2, so a pipe or file which got
+ *	one of them because stdin, stdout or stderr was closed would never be
+ *	closed in the parent. [21dbc600ae]
+ *
+ * Results:
+ *	The file descriptor to use.
+ *
+ *----------------------------------------------------------------------
+ */
+
+static int
+CloseOnExecAboveStdio(
+    int fd)
+{
+    if (fd >= 0 && fd <= 2) {
+#ifdef F_DUPFD_CLOEXEC
+	int newFd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+#else
+	int newFd = fcntl(fd, F_DUPFD, 3);
+#endif
+
+	if (newFd != -1) {
+	    close(fd);
+	    fd = newFd;
+#ifdef F_DUPFD_CLOEXEC
+	    return fd;
+#endif
+	}
+    }
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+}
+
 /*
  *----------------------------------------------------------------------
  *
@@ -156,7 +196,7 @@ TclpOpenFile(
     fd = TclOSopen(native, mode, 0666);			/* INTL: Native. */
     Tcl_DStringFree(&ds);
     if (fd != -1) {
-	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	fd = CloseOnExecAboveStdio(fd);
 
 	/*
 	 * If the file is being opened for writing, seek to the end so we can
@@ -204,7 +244,7 @@ TclpCreateTempFile(
     if (fd == -1) {
 	return NULL;
     }
-    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    fd = CloseOnExecAboveStdio(fd);
     if (contents != NULL) {
 	Tcl_DString dstring;
 	char *native;
@@ -226,13 +266,15 @@ TclpCreateTempFile(
  *
  * TclpTempFileName --
  *
- *	This function returns unique filename.
+ *	This function creates a new empty temporary file with a unique name.
  *
  * Results:
- *	Returns a valid Tcl_Obj* with refCount 0, or NULL on failure.
+ *	Returns the file name as a valid Tcl_Obj * with refCount 0, or NULL on
+ *	failure.
  *
  * Side effects:
- *	None.
+ *	Creates the file, accessible only by the current user. The caller
+ *	writes into this file and deletes it (the same as on Windows).
  *
  *----------------------------------------------------------------------
  */
@@ -251,8 +293,6 @@ TclpTempFileName(void)
 	return NULL;
     }
 
-    fcntl(fd, F_SETFD, FD_CLOEXEC);
-    TclpObjDeleteFile(nameObj);
     close(fd);
     retVal = Tcl_DuplicateObj(nameObj);
     Tcl_DecrRefCount(nameObj);
@@ -322,8 +362,8 @@ TclpCreatePipe(
 	return 0;
     }
 
-    fcntl(pipeIds[0], F_SETFD, FD_CLOEXEC);
-    fcntl(pipeIds[1], F_SETFD, FD_CLOEXEC);
+    pipeIds[0] = CloseOnExecAboveStdio(pipeIds[0]);
+    pipeIds[1] = CloseOnExecAboveStdio(pipeIds[1]);
 
     *readPipe = MakeFile(pipeIds[0]);
     *writePipe = MakeFile(pipeIds[1]);
@@ -348,7 +388,7 @@ TclpCreatePipe(
 
 int
 TclpCloseFile(
-    TclFile file)	/* The file to close. */
+    TclFile file)		/* The file to close. */
 {
     int fd = GetFd(file);
 
@@ -417,11 +457,12 @@ TclpCreateProcess(
 				 * filled with the process id of the child
 				 * process. */
 {
-    TclFile errPipeIn, errPipeOut;
+    TclFile volatile errPipeIn, errPipeOut;	/* volatile: see fork() below */
+    TclFile pipeIn, pipeOut;
     int count, status, fd;
     char errSpace[200 + TCL_INTEGER_SPACE];
-    Tcl_DString *dsArray;
-    char **newArgv;
+    Tcl_DString *volatile dsArray;
+    char **volatile newArgv;
     int pid;
     int i;
 #if defined(HAVE_POSIX_SPAWNP)
@@ -438,11 +479,13 @@ TclpCreateProcess(
      * anything goes wrong.
      */
 
-    if (TclpCreatePipe(&errPipeIn, &errPipeOut) == 0) {
+    if (TclpCreatePipe(&pipeIn, &pipeOut) == 0) {
 	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
 		"couldn't create pipe: %s", Tcl_PosixError(interp)));
 	goto error;
     }
+    errPipeIn = pipeIn;
+    errPipeOut = pipeOut;
 
     /*
      * We need to allocate and convert this before the fork so it is properly
@@ -561,7 +604,7 @@ TclpCreateProcess(
 		    "%dforked process couldn't set up input/output", errno);
 	    len = strlen(errSpace);
 	    if (len != (size_t) write(fd, errSpace, len)) {
-		    Tcl_Panic("TclpCreateProcess: unable to write to errPipeOut");
+		Tcl_Panic("TclpCreateProcess: unable to write to errPipeOut");
 	    }
 	    _exit(1);
 	}
@@ -614,7 +657,7 @@ TclpCreateProcess(
 	char *end;
 
 	errSpace[count] = 0;
-	errno = strtol(errSpace, &end, 10);
+	errno = (int)strtol(errSpace, &end, 10);
 	Tcl_SetObjResult(interp, Tcl_ObjPrintf("%s: %s",
 		end, Tcl_PosixError(interp)));
 	goto error;
@@ -991,7 +1034,7 @@ TclGetAndDetachPids(
 
 static int
 PipeBlockModeProc(
-    void *instanceData,	/* Pipe state. */
+    void *instanceData,		/* Pipe state. */
     int mode)			/* The mode to set. Can be one of
 				 * TCL_MODE_BLOCKING or
 				 * TCL_MODE_NONBLOCKING. */
@@ -1031,7 +1074,7 @@ PipeBlockModeProc(
 
 static int
 PipeClose2Proc(
-    void *instanceData,	/* The pipe to close. */
+    void *instanceData,		/* The pipe to close. */
     Tcl_Interp *interp,		/* For error reporting. */
     int flags)			/* Flags that indicate which side to close. */
 {
@@ -1126,7 +1169,7 @@ PipeClose2Proc(
 
 static int
 PipeInputProc(
-    void *instanceData,	/* Pipe state. */
+    void *instanceData,		/* Pipe state. */
     char *buf,			/* Where to store data read. */
     int toRead,			/* How much space is available in the
 				 * buffer? */
@@ -1177,7 +1220,7 @@ PipeInputProc(
 
 static int
 PipeOutputProc(
-    void *instanceData,	/* Pipe state. */
+    void *instanceData,		/* Pipe state. */
     const char *buf,		/* The data buffer. */
     int toWrite,		/* How many bytes to write? */
     int *errorCodePtr)		/* Where to store error code. */
@@ -1200,7 +1243,26 @@ PipeOutputProc(
 	*errorCodePtr = errno;
 	return -1;
     }
-    return written;
+    return (int)written;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * PipeWatchNotifyChannelWrapper --
+ *
+ *	Workaround for Bug ad5a57f2f271: Tcl_NotifyChannel is not a
+ *	Tcl_FileProc, so do not pass it to directly to Tcl_CreateFileHandler.
+ *	Instead, pass a wrapper which is a Tcl_FileProc.
+ *
+ *----------------------------------------------------------------------
+ */
+static void
+PipeWatchNotifyChannelWrapper(
+    void *clientData,
+    int mask)
+{
+    Tcl_NotifyChannel((Tcl_Channel)clientData, mask);
 }
 
 /*
@@ -1220,25 +1282,9 @@ PipeOutputProc(
  *----------------------------------------------------------------------
  */
 
-/*
- * Bug ad5a57f2f271: Tcl_NotifyChannel is not a Tcl_FileProc,
- * so do not pass it to directly to Tcl_CreateFileHandler.
- * Instead, pass a wrapper which is a Tcl_FileProc.
- */
-
-static void
-PipeWatchNotifyChannelWrapper(
-    void *clientData,
-    int mask)
-{
-    Tcl_Channel channel = (Tcl_Channel)clientData;
-
-    Tcl_NotifyChannel(channel, mask);
-}
-
 static void
 PipeWatchProc(
-    void *instanceData,	/* The pipe state. */
+    void *instanceData,		/* The pipe state. */
     int mask)			/* Events of interest; an OR-ed combination of
 				 * TCL_READABLE, TCL_WRITABLE and
 				 * TCL_EXCEPTION. */
@@ -1286,9 +1332,9 @@ PipeWatchProc(
 
 static int
 PipeGetHandleProc(
-    void *instanceData,	/* The pipe state. */
+    void *instanceData,		/* The pipe state. */
     int direction,		/* TCL_READABLE or TCL_WRITABLE */
-    void **handlePtr)	/* Where to store the handle. */
+    void **handlePtr)		/* Where to store the handle. */
 {
     PipeState *psPtr = (PipeState *)instanceData;
 
