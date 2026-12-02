@@ -95,13 +95,17 @@ Which functions of a channel driver are allowed to use which bypass function is 
 
 Given the information above the following public functions of the Tcl C API are affected by these changes; when these functions are called, the channel may now contain a stored arbitrary error message requiring processing by the caller.
 
-::: {.info DISPLAY="yes"}
-[Tcl\_Flush][OpenFileChnl]	[Tcl\_GetsObj][OpenFileChnl]	[Tcl\_Gets][OpenFileChnl] [Tcl\_ReadChars][OpenFileChnl]	[Tcl\_ReadRaw][OpenFileChnl]	[Tcl\_Read][OpenFileChnl] [Tcl\_Seek][OpenFileChnl]	[Tcl\_StackChannel][ChnlStack]	[Tcl\_Tell][OpenFileChnl] [Tcl\_WriteChars][OpenFileChnl]	[Tcl\_WriteObj][OpenFileChnl]	[Tcl\_WriteRaw][OpenFileChnl] [Tcl\_Write][OpenFileChnl]
+::: {.display} :::
+[Tcl\_Flush][OpenFileChnl]	[Tcl\_GetsObj][OpenFileChnl]	[Tcl\_Gets][OpenFileChnl]
+[Tcl\_ReadChars][OpenFileChnl]	[Tcl\_ReadRaw][OpenFileChnl]	[Tcl\_Read][OpenFileChnl]
+[Tcl\_Seek][OpenFileChnl]	[Tcl\_StackChannel][ChnlStack]	[Tcl\_Tell][OpenFileChnl]
+[Tcl\_WriteChars][OpenFileChnl]	[Tcl\_WriteObj][OpenFileChnl]	[Tcl\_WriteRaw][OpenFileChnl]
+[Tcl\_Write][OpenFileChnl]
 :::
 
 All other API functions are unchanged. In particular, the functions below leave all their error information in the interpreter result.
 
-::: {.info DISPLAY="yes"}
+::: {.display} :::
 [Tcl\_Close][OpenFileChnl]	[Tcl\_UnstackChannel][ChnlStack]	[Tcl\_UnregisterChannel][OpenFileChnl]
 :::
 

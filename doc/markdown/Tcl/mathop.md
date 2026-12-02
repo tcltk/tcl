@@ -61,8 +61,13 @@ The commands in the **::tcl::mathop** namespace implement the same set of operat
 
 The following operator commands are supported:
 
-::: {.info DISPLAY="yes"}
-**~**	**!**	**+**	**-**	**\*** **/**	**%**	**\*\***	**&**	**|** **^**	**>>**	**<<**	**==**	**eq** **!=**	**ne**	**<**	**<=**	**>** **>=**	**in**	**ni**	**lt**	**le** **gt**	**ge**
+::: {.display} :::
+**~**	**!**	**+**	**-**	**\***
+**/**	**%**	**\*\***	**&**	**|**
+**^**	**>>**	**<<**	**==**	**eq**
+**!=**	**ne**	**<**	**<=**	**>**
+**>=**	**in**	**ni**	**lt**	**le**
+**gt**	**ge**
 :::
 
 ## Mathematical operators
