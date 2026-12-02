@@ -94,8 +94,22 @@ The [expr] command handles mathematical functions of the form **sin($x)** or **a
 
 Tcl supports the following mathematical functions in expressions, all of which work solely with floating-point numbers unless otherwise noted:
 
-::: {.info DISPLAY="yes"}
-**abs**	**acos**	**acosh**	**asin** **asinh**	**atan**	**atan2**	**atanh** **bool**	**cbrt**	**copysign**	**ceil** **cos**	**cosh**	**dim**	**double** **entier**	**erf**	**erfc**	**exp** **exp2**	**expm1**	**floor**	**fma** **fmod**	**gamma**	**hypot**	**int** **isfinite**	**isinf**	**isnan**	**isnormal** **isqrt**	**issubnormal**	**isunordered**	**ldexp** **lgamma**	**log**	**log10**	**log1p** **log2**	**logb**	**max**	**min** **nextafter**	**pow**	**rand**	**remainder** **round**	**sin**	**sinh**	**sqrt** **srand**	**tan**	**tanh**	**trunc** **wide**
+::: {.display} :::
+**abs**	**acos**	**acosh**	**asin**
+**asinh**	**atan**	**atan2**	**atanh**
+**bool**	**cbrt**	**copysign**	**ceil**
+**cos**	**cosh**	**dim**	**double**
+**entier**	**erf**	**erfc**	**exp**
+**exp2**	**expm1**	**floor**	**fma**
+**fmod**	**gamma**	**hypot**	**int**
+**isfinite**	**isinf**	**isnan**	**isnormal**
+**isqrt**	**issubnormal**	**isunordered**	**ldexp**
+**lgamma**	**log**	**log10**	**log1p**
+**log2**	**logb**	**max**	**min**
+**nextafter**	**pow**	**rand**	**remainder**
+**round**	**sin**	**sinh**	**sqrt**
+**srand**	**tan**	**tanh**	**trunc**
+**wide**
 :::
 
 In addition to these predefined functions, applications may define additional functions by using [proc] (or any other method, such as [interp alias][interp] or [Tcl\_CreateObjCommand][CrtObjCmd]) to define new commands in the **tcl::mathfunc** namespace.

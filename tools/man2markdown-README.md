@@ -327,7 +327,7 @@ section | number of documents | initial conversion | final conversion
 --------|---------------------|--------------------|-----------------
 1       | 1                   | 0                  | 0
 3       | 87                  | 0                  | 0
-n       | 93                  | 93                 | 23
+n       | 93                  | 93                 | 36
 
 Final conversion of these files in the n section is currently done:
 
@@ -354,6 +354,20 @@ Final conversion of these files in the n section is currently done:
 21. fileicon
 22. focus
 23. focusNext
+24. font (has quite some DISPLAY sections which need manual treatment)
+25. fontchooser
+26. frame
+27. getOpenFile
+28. grab
+29. grid
+30. image
+31. keysyms (the lists are currently code blocks, that should be done otherwise)
+32. label
+33. labelframe
+34. listbox
+35. loadTk
+36. lower
+
 
 
 # Open issues

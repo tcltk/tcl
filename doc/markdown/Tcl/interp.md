@@ -226,28 +226,59 @@ A safe interpreter is created by specifying the **-safe** switch to the **interp
 
 A safe interpreter is created with exactly the following set of built-in commands:
 
-::: {.info DISPLAY="yes"}
-[after]	[append]	[apply]	[array] [binary]	[break]	[catch]	[chan] [clock]	[close]	[concat]	[continue] [dict]	[eof]	[error]	[eval] [expr]	[fblocked]	[fcopy]	[fileevent] [flush]	[for]	[foreach]	[format] [gets]	[global]	[if]	[incr] [info]	**interp**	[join]	[lappend] [lassign]	[ledit]	[lindex]	[linsert] [list]	[llength]	[lrange]	[lrepeat] [lreplace]	[lsearch]	[lseq]      [lset] [lsort]     [namespace]	[package]	[pid] [proc]      [puts]	[read]	[regexp] [regsub]	[rename]	[return]	[scan] [seek]	[set]	[split]	[string] [subst]	[switch]	[tell]	**time** [trace]	[unset]	[update]	[uplevel] [upvar]	[variable]	[vwait]	[while] [zlib]
+::: {.display} :::
+[after]	[append]	[apply]	[array]
+[binary]	[break]	[catch]	[chan]
+[clock]	[close]	[concat]	[continue]
+[dict]	[eof]	[error]	[eval]
+[expr]	[fblocked]	[fcopy]	[fileevent]
+[flush]	[for]	[foreach]	[format]
+[gets]	[global]	[if]	[incr]
+[info]	**interp**	[join]	[lappend]
+[lassign]	[ledit]	[lindex]	[linsert]
+[list]	[llength]	[lrange]	[lrepeat]
+[lreplace]	[lsearch]	[lseq]      [lset]
+[lsort]     [namespace]	[package]	[pid]
+[proc]      [puts]	[read]	[regexp]
+[regsub]	[rename]	[return]	[scan]
+[seek]	[set]	[split]	[string]
+[subst]	[switch]	[tell]	**time**
+[trace]	[unset]	[update]	[uplevel]
+[upvar]	[variable]	[vwait]	[while]
+[zlib]
 :::
 
 The following commands are hidden by **interp create** when it creates a safe interpreter:
 
-::: {.info DISPLAY="yes"}
-[cd]	[encoding]	[exec]	[exit] [fconfigure]	[file]	[glob]	[load] [open]	[pwd]	[socket]	[source] [unload]	[zipfs]
+::: {.display} :::
+[cd]	[encoding]	[exec]	[exit]
+[fconfigure]	[file]	[glob]	[load]
+[open]	[pwd]	[socket]	[source]
+[unload]	[zipfs]
 :::
 
 These commands can be recreated later as Tcl procedures or aliases, or re-exposed by **interp expose**.
 
 The following commands from Tcl's library of support procedures are not present in a safe interpreter:
 
-::: {.info DISPLAY="yes"}
-**auto\_exec\_ok**	**auto\_import**	**auto\_load** **auto\_load\_index**	**auto\_qualify**	[unknown]
+::: {.display} :::
+**auto\_exec\_ok**	**auto\_import**	**auto\_load**
+**auto\_load\_index**	**auto\_qualify**	[unknown]
 :::
 
 Note in particular that safe interpreters have no default [unknown] command, so Tcl's default autoloading facilities are not available. Autoload access to Tcl's commands that are normally autoloaded:
 
-::: {.info DISPLAY="yes"}
-**auto\_mkindex**	**auto\_mkindex\_old** **auto\_reset**	**history** **parray**	**pkg\_mkIndex** **::pkg::create**	**::safe::interpAddToAccessPath** **::safe::interpCreate**	**::safe::interpConfigure** **::safe::interpDelete**	**::safe::interpFindInAccessPath** **::safe::interpInit**	**::safe::setLogCmd** **tcl\_endOfWord**	**tcl\_findLibrary** **tcl\_startOfNextWord**	**tcl\_startOfPreviousWord** **tcl\_wordBreakAfter**	**tcl\_wordBreakBefore**
+::: {.display} :::
+**auto\_mkindex**	**auto\_mkindex\_old**
+**auto\_reset**	**history**
+**parray**	**pkg\_mkIndex**
+**::pkg::create**	**::safe::interpAddToAccessPath**
+**::safe::interpCreate**	**::safe::interpConfigure**
+**::safe::interpDelete**	**::safe::interpFindInAccessPath**
+**::safe::interpInit**	**::safe::setLogCmd**
+**tcl\_endOfWord**	**tcl\_findLibrary**
+**tcl\_startOfNextWord**	**tcl\_startOfPreviousWord**
+**tcl\_wordBreakAfter**	**tcl\_wordBreakBefore**
 :::
 
 can only be provided by explicit definition of an [unknown] command in the safe interpreter.  This will involve exposing the [source] command.  This is most easily accomplished by creating the safe interpreter with Tcl's **Safe-Tcl** mechanism.  **Safe-Tcl** provides safe versions of [source], [load], and other Tcl commands needed to support autoloading of commands and the loading of packages.

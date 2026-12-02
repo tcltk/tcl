@@ -1735,11 +1735,24 @@ proc ::ndoc::parseBlock {parent manContent} {
 				set manContent [lrange $manContent 1 end]
 			}
 			.DS {
-				# .DS = display section: still treated as a whole new (attributed) paragraph:
+				# .DS ... .DE = display section: text that is not filled, i.e. line breaks and
+				# tabs (laying the text out in columns using .ta nroff)
+				# Keep lines as is in a DIV with class 'display':
 				if {$blockType ne ""} {set doCloseBlock 1; continue}
-				set blockType Paragraph
-				set blockAttributes [list DISPLAY yes]
-				set manContent [lrange $manContent 1 end]
+				if $verbose {puts "Display"}
+				set lineList [list]
+				set lineCount 1
+				while {$lineCount < [llength $manContent] && [string range [lindex $manContent $lineCount] 0 2] ne ".DE"} {
+					set displayLine [lindex $manContent $lineCount]
+					if {[string range $displayLine 0 2] ne ".ta"} {
+						lappend lineList [list Syntax {} [lindex [parseInline Inline {} $displayLine] 2]]
+					}
+					incr lineCount
+				}
+				# DIVs come fully expanded, give the final AST here:
+				lappend blockList [list Div .display $lineList]
+				# remove the eaten lines including the .DE from manContent:
+				set manContent [lrange $manContent [expr {$lineCount + 1}] end]
 			}
 			.MT {
 				# empty string as two double quotes:
@@ -2424,9 +2437,10 @@ proc ::ndoc::AST2Markdown_Element {parentType indent ASTelement} {
 		}
 		Span      {}
 		Div       {
-			append output \n ::: " {$attributes} " ::: \n
+			# (indented as needed when in a list item):
+			append output \n [string repeat { } $indent] ::: " {$attributes} " ::: \n
 		}
-		Syntax {}
+		Syntax    {append output [string repeat { } $indent]}
 		Space     {}
 		Text      {}
 		Emphasis  {append output *}
@@ -2495,7 +2509,7 @@ proc ::ndoc::AST2Markdown_Element {parentType indent ASTelement} {
 		ListItem  {append output \n}
 		DlistItem {append output \n}
 		Span      {}
-		Div       {append output ::: \n}
+		Div       {append output [string repeat { } $indent] ::: \n}
 		Syntax    {}
 		Space     {}
 		Text      {}
