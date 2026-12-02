@@ -9589,4 +9589,6 @@ Many code fixes to avoid overflow or undefined behavior.  Thanks chrstphrchvz.
 
 2026-12-01 Call mkdir(path, 0777) and let the kernel apply the umask or ACL (storchaka)
 
+2026-12-02 exec hangs, iff stdin & stdout both were previously closed (storchaka)
+
 - Released 8.6.19, Dec 18, 2026 - details at https://core.tcl-lang.org/tcl/ -
