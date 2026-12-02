@@ -482,7 +482,7 @@ test unixFCmd-21.1 {file mkdir honours default ACL (Bug 623585)} -setup {
     file attributes aclTest.dir/sub -permissions
 } -cleanup {
     file delete -force aclTest.dir
-} -result 0o40777
+} -result 040777
 
 # cleanup
 cleanup
