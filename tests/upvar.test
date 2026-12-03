@@ -682,6 +682,34 @@ test upvar-NS-3.3 {CompileWord OBOE} -setup {
     rename linenumber {}
 } -result 1
 
+test upvar-11.1 {link to a variable of a deleted namespace, bug b95818c3f5} -setup {
+    namespace eval ::upvar11 {}
+    upvar #0 ::upvar11::v v11
+    namespace delete ::upvar11
+} -body {
+    list [catch {set v11} m1] $m1 [catch {incr v11} m2] $m2 \
+	[catch {lappend v11 x} m3] $m3 [catch {unset v11} m4] $m4
+} -result {1 {can't read "v11": no such variable} 1 {can't set "v11": upvar refers to variable in deleted namespace} 1 {can't set "v11": upvar refers to variable in deleted namespace} 1 {can't unset "v11": no such variable}}
+test upvar-11.2 {link in a proc to a variable of a deleted namespace, bug b95818c3f5} -setup {
+    namespace eval ::upvar11 {}
+    proc upvar11p {} {
+	upvar #0 ::upvar11::v v
+	namespace delete ::upvar11
+	list [catch {set v} m1] $m1 [catch {unset v} m2] $m2
+    }
+} -body {
+    upvar11p
+} -cleanup {
+    rename upvar11p {}
+} -result {1 {can't read "v": no such variable} 1 {can't unset "v": no such variable}}
+test upvar-11.3 {link to an element of a deleted array, bug b95818c3f5} -setup {
+    array set ::upvar11a {x 1}
+    upvar #0 ::upvar11a(x) e11
+    unset ::upvar11a
+} -body {
+    list [catch {set e11} m1] $m1 [catch {unset e11} m2] $m2
+} -result {1 {can't read "e11": no such variable} 1 {can't unset "e11": no such variable}}
+
 # cleanup
 ::tcltest::cleanupTests
 return
