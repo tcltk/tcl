@@ -1144,6 +1144,43 @@ refusée), la boucle ordinaire reprend depuis le début et donne le résultat ou
 place. `mapreport` le dit : `pass script`, `vectorized complex`. Gain mesuré : ×2 à ×4 sur 2·10⁵ éléments.
 `TCL_TYPE_NOSCRIPTLOOP=1` l'éteint.
 
+**Ce que le chemin sait de lui-même (v18m).** Le lecteur de chemins applique la même méthode.
+`::tcl::unsupported::pathprofile INDEX ?TYPE?` tire le profil de la compilation du chemin
+(l'ensemble de chemins et sa forme) et, si on le donne, du type *déclaré* du conteneur. Le type
+est un contrat, toujours vrai : rien n'est deviné de la valeur. `INDEX` est le texte écrit dans
+`$nom(…)`. Ses substitutions (`$i`, `[(…)]`, `[expr {…}]`, `[cmd]`) y sont repérées comme Tcl le
+ferait et restent opaques, comme à l'exécution ; leur profil dit ce qu'elles lisent.
+
+Le profil donne :
+* `shape` : `scalar`, `column`, `columns`, `window`, `tuple` ou `nested`, et `count`, le nombre
+  de chemins ; `tree` donne leur imbrication ;
+* pour chaque chemin, le rôle de chaque pas (`index`, `all`, `range`, `window`, `field`, `key`,
+  `variant`, et `(substituted)` s'il vient d'une substitution), le type rendu et `step`, le pas
+  d'une tranche ;
+* `read`, ce que la disposition permet, par chemin et pour le pire des chemins :
+  * `scalar` : une seule valeur ;
+  * `cells stride S offset O double(64)` : des cases à pas et décalage fixes, lisibles sans
+    objet (une liste déclarée en cases) ;
+  * `elements` : les éléments tels quels (en cases si la valeur l'est) ;
+  * `gather` : le reste du chemin lu sur chaque objet, pour une liste de produits en objets ;
+  * `per element` : un pas variable après la colonne ;
+* `reads` et `substs` : les variables lues par les substitutions, et pour chacune son genre
+  (`var`, `array element`, `expr` avec `pure`, ou `command`, toujours impure).
+
+    ::tcl::unsupported::pathprofile *.(x,y) polyc
+    ;# shape columns count 2 read cells … *.x … read {cells stride 16 offset 0 double(64)}
+    ;#                                     *.y … read {cells stride 16 offset 8 double(64)}
+    ::tcl::unsupported::pathprofile {[(($i+1) % $n)].y} polyc
+    ;# shape scalar … reads {i n} substs {{text {[(($i+1) % $n)]} kind expr pure 1 reads {i n}}}
+
+Un champ substitué (`*.$f`) dans des cases dont tous les champs sont scalaires donne `cells stride
+S, offset at run time` : le décalage n'est connu qu'à l'appel, une fois pour toute la boucle.
+`::tcl::unsupported::storage VALEUR` dit comment le contenu d'une valeur est rangé (`cells`,
+`cells view`, `cells element`, `objects view`, `list`, `other`). Il sert à confronter le profil à
+la lecture réelle. Diagnostic seul, comme `exprprofile` : c'est la première étape d'un plan où
+`scriptprofile` saura lire les chemins (`$a(x)` sur une variable de boucle, `lindex $P $i` avec
+`i` sur `lseq`), puis où la vectorisation complexe lira directement ce que le profil décrit.
+
 **Où est la falaise : `-report` et `mapreport`.** Les voies rapides se
 retirent sans rien dire quand elles ne peuvent pas rendre le même résultat ;
 le calcul reste juste, mais beaucoup plus lent. Deux moyens de voir ce qui

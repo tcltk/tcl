@@ -1,0 +1,123 @@
+== sans type : la forme seule
+3
+    shape scalar count 1
+    3 {name 3}
+*.x
+    shape column count 1
+    *.x {name * name x}
+*.(x,y)
+    shape columns count 2
+    *.x {name * name x}
+    *.y {name * name y}
+1:end:2
+    shape column count 1
+    1:end:2 {name 1:end:2}
+(0,1)::2
+    shape window count 2
+    (0,1)::2 {name (0,1)::2}
+    (0,1)::2 {name (0,1)::2}
+0.(1,2)
+    shape tuple count 2
+    0.1 {name 0 name 1}
+    0.2 {name 0 name 2}
+*.*
+    shape nested count 1
+    *.* {name * name *}
+'k'
+    shape scalar count 1
+    'k' {name 'k'}
+"tag"
+    shape scalar count 1
+    {"tag"} {name {"tag"}}
+== avec le type déclaré
+*.x (poly)
+    shape column count 1 read gather
+    *.x {all * field x} type double read gather
+*.x (polyc)
+    shape column count 1 read cells
+    *.x {all * field x} type double read {cells stride 16 offset 0 double(64)}
+*.(x,y) (polyc)
+    shape columns count 2 read cells
+    *.x {all * field x} type double read {cells stride 16 offset 0 double(64)}
+    *.y {all * field y} type double read {cells stride 16 offset 8 double(64)}
+*.(x,y) (poly)
+    shape columns count 2 read gather
+    *.x {all * field x} type double read gather
+    *.y {all * field y} type double read gather
+3.x (polyc)
+    shape scalar count 1 read scalar
+    3.x {index 3 field x} type double read scalar
+* (polyc)
+    shape column count 1 read cells
+    * {all *} type point read {cells stride 16 offset 0, 2 leaves}
+1:end:2 (list.double)
+    shape column count 1 read elements
+    1:end:2 {range 1:end:2} type double read {elements (cells if the value is compact)} step 2
+(0,1)::2 (list.double)
+    shape window count 2 read elements
+    (0,1)::2 {window (0,1)::2} type double read {elements (cells if the value is compact)} step 2
+    (0,1)::2 {window (0,1)::2} type double read {elements (cells if the value is compact)} step 2
+*.k (objc)
+    shape column count 1 read cells
+    *.k {all * field k} type int(s,32) read {cells stride 24 offset 16 int(32)}
+*.(y,k) (objc)
+    shape columns count 2 read cells
+    *.y {all * field y} type double read {cells stride 24 offset 8 double(64)}
+    *.k {all * field k} type int(s,32) read {cells stride 24 offset 16 int(32)}
+1:end:3.y (polyc)
+    shape column count 1 read cells
+    1:end:3.y {range 1:end:3 field y} type double read {cells stride 16 offset 8 double(64)} step 3
+*.* (polyc)
+    shape nested count 1 read {per element}
+    *.* {all * {all fields} *} type ? read {per element}
+*.z (poly)
+    shape column count 1 read error
+    *.z {all * name z} error {no such field}
+3.x.y (poly)
+    shape scalar count 1 read error
+    3.x.y {index 3 field x name y} error {a scalar is not indexable}
+*.1 (objc)
+    shape column count 1 read cells
+    *.1 {all * field 1} type double read {cells stride 24 offset 8 double(64)}
+2:5.(x,y) (polyc)
+    shape columns count 2 read cells
+    2:5.x {range 2:5 field x} type double read {cells stride 16 offset 0 double(64)} step 1
+    2:5.y {range 2:5 field y} type double read {cells stride 16 offset 8 double(64)} step 1
+== substitutions
+$i (poly)
+    shape scalar count 1 read scalar reads i subst {{$i} var {}}
+    {$i} {{index (substituted)} {$i}} type point read scalar
+$i.x (polyc)
+    shape scalar count 1 read scalar reads i subst {{$i} var {}}
+    {$i.x} {{index (substituted)} {$i} field x} type double read scalar
+$i-1 (list.double)
+    shape scalar count 1 read scalar reads i subst {{$i} var {}}
+    {$i-1} {{index (substituted)} {$i-1}} type double read scalar
+[(($i+1) % $n)].y (polyc)
+    shape scalar count 1 read scalar reads {i n} subst {{[(($i+1) % $n)]} expr {pure 1}}
+    {[(($i+1) % $n)].y} {{index (substituted)} {[(($i+1) % $n)]} field y} type double read scalar
+[expr {$i*2}].x (polyc)
+    shape scalar count 1 read scalar reads i subst {{[expr {$i*2}]} expr {pure 1}}
+    {[expr {$i*2}].x} {{index (substituted)} {[expr {$i*2}]} field x} type double read scalar
+[lindex $L 0].x (poly)
+    shape scalar count 1 read scalar subst {{[lindex $L 0]} command {pure 0}}
+    {[lindex $L 0].x} {{index (substituted)} {[lindex $L 0]} field x} type double read scalar
+$a(1) (list.double)
+    shape scalar count 1 read scalar reads a subst {{$a(1)} {array element} {}}
+    {$a(1)} {{index (substituted)} {$a(1)}} type double read scalar
+$i:$j (list.double)
+    shape column count 1 read elements reads {i j} subst {{$i} var {}} subst {{$j} var {}}
+    {$i:$j} {range {$i:$j}} type double read {elements (cells if the value is compact)} step 1
+*.$f (polyc)
+    shape column count 1 read cells reads f subst {{$f} var {}}
+    {*.$f} {all * {field (substituted)} {$f}} type double read {cells stride 16, offset at run time (substituted field)}
+== erreurs
+{} : 1 empty index expression
+in index ""
+{$} : 1 a "$" without a variable name
+{[lindex} : 1 missing close-bracket
+1: : 0 shape column count 1 tree 0 reads {} substs {} paths {{path 1: steps {name 1:} kind column}}
+== confrontation : cas fixes
+  120 lectures, 0 écarts
+== confrontation : chemins tirés au hasard
+  2400 lectures, 0 écarts

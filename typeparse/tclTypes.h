@@ -21,7 +21,7 @@
  * VAR_* de tclInt.h). La valeur ci-dessous est un PLACEHOLDER. */
 /* Version du prototype TIP 764 (typeparse/VERSION, maj.sh, et
  * tcl::unsupported::typesversion). */
-#define TCL_TYPES_VERSION "v18l"
+#define TCL_TYPES_VERSION "v18m"
 
 #ifndef VAR_TYPED
 #define VAR_TYPED	0x400000
@@ -576,6 +576,11 @@ int		TclExprProfile(Tcl_Interp *interp, const char *script,
 int		TclScriptProfile(Tcl_Interp *interp, const char *script,
 		    Tcl_Size len, Tcl_Obj **profilePtr);
 int		TclExprProfileObjCmd(void *cd, Tcl_Interp *interp,
+		    Tcl_Size objc, Tcl_Obj *const objv[]);
+/* v18m : le profil d'un chemin (tclTypePath.c) */
+int		TclPathProfile(Tcl_Interp *interp, const char *text, Tcl_Size len,
+		    TclType *tp, Tcl_Obj **profilePtr);
+int		TclPathProfileObjCmd(void *cd, Tcl_Interp *interp,
 		    Tcl_Size objc, Tcl_Obj *const objv[]);
 int TclVecCompilable(Tcl_Interp *interp, int isLmap, const char *body,
 	Tcl_Size len);
