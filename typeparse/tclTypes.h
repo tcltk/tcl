@@ -648,6 +648,9 @@ Tcl_Obj *TclCompactFieldNumber(Tcl_Obj *o, Tcl_Size idx);
 Tcl_Obj *TclCompactCache(Tcl_Obj *v);
 Tcl_Obj *TclCompactReadPath(Tcl_Obj *v, Tcl_Size idx, Tcl_Size nnames,
 	    const char *const names[], TclType **tpPtr);
+Tcl_Obj *TclCompactReadKept(Tcl_Obj *v, Tcl_Obj *key, TclType **tpPtr);
+void TclCompactPathKeep(Tcl_Obj *v, Tcl_Obj *key, Tcl_Size idx,
+	Tcl_Size nnames, const char *const names[]);
 Tcl_Obj *TclCompactViewReadPath(Tcl_Obj *view, TclType *vt, Tcl_Size nnames,
 	    const char *const names[], TclType **tpPtr);
 int	TclCompactWriteScalar(Tcl_Obj *v, Tcl_Size idx, Tcl_Size nnames,

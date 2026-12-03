@@ -5299,19 +5299,41 @@ PlainPathPart(Tcl_Obj *v, TclType *tp, int k, const char *const names[],
  * l'élément. NULL : le chemin général (qui fait la même lecture, ou dit
  * l'erreur).
  */
+static Tcl_Obj *CompactPathPartOf(Tcl_Obj *v, TclType *tp,
+	Tcl_Obj *part2Ptr, TclType **tpPtr);
+
 static Tcl_Obj *
 CompactPathPart(Tcl_Obj *a, Tcl_Obj *part2Ptr, TclType **tpPtr)
 {
     Tcl_Obj *v;
     TclType *tp;
+
+    if (!TclAnnotIsSettled(a) || TclAnnotInfo(a, &v, &tp, NULL, NULL) != 1
+	    || tp->kind != TCLT_LIST) {
+	return NULL;
+    }
+    return CompactPathPartOf(v, tp, part2Ptr, tpPtr);
+}
+
+/* (v18m) la même chose, le contenu v et son type tp déjà lus */
+static Tcl_Obj *
+CompactPathPartOf(Tcl_Obj *v, TclType *tp, Tcl_Obj *part2Ptr,
+	TclType **tpPtr)
+{
     Tcl_Size n, idx;
     const char *names[16];
     char buf[256];
     int k;
 
-    if (!TclAnnotIsSettled(a) || TclAnnotInfo(a, &v, &tp, NULL, NULL) != 1
-	    || tp->kind != TCLT_LIST
-	    || (k = DottedNames(part2Ptr, 16, names, buf, sizeof(buf))) < 2) {
+    if (TclIsCompact(v)) {
+	/* v18m : le chemin déjà suivi pour cette disposition */
+	Tcl_Obj *e = TclCompactReadKept(v, part2Ptr, tpPtr);
+
+	if (e != NULL) {
+	    return e;
+	}
+    }
+    if ((k = DottedNames(part2Ptr, 16, names, buf, sizeof(buf))) < 2) {
 	return NULL;
     }
     if (TclIsCompactElem(v)) {
@@ -5325,7 +5347,19 @@ CompactPathPart(Tcl_Obj *a, Tcl_Obj *part2Ptr, TclType **tpPtr)
 	    || !SimpleListIndex(names[0], n, &idx)) {
 	return NULL;
     }
-    return TclCompactReadPath(v, idx, k - 1, names + 1, tpPtr);
+    {
+	Tcl_Obj *e = TclCompactReadPath(v, idx, k - 1, names + 1, tpPtr);
+	const char *q = names[0];
+
+	while (isdigit(UCHAR(*q))) {
+	    q++;
+	}
+	if (e != NULL && *q == '\0') {
+	    /* un rang écrit en chiffres : le chemin se garde */
+	    TclCompactPathKeep(v, part2Ptr, idx, k - 1, names + 1);
+	}
+	return e;
+    }
 }
 
 /*
@@ -6510,7 +6544,7 @@ TclTypedFieldNumber(Var *varPtr, Tcl_Obj *part2Ptr)
     }
     if (tp->kind == TCLT_LIST) {
 	/* M(i.j) d'une matrice en cases : le nombre lu dans la case */
-	e = CompactPathPart(a, part2Ptr, &ft);
+	e = CompactPathPartOf(v, tp, part2Ptr, &ft);
 	if (e != NULL && ft->kind != TCLT_INT && ft->kind != TCLT_DOUBLE) {
 	    TclDiscard(e);
 	    e = NULL;
