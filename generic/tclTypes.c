@@ -633,6 +633,7 @@ FreeTypeData(TypeData *d)
 	    Tcl_DecrRefCount(d->all[i]->pred);
 	}
 	PredProgFree(d->all[i]);
+	TclTypeProfileFree(d->all[i]);
 	if (d->all[i]->compact != NULL) {
 	    TclCompactLayoutRelease(d->all[i]->compact);
 	}
@@ -12639,6 +12640,358 @@ PredNumOf(const TclType *tp)
     return (mt->predProg == (void *) 1) ? NULL : (PredNum *) mt->predProg;
 }
 
+/* --------------------------------------------------------------------
+ * Le profil d'un type (v18m)
+ *
+ *	Un type ne change jamais : pas de redéfinition, pas de référence en
+ *	avant (seule l'auto-référence est permise, et le type est complet à
+ *	la fin de sa propre déclaration). Ce qu'il affirme se calcule donc
+ *	une fois : à la déclaration pour un type nommé, à la première
+ *	demande pour un type anonyme. Rien n'est jamais invalidé.
+ * -------------------------------------------------------------------- */
+
+/* un cycle atteignable depuis tp (par dessous, éléments, clés, champs) */
+static int
+ProfileCycle(const TclType *tp, const TclType **stack, int depth)
+{
+    Tcl_Size i;
+    int k;
+
+    if (tp == NULL) {
+	return 0;
+    }
+    for (k = 0; k < depth; k++) {
+	if (stack[k] == tp) {
+	    return 1;
+	}
+    }
+    if (depth >= 64) {
+	return 1;
+    }
+    stack[depth] = tp;
+    if ((tp->under != tp && ProfileCycle(tp->under, stack, depth + 1))
+	    || ProfileCycle(tp->elem, stack, depth + 1)
+	    || ProfileCycle(tp->key, stack, depth + 1)) {
+	return 1;
+    }
+    for (i = 0; i < tp->nfields; i++) {
+	if (ProfileCycle(tp->fields[i].type, stack, depth + 1)) {
+	    return 1;
+	}
+    }
+    return 0;
+}
+
+/* les feuilles à plat d'un type comme élément ; -1 : pas de cases */
+static int
+ProfileLeaves(TclType *tp)
+{
+    return tp == NULL ? -1 : TclCompactLeafCount(tp);
+}
+
+const TclTypeProfile *
+TclTypeProfileOf(TclType *tp)
+{
+    TclTypeProfile *pr;
+    const TclType *stack[64];
+    const TclType *t;
+    int depth, allNum = 1;
+
+    if (tp == NULL) {
+	return NULL;
+    }
+    if (tp->profile != NULL) {
+	return tp->profile;
+    }
+    pr = (TclTypeProfile *) Tcl_Alloc(sizeof(TclTypeProfile));
+    memset(pr, 0, sizeof(*pr));
+    pr->nleaves = -1;
+    tp->profile = pr;		/* avant les appels : l'auto-référence */
+
+    if (tp->kind == TCLT_INT) {
+	pr->flags |= TCLTP_INT;
+    } else if (tp->kind == TCLT_DOUBLE) {
+	pr->flags |= TCLTP_DOUBLE;
+    }
+    if (TclTypeSimpleNumeric(tp)) {
+	pr->flags |= TCLTP_NUMERIC;
+    }
+    if (ProfileCycle(tp, stack, 0)) {
+	pr->flags |= TCLTP_RECURSIVE;
+    }
+    if (TclTypeBareElem(tp)) {
+	pr->flags |= TCLTP_BARE;
+    }
+    /* les prédicats, de ce type et de ceux qu'il restreint */
+    for (t = tp, depth = 0; t != NULL && depth < 16; depth++) {
+	if (t->pred != NULL) {
+	    PredNum *pn = PredNumOf(t);
+
+	    pr->flags |= TCLTP_PRED;
+	    if (pn == NULL) {
+		allNum = 0;
+	    } else if (pn->ng > 0) {
+		pr->flags |= TCLTP_PRED_GLOBALS;
+	    }
+	}
+	if (t->predBase != NULL && t->predBase != t) {
+	    t = t->predBase;
+	} else if (t->nominal && t->under != NULL && t->under != t) {
+	    t = t->under;
+	} else {
+	    break;
+	}
+    }
+    if ((pr->flags & TCLTP_PRED) && allNum) {
+	pr->flags |= TCLTP_PRED_NUMERIC;
+    }
+
+    /* les cases, comme élément */
+    if (!(pr->flags & TCLTP_RECURSIVE)) {
+	int m = TclCompactLeafCount(tp);
+
+	if (m >= 0) {
+	    int *fl = (int *) Tcl_Alloc((++m) * sizeof(int));
+	    int k;
+
+	    pr->off = (size_t *) Tcl_Alloc(m * sizeof(size_t));
+	    pr->size = (int *) Tcl_Alloc(m * sizeof(int));
+	    pr->isFloat = (unsigned char *) Tcl_Alloc(m);
+	    pr->nleaves = TclCompactFlat(tp, &pr->stride, m, pr->off,
+		    pr->size, fl);
+	    for (k = 0; k < pr->nleaves; k++) {
+		pr->isFloat[k] = (unsigned char) fl[k];
+	    }
+	    Tcl_Free(fl);
+	    if (pr->nleaves >= 0) {
+		pr->flags |= TCLTP_CELLS;
+	    }
+	}
+    }
+    if (tp->compactWanted || (tp->kind == TCLT_LIST && tp->elem != NULL
+	    && tp->elem->compactWanted)) {
+	pr->flags |= TCLTP_WANTCELLS;
+    }
+    if (tp->kind == TCLT_LIST && tp->arity >= 0 && !tp->lenRange) {
+	pr->flags |= TCLTP_FIXEDLEN;
+    }
+
+    /* les champs d'un produit : rang et nombre de feuilles */
+    if (tp->kind == TCLT_PRODUCT && tp->nfields > 0) {
+	Tcl_Size i;
+	int leaf = 0, scal = 1, same = 1;
+
+	pr->nfields = tp->nfields;
+	pr->fieldLeaf = (int *) Tcl_Alloc(tp->nfields * sizeof(int));
+	pr->fieldLeaves = (int *) Tcl_Alloc(tp->nfields * sizeof(int));
+	for (i = 0; i < tp->nfields; i++) {
+	    TclType *ft = tp->fields[i].type;
+	    int nl = (pr->flags & TCLTP_RECURSIVE) ? -1 : ProfileLeaves(ft);
+
+	    pr->fieldLeaves[i] = nl;
+	    pr->fieldLeaf[i] = (leaf >= 0 && nl >= 0) ? leaf : -1;
+	    leaf = (leaf >= 0 && nl >= 0) ? leaf + nl : -1;
+	    if (nl != 1) {
+		scal = 0;
+	    }
+	    if (ft != tp->fields[0].type) {
+		same = 0;
+	    }
+	}
+	if (scal) {
+	    pr->flags |= TCLTP_FIELDS_SCALAR;
+	}
+	if (same) {
+	    pr->flags |= TCLTP_FIELDS_SAME;
+	}
+    }
+    return pr;
+}
+
+void
+TclTypeProfileFree(TclType *tp)
+{
+    TclTypeProfile *pr = tp->profile;
+
+    if (pr == NULL) {
+	return;
+    }
+    if (pr->off != NULL) {
+	Tcl_Free(pr->off);
+	Tcl_Free(pr->size);
+	Tcl_Free(pr->isFloat);
+    }
+    if (pr->fieldLeaf != NULL) {
+	Tcl_Free(pr->fieldLeaf);
+	Tcl_Free(pr->fieldLeaves);
+    }
+    Tcl_Free(pr);
+    tp->profile = NULL;
+}
+
+static Tcl_Obj *
+ProfileName(const TclType *tp)
+{
+    return Tcl_NewStringObj(tp != NULL && tp->name != NULL ? tp->name : "?",
+	    -1);
+}
+
+static const char *
+ProfileKind(const TclType *tp)
+{
+    switch (tp->kind) {
+    case TCLT_INT:	return "int";
+    case TCLT_DOUBLE:	return "double";
+    case TCLT_STRING:	return "string";
+    case TCLT_LIST:	return "list";
+    case TCLT_DICT:	return "dict";
+    case TCLT_PRODUCT:	return "product";
+    case TCLT_SUM:	return "sum";
+    case TCLT_VAR:	return "var";
+    default:		return "other";
+    }
+}
+
+/* ::tcl::unsupported::typeprofile TYPE (v18m) */
+int
+TclTypeProfileObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    TclType *tp;
+    const TclTypeProfile *pr;
+    Tcl_Obj *d, *l;
+    const TclType *t;
+    Tcl_Size len, i;
+    const char *s;
+    int depth;
+
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "type");
+	return TCL_ERROR;
+    }
+    s = Tcl_GetStringFromObj(objv[1], &len);
+    if ((tp = TclTypeParse(interp, s, len)) == NULL) {
+	return TCL_ERROR;
+    }
+    pr = TclTypeProfileOf(tp);
+    d = Tcl_NewDictObj();
+    TclDictPut(NULL, d, "kind", Tcl_NewStringObj(ProfileKind(tp), -1));
+    if (tp->nominal) {
+	TclDictPut(NULL, d, "nominal", Tcl_NewBooleanObj(1));
+	if (tp->under != NULL && tp->under != tp) {
+	    TclDictPut(NULL, d, "under", ProfileName(tp->under));
+	}
+    }
+    if (tp->formOf != NULL) {
+	TclDictPut(NULL, d, "formOf", ProfileName(tp->formOf));
+    }
+    if (pr->flags & (TCLTP_INT | TCLTP_DOUBLE)) {
+	TclDictPut(NULL, d, "numeric", Tcl_NewStringObj(
+		(pr->flags & TCLTP_NUMERIC) ? "simple" : "refined", -1));
+    }
+    if (pr->flags & TCLTP_PRED) {
+	l = Tcl_NewListObj(0, NULL);
+	for (t = tp, depth = 0; t != NULL && depth < 16; depth++) {
+	    if (t->pred != NULL) {
+		PredNum *pn = PredNumOf(t);
+		Tcl_Obj *e = Tcl_NewListObj(0, NULL), *g;
+		int k;
+
+		Tcl_ListObjAppendElement(NULL, e, t->pred);
+		Tcl_ListObjAppendElement(NULL, e, Tcl_NewStringObj(
+			pn != NULL ? "numeric" : "script", -1));
+		g = Tcl_NewListObj(0, NULL);
+		for (k = 0; pn != NULL && k < pn->ng; k++) {
+		    Tcl_ListObjAppendElement(NULL, g, pn->gnames[k]);
+		}
+		Tcl_ListObjAppendElement(NULL, e, g);
+		Tcl_ListObjAppendElement(NULL, l, e);
+	    }
+	    if (t->predBase != NULL && t->predBase != t) {
+		t = t->predBase;
+	    } else if (t->nominal && t->under != NULL && t->under != t) {
+		t = t->under;
+	    } else {
+		break;
+	    }
+	}
+	TclDictPut(NULL, d, "predicates", l);
+	TclDictPut(NULL, d, "predicate", Tcl_NewStringObj(
+		(pr->flags & TCLTP_PRED_NUMERIC) ? ((pr->flags
+		& TCLTP_PRED_GLOBALS) ? "numeric, reads globals" : "numeric")
+		: "script", -1));
+    }
+    TclDictPut(NULL, d, "loop", Tcl_NewStringObj((pr->flags & TCLTP_BARE)
+	    ? "bare" : "typed", -1));
+    TclDictPut(NULL, d, "recursive", Tcl_NewBooleanObj(
+	    (pr->flags & TCLTP_RECURSIVE) != 0));
+    if (pr->flags & TCLTP_CELLS) {
+	l = Tcl_NewListObj(0, NULL);
+	for (i = 0; i < pr->nleaves; i++) {
+	    Tcl_ListObjAppendElement(NULL, l, Tcl_ObjPrintf("%d %s(%d)",
+		    (int) pr->off[i], pr->isFloat[i] ? "double" : "int",
+		    pr->size[i] * 8));
+	}
+	TclDictPut(NULL, d, "cells", Tcl_ObjPrintf("stride %d leaves %d",
+		(int) pr->stride, pr->nleaves));
+	TclDictPut(NULL, d, "leaves", l);
+    } else {
+	TclDictPut(NULL, d, "cells", Tcl_NewStringObj("none", -1));
+    }
+    if (tp->kind == TCLT_LIST) {
+	const TclTypeProfile *ep = TclTypeProfileOf(tp->elem);
+
+	TclDictPut(NULL, d, "elem", ProfileName(tp->elem));
+	if (pr->flags & TCLTP_FIXEDLEN) {
+	    TclDictPut(NULL, d, "length", Tcl_NewWideIntObj(tp->arity));
+	} else if (tp->lenRange) {
+	    TclDictPut(NULL, d, "length", tp->lenMax < 0
+		    ? Tcl_ObjPrintf("%" TCL_SIZE_MODIFIER "d:Inf", tp->lenMin)
+		    : Tcl_ObjPrintf("%" TCL_SIZE_MODIFIER "d:%"
+		    TCL_SIZE_MODIFIER "d", tp->lenMin, tp->lenMax));
+	}
+	TclDictPut(NULL, d, "storage", Tcl_NewStringObj(
+		(pr->flags & TCLTP_WANTCELLS) ? "cells"
+		: (ep->flags & TCLTP_CELLS) ? "objects (cells possible)"
+		: "objects", -1));
+	TclDictPut(NULL, d, "elemLoop", Tcl_NewStringObj(
+		(ep->flags & TCLTP_BARE) ? "bare" : "typed", -1));
+    } else if (pr->flags & TCLTP_WANTCELLS) {
+	TclDictPut(NULL, d, "storage", Tcl_NewStringObj("cells", -1));
+    }
+    if (tp->kind == TCLT_PRODUCT && pr->nfields > 0) {
+	l = Tcl_NewListObj(0, NULL);
+	for (i = 0; i < pr->nfields; i++) {
+	    Tcl_Obj *f = Tcl_NewListObj(0, NULL);
+	    int lf = pr->fieldLeaf[i];
+
+	    Tcl_ListObjAppendElement(NULL, f, tp->fields[i].name != NULL
+		    ? tp->fields[i].name : Tcl_NewObj());
+	    Tcl_ListObjAppendElement(NULL, f, ProfileName(tp->fields[i].type));
+	    if (lf >= 0 && pr->nleaves > 0 && lf < pr->nleaves) {
+		Tcl_ListObjAppendElement(NULL, f, Tcl_ObjPrintf(
+			"leaf %d leaves %d offset %d", lf, pr->fieldLeaves[i],
+			(int) pr->off[lf]));
+	    } else {
+		Tcl_ListObjAppendElement(NULL, f, Tcl_NewStringObj(
+			"no cells", -1));
+	    }
+	    Tcl_ListObjAppendElement(NULL, l, f);
+	}
+	TclDictPut(NULL, d, "fields", l);
+	TclDictPut(NULL, d, "fieldsScalar", Tcl_NewBooleanObj(
+		(pr->flags & TCLTP_FIELDS_SCALAR) != 0));
+	TclDictPut(NULL, d, "fieldsSame", Tcl_NewBooleanObj(
+		(pr->flags & TCLTP_FIELDS_SAME) != 0));
+    }
+    if (tp->family != NULL) {
+	TclDictPut(NULL, d, "family", tp->familyArgs != NULL
+		? tp->familyArgs : Tcl_NewObj());
+    }
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
 /* Les valeurs des variables de la forme numérique : la valeur, et les
  * variables qualifiées lues à l'instant ; 0 si l'une n'est pas un nombre. */
 static int
@@ -18079,7 +18432,6 @@ VecNumericContract(Tcl_Interp *interp, Tcl_Obj *name)
     Var *varPtr, *arrayPtr = NULL;
     const char *n = Tcl_GetString(name);
     TclType *tp;
-    int depth;
 
     if (strchr(n, '(') != NULL || *n == '\0') {
 	return 0;
@@ -18092,18 +18444,9 @@ VecNumericContract(Tcl_Interp *interp, Tcl_Obj *name)
     }
     tp = TclVarRefType(interp, n);
     Tcl_ResetResult(interp);
-    for (depth = 0; tp != NULL && depth < 16; depth++) {
-	if ((tp->kind != TCLT_INT && tp->kind != TCLT_DOUBLE)
-		|| tp->pred != NULL || tp->binLink != NULL || tp->binKind != 0
-		|| tp->bitWidth != 0 || tp->refine || tp->family != NULL) {
-	    return 0;
-	}
-	if (tp->under == NULL || tp->under == tp) {
-	    return 1;
-	}
-	tp = tp->under;
-    }
-    return 0;
+    /* v18m : la règle unique, celle du profil du type (comme l'écriture
+     * sur place de tclTypedVar.c) */
+    return tp != NULL && (TclTypeProfileOf(tp)->flags & TCLTP_NUMERIC);
 }
 
 #define VEC_MIN 16		/* en dessous : la boucle ordinaire */
@@ -18703,6 +19046,18 @@ TypeObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 		rc = TCL_ERROR;
 	    } else {
 		tp->compactWanted = 1;
+	    }
+	}
+	if (rc == TCL_OK) {
+	    /*
+	     * v18m : le type est complet (forme compacte comprise) : son
+	     * profil se calcule maintenant, une fois pour toutes.
+	     */
+	    Tcl_HashEntry *h = Tcl_FindHashEntry(&d->names,
+		    Tcl_GetString(nameObj));
+
+	    if (h != NULL) {
+		(void) TclTypeProfileOf((TclType *) Tcl_GetHashValue(h));
 	    }
 	}
 	TclVecFree(&keep);
@@ -20054,6 +20409,8 @@ TclTypesInit(Tcl_Interp *interp)
 	    TclPathProfileObjCmd, NULL, NULL);	/* v18m */
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::storage",
 	    StorageObjCmd, NULL, NULL);	/* v18m */
+    Tcl_CreateObjCommand2(interp, "::tcl::unsupported::typeprofile",
+	    TclTypeProfileObjCmd, NULL, NULL);	/* v18m */
     TclAnnotLostInit(interp);
     {
 	/*

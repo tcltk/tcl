@@ -1,0 +1,267 @@
+== profils
+int :
+    kind int
+    numeric simple
+    loop bare
+    recursive 0
+    cells none
+double :
+    kind double
+    numeric simple
+    loop bare
+    recursive 0
+    cells stride 8 leaves 1
+    leaves {0 double(64)}
+string :
+    kind string
+    loop typed
+    recursive 0
+    cells none
+mm :
+    kind double
+    nominal 1
+    under double
+    numeric simple
+    loop typed
+    recursive 0
+    cells stride 8 leaves 1
+    leaves {0 double(64)}
+pos :
+    kind double
+    nominal 1
+    under double(($>0))
+    numeric refined
+    predicates {{($>0)} numeric {}}
+    predicate numeric
+    loop typed
+    recursive 0
+    cells stride 8 leaves 1
+    leaves {0 double(64)}
+borne :
+    kind double
+    nominal 1
+    under double(($<$::max))
+    numeric refined
+    predicates {{($<$::max)} numeric ::max}
+    predicate numeric, reads globals
+    loop typed
+    recursive 0
+    cells stride 8 leaves 1
+    leaves {0 double(64)}
+pair :
+    kind int
+    nominal 1
+    under int(($%2==0))
+    numeric refined
+    predicates {{($%2==0)} numeric {}}
+    predicate numeric
+    loop typed
+    recursive 0
+    cells none
+court :
+    kind double
+    nominal 1
+    under double(([string length $]<5))
+    numeric refined
+    predicates {{([string length $]<5)} script {}}
+    predicate script
+    loop typed
+    recursive 0
+    cells stride 8 leaves 1
+    leaves {0 double(64)}
+point :
+    kind product
+    nominal 1
+    loop typed
+    recursive 0
+    cells stride 16 leaves 2
+    leaves {0 double(64)} {8 double(64)}
+    fields {x double {leaf 0 leaves 1 offset 0}} {y double {leaf 1 leaves 1 offset 8}}
+    fieldsScalar 1
+    fieldsSame 1
+poly :
+    kind list
+    nominal 1
+    loop typed
+    recursive 0
+    cells none
+    elem point
+    storage objects (cells possible)
+    elemLoop typed
+polyc :
+    kind list
+    nominal 1
+    formOf poly
+    loop typed
+    recursive 0
+    cells none
+    elem point
+    storage cells
+    elemLoop typed
+obj :
+    kind product
+    nominal 1
+    loop typed
+    recursive 0
+    cells stride 24 leaves 3
+    leaves {0 double(64)} {8 double(64)} {16 int(32)}
+    fields {x double {leaf 0 leaves 1 offset 0}} {y double {leaf 1 leaves 1 offset 8}} {k int(s,32) {leaf 2 leaves 1 offset 16}}
+    fieldsScalar 1
+    fieldsSame 0
+objc :
+    kind list
+    nominal 1
+    formOf objs
+    loop typed
+    recursive 0
+    cells none
+    elem obj
+    storage cells
+    elemLoop typed
+arbre :
+    kind product
+    nominal 1
+    loop typed
+    recursive 1
+    cells none
+    fields {v double {no cells}} {fils list<arbre> {no cells}}
+    fieldsScalar 0
+    fieldsSame 0
+list.arbre :
+    kind list
+    loop typed
+    recursive 1
+    cells none
+    elem arbre
+    storage objects
+    elemLoop typed
+pixel :
+    kind product
+    nominal 1
+    loop typed
+    recursive 0
+    cells stride 3 leaves 3
+    leaves {0 int(8)} {1 int(8)} {2 int(8)}
+    storage cells
+    fields {r int(u,8) {leaf 0 leaves 1 offset 0}} {g int(u,8) {leaf 1 leaves 1 offset 1}} {b int(u,8) {leaf 2 leaves 1 offset 2}}
+    fieldsScalar 1
+    fieldsSame 1
+list.pixel :
+    kind list
+    loop typed
+    recursive 0
+    cells none
+    elem pixel
+    storage cells
+    elemLoop typed
+vec3 :
+    kind list
+    nominal 1
+    loop typed
+    recursive 0
+    cells stride 24 leaves 3
+    leaves {0 double(64)} {8 double(64)} {16 double(64)}
+    elem double
+    length 3
+    storage objects (cells possible)
+    elemLoop bare
+list.vec3 :
+    kind list
+    loop typed
+    recursive 0
+    cells none
+    elem vec3
+    storage objects (cells possible)
+    elemLoop typed
+list.double :
+    kind list
+    loop typed
+    recursive 0
+    cells none
+    elem double
+    storage objects (cells possible)
+    elemLoop bare
+list.int :
+    kind list
+    loop typed
+    recursive 0
+    cells none
+    elem int
+    storage objects
+    elemLoop bare
+nombre :
+    kind sum
+    nominal 1
+    loop bare
+    recursive 0
+    cells none
+list.nombre :
+    kind list
+    loop typed
+    recursive 0
+    cells none
+    elem nombre
+    storage objects
+    elemLoop bare
+dict.double :
+    kind dict
+    loop typed
+    recursive 0
+    cells none
+list(1:4).int :
+    kind list
+    loop typed
+    recursive 0
+    cells none
+    elem int
+    length 1:4
+    storage objects
+    elemLoop bare
+list(2).point :
+    kind list
+    loop typed
+    recursive 0
+    cells stride 32 leaves 4
+    leaves {0 double(64)} {8 double(64)} {16 double(64)} {24 double(64)}
+    elem point
+    length 2
+    storage objects (cells possible)
+    elemLoop typed
+== erreurs
+1:unknown type "inconnu"
+1:wrong # args: should be "::tcl::unsupported::typeprofile type"
+== champs : profil du type contre profil de chemin
+  point/polyc 2, obj/objc 3, pixel 3
+== rangement réel après type cast
+  poly : profil {objects (cells possible)}, réel list
+  polyc : profil {cells}, réel cells
+  list.pixel : profil {cells}, réel cells
+  list.double : profil {objects (cells possible)}, réel list
+  objc : profil {cells}, réel cells
+  list.vec3 : profil {objects (cells possible)}, réel list
+== règle des boucles : elemLoop contre foreach
+  list.double : bare / bare
+  list.int : bare / bare
+  list.mm : typed / typed
+  poly : typed / typed
+  list.nombre : bare / bare
+  list.vec3 : typed / typed
+  list.pos : typed / typed
+== nombre simple : accumulateur typé vectorisé ou non
+  double : numeric simple, vectorisé 1
+  int : numeric simple, vectorisé 1
+  mm : numeric simple, vectorisé 1
+  pos : numeric refined, vectorisé 0
+  borne : numeric refined, vectorisé 0
+  pair : numeric refined, vectorisé 0
+== champ substitué : fieldsScalar contre pathprofile *.$f
+  point : fieldsScalar 1, fieldsSame 1 / cells stride 16, offset at run time (substituted field)
+  obj : fieldsScalar 1, fieldsSame 0 / cells stride 24, offset at run time (substituted field)
+  pixel : fieldsScalar 1, fieldsSame 1 / cells stride 3, offset at run time (substituted field)
+== récursif : pas de cases
+  arbre : recursive 1, cells none
+  list.arbre : recursive 1, cells none
+  point : recursive 0, cells stride 16 leaves 2
+== produits tirés au hasard
+  150 produits, 474 champs comparés
+écarts : 0
