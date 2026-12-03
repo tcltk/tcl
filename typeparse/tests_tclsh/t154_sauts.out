@@ -1,0 +1,70 @@
+== arêtes
+  arbre : recursive 1 edges fils.*
+  bin : recursive 1 edges noeud.g noeud.d
+  liste : recursive 1 edges m.suite
+  rose : recursive 1 edges enfants.*
+  foret : recursive 1 edges -
+  list.arbre : recursive 1 edges *.fils
+== lecture
+  $T(<1>v) → 3.0 (double)
+  $T(<1><0>v) → 4.0 (double)
+  $T(<fils.1><1>v) → 5.0 (double)
+  $T(<1>.v) → 3.0 (double)
+  $T(<1><*>v) → 4.0 5.0 (list<double>)
+  $T(<(0,2)>v) → 2.0 6.0 (list<double>)
+  $T(<0:1>v) → 2.0 3.0 (list<double>)
+  $T(<end>v) → 6.0 (double)
+  $T(<*>v) → 2.0 3.0 6.0 (list<double>)
+  $T(<**>v) → 1.0 2.0 3.0 4.0 5.0 6.0 (list<double>)
+  $T(<1>) → 3.0 {{4.0 {}} {5.0 {}}} (arbre)
+  $T(<**>fils) → {{2.0 {}} {3.0 {{4.0 {}} {5.0 {}}}} {6.0 {}}} {} {{4.0 {}} {5.0 {}}} {} {} {} (list<list<arbre>>)
+  $B(<g>v) → 2.0 (double)
+  $B(<g><d>v) → 3.0 (double)
+  $B(<noeud.g>v) → 2.0 (double)
+  $B(<*>v) → 2.0 4.0 (list<double>)
+  $B(<**>v) → 1.0 2.0 3.0 4.0 (list<double>)
+  $L(<>v) → 2.0 (double)
+  $L(<><>v) → 3.0 (double)
+  $L(<suite>v) → 2.0 (double)
+  $L(<**>v) → 1.0 2.0 3.0 (list<double>)
+  $R(<a>v) → 2 (int)
+  $R(<b><c>v) → 4 (int)
+  $R(<*>v) → 2 3 (list<int>)
+  $R(<**>v) → 1 2 3 4 (list<int>)
+  $F(1<0>v) → 3.0 (double)
+  $F(*<**>v) → 1.0 2.0 3.0 (list<double>)
+  $T((v,<1>v,<1><1>v)) → 1.0 3.0 5.0 (list<double>)
+  $T(<$i><0>v) → 4.0 (double)
+== erreurs
+  $T(<>v) → ERREUR <> follows the one edge without a collection; give an index, as <0>: arbre has 1 recursive edge (fils.*)
+  $T(<g>v) → ERREUR the hop names no edge, or does not give one index per collection: arbre has 1 recursive edge (fils.*)
+  $T(<9>v) → ERREUR list index "9" out of range
+  $B(<0>v) → ERREUR the hop names no edge, or does not give one index per collection: bin has 2 recursive edges (noeud.g, noeud.d)
+  $B(<>v) → ERREUR <> is ambiguous; name the edge, as <g>: bin has 2 recursive edges (noeud.g, noeud.d)
+  $B(<noeud>v) → ERREUR the hop is ambiguous; name the edge, as <fils.0>: bin has 2 recursive edges (noeud.g, noeud.d)
+  $B(<g><g>v) → ERREUR bin has no variant "v"
+  $F(<0>v) → ERREUR a hop <…> follows a recursive edge, and foret has none
+  $T(<1) → ERREUR a hop needs < and >, in pairs
+  $T(1>) → ERREUR a hop needs < and >, in pairs
+  $T(<<1>>v) → ERREUR a hop <…> holds indices and edge names, not another hop or a tag
+== écriture
+  1.0 {{2.0 {}} {3.0 {{40.0 {}} {5.0 {}}}} {6.0 {}}}
+  1.0 {2.0 nil {30.0 nil nil}} {4.0 nil nil}
+  1.0 {2.0 {9.5 fin}}
+  1 <*> and <**> can be read, not assigned
+  1 <*> and <**> can be read, not assigned
+== profils de chemin
+  <1><0>v (arbre) : shape scalar
+      fils.1.fils.0.v : field fils index 1 field fils index 0 field v → double, scalar
+  <g><d>v (bin) : shape scalar
+      noeud.g.noeud.d.v : variant noeud field g variant noeud field d field v → double, scalar
+  <**>v (arbre) : shape column
+      <**>v : descendants <**> field v → double, per element
+  <*>v (bin) : shape column
+      <*>v : children <*> field v → double, per element
+  <(0,2)>v (arbre) : shape tuple
+      fils.0.v : field fils index 0 field v → double, scalar
+      fils.2.v : field fils index 2 field v → double, scalar
+  <1><0>v () : shape scalar
+      <1><0>v : hop < name 1 hop > hop < name 0 hop > name v
+== hasard : 2955 comparaisons, 0 écarts

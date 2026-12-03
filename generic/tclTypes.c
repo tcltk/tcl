@@ -12689,6 +12689,81 @@ ProfileLeaves(TclType *tp)
     return tp == NULL ? -1 : TclCompactLeafCount(tp);
 }
 
+/*
+ * Les arêtes récursives de root : les chemins de root vers root (par
+ * champs, variantes, éléments de liste, valeurs de dict). Un cycle qui ne
+ * repasse pas par root n'est pas suivi.
+ */
+typedef struct EdgeAcc {
+    TclTypeEdge *v;
+    int n, cap;
+} EdgeAcc;
+
+static void
+EdgeWalk(TclType *root, TclType *cur, TclTypeEdgeStep *path, int depth,
+	const TclType **stack, EdgeAcc *acc)
+{
+    Tcl_Size i;
+    int k;
+
+    if (cur == NULL) {
+	return;
+    }
+    if (depth > 0 && cur == root) {
+	TclTypeEdge *e;
+
+	if (acc->n == acc->cap) {
+	    acc->cap = acc->cap ? 2 * acc->cap : 4;
+	    acc->v = (TclTypeEdge *) Tcl_Realloc(acc->v,
+		    acc->cap * sizeof(TclTypeEdge));
+	}
+	e = &acc->v[acc->n++];
+	e->n = depth;
+	e->ncoll = 0;
+	e->step = (TclTypeEdgeStep *) Tcl_Alloc(depth * sizeof(TclTypeEdgeStep));
+	memcpy(e->step, path, depth * sizeof(TclTypeEdgeStep));
+	for (k = 0; k < depth; k++) {
+	    e->ncoll += (path[k].kind == TCLTE_COLL);
+	}
+	return;
+    }
+    for (k = 0; k < depth; k++) {
+	if (stack[k] == cur) {
+	    return;		/* un autre cycle */
+	}
+    }
+    if (depth >= 16) {
+	return;
+    }
+    stack[depth] = cur;
+    switch (cur->kind) {
+    case TCLT_PRODUCT:
+    case TCLT_SUM:
+	for (i = 0; i < cur->nfields; i++) {
+	    if (cur->fields[i].type == NULL) {
+		continue;
+	    }
+	    path[depth].kind = (cur->kind == TCLT_SUM) ? TCLTE_VARIANT
+		    : TCLTE_FIELD;
+	    path[depth].idx = i;
+	    path[depth].name = cur->fields[i].name;
+	    path[depth].in = cur;
+	    EdgeWalk(root, cur->fields[i].type, path, depth + 1, stack, acc);
+	}
+	break;
+    case TCLT_LIST:
+    case TCLT_DICT:
+	path[depth].kind = TCLTE_COLL;
+	path[depth].idx = -1;
+	path[depth].name = NULL;
+	path[depth].in = cur;
+	EdgeWalk(root, cur->elem, path, depth + 1, stack, acc);
+	break;
+    default:
+	break;
+    }
+}
+
 const TclTypeProfile *
 TclTypeProfileOf(TclType *tp)
 {
@@ -12717,7 +12792,14 @@ TclTypeProfileOf(TclType *tp)
 	pr->flags |= TCLTP_NUMERIC;
     }
     if (ProfileCycle(tp, stack, 0)) {
+	TclTypeEdgeStep path[17];
+	const TclType *wstack[17];
+	EdgeAcc acc = {NULL, 0, 0};
+
 	pr->flags |= TCLTP_RECURSIVE;
+	EdgeWalk(tp, tp, path, 0, wstack, &acc);
+	pr->nedges = acc.n;
+	pr->edges = acc.v;
     }
     if (TclTypeBareElem(tp)) {
 	pr->flags |= TCLTP_BARE;
@@ -12825,6 +12907,14 @@ TclTypeProfileFree(TclType *tp)
 	Tcl_Free(pr->fieldLeaf);
 	Tcl_Free(pr->fieldLeaves);
     }
+    if (pr->edges != NULL) {
+	int e;
+
+	for (e = 0; e < pr->nedges; e++) {
+	    Tcl_Free(pr->edges[e].step);
+	}
+	Tcl_Free(pr->edges);
+    }
     Tcl_Free(pr);
     tp->profile = NULL;
 }
@@ -12925,6 +13015,31 @@ TclTypeProfileObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
 	    ? "bare" : "typed", -1));
     TclDictPut(NULL, d, "recursive", Tcl_NewBooleanObj(
 	    (pr->flags & TCLTP_RECURSIVE) != 0));
+    if (pr->nedges > 0) {
+	int e, k;
+
+	l = Tcl_NewListObj(0, NULL);
+	for (e = 0; e < pr->nedges; e++) {
+	    Tcl_Obj *et = Tcl_NewObj();
+
+	    for (k = 0; k < pr->edges[e].n; k++) {
+		const TclTypeEdgeStep *st = &pr->edges[e].step[k];
+
+		if (k > 0) {
+		    Tcl_AppendToObj(et, ".", 1);
+		}
+		if (st->kind == TCLTE_COLL) {
+		    Tcl_AppendToObj(et, "*", 1);
+		} else if (st->name != NULL) {
+		    Tcl_AppendObjToObj(et, st->name);
+		} else {
+		    Tcl_AppendPrintfToObj(et, "%" TCL_SIZE_MODIFIER "d", st->idx);
+		}
+	    }
+	    Tcl_ListObjAppendElement(NULL, l, et);
+	}
+	TclDictPut(NULL, d, "edges", l);
+    }
     if (pr->flags & TCLTP_CELLS) {
 	l = Tcl_NewListObj(0, NULL);
 	for (i = 0; i < pr->nleaves; i++) {

@@ -583,6 +583,20 @@ int		TclExprProfileObjCmd(void *cd, Tcl_Interp *interp,
 /* v18m : le profil d'un chemin (tclTypePath.c) */
 /* v18m : le profil d'un type, calculé une fois (un type ne change
  * jamais : pas de redéfinition, pas de référence en avant) */
+/* v18m : une arête récursive, un chemin du type vers lui-même */
+enum { TCLTE_FIELD, TCLTE_VARIANT, TCLTE_COLL };
+typedef struct TclTypeEdgeStep {
+    int kind;			/* TCLTE_* */
+    Tcl_Size idx;		/* champ ou variante */
+    Tcl_Obj *name;		/* son nom (emprunté au type), NULL : COLL */
+    struct TclType *in;		/* le type où se fait le pas */
+} TclTypeEdgeStep;
+typedef struct TclTypeEdge {
+    int n;
+    int ncoll;			/* pas de collection (indices à donner) */
+    TclTypeEdgeStep *step;
+} TclTypeEdge;
+
 typedef struct TclTypeProfile {
     int flags;			/* TCLTP_* */
     int nleaves;		/* feuilles à plat comme élément, -1 : pas de
@@ -594,6 +608,8 @@ typedef struct TclTypeProfile {
     Tcl_Size nfields;		/* PRODUCT */
     int *fieldLeaf;		/* rang de la première feuille du champ, -1 */
     int *fieldLeaves;		/* feuilles du champ, -1 : pas de cases */
+    int nedges;			/* arêtes récursives (TCLTP_RECURSIVE) */
+    TclTypeEdge *edges;
 } TclTypeProfile;
 #define TCLTP_INT		0x0001	/* genre int (nominal compris) */
 #define TCLTP_DOUBLE		0x0002	/* genre double */

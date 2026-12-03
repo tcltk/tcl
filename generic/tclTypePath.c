@@ -766,7 +766,20 @@ ParseIndex(
  *	repousse son résultat.
  * -------------------------------------------------------------------- */
 
-typedef enum { IS_NAME, IS_KEY, IS_RANGE, IS_TAG, IS_ALL } StepKind;
+typedef enum { IS_NAME, IS_KEY, IS_RANGE, IS_TAG, IS_ALL,
+    /* v18m : les sauts d'un type récursif. <…> se compile en HOPB, son
+     * contenu, HOPE ; ces trois se résolvent en pas ordinaires d'après le
+     * type (HopResolveSet). <> : la seule arête sans collection ; <*> : les
+     * enfants ; <**> : le nœud et ses descendants (ces deux-là restent des
+     * pas, lus par ReadSteps). */
+    IS_HOPB, IS_HOPE, IS_HOPANY, IS_HOPALL, IS_HOPDEEP } StepKind;
+
+/* les marqueurs écrits par HopRewrite, lus comme des noms */
+#define HOP_B	"\x02"
+#define HOP_E	"\x03"
+#define HOP_ANY	"\x05"
+#define HOP_ALL	"\x06"
+#define HOP_DEEP "\x07"
 
 typedef struct IndexStep {
     StepKind kind;
@@ -1288,9 +1301,25 @@ EvalLeaf(IndexEnv *env, int kind, Tcl_Obj *text)
 	s = OneStep(IS_ALL, text, NULL);
 	s.multi = 1;
 	break;
-    default:			/* OT_NAME */
-	s = OneStep(IS_NAME, text, NULL);
+    default: {			/* OT_NAME */
+	const char *t = Tcl_GetString(text);
+	StepKind k = IS_NAME;
+
+	if (t[0] != '\0' && t[1] == '\0' && t[0] < 8) {
+	    switch (t[0]) {
+	    case '\x02': k = IS_HOPB; break;
+	    case '\x03': k = IS_HOPE; break;
+	    case '\x05': k = IS_HOPANY; break;
+	    case '\x06': k = IS_HOPALL; break;
+	    case '\x07': k = IS_HOPDEEP; break;
+	    }
+	}
+	s = OneStep(k, text, NULL);
+	if (k == IS_HOPALL || k == IS_HOPDEEP) {
+	    s.multi = 1;
+	}
 	break;
+    }
     }
     PushSet(env, s);
     return TCL_OK;
@@ -1361,6 +1390,107 @@ CompileIndexTree(
  *	chemins (à libérer par SetFree). Équivalent de TclCompileExpr.
  * -------------------------------------------------------------------- */
 
+/*
+ * v18m : <…> en marqueurs. <> devient HOP_ANY, <*> HOP_ALL, <**> HOP_DEEP,
+ * < devient HOP_B., > devient .HOP_E ; un point est ajouté entre un saut
+ * et ce qui le touche (<0><2>v, a<0>). Les portées substituées et les
+ * textes 'clé' "étiquette" sont recopiés tels quels. Rend le tableau des
+ * portées décalées (toujours alloué : l'appelant le libère).
+ */
+static Tcl_Size *
+HopRewrite(const char *text, IndexSpans *sp, Tcl_DString *ds,
+	IndexSpans *out)
+{
+    const char *p = text;
+    Tcl_Size k = 0, n = (sp != NULL) ? sp->n : 0;
+    Tcl_Size *pos = (Tcl_Size *) Tcl_Alloc((2 * n + 2) * sizeof(Tcl_Size));
+    int prev = '.';		/* '.' : début ou séparateur ; 'a' : un nom
+				 * ou ")" ; 'M' : la fin d'un saut */
+
+    Tcl_DStringInit(ds);
+    while (*p != '\0') {
+	if (k < n && sp->pos[2 * k] == p - text) {
+	    Tcl_Size len = sp->pos[2 * k + 1];
+
+	    if (prev == 'M') {
+		Tcl_DStringAppend(ds, ".", 1);
+	    }
+	    pos[2 * k] = Tcl_DStringLength(ds);
+	    pos[2 * k + 1] = len;
+	    Tcl_DStringAppend(ds, p, len);
+	    p += len;
+	    k++;
+	    prev = 'a';
+	    continue;
+	}
+	if (*p == '\'' || *p == '"') {
+	    char qc = *p;
+
+	    if (prev == 'M') {
+		Tcl_DStringAppend(ds, ".", 1);
+	    }
+	    Tcl_DStringAppend(ds, p++, 1);
+	    while (*p != '\0' && *p != qc) {
+		if (k < n && sp->pos[2 * k] == p - text) {
+		    Tcl_Size len = sp->pos[2 * k + 1];
+
+		    pos[2 * k] = Tcl_DStringLength(ds);
+		    pos[2 * k + 1] = len;
+		    Tcl_DStringAppend(ds, p, len);
+		    p += len;
+		    k++;
+		} else {
+		    Tcl_DStringAppend(ds, p++, 1);
+		}
+	    }
+	    if (*p != '\0') {
+		Tcl_DStringAppend(ds, p++, 1);
+	    }
+	    prev = 'a';
+	    continue;
+	}
+	if (*p == '<') {
+	    if (prev == 'a' || prev == 'M') {
+		Tcl_DStringAppend(ds, ".", 1);
+	    }
+	    if (p[1] == '>') {
+		Tcl_DStringAppend(ds, HOP_ANY, 1);
+		p += 2;
+		prev = 'M';
+	    } else if (p[1] == '*' && p[2] == '>') {
+		Tcl_DStringAppend(ds, HOP_ALL, 1);
+		p += 3;
+		prev = 'M';
+	    } else if (p[1] == '*' && p[2] == '*' && p[3] == '>') {
+		Tcl_DStringAppend(ds, HOP_DEEP, 1);
+		p += 4;
+		prev = 'M';
+	    } else {
+		Tcl_DStringAppend(ds, HOP_B ".", 2);
+		p++;
+		prev = '.';
+	    }
+	    continue;
+	}
+	if (*p == '>') {
+	    Tcl_DStringAppend(ds, "." HOP_E, 2);
+	    p++;
+	    prev = 'M';
+	    continue;
+	}
+	if (prev == 'M' && strchr(".,):", *p) == NULL) {
+	    Tcl_DStringAppend(ds, ".", 1);
+	}
+	Tcl_DStringAppend(ds, p, 1);
+	prev = (*p == '.' || *p == '(' || *p == ',' || *p == ':') ? '.' : 'a';
+	p++;
+    }
+    out->pos = pos;
+    out->n = n;
+    out->next = 0;
+    return pos;
+}
+
 static int
 CompileIndex(
     Tcl_Interp *interp,
@@ -1368,11 +1498,13 @@ CompileIndex(
     Tcl_Obj *pathObj,		/* l'index et ses portées (ou NULL) */
     PathSet *setPtr)
 {
-    IndexSpans spans, *sp = NULL;
+    IndexSpans spans, *sp = NULL, hopSpans;
     OpNode *opTree = NULL;
     Tcl_Obj *leafList;
     IndexEnv env;
     int code;
+    Tcl_DString hopText;
+    Tcl_Size *hopPos = NULL;
 
     memset(&env, 0, sizeof(env));
     env.interp = interp;
@@ -1386,6 +1518,30 @@ CompileIndex(
 	spans.n = PathIndexSpans(pathObj, &spans.pos);
 	if (spans.n > 0) {
 	    sp = &spans;
+	}
+    }
+    {
+	/*
+	 * v18m : les sauts <…> d'un type récursif sont réécrits en marqueurs
+	 * (des noms d'un octet) entourés de points, puis analysés comme le
+	 * reste : un tuple dans un saut se distribue comme ailleurs.
+	 */
+	const char *q;
+	int hop = 0;
+
+	for (q = text; *q != '\0'; q++) {
+	    if (*q == '<' || *q == '>') {
+		hop = 1;
+		break;
+	    }
+	}
+	if (hop) {
+	    hopPos = HopRewrite(text, sp, &hopText, &hopSpans);
+	    text = Tcl_DStringValue(&hopText);
+	    if (sp != NULL) {
+		hopSpans.base = text;
+		sp = &hopSpans;
+	    }
 	}
     }
     code = ParseIndex(interp, text, strlen(text), &opTree, leafList, sp);
@@ -1404,6 +1560,10 @@ CompileIndex(
     }
     ClearStack(&env);
     Tcl_DecrRefCount(leafList);
+    if (hopPos != NULL) {
+	Tcl_Free(hopPos);
+	Tcl_DStringFree(&hopText);
+    }
     return code;
 }
 
@@ -1426,9 +1586,12 @@ CompileIndex(
  *	(une trace lue en chemin peut faire changer l'index de type).
  * -------------------------------------------------------------------- */
 
+static int SetHasHops(const PathSet *set);
+
 typedef struct CompiledPath {
     size_t refs;
     int chain;			/* un seul chemin de noms (FastChain) */
+    int hops;			/* v18m : des sauts <…> à résoudre */
     PathSet set;
 } CompiledPath;
 
@@ -1541,6 +1704,7 @@ GetCompiledPath(Tcl_Interp *interp, const char *text, Tcl_Obj *pathObj)
 	    Tcl_Free(cp);
 	    return NULL;
 	}
+	cp->hops = SetHasHops(&cp->set);
 	cp->chain = (cp->set.n == 1 && cp->set.shape.leaf == 0);
 	if (cp->chain) {
 	    Tcl_Size j;
@@ -2456,6 +2620,549 @@ StepRange(Tcl_Interp *interp, Tcl_Obj *a, const IndexStep *st, Items *out)
     return TCL_OK;
 }
 
+
+/* --------------------------------------------------------------------
+ * v18m : les sauts d'un type récursif
+ *
+ *	<…> suit une arête récursive (un chemin du type vers lui-même, tiré
+ *	du profil du type) : <2> l'indice de la seule arête par collection,
+ *	<g> l'arête nommée par un de ses champs ou variantes, <fils.0> les
+ *	deux, <> la seule arête sans collection. Résolus à la lecture et à
+ *	l'écriture en pas ordinaires, d'après le type statique au saut.
+ *	<*> et <**> restent des pas (ReadSteps).
+ * -------------------------------------------------------------------- */
+
+static int
+SetHasHops(const PathSet *set)
+{
+    Tcl_Size i, j;
+
+    for (i = 0; i < set->n; i++) {
+	for (j = 0; j < set->path[i].n; j++) {
+	    if (set->path[i].step[j].kind >= IS_HOPB) {
+		return 1;
+	    }
+	}
+    }
+    return 0;
+}
+
+static TclType *
+HopBase(TclType *tp)
+{
+    return (tp != NULL && tp->variantOf != NULL) ? tp->variantOf : tp;
+}
+
+/* le type statique après un pas ordinaire ; NULL : inconnu */
+static TclType *
+StaticStep(TclType *cur, const IndexStep *st)
+{
+    Tcl_Size f, g;
+    const char *nm;
+
+    if (cur == NULL) {
+	return NULL;
+    }
+    switch (st->kind) {
+    case IS_ALL:
+    case IS_RANGE:
+	return (cur->kind == TCLT_LIST || cur->kind == TCLT_DICT)
+		? cur->elem : NULL;
+    case IS_NAME:
+    case IS_KEY:
+	nm = Tcl_GetString(st->a);
+	switch (cur->kind) {
+	case TCLT_LIST:
+	case TCLT_DICT:
+	    return cur->elem;
+	case TCLT_PRODUCT:
+	    f = TclTypeFieldIndex(cur, nm);
+	    if (f < 0 && IsIntegerName(nm)) {
+		f = atol(nm);
+	    }
+	    return (f >= 0 && f < cur->nfields) ? cur->fields[f].type : NULL;
+	case TCLT_SUM: {
+	    TclType *r = NULL;
+	    int cnt = 0;
+
+	    f = TclTypeFieldIndex(cur, nm);
+	    if (f >= 0) {
+		return cur->fields[f].type;	/* une variante : sa charge */
+	    }
+	    /* un champ de la charge (transparence) : d'une seule variante */
+	    for (g = 0; g < cur->nfields; g++) {
+		TclType *pt = cur->fields[g].type;
+		Tcl_Size h;
+
+		if (pt != NULL && pt->kind == TCLT_PRODUCT
+			&& (h = TclTypeFieldIndex(pt, nm)) >= 0) {
+		    r = pt->fields[h].type;
+		    cnt++;
+		}
+	    }
+	    return (cnt == 1) ? r : NULL;
+	}
+	default:
+	    return NULL;
+	}
+    default:
+	return NULL;
+    }
+}
+
+typedef struct StepBuf {
+    IndexStep *v;
+    Tcl_Size n, cap;
+} StepBuf;
+
+static IndexStep *
+StepBufNext(StepBuf *b)
+{
+    if (b->n == b->cap) {
+	b->cap = b->cap ? 2 * b->cap : 8;
+	b->v = (IndexStep *) Tcl_Realloc(b->v, b->cap * sizeof(IndexStep));
+    }
+    memset(&b->v[b->n], 0, sizeof(IndexStep));
+    return &b->v[b->n++];
+}
+
+static void
+StepCopyInto(StepBuf *b, const IndexStep *s)
+{
+    IndexStep *d = StepBufNext(b);
+
+    *d = *s;
+    if (d->a != NULL) {
+	Tcl_IncrRefCount(d->a);
+    }
+    if (d->b != NULL) {
+	Tcl_IncrRefCount(d->b);
+    }
+    if (d->c != NULL) {
+	Tcl_IncrRefCount(d->c);
+    }
+    if (d->wstarts != NULL) {
+	Tcl_IncrRefCount(d->wstarts);
+	Tcl_IncrRefCount(d->wbound);
+    }
+}
+
+static void
+StepNameInto(StepBuf *b, const TclTypeEdgeStep *es)
+{
+    IndexStep *d = StepBufNext(b);
+
+    d->kind = IS_NAME;
+    d->a = (es->name != NULL) ? es->name
+	    : Tcl_ObjPrintf("%" TCL_SIZE_MODIFIER "d", es->idx);
+    Tcl_IncrRefCount(d->a);
+}
+
+static void
+StepBufFree(StepBuf *b)
+{
+    IndexPath p;
+
+    p.step = b->v;
+    p.n = b->n;
+    PathFree(&p);
+    b->v = NULL;
+    b->n = b->cap = 0;
+}
+
+/* un texte venu d'une substitution ($ ou [ : impossibles dans un nom) */
+static int
+PPSubstitutedObj(Tcl_Obj *o)
+{
+    const char *t = (o != NULL) ? Tcl_GetString(o) : "";
+
+    return strchr(t, '$') != NULL || strchr(t, '[') != NULL;
+}
+
+static void
+EdgeText(Tcl_Obj *msg, const TclTypeEdge *e)
+{
+    int k;
+
+    for (k = 0; k < e->n; k++) {
+	if (k > 0) {
+	    Tcl_AppendToObj(msg, ".", 1);
+	}
+	if (e->step[k].kind == TCLTE_COLL) {
+	    Tcl_AppendToObj(msg, "*", 1);
+	} else if (e->step[k].name != NULL) {
+	    Tcl_AppendObjToObj(msg, e->step[k].name);
+	} else {
+	    Tcl_AppendPrintfToObj(msg, "%" TCL_SIZE_MODIFIER "d",
+		    e->step[k].idx);
+	}
+    }
+}
+
+static void
+HopErr(Tcl_Interp *interp, TclType *T, const TclTypeProfile *pr,
+	const char *what)
+{
+    Tcl_Obj *msg;
+    int e;
+
+    if (interp == NULL) {
+	return;
+    }
+    msg = Tcl_ObjPrintf("%s: %s has %d recursive edge%s (", what, T->name,
+	    pr->nedges, pr->nedges > 1 ? "s" : "");
+    for (e = 0; e < pr->nedges; e++) {
+	if (e > 0) {
+	    Tcl_AppendToObj(msg, ", ", 2);
+	}
+	EdgeText(msg, &pr->edges[e]);
+    }
+    Tcl_AppendToObj(msg, ")", 1);
+    Tcl_SetObjResult(interp, msg);
+    Tcl_SetErrorCode(interp, "TCL", "TYPE", "PATH", "HOP", (char *) NULL);
+}
+
+/* un saut, de contenu C[0..m-1] (m = 0 : <>), depuis le type cur */
+static int
+HopEmit(Tcl_Interp *interp, TclType *cur, const IndexStep *C, Tcl_Size m,
+	StepBuf *b)
+{
+    TclType *T = HopBase(cur);
+    const TclTypeProfile *pr;
+    const TclTypeEdge *e = NULL;
+    Tcl_Size k;
+    int cnt = 0, i;
+
+    if (T == NULL) {
+	if (interp != NULL) {
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj("a hop <…> needs a "
+		    "known recursive type at this point of the path", -1));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "PATH", "HOP", (char *) NULL);
+	}
+	return TCL_ERROR;
+    }
+    pr = TclTypeProfileOf(T);
+    if (pr->nedges == 0) {
+	if (interp != NULL) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("a hop <…> follows a "
+		    "recursive edge, and %s has none", T->name));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "PATH", "HOP", (char *) NULL);
+	}
+	return TCL_ERROR;
+    }
+    for (i = 0; i < m; i++) {
+	if (C[i].kind >= IS_HOPB || C[i].kind == IS_TAG) {
+	    if (interp != NULL) {
+		Tcl_SetObjResult(interp, Tcl_NewStringObj("a hop <…> holds "
+			"indices and edge names, not another hop or a tag",
+			-1));
+		Tcl_SetErrorCode(interp, "TCL", "TYPE", "PATH", "HOP",
+			(char *) NULL);
+	    }
+	    return TCL_ERROR;
+	}
+    }
+    /*
+     * Une arête convient si le contenu se lit le long de ses pas : un nom
+     * qui est celui du pas suivant de l'arête (champ ou variante) le
+     * désigne (facultatif), et chaque collection prend le pas suivant du
+     * contenu (indice, tranche, tuple, clé) ; tout le contenu doit servir.
+     * Un indice de liste doit en avoir la forme (sinon <g> serait lu comme
+     * un indice).
+     */
+    for (i = 0; i < pr->nedges; i++) {
+	const TclTypeEdge *ed = &pr->edges[i];
+	Tcl_Size c = 0;
+	int ok = 1;
+
+	for (k = 0; k < ed->n && ok; k++) {
+	    const TclTypeEdgeStep *es = &ed->step[k];
+
+	    if (es->kind != TCLTE_COLL) {
+		if (c < m && C[c].kind == IS_NAME && !C[c].atom
+			&& es->name != NULL && strcmp(Tcl_GetString(C[c].a),
+			Tcl_GetString(es->name)) == 0) {
+		    c++;
+		}
+	    } else if (c >= m) {
+		ok = 0;
+	    } else {
+		if (es->in->kind == TCLT_LIST && C[c].kind == IS_NAME
+			&& !C[c].atom && !PPSubstitutedObj(C[c].a)) {
+		    Tcl_Size x;
+
+		    if (TclGetIntForIndexM(NULL, C[c].a, 0, &x) != TCL_OK) {
+			ok = 0;		/* un nom, pas un indice */
+		    }
+		}
+		c++;
+	    }
+	}
+	if (ok && c == m) {
+	    e = ed;
+	    cnt++;
+	}
+    }
+    if (cnt != 1) {
+	HopErr(interp, T, pr, cnt == 0 ? (m == 0 ? "<> follows the one edge "
+		"without a collection; give an index, as <0>" : "the hop names "
+		"no edge, or does not give one index per collection")
+		: (m == 0 ? "<> is ambiguous; name the edge, as <g>"
+		: "the hop is ambiguous; name the edge, as <fils.0>"));
+	return TCL_ERROR;
+    }
+    {
+	Tcl_Size c = 0;
+
+	for (k = 0; k < e->n; k++) {
+	    const TclTypeEdgeStep *es = &e->step[k];
+
+	    if (es->kind == TCLTE_COLL) {
+		StepCopyInto(b, &C[c++]);
+	    } else {
+		if (c < m && C[c].kind == IS_NAME && !C[c].atom
+			&& es->name != NULL && strcmp(Tcl_GetString(C[c].a),
+			Tcl_GetString(es->name)) == 0) {
+		    c++;
+		}
+		StepNameInto(b, es);
+	    }
+	}
+    }
+    return TCL_OK;
+}
+
+/* un chemin aux sauts résolus depuis le type root */
+static int
+HopResolvePath(Tcl_Interp *interp, const IndexPath *in, TclType *root,
+	IndexPath *out)
+{
+    StepBuf b = {NULL, 0, 0};
+    TclType *cur = root;
+    Tcl_Size i, j;
+
+    for (i = 0; i < in->n; i++) {
+	const IndexStep *st = &in->step[i];
+
+	switch (st->kind) {
+	case IS_HOPB:
+	    for (j = i + 1; j < in->n && in->step[j].kind != IS_HOPE; j++) {
+	    }
+	    if (j >= in->n) {
+		goto unclosed;
+	    }
+	    if (HopEmit(interp, cur, st + 1, j - i - 1, &b) != TCL_OK) {
+		StepBufFree(&b);
+		return TCL_ERROR;
+	    }
+	    cur = HopBase(cur);
+	    i = j;
+	    break;
+	case IS_HOPANY:
+	    if (HopEmit(interp, cur, NULL, 0, &b) != TCL_OK) {
+		StepBufFree(&b);
+		return TCL_ERROR;
+	    }
+	    cur = HopBase(cur);
+	    break;
+	case IS_HOPALL:
+	case IS_HOPDEEP:
+	    if (cur == NULL || TclTypeProfileOf(HopBase(cur))->nedges == 0) {
+		if (interp != NULL) {
+		    Tcl_SetObjResult(interp, Tcl_ObjPrintf("%s follows the "
+			    "recursive edges, and %s has none",
+			    st->kind == IS_HOPALL ? "<*>" : "<**>",
+			    cur != NULL ? cur->name : "this point"));
+		    Tcl_SetErrorCode(interp, "TCL", "TYPE", "PATH", "HOP",
+			    (char *) NULL);
+		}
+		StepBufFree(&b);
+		return TCL_ERROR;
+	    }
+	    StepCopyInto(&b, st);
+	    cur = HopBase(cur);
+	    break;
+	case IS_HOPE:
+	    goto unclosed;
+	default:
+	    StepCopyInto(&b, st);
+	    cur = StaticStep(cur, st);
+	    break;
+	}
+    }
+    out->step = b.v;
+    out->n = b.n;
+    return TCL_OK;
+
+  unclosed:
+    if (interp != NULL) {
+	Tcl_SetObjResult(interp, Tcl_NewStringObj("a hop needs < and >, in "
+		"pairs", -1));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "PATH", "HOP", (char *) NULL);
+    }
+    StepBufFree(&b);
+    return TCL_ERROR;
+}
+
+/* l'ensemble résolu ; la forme est partagée avec in (HopSetFree) */
+static int
+HopResolveSet(Tcl_Interp *interp, const PathSet *in, TclType *root,
+	PathSet *out)
+{
+    Tcl_Size i;
+
+    *out = *in;
+    out->path = (IndexPath *) Tcl_Alloc((in->n ? in->n : 1)
+	    * sizeof(IndexPath));
+    for (i = 0; i < in->n; i++) {
+	if (HopResolvePath(interp, &in->path[i], root, &out->path[i])
+		!= TCL_OK) {
+	    while (i-- > 0) {
+		PathFree(&out->path[i]);
+	    }
+	    Tcl_Free(out->path);
+	    out->path = NULL;
+	    return TCL_ERROR;
+	}
+    }
+    return TCL_OK;
+}
+
+static void
+HopSetFree(PathSet *s)
+{
+    Tcl_Size i;
+
+    for (i = 0; i < s->n; i++) {
+	PathFree(&s->path[i]);
+    }
+    Tcl_Free(s->path);
+    s->path = NULL;
+}
+
+/*
+ * Les enfants du nœud a (<*>) : chaque arête suivie sur la valeur, les
+ * collections parcourues en entier ; une variante absente (nil, une autre
+ * variante) n'a pas d'enfant par cette arête, et un enfant dont la
+ * variante n'a pas de charge (un littéral : nil) est sauté.
+ */
+static int
+HopChildren(Tcl_Interp *interp, Tcl_Obj *a, TclObjVec *kids)
+{
+    TclType *tp, *T;
+    const TclTypeProfile *pr;
+    TclObjVec cur, nxt;
+    int e, k, variant;
+    Tcl_Size j, q, ne;
+    Tcl_Obj *v, *r, **elv, *key, *val;
+    char ibuf[32];
+
+    memset(&cur, 0, sizeof(cur));
+    memset(&nxt, 0, sizeof(nxt));
+    if (TclAnnotInfo(a, &v, &tp, &variant, NULL) != 1) {
+	PathErr(interp, "a hop needs a typed value%s%s", "", "");
+	return TCL_ERROR;
+    }
+    T = HopBase(tp);
+    pr = TclTypeProfileOf(T);
+    for (e = 0; e < pr->nedges; e++) {
+	const TclTypeEdge *ed = &pr->edges[e];
+
+	for (k = 0; k < ed->n; k++) {
+	    const TclTypeEdgeStep *es = &ed->step[k];
+	    /* au premier pas, le nœud lui-même, sans référence prise : il
+	     * peut être à 0 référence (un pas de chemin), et le vecteur le
+	     * libérerait */
+	    Tcl_Obj *const *xs = (k == 0) ? &a : cur.v;
+	    Tcl_Size nx = (k == 0) ? 1 : cur.n;
+
+	    for (j = 0; j < nx; j++) {
+		Tcl_Obj *x = xs[j], *xc;
+		TclType *xt;
+		int xv;
+
+		if (TclAnnotInfo(x, &xc, &xt, &xv, NULL) != 1) {
+		    continue;
+		}
+		if (es->kind == TCLTE_VARIANT) {
+		    if (xv != (int) es->idx) {
+			continue;		/* une autre variante */
+		    }
+		    r = Step(interp, x, Tcl_GetString(es->name), 0);
+		    if (r == NULL) {
+			goto fail;
+		    }
+		    TclVecAdd(&nxt, r);
+		} else if (es->kind == TCLTE_FIELD) {
+		    if (es->name != NULL) {
+			r = Step(interp, x, Tcl_GetString(es->name), 0);
+		    } else {
+			snprintf(ibuf, sizeof(ibuf), "%" TCL_SIZE_MODIFIER "d",
+				es->idx);
+			r = Step(interp, x, ibuf, 0);
+		    }
+		    if (r == NULL) {
+			goto fail;
+		    }
+		    TclVecAdd(&nxt, r);
+		} else if (xt->kind == TCLT_LIST) {
+		    if (Tcl_ListObjGetElements(interp, xc, &ne, &elv)
+			    != TCL_OK) {
+			goto fail;
+		    }
+		    for (q = 0; q < ne; q++) {
+			snprintf(ibuf, sizeof(ibuf), "%" TCL_SIZE_MODIFIER "d",
+				q);
+			r = Step(interp, x, ibuf, 0);
+			if (r == NULL) {
+			    goto fail;
+			}
+			TclVecAdd(&nxt, r);
+		    }
+		} else if (xt->kind == TCLT_DICT) {
+		    Tcl_DictSearch ds;
+		    int done;
+
+		    if (Tcl_DictObjFirst(interp, xc, &ds, &key, &val, &done)
+			    != TCL_OK) {
+			goto fail;
+		    }
+		    for (; !done; Tcl_DictObjNext(&ds, &key, &val, &done)) {
+			r = Step(interp, x, Tcl_GetString(key), 1);
+			if (r == NULL) {
+			    Tcl_DictObjDone(&ds);
+			    goto fail;
+			}
+			TclVecAdd(&nxt, r);
+		    }
+		}
+	    }
+	    TclVecFree(&cur);
+	    cur = nxt;
+	    memset(&nxt, 0, sizeof(nxt));
+	}
+	/* au bout de l'arête : des nœuds ; les littéraux (nil) sautés */
+	for (j = 0; j < cur.n; j++) {
+	    TclType *xt, *xb;
+	    int xv;
+
+	    if (TclAnnotInfo(cur.v[j], NULL, &xt, &xv, NULL) == 1
+		    && (xb = HopBase(xt))->kind == TCLT_SUM && xv >= 0
+		    && xv < xb->nfields && xb->fields[xv].type == NULL) {
+		continue;
+	    }
+	    TclVecAdd(kids, cur.v[j]);
+	}
+	TclVecFree(&cur);
+    }
+    return TCL_OK;
+
+  fail:
+    TclVecFree(&cur);
+    TclVecFree(&nxt);
+    return TCL_ERROR;
+}
+
 /* --------------------------------------------------------------------
  * Lecture : application des chemins au conteneur
  * -------------------------------------------------------------------- */
@@ -2542,6 +3249,32 @@ ReadSteps(Tcl_Interp *interp, Tcl_Obj *a, const IndexPath *p, Tcl_Size i,
 		    tp->name, "");
 	    return TCL_ERROR;
 	}
+    }
+    case IS_HOPALL:
+    case IS_HOPDEEP: {
+	/* v18m : <*> les enfants ; <**> le nœud puis ses descendants, en
+	 * préordre */
+	TclObjVec kids;
+	Tcl_Size k;
+
+	if (step->kind == IS_HOPDEEP) {
+	    rc = ReadSteps(interp, a, p, i + 1, out);
+	    if (rc != TCL_OK) {
+		return rc;
+	    }
+	}
+	memset(&kids, 0, sizeof(kids));
+	if (HopChildren(interp, a, &kids) != TCL_OK) {
+	    TclVecFree(&kids);
+	    return TCL_ERROR;
+	}
+	rc = TCL_OK;
+	for (k = 0; k < kids.n && rc == TCL_OK; k++) {
+	    rc = ReadSteps(interp, kids.v[k], p,
+		    (step->kind == IS_HOPDEEP) ? i : i + 1, out);
+	}
+	TclVecFree(&kids);
+	return rc;
     }
     case IS_RANGE: {
 	Items part;
@@ -2813,10 +3546,11 @@ PathRead(Tcl_Interp *interp, Tcl_Obj *containerPtr, const char *path,
 {
     CompiledPath *cp;
     const PathSet *set;
+    PathSet hopSet;
     Items *per;
     Tcl_Size k, m;
     Tcl_Obj *res;
-    int rc = TCL_ERROR;
+    int rc = TCL_ERROR, hopped = 0;
 
     {
 	/* Le cas courant, $a(x), $L(3) : un seul nom, un seul pas, sans
@@ -2868,6 +3602,22 @@ PathRead(Tcl_Interp *interp, Tcl_Obj *containerPtr, const char *path,
 	    return TCL_OK;
 	}
     }
+    if (cp->hops) {
+	/* v18m : les sauts, résolus d'après le type de la valeur */
+	TclType *rt = NULL;
+
+	if (TclAnnotInfo(containerPtr, NULL, &rt, NULL, NULL) != 1) {
+	    PathErr(interp, "a hop <…> needs a typed value%s%s", "", "");
+	    CompiledPathRelease(cp);
+	    return TCL_ERROR;
+	}
+	if (HopResolveSet(interp, &cp->set, rt, &hopSet) != TCL_OK) {
+	    CompiledPathRelease(cp);
+	    return TCL_ERROR;
+	}
+	set = &hopSet;
+	hopped = 1;
+    }
     per = (Items *) Tcl_Alloc((set->n ? set->n : 1) * sizeof(Items));
     for (k = 0; k < set->n; k++) {
 	ItemsInit(&per[k]);
@@ -2913,6 +3663,9 @@ PathRead(Tcl_Interp *interp, Tcl_Obj *containerPtr, const char *path,
 	TclVecFree(&per[k].vec);
     }
     Tcl_Free(per);
+    if (hopped) {
+	HopSetFree(&hopSet);
+    }
     CompiledPathRelease(cp);
     return rc;
 }
@@ -3640,7 +4393,8 @@ PathWrite(Tcl_Interp *interp, Tcl_Obj *containerPtr, const char *path,
     Tcl_Obj *cur, *next;
     PendingWrites pw;
     Tcl_Obj **flat = NULL;
-    int rc = TCL_ERROR;
+    int rc = TCL_ERROR, hopped = 0;
+    PathSet hopSet;
 
     cp = GetCompiledPath(interp, path, pathObj);
     if (cp == NULL) {
@@ -3648,6 +4402,34 @@ PathWrite(Tcl_Interp *interp, Tcl_Obj *containerPtr, const char *path,
     }
     set = &cp->set;
     memset(&pw, 0, sizeof(pw));
+    if (cp->hops) {
+	/* v18m : les sauts, résolus d'après le type de la valeur ; <*> et
+	 * <**> ne s'écrivent pas */
+	TclType *rt = NULL;
+
+	for (i = 0; i < set->n; i++) {
+	    for (j = 0; j < set->path[i].n; j++) {
+		if (set->path[i].step[j].kind == IS_HOPALL
+			|| set->path[i].step[j].kind == IS_HOPDEEP) {
+		    PathErr(interp, "<*> and <**> can be read, not "
+			    "assigned%s%s", "", "");
+		    CompiledPathRelease(cp);
+		    return TCL_ERROR;
+		}
+	    }
+	}
+	if (TclAnnotInfo(containerPtr, NULL, &rt, NULL, NULL) != 1) {
+	    PathErr(interp, "a hop <…> needs a typed value%s%s", "", "");
+	    CompiledPathRelease(cp);
+	    return TCL_ERROR;
+	}
+	if (HopResolveSet(interp, &cp->set, rt, &hopSet) != TCL_OK) {
+	    CompiledPathRelease(cp);
+	    return TCL_ERROR;
+	}
+	set = &hopSet;
+	hopped = 1;
+    }
     if (set->n == 1 && nvals > 1 && set->path[0].n > 0
 	    && set->path[0].step[set->path[0].n - 1].kind == IS_RANGE) {
 	/* 23/11 : set L(a:b:c) v1 v2 ... : les valeurs de la tranche */
@@ -3657,6 +4439,9 @@ PathWrite(Tcl_Interp *interp, Tcl_Obj *containerPtr, const char *path,
 	rc = PathWrite(interp, containerPtr, path, pathObj, 1, &packed,
 		newPtr);
 	Tcl_DecrRefCount(packed);
+	if (hopped) {
+	    HopSetFree(&hopSet);
+	}
 	CompiledPathRelease(cp);	/* v17z : (fuite) */
 	return rc;
     }
@@ -3707,6 +4492,9 @@ PathWrite(Tcl_Interp *interp, Tcl_Obj *containerPtr, const char *path,
     }
     TclVecFree(&pw.names);
     TclVecFree(&pw.values);
+    if (hopped) {
+	HopSetFree(&hopSet);
+    }
     CompiledPathRelease(cp);
     return rc;
 }
@@ -6553,6 +7341,16 @@ static Tcl_Obj *
 PPStepText(const IndexStep *s)
 {
     switch (s->kind) {
+    case IS_HOPB:
+	return Tcl_NewStringObj("<", 1);
+    case IS_HOPE:
+	return Tcl_NewStringObj(">", 1);
+    case IS_HOPANY:
+	return Tcl_NewStringObj("<>", 2);
+    case IS_HOPALL:
+	return Tcl_NewStringObj("<*>", 3);
+    case IS_HOPDEEP:
+	return Tcl_NewStringObj("<**>", 4);
     case IS_KEY:
 	return Tcl_ObjPrintf("'%s'", Tcl_GetString(s->a));
     case IS_TAG:
@@ -6634,12 +7432,13 @@ PPPath(const IndexPath *p, TclType *tp)
     for (k = 0; k < p->n; k++) {
 	const IndexStep *s = &p->step[k];
 	const char *role = "name";
-	int isMulti = (s->kind == IS_ALL || s->kind == IS_RANGE);
+	int isMulti = (s->kind == IS_ALL || s->kind == IS_RANGE
+		|| s->kind == IS_HOPALL || s->kind == IS_HOPDEEP);
 	int sub = PPSubstituted(s->a) || PPSubstituted(s->b)
 		|| PPSubstituted(s->c);
 
-	if (k > 0) {
-	    Tcl_AppendToObj(text, ".", 1);
+	if (k > 0 && s->kind < IS_HOPB && p->step[k - 1].kind < IS_HOPB) {
+	    Tcl_AppendToObj(text, ".", 1);	/* pas de point autour d'un saut */
 	}
 	{
 	    Tcl_Obj *st = PPStepText(s);
@@ -6657,7 +7456,18 @@ PPPath(const IndexPath *p, TclType *tp)
 		fixed = 0;
 	    }
 	}
-	if (knownType && cur != NULL && err == NULL) {
+	if (knownType && cur != NULL && err == NULL
+		&& (s->kind == IS_HOPALL || s->kind == IS_HOPDEEP)) {
+	    /* v18m : les enfants, ou le nœud et ses descendants : un
+	     * parcours de l'arbre, élément par élément */
+	    role = (s->kind == IS_HOPALL) ? "children" : "descendants";
+	    cur = HopBase(cur);
+	    fixed = 0;
+	    if (firstMulti < 0) {
+		firstMulti = k;
+		listAt = NULL;
+	    }
+	} else if (knownType && cur != NULL && err == NULL) {
 	    while (cur != NULL && cur->formOf != NULL && cur->kind == TCLT_VAR) {
 		cur = cur->formOf;
 	    }
@@ -6746,11 +7556,16 @@ PPPath(const IndexPath *p, TclType *tp)
 		cur = cur->elem;
 		fixed = 0;
 		break;
-	    case TCLT_SUM:
-		role = "variant";
-		cur = NULL;
+	    case TCLT_SUM: {
+		/* v18m : une variante, ou un champ de la charge (transparence) */
+		TclType *nt = StaticStep(cur, s);
+
+		role = (s->kind == IS_NAME && !sub && TclTypeFieldIndex(cur,
+			Tcl_GetString(s->a)) >= 0) ? "variant" : "field";
+		cur = nt;
 		fixed = 0;
 		break;
+	    }
 	    default:
 		err = "a scalar is not indexable";
 		cur = NULL;
@@ -6758,6 +7573,9 @@ PPPath(const IndexPath *p, TclType *tp)
 	    }
 	} else if (knownType) {
 	    role = "?";
+	}
+	if (s->kind >= IS_HOPB && !knownType) {
+	    role = "hop";
 	}
 	Tcl_ListObjAppendElement(NULL, steps, Tcl_NewStringObj(role, -1));
 	Tcl_ListObjAppendElement(NULL, steps, PPStepText(s));
@@ -6870,6 +7688,27 @@ TclPathProfile(
 	Tcl_DecrRefCount(idx);
 	Tcl_DecrRefCount(substs);
 	return TCL_ERROR;
+    }
+    if (tp != NULL && SetHasHops(&set)) {
+	/* v18m : les sauts, résolus avec le type déclaré : le profil est
+	 * celui du chemin ordinaire équivalent */
+	PathSet hs;
+
+	if (HopResolveSet(interp, &set, tp, &hs) != TCL_OK) {
+	    SetFree(&set);
+	    Tcl_DecrRefCount(idx);
+	    Tcl_DecrRefCount(substs);
+	    return TCL_ERROR;
+	}
+	{
+	    Tcl_Size q;
+
+	    for (q = 0; q < set.n; q++) {
+		PathFree(&set.path[q]);
+	    }
+	    Tcl_Free(set.path);
+	    set.path = hs.path;	/* la forme reste celle de set */
+	}
     }
     d = Tcl_NewDictObj();
     paths = Tcl_NewListObj(0, NULL);
