@@ -1,0 +1,18 @@
+300 paires au hasard : 0 écarts
+  exemple : =
+  produit : = 0 {{10.0 2.0 5.0} {22.0 5.0 14.0} {34.0 8.0 23.0}} matrix cells
+  échelle : = 0 {{0.5 1.0 1.5} {2.0 2.5 3.0} {3.5 4.0 4.5}} matrix cells
+  échelle, k entier : = 0 {{2.0 4.0 6.0} {8.0 10.0 12.0} {14.0 16.0 18.0}} matrix cells
+  produits en cases : = 0 {{3.0 4.0} {1.0 2.0}} seg cells
+  flottants 32 bits, 1/2 : = 0 {0.3333333432674408 -3.0} v2f cells
+  flottants 32 bits, 0.5 : = 0 {0.3333333432674408 -2.0} v2f cells
+  lu en 32 bits : = 0 {0.36666667461395264 2.0 3.0} v3 cells
+  division par zéro : = 0 {Inf Inf Inf} v3 cells
+  forme fausse : = 1 {return value {v3}: v3 needs exactly 3 elements but got 2}
+  rang hors de la liste : = 1 {list index "3" out of range}
+  une commande : = 0 {1.0 2.0 6.0} v3 cells
+  dépassement : = 0 {Inf 2.0 3.0} v3 cells
+  liste ordinaire en argument : = 0 {{10.0 2.0 5.0} {22.0 5.0 14.0} {34.0 8.0 23.0}} matrix cells
+  trace enterstep : 0 pas
+  f : = 0 {2.0 3.0 4.0} v3 cells
+  f redéfinie : = 0 {2.0 4.0 6.0} v3 cells

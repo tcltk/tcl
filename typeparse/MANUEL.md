@@ -1541,3 +1541,40 @@ de matrices 3×3 écrit en une expression (`proc {matrix}matmul@ari
 {{matrix}M; {matrix}N} {((…), (…), (…))}`, 54 lectures) passe de 9,6 à
 5,6 µs ; sans le retour typé, de 8,3 à 3,5 µs. Le retour typé, qui refait
 les cases en passant par le texte, en prend maintenant la plus grande part.
+
+**Corps en ligne droite (v18m).** Une procédure typée dont le corps est une
+seule expression, un tuple (ou des tuples imbriqués) de la forme du type de
+retour, s'exécute sans objet intermédiaire quand :
+
+* le type de retour est une liste de longueur fixe déclarée en cases
+  (`{-compact}`), dont les éléments ne contiennent que des flottants
+  (`double`, `double(32)`, produits et `list(n)` de ceux-ci) ;
+* chaque feuille du tuple est un calcul en flottants (le sous-ensemble de
+  `type map` : `+ - * /`, parenthèses, fonctions connues, constantes
+  flottantes) sur des lectures `$P(i.chemin)` à chemin littéral (P un
+  paramètre déclaré en cases) et sur des paramètres `{double}`.
+
+    type def {-compact}matrix list(3).list(3).double
+    proc {matrix}matmul@ari {{matrix}M; {matrix}N} {(
+        (($M(0.0) * $N(0.0) + $M(0.1) * $N(1.0) + $M(0.2) * $N(2.0)), …),
+        …)}
+
+À l'appel, après la liaison des arguments, les entrées sont lues dans les
+cases, chaque feuille calculée en doubles, et le résultat écrit directement
+dans des cases neuves du type de retour. Le produit 3×3 ci-dessus passe de
+9,6 µs à 1,3 µs (un `lassign` déroulé sur des listes ordinaires : 2,5 µs).
+Le corps reste la référence : au moindre écart à l'appel (une entrée qui
+n'est pas dans ses cases, un résultat non fini, une division par zéro, une
+trace d'exécution), il s'exécute comme avant ; il est pur, rien n'est à
+défaire. Une constante entière dans une feuille (`1/2*$x`, `$x*$k` avec
+`{int}k`) la laisse au corps : la division entière ne se traduit pas.
+
+`::tcl::unsupported::straight PROC` dit si une procédure s'exécute ainsi :
+`1 inputs 18 parts 9`, ou `0 why …` avec la partie refusée :
+
+    ::tcl::unsupported::straight cmd
+    # 0 why {this part is not a float computation on cells or {double}
+    #   arguments} part {[expr {$V(2)*2}]}
+
+`TCL_TYPE_NOSTRAIGHT=1` l'éteint (pour comparer). Demande un patch du noyau
+(`noyau/procs-ligne-droite.patch` : l'appel dans `TclNRInterpProcCore`).

@@ -18,7 +18,11 @@
 #define VEC_ENV_NOSCRIPTLOOP	2
 #define VEC_ENV_NOBLOCK		4
 #define VEC_ENV_NOTUPLE		8
+#define VEC_ENV_NOSTRAIGHT	16	/* TCL_TYPE_NOSTRAIGHT : pas de
+					 * programme en ligne droite */
 static int VecEnv(int which);
+static void SLFreeAny(void *p);
+static Tcl_ObjCmdProc2 StraightObjCmd;
 
 static TypeData *
 GetData(Tcl_Interp *interp)
@@ -17330,6 +17334,7 @@ VecEnv(int which)
 		: 0;
 	f |= (getenv("TCL_TYPE_NOBLOCK") != NULL) ? VEC_ENV_NOBLOCK : 0;
 	f |= (getenv("TCL_TYPE_NOTUPLE") != NULL) ? VEC_ENV_NOTUPLE : 0;
+	f |= (getenv("TCL_TYPE_NOSTRAIGHT") != NULL) ? VEC_ENV_NOSTRAIGHT : 0;
 	flags = f;
 	epoch = TclEnvEpoch;
     }
@@ -22498,6 +22503,8 @@ TclTypesInit(Tcl_Interp *interp)
 	    TclPathProfileObjCmd, NULL, NULL);	/* v18m */
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::storage",
 	    StorageObjCmd, NULL, NULL);	/* v18m */
+    Tcl_CreateObjCommand2(interp, "::tcl::unsupported::straight",
+	    StraightObjCmd, NULL, NULL);	/* v18m */
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::typeprofile",
 	    TclTypeProfileObjCmd, NULL, NULL);	/* v18m */
     TclAnnotLostInit(interp);
@@ -22647,6 +22654,8 @@ typedef struct TclTypedSig {
     Tcl_Obj **locals;		/* v16s : les noms des locales des champs */
     Tcl_Size vpos;		/* v16y : le champ variadique {T}nom...,
 				 * indice dans pos[], ou -1 */
+    void *slp;			/* v18m : le programme en ligne droite du
+				 * corps (SLProg), ou NULL */
 } TclTypedSig;
 
 static Tcl_Obj *
@@ -24145,6 +24154,7 @@ TclTypedSigRelease(void *sigv)
     DecrIf(sig->argsText);
     DecrIf(sig->retText);
     DecrIf(sig->usage);
+    SLFreeAny(sig->slp);
     Tcl_Free(sig);
 }
 
@@ -26029,6 +26039,664 @@ SetRet(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *out)
     Tcl_IncrRefCount(out);
     Tcl_SetObjResult(interp, Unfold(out, sig->unfold));
     Tcl_DecrRefCount(out);
+}
+
+/*
+ * v18m : le programme en ligne droite d'un corps-expression pur. Une
+ * procédure typée dont le corps est une seule expression, un tuple (ou des
+ * tuples imbriqués) dont la forme est celle du type de retour, une liste en
+ * cases de longueur fixe faite de flottants, et dont les feuilles sont des
+ * calculs en flottants sur $P(i.chemin) (P un paramètre typé en cases,
+ * chemin littéral) et sur des paramètres {double} : chaque feuille devient
+ * un programme MD (celui de type map). À l'appel, après la liaison des
+ * arguments (tclProc.c, TclNRInterpProcCore), les entrées sont lues dans
+ * les cases, les feuilles calculées en doubles, et le résultat écrit dans
+ * des cases neuves : ni objet entre les deux, ni retour par le texte. Au
+ * moindre écart (une entrée qui n'est pas dans ses cases, un rang hors de
+ * la liste, un résultat non fini, une trace d'exécution) : rien n'est fait,
+ * le corps s'exécute comme avant (il est pur : rien à défaire).
+ */
+
+typedef struct SLInput {
+    Tcl_Size arg;		/* le champ de la signature */
+    int cell;			/* 1 : $P(i.chemin) ; 0 : un {double} */
+    Tcl_Size idx;		/* le rang dans la liste */
+    size_t off;			/* le décalage dans la case */
+    int size;			/* 8 ou 4 octets */
+    TclCompactLayout *lay;	/* la disposition attendue (du type) */
+    char *path;			/* (pour dédoublonner) */
+} SLInput;
+
+typedef struct SLLeaf {
+    MDProg d;
+    int nvars;
+    int *map;			/* slot du programme -> entrée */
+} SLLeaf;
+
+typedef struct SLProg {
+    Tcl_Obj *body;		/* le corps compilé (tenu) */
+    size_t gen;			/* la génération des types */
+    int ok;
+    const char *why;		/* sinon, pourquoi */
+    Tcl_Obj *whyLeaf;		/* la feuille refusée, ou NULL */
+    TclType *retTp;
+    Tcl_Size nelem;		/* éléments du résultat */
+    int nin, capIn;
+    SLInput *in;
+    int nleaf, capLeaf;
+    SLLeaf *leaf;
+} SLProg;
+
+static void
+SLFree(SLProg *p)
+{
+    int k;
+
+    if (p == NULL) {
+	return;
+    }
+    DecrIf(p->body);
+    DecrIf(p->whyLeaf);
+    for (k = 0; k < p->nin; k++) {
+	if (p->in[k].path != NULL) {
+	    Tcl_Free(p->in[k].path);
+	}
+    }
+    if (p->in != NULL) {
+	Tcl_Free(p->in);
+    }
+    for (k = 0; k < p->nleaf; k++) {
+	if (p->leaf[k].d.ops != NULL) {
+	    Tcl_Free(p->leaf[k].d.ops);
+	}
+	if (p->leaf[k].map != NULL) {
+	    Tcl_Free(p->leaf[k].map);
+	}
+    }
+    if (p->leaf != NULL) {
+	Tcl_Free(p->leaf);
+    }
+    Tcl_Free(p);
+}
+
+/* la fin de la parenthèse, du crochet ou de l'accolade ouvrant en s (ou
+ * de la chaîne "...") ; NULL si elle manque avant e */
+static const char *
+SLClose(const char *s, const char *e)
+{
+    char open = *s, close = (open == '(') ? ')' : (open == '[') ? ']'
+	    : (open == '{') ? '}' : '"';
+    int depth = 0;
+
+    for (; s < e; s++) {
+	if (*s == '\\' && s + 1 < e) {
+	    s++;
+	    continue;
+	}
+	if (open == '"') {
+	    if (*s == '"' && depth++ > 0) {
+		return s;
+	    }
+	    continue;
+	}
+	if (*s == '(' || *s == '[' || *s == '{') {
+	    const char *c;
+
+	    if (*s == open) {
+		depth++;
+		continue;
+	    }
+	    if ((c = SLClose(s, e)) == NULL) {
+		return NULL;
+	    }
+	    s = c;
+	    continue;
+	}
+	if (*s == '"') {
+	    const char *c = SLClose(s, e);
+
+	    if (c == NULL) {
+		return NULL;
+	    }
+	    s = c;
+	    continue;
+	}
+	if (*s == close && --depth == 0) {
+	    return s;
+	}
+    }
+    return NULL;
+}
+
+static void
+SLTrim(const char **s, const char **e)
+{
+    while (*s < *e && isspace(UCHAR(**s))) {
+	(*s)++;
+    }
+    while (*e > *s && isspace(UCHAR((*e)[-1]))) {
+	(*e)--;
+    }
+}
+
+/* les morceaux, séparés par des virgules de premier niveau, de (s..e) où s
+ * est la parenthèse ouvrante et e - 1 la fermante ; -1 si ce n'en est pas */
+static int
+SLSplit(const char *s, const char *e, const char **ps, const char **pe,
+	int max)
+{
+    const char *c = SLClose(s, e), *q, *start;
+    int n = 0;
+
+    if (*s != '(' || c != e - 1) {
+	return -1;
+    }
+    start = s + 1;
+    for (q = s + 1; q < c; q++) {
+	if (*q == '(' || *q == '[' || *q == '{' || *q == '"') {
+	    const char *z = SLClose(q, c);
+
+	    if (z == NULL) {
+		return -1;
+	    }
+	    q = z;
+	    continue;
+	}
+	if (*q == ',') {
+	    if (n == max) {
+		return -1;
+	    }
+	    ps[n] = start;
+	    pe[n++] = q;
+	    start = q + 1;
+	}
+    }
+    if (n == max) {
+	return -1;
+    }
+    ps[n] = start;
+    pe[n++] = c;
+    return n;
+}
+
+static int SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p,
+	const char *s, const char *e);
+
+/* le morceau s..e, de type t : un tuple de la forme de t, ou une feuille */
+static int
+SLMatch(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
+	const char *e, TclType *t, int depth)
+{
+    const char *ps[64], *pe[64];
+    Tcl_Size n, k;
+    int m;
+
+    SLTrim(&s, &e);
+    if (s == e || depth > 8) {
+	return 0;
+    }
+    if (t->kind == TCLT_DOUBLE) {
+	return SLLeafAdd(interp, sig, p, s, e);
+    }
+    if (t->kind == TCLT_LIST && t->arity > 0) {
+	n = t->arity;
+    } else if (t->kind == TCLT_PRODUCT && t->nfields > 0) {
+	n = t->nfields;
+    } else {
+	return 0;
+    }
+    m = SLSplit(s, e, ps, pe, 64);
+    if (m == 1 && n != 1) {
+	/* ((a, b, c)) : des parenthèses de plus */
+	const char *s2 = ps[0], *e2 = pe[0];
+
+	SLTrim(&s2, &e2);
+	if (s2 < e2 && *s2 == '(') {
+	    return SLMatch(interp, sig, p, s2, e2, t, depth + 1);
+	}
+    }
+    if (m != n) {
+	return 0;
+    }
+    for (k = 0; k < n; k++) {
+	TclType *ct = (t->kind == TCLT_LIST) ? t->elem : t->fields[k].type;
+
+	if (ct == NULL || !SLMatch(interp, sig, p, ps[k], pe[k], ct,
+		depth + 1)) {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+/* l'entrée (champ arg, chemin path ou NULL) : son rang dans p->in, créée au
+ * besoin ; -1 si elle ne se lit pas en ligne droite */
+static int
+SLInputOf(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, Tcl_Size arg,
+	const char *path, Tcl_Size plen)
+{
+    TclType *tp = TclAnnotTypeOf(interp, sig->a[arg].typeText);
+    SLInput in;
+    int k;
+
+    if (tp == NULL) {
+	Tcl_ResetResult(interp);
+	return -1;
+    }
+    for (k = 0; k < p->nin; k++) {
+	if (p->in[k].arg == arg && (path == NULL ? p->in[k].path == NULL
+		: (p->in[k].path != NULL
+		&& (Tcl_Size) strlen(p->in[k].path) == plen
+		&& memcmp(p->in[k].path, path, (size_t) plen) == 0))) {
+	    return k;
+	}
+    }
+    memset(&in, 0, sizeof(in));
+    in.arg = arg;
+    if (path == NULL) {
+	if (tp->kind != TCLT_DOUBLE) {
+	    return -1;
+	}
+    } else {
+	const char *names[16];
+	char buf[128];
+	int nn = 0, isFlt;
+	Tcl_Size i = 0;
+	char *q;
+
+	if (tp->kind != TCLT_LIST || tp->elem == NULL
+		|| !(tp->compactWanted || tp->elem->compactWanted)
+		|| (in.lay = TclCompactLayoutOf(tp->elem)) == NULL
+		|| plen == 0 || (size_t) plen >= sizeof(buf)) {
+	    return -1;
+	}
+	memcpy(buf, path, (size_t) plen);
+	buf[plen] = '\0';
+	names[nn++] = buf;
+	for (q = buf; *q; q++) {
+	    if (*q == '.') {
+		if (nn == 16) {
+		    return -1;
+		}
+		*q = '\0';
+		names[nn++] = q + 1;
+	    }
+	}
+	/* le rang : des chiffres, sans zéro de tête */
+	q = buf;
+	if (!isdigit(UCHAR(*q)) || (q[0] == '0' && q[1] != '\0')) {
+	    return -1;
+	}
+	for (; *q; q++) {
+	    if (!isdigit(UCHAR(*q)) || i > 100000000) {
+		return -1;
+	    }
+	    i = i * 10 + (*q - '0');
+	}
+	for (k = 1; k < nn; k++) {
+	    if (*names[k] == '\0') {
+		return -1;
+	    }
+	}
+	if ((tp->arity > 0 && i >= tp->arity)
+		|| !TclCompactLeafOff(tp->elem, nn - 1, names + 1, &in.off,
+		&isFlt, &in.size) || !isFlt) {
+	    return -1;
+	}
+	in.cell = 1;
+	in.idx = i;
+	in.path = (char *) Tcl_Alloc((size_t) plen + 1);
+	memcpy(in.path, path, (size_t) plen);
+	in.path[plen] = '\0';
+    }
+    if (p->nin == p->capIn) {
+	p->capIn = p->capIn ? 2 * p->capIn : 16;
+	p->in = (SLInput *) Tcl_Realloc(p->in, p->capIn * sizeof(SLInput));
+    }
+    p->in[p->nin] = in;
+    return p->nin++;
+}
+
+/* le champ de la signature dont la locale s'appelle name, ou -1 */
+static Tcl_Size
+SLArgOf(TclTypedSig *sig, const char *name, Tcl_Size len)
+{
+    Tcl_Size k, l;
+
+    for (k = 0; k < sig->n; k++) {
+	const TypedArg *a = &sig->a[k];
+	const char *t;
+
+	if (a->local == NULL || a->isVar || a->optKind != OPT_NONE
+		|| a->group != 0) {
+	    continue;
+	}
+	t = Tcl_GetStringFromObj(a->local, &l);
+	if (l == len && memcmp(t, name, (size_t) len) == 0) {
+	    return k;
+	}
+    }
+    return -1;
+}
+
+/* une feuille : $P(chemin) et $d remplacés par $slK, puis le programme */
+static int
+SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
+	const char *e)
+{
+    Tcl_DString ds;
+    const char *q;
+    MProg g;
+    MDProg d;
+    SLLeaf *lf;
+    int root, ok = 0, k;
+
+    Tcl_DStringInit(&ds);
+    for (q = s; q < e; q++) {
+	const char *n0, *n1;
+	Tcl_Size arg;
+	int in;
+	char tmp[32];
+
+	if (*q == '[' || *q == '\\' || *q == '"' || *q == '{') {
+	    goto done;			/* (substitutions, chaînes : non) */
+	}
+	if (*q != '$') {
+	    Tcl_DStringAppend(&ds, q, 1);
+	    continue;
+	}
+	n0 = q + 1;
+	for (n1 = n0; n1 < e && (isalnum(UCHAR(*n1)) || *n1 == '_'); n1++) {
+	}
+	if (n1 == n0 || (arg = SLArgOf(sig, n0, n1 - n0)) < 0) {
+	    goto done;
+	}
+	if (n1 < e && *n1 == '(') {
+	    const char *c = n1 + 1;
+
+	    while (c < e && (isalnum(UCHAR(*c)) || *c == '_' || *c == '.')) {
+		c++;
+	    }
+	    if (c >= e || *c != ')') {
+		goto done;
+	    }
+	    in = SLInputOf(interp, sig, p, arg, n1 + 1, c - n1 - 1);
+	    q = c;
+	} else {
+	    in = SLInputOf(interp, sig, p, arg, NULL, 0);
+	    q = n1 - 1;
+	}
+	if (in < 0) {
+	    goto done;
+	}
+	snprintf(tmp, sizeof(tmp), "$slP%d", in);
+	Tcl_DStringAppend(&ds, tmp, -1);
+    }
+    memset(&g, 0, sizeof(g));
+    g.p = Tcl_DStringValue(&ds);
+    root = MExpr(&g);
+    MSkip(&g);
+    if (g.bad || *g.p != '\0' || root < 0 || MDType(&g, root) != 1) {
+	MProgFree(&g);
+	goto done;
+    }
+    memset(&d, 0, sizeof(d));
+    MDCompile(&g, root, &d);
+    if (d.maxDepth > 32) {
+	if (d.ops != NULL) {
+	    Tcl_Free(d.ops);
+	}
+	MProgFree(&g);
+	goto done;
+    }
+    if (p->nleaf == p->capLeaf) {
+	p->capLeaf = p->capLeaf ? 2 * p->capLeaf : 16;
+	p->leaf = (SLLeaf *) Tcl_Realloc(p->leaf,
+		p->capLeaf * sizeof(SLLeaf));
+    }
+    lf = &p->leaf[p->nleaf++];
+    lf->d = d;
+    lf->nvars = g.nnames;
+    lf->map = (int *) Tcl_Alloc((g.nnames ? g.nnames : 1) * sizeof(int));
+    for (k = 0; k < g.nnames; k++) {
+	lf->map[k] = atoi(Tcl_GetString(g.names[k]) + 3);	/* slP<k> */
+    }
+    MProgFree(&g);
+    ok = 1;
+  done:
+    if (!ok && p->whyLeaf == NULL) {
+	p->whyLeaf = Tcl_NewStringObj(s, e - s);
+	Tcl_IncrRefCount(p->whyLeaf);
+    }
+    Tcl_DStringFree(&ds);
+    return ok;
+}
+
+static void
+SLFreeAny(void *p)
+{
+    SLFree((SLProg *) p);
+}
+
+static SLProg *
+SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
+	size_t gen)
+{
+    SLProg *p = (SLProg *) Tcl_Alloc(sizeof(SLProg));
+    Tcl_Size len, per;
+    const char *s, *e;
+    TclType *rt;
+
+    memset(p, 0, sizeof(SLProg));
+    p->body = bodyPtr;
+    Tcl_IncrRefCount(bodyPtr);
+    p->gen = gen;
+    s = Tcl_GetStringFromObj(bodyPtr, &len);
+    e = s + len;
+    SLTrim(&s, &e);
+    rt = (sig->retText != NULL && sig->unfold == 0 && !sig->rest
+	    && sig->nopts == 0) ? TclAnnotTypeOf(interp, sig->retText) : NULL;
+    if (rt == NULL) {
+	Tcl_ResetResult(interp);
+	p->why = "no plain typed return (or options, args, {*}T)";
+	return p;
+    }
+    if (rt->kind != TCLT_LIST || rt->arity <= 0 || rt->elem == NULL
+	    || !(rt->compactWanted || rt->elem->compactWanted)
+	    || (per = TclCompactFloatLeaves(rt->elem)) <= 0) {
+	p->why = "the return type is not a fixed-length list in cells "
+		"of floats";
+	return p;
+    }
+    if (s == e || *s != '(') {
+	p->why = "the body is not one parenthesized expression";
+	return p;
+    }
+    if (!SLMatch(interp, sig, p, s, e, rt, 0)
+	    || p->nleaf != rt->arity * per) {
+	p->why = (p->whyLeaf != NULL) ? "this part is not a float "
+		"computation on cells or {double} arguments"
+		: "the tuples do not have the shape of the return type";
+	return p;
+    }
+    p->retTp = rt;
+    p->nelem = rt->arity;
+    p->ok = 1;
+    return p;
+}
+
+/* ::tcl::unsupported::straight PROC : la procédure s'exécute-t-elle en
+ * ligne droite ? {1 inputs N parts M} ou {0 why TEXTE ?part TEXTE?} */
+static int
+StraightObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Proc *procPtr;
+    TclTypedSig *sig;
+    SLProg *p;
+    size_t uid, gen = 0;
+    Tcl_Obj *r;
+
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "procName");
+	return TCL_ERROR;
+    }
+    procPtr = TclFindProc((Interp *) interp, Tcl_GetString(objv[1]));
+    if (procPtr == NULL) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("\"%s\" isn't a procedure",
+		Tcl_GetString(objv[1])));
+	return TCL_ERROR;
+    }
+    sig = (TclTypedSig *) procPtr->typedSig;
+    r = Tcl_NewListObj(0, NULL);
+    if (sig == NULL) {
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewIntObj(0));
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("why", 3));
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj(
+		"not a typed procedure", -1));
+	Tcl_SetObjResult(interp, r);
+	return TCL_OK;
+    }
+    (void) TclTypesGeneration(interp, &uid, &gen);
+    p = (SLProg *) sig->slp;
+    if (p == NULL || p->body != procPtr->bodyPtr || p->gen != gen) {
+	SLFree(p);
+	p = SLCompile(interp, sig, procPtr->bodyPtr, gen);
+	sig->slp = p;
+    }
+    Tcl_ListObjAppendElement(NULL, r, Tcl_NewIntObj(p->ok));
+    if (p->ok) {
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("inputs", 6));
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewIntObj(p->nin));
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("parts", 5));
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewIntObj(p->nleaf));
+    } else {
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("why", 3));
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj(
+		p->why != NULL ? p->why : "?", -1));
+	if (p->whyLeaf != NULL) {
+	    Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("part", 4));
+	    Tcl_ListObjAppendElement(NULL, r, p->whyLeaf);
+	}
+    }
+    Tcl_SetObjResult(interp, r);
+    return TCL_OK;
+}
+
+int
+TclTypedProcStraight(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr)
+{
+    Interp *iPtr = (Interp *) interp;
+    TclTypedSig *sig = (TclTypedSig *) sigv;
+    SLProg *p;
+    size_t uid, gen = 0;
+    double inbuf[64], outbuf[64], *in = inbuf, *out = outbuf;
+    MNum vals[64];
+    int k, j, rc = TCL_CONTINUE;
+    Tcl_Obj *res;
+
+    if (sig == NULL || sig->retText == NULL || bodyPtr == NULL
+	    || iPtr->tracePtr != NULL || iPtr->tracesForbiddingInline > 0
+	    || TclTypeOpsMode() == TCL_TYPE_OPS_OFF
+	    || VecEnv(VEC_ENV_NOSTRAIGHT)) {
+	return TCL_CONTINUE;
+    }
+    (void) TclTypesGeneration(interp, &uid, &gen);
+    p = (SLProg *) sig->slp;
+    if (p != NULL && p->body != bodyPtr && p->gen == gen) {
+	/* (une copie de la procédure partage la signature : même texte,
+	 * même programme) */
+	Tcl_Size l1, l2;
+	const char *t1 = Tcl_GetStringFromObj(p->body, &l1);
+	const char *t2 = Tcl_GetStringFromObj(bodyPtr, &l2);
+
+	if (l1 == l2 && memcmp(t1, t2, (size_t) l1) == 0) {
+	    Tcl_IncrRefCount(bodyPtr);
+	    Tcl_DecrRefCount(p->body);
+	    p->body = bodyPtr;
+	}
+    }
+    if (p == NULL || p->body != bodyPtr || p->gen != gen) {
+	SLFree(p);
+	p = SLCompile(interp, sig, bodyPtr, gen);
+	sig->slp = p;
+    }
+    if (!p->ok) {
+	return TCL_CONTINUE;
+    }
+    if (p->nin > 64) {
+	in = (double *) Tcl_Alloc(p->nin * sizeof(double));
+    }
+    if (p->nleaf > 64) {
+	out = (double *) Tcl_Alloc(p->nleaf * sizeof(double));
+    }
+    for (k = 0; k < p->nin; k++) {
+	const SLInput *ip = &p->in[k];
+	Var *var = FieldVar(interp, &sig->a[ip->arg]);
+	Tcl_Obj *o, *v;
+	TclType *vt;
+
+	if (var == NULL || TclIsVarLink(var) || TclIsVarArray(var)
+		|| !TclIsVarDirectReadable(var)
+		|| (o = var->value.objPtr) == NULL) {
+	    goto done;
+	}
+	if (ip->cell) {
+	    const unsigned char *data;
+	    Tcl_Size n;
+	    size_t stride;
+
+	    if (!TclIsAnnotated(o) || !TclAnnotIsSettled(o)
+		    || TclAnnotInfo(o, &v, &vt, NULL, NULL) != 1
+		    || !TclCompactCellsOf(v, ip->lay, &data, &n, &stride)
+		    || ip->idx >= n) {
+		goto done;
+	    }
+	    data += (size_t) ip->idx * stride + ip->off;
+	    if (ip->size == 4) {
+		float f;
+
+		memcpy(&f, data, 4);
+		in[k] = (double) f;
+	    } else {
+		memcpy(&in[k], data, 8);
+	    }
+	} else {
+	    MNum m;
+
+	    if (!MNumOf(TCL_ANNOT_CONTENT(o), &m) || m.isD != 1) {
+		goto done;
+	    }
+	    in[k] = m.d;
+	}
+    }
+    for (k = 0; k < p->nleaf; k++) {
+	const SLLeaf *lf = &p->leaf[k];
+
+	if (lf->nvars > 64) {
+	    goto done;
+	}
+	for (j = 0; j < lf->nvars; j++) {
+	    vals[j].isD = 1;
+	    vals[j].d = in[lf->map[j]];
+	}
+	if (!MDRun(&lf->d, vals, &out[k])) {
+	    goto done;			/* non fini, division par zéro... */
+	}
+    }
+    res = TclCompactNewDoubles(interp, p->retTp, out, p->nelem);
+    if (res != NULL) {
+	SetRet(interp, sig, res);
+	rc = TCL_OK;
+    }
+  done:
+    if (in != inbuf) {
+	Tcl_Free(in);
+    }
+    if (out != outbuf) {
+	Tcl_Free(out);
+    }
+    return rc;
 }
 
 /* Un « return » réussi devient une erreur : ses options sont oubliées. */

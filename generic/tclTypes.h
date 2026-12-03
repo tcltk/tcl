@@ -649,6 +649,14 @@ Tcl_Obj *TclCompactCache(Tcl_Obj *v);
 Tcl_Obj *TclCompactReadPath(Tcl_Obj *v, Tcl_Size idx, Tcl_Size nnames,
 	    const char *const names[], TclType **tpPtr);
 Tcl_Obj *TclCompactReadKept(Tcl_Obj *v, Tcl_Obj *key, TclType **tpPtr);
+int TclCompactLeafOff(TclType *et, Tcl_Size nnames, const char *const names[],
+	size_t *offPtr, int *isFlt, int *sizePtr);
+int TclCompactCellsOf(Tcl_Obj *v, const TclCompactLayout *lay,
+	const unsigned char **dataPtr, Tcl_Size *nPtr, size_t *stridePtr);
+Tcl_Size TclCompactFloatLeaves(TclType *et);
+Tcl_Obj *TclCompactNewDoubles(Tcl_Interp *interp, TclType *tp,
+	const double *leaves, Tcl_Size n);
+int TclTypedProcStraight(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr);
 void TclCompactPathKeep(Tcl_Obj *v, Tcl_Obj *key, Tcl_Size idx,
 	Tcl_Size nnames, const char *const names[]);
 Tcl_Obj *TclCompactViewReadPath(Tcl_Obj *view, TclType *vt, Tcl_Size nnames,
