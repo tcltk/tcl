@@ -1181,6 +1181,40 @@ la lecture réelle. Diagnostic seul, comme `exprprofile` : c'est la première é
 `scriptprofile` saura lire les chemins (`$a(x)` sur une variable de boucle, `lindex $P $i` avec
 `i` sur `lseq`), puis où la vectorisation complexe lira directement ce que le profil décrit.
 
+**Ce que le type affirme (v18m).** Un type ne change jamais : il ne se redéfinit pas, et il ne
+peut nommer que des types déjà déclarés (ou lui-même). Ce qu'il affirme se calcule donc une fois,
+à la fin de `type def`, forme compacte comprise, ou à la première demande pour un type anonyme
+(`list.double` écrit en ligne). Ce profil est rangé dans le type et n'est jamais invalidé.
+`::tcl::unsupported::typeprofile TYPE` le montre :
+* `kind`, et `nominal`, `under`, `formOf` ;
+* `numeric` : `simple` (un nombre, rien d'autre à vérifier : il s'écrit sur place, et
+  l'accumulateur se vectorise) ou `refined` (prédicat, bornes, taille de bits…) ;
+* `predicates` et `predicate` : chaque prédicat, de ce type et de ceux qu'il restreint, avec sa
+  forme : `numeric` (il se traduit en nombres bruts, comme un corps de boucle) ou `script` ; et
+  les globales qu'il lit (`$::max`) ;
+* `loop` : rendu nu ou typé par une boucle ; pour une liste, `elemLoop`, la règle de ses
+  éléments ;
+* `recursive` : un cycle est atteignable (`arbre`, `list.arbre`) ; un tel type n'a pas de cases ;
+* `cells` et `leaves` : la disposition en cases comme élément (pas, et pour chaque feuille son
+  décalage, son genre et sa taille), ou `none` ;
+* pour une liste, `elem`, `length` (`list(3)`, `list(1:4)`) et `storage` : `cells` si la liste ou
+  son élément est déclaré en cases, `objects (cells possible)` sinon quand l'élément a une
+  disposition, `objects` ;
+* pour un produit, `fields` (nom, type, première feuille, nombre de feuilles, décalage),
+  `fieldsScalar` (chaque champ tient dans une feuille : un champ substitué `*.$f` se lit alors à
+  décalage connu à l'appel) et `fieldsSame`.
+
+    type def obj {{double}x; {double}y; {int(s,32)}k}
+    ::tcl::unsupported::typeprofile obj
+    ;# kind product … numeric … cells {stride 24 leaves 3}
+    ;# fields {x double {leaf 0 leaves 1 offset 0}} … {k int(s,32) {leaf 2 leaves 1 offset 16}}
+    ;# fieldsScalar 1 fieldsSame 0
+
+Le code lit ce profil au lieu de recalculer : l'écriture sur place d'une variable `{double}` ou
+`{mm}`, et les accumulateurs typés des boucles vectorisées, suivent maintenant une seule règle
+(`numeric simple`). Il y en avait deux, presque identiques : celle des boucles ne regardait pas
+les méta-types.
+
 **Où est la falaise : `-report` et `mapreport`.** Les voies rapides se
 retirent sans rien dire quand elles ne peuvent pas rendre le même résultat ;
 le calcul reste juste, mais beaucoup plus lent. Deux moyens de voir ce qui

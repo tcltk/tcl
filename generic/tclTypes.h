@@ -223,6 +223,8 @@ struct TclType {
     Tcl_Size variantIdx;
     struct TclType **variants;	/* v18b : S/v déjà internés, par variante
 				 * (charge non restreinte), ou NULL */
+    struct TclTypeProfile *profile;	/* v18m : ce que le type affirme,
+				 * calculé une fois (TclTypeProfileOf) */
 };
 #define TCLT_SUM_TAGGED	0
 #define TCLT_SUM_UNION	1
@@ -535,6 +537,7 @@ int	TclIsCompact(Tcl_Obj *v);
 int	TclIsCompactElem(Tcl_Obj *v);
 int	TclCompactFlat(TclType *et, size_t *stridePtr, int max, size_t off[],
 	    int size[], int isFloat[]);
+int	TclCompactLeafCount(TclType *et);
 const unsigned char *TclCompactData(Tcl_Obj *v, const TclType *et,
 	    Tcl_Size *nPtr);
 Tcl_Obj *TclCompactNew(TclType *ltp, Tcl_Size n, unsigned char **dataPtr);
@@ -578,6 +581,40 @@ int		TclScriptProfile(Tcl_Interp *interp, const char *script,
 int		TclExprProfileObjCmd(void *cd, Tcl_Interp *interp,
 		    Tcl_Size objc, Tcl_Obj *const objv[]);
 /* v18m : le profil d'un chemin (tclTypePath.c) */
+/* v18m : le profil d'un type, calculé une fois (un type ne change
+ * jamais : pas de redéfinition, pas de référence en avant) */
+typedef struct TclTypeProfile {
+    int flags;			/* TCLTP_* */
+    int nleaves;		/* feuilles à plat comme élément, -1 : pas de
+				 * cases */
+    size_t stride;
+    size_t *off;		/* nleaves décalages */
+    int *size;			/* en octets */
+    unsigned char *isFloat;
+    Tcl_Size nfields;		/* PRODUCT */
+    int *fieldLeaf;		/* rang de la première feuille du champ, -1 */
+    int *fieldLeaves;		/* feuilles du champ, -1 : pas de cases */
+} TclTypeProfile;
+#define TCLTP_INT		0x0001	/* genre int (nominal compris) */
+#define TCLTP_DOUBLE		0x0002	/* genre double */
+#define TCLTP_NUMERIC		0x0004	/* nombre simple : rien d'autre à
+					 * vérifier (SimpleNumericContract) */
+#define TCLTP_CELLS		0x0008	/* a une disposition en cases */
+#define TCLTP_WANTCELLS		0x0010	/* déclaré en cases ({-compact}) ;
+					 * liste : la liste ou son élément */
+#define TCLTP_RECURSIVE		0x0020	/* un cycle est atteignable */
+#define TCLTP_BARE		0x0040	/* rendu nu par une boucle */
+#define TCLTP_FIELDS_SCALAR	0x0080	/* PRODUCT : champs d'une feuille */
+#define TCLTP_FIELDS_SAME	0x0100	/* PRODUCT : champs d'un même type */
+#define TCLTP_PRED		0x0200	/* un prédicat (lui ou dessous) */
+#define TCLTP_PRED_NUMERIC	0x0400	/* tous en forme numérique */
+#define TCLTP_PRED_GLOBALS	0x0800	/* un prédicat lit des globales */
+#define TCLTP_FIXEDLEN		0x1000	/* LIST : list(n) */
+const TclTypeProfile *TclTypeProfileOf(TclType *tp);
+void		TclTypeProfileFree(TclType *tp);
+int		TclTypeSimpleNumeric(const TclType *tp);
+int		TclTypeProfileObjCmd(void *cd, Tcl_Interp *interp,
+		    Tcl_Size objc, Tcl_Obj *const objv[]);
 int		TclPathProfile(Tcl_Interp *interp, const char *text, Tcl_Size len,
 		    TclType *tp, Tcl_Obj **profilePtr);
 int		TclPathProfileObjCmd(void *cd, Tcl_Interp *interp,

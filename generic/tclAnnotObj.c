@@ -8759,6 +8759,24 @@ TclCompactFlat(TclType *et, size_t *stridePtr, int max, size_t off[],
     return k;
 }
 
+/* v18m : le nombre de feuilles à plat d'un type élément, -1 sans cases */
+int
+TclCompactLeafCount(TclType *et)
+{
+    TclCompactLayout *lay = TclCompactLayoutOf(et);
+    int i, k = 0;
+
+    if (lay == NULL) {
+	return -1;
+    }
+    for (i = 0; i < lay->nnodes; i++) {
+	if (lay->node[i].kind != CN_PROD) {
+	    k++;
+	}
+    }
+    return k;
+}
+
 /* Les cases de V si V est une liste compacte d'éléments et, sinon NULL. */
 const unsigned char *
 TclCompactData(Tcl_Obj *v, const TclType *et, Tcl_Size *nPtr)

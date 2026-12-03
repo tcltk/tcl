@@ -285,6 +285,13 @@ SimpleNumericContract(const TclType *tp)
     return 0;
 }
 
+/* v18m : pour le profil des types */
+int
+TclTypeSimpleNumeric(const TclType *tp)
+{
+    return SimpleNumericContract(tp);
+}
+
 int
 TclTypedVarPrepareWrite(Tcl_Interp *interp, Var *varPtr,
 	Tcl_Obj **valuePtrPtr, int *flagsPtr, Tcl_Obj **tmpPtrPtr)
@@ -318,7 +325,8 @@ TclTypedVarPrepareWrite(Tcl_Interp *interp, Var *varPtr,
      * aucune vérification à refaire (un double est un double).
      */
     if (contract != NULL && variant < 0 && !(*flagsPtr & TCL_APPEND_VALUE)
-	    && SimpleNumericContract(contract) && curContent != NULL
+	    && (TclTypeProfileOf(contract)->flags & TCLTP_NUMERIC)
+	    && curContent != NULL
 	    && !Tcl_IsShared(cur) && !Tcl_IsShared(curContent)
 	    && TclAnnotIsSettled(cur) && !TclIsAnnotated(value)
 	    && ((contract->kind == TCLT_DOUBLE
