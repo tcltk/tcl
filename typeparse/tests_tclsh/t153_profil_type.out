@@ -123,6 +123,7 @@ arbre :
     nominal 1
     loop typed
     recursive 1
+    edges fils.*
     cells none
     fields {v double {no cells}} {fils list<arbre> {no cells}}
     fieldsScalar 0
@@ -131,6 +132,7 @@ list.arbre :
     kind list
     loop typed
     recursive 1
+    edges *.fils
     cells none
     elem arbre
     storage objects

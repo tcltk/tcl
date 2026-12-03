@@ -1144,6 +1144,60 @@ refusée), la boucle ordinaire reprend depuis le début et donne le résultat ou
 place. `mapreport` le dit : `pass script`, `vectorized complex`. Gain mesuré : ×2 à ×4 sur 2·10⁵ éléments.
 `TCL_TYPE_NOSCRIPTLOOP=1` l'éteint.
 
+**Les types récursifs : les sauts `<…>` (v18m).** Dans un arbre, un chemin ordinaire répète
+l'arête à chaque niveau : `$T(fils.1.fils.0.v)`. Un saut `<…>` la suit pour vous : `$T(<1><0>v)`.
+Chaque saut va d'un nœud à un nœud du même type, par une **arête récursive**. Une arête est un
+chemin du type vers lui-même. Les arêtes sont tirées du type, une fois, à sa déclaration :
+`typeprofile` les montre (`edges`).
+
+    type def arbre {{double}v; {list.arbre}fils}                 ;# edges fils.*
+    type def bin   {"nil" | {{double}v; {bin}g; {bin}d}noeud}     ;# edges noeud.g noeud.d
+    type def liste {"fin" | {{double}v; {liste}suite}m}          ;# edges m.suite
+    type def rose  {{int}v; {dict.rose}enfants}                  ;# edges enfants.*
+
+Le contenu d'un saut se lit le long de l'arête :
+* un **nom** désigne un champ ou une variante de l'arête ; il est facultatif tant qu'une seule
+  arête convient ;
+* chaque **collection** de l'arête prend le pas suivant du contenu : un indice, une tranche,
+  un tuple, une clé de dict, une substitution.
+
+| écriture | équivaut à | |
+|---|---|---|
+| `$T(<1><0>v)` | `$T(fils.1.fils.0.v)` | une seule arête, par une collection |
+| `$T(<fils.1><1>v)` | `$T(fils.1.fils.1.v)` | l'arête nommée, puis son indice |
+| `$B(<g><d>v)` | `$B(noeud.g.noeud.d.v)` | plusieurs arêtes : on nomme la sienne |
+| `$L(<><>v)` | `$L(m.suite.m.suite.v)` | `<>` : la seule arête sans collection |
+| `$R(<b><c>v)` | `$R(enfants.b.enfants.c.v)` | une clé de dict |
+| `$T(<(0,2)>v)`, `$T(<0:1>v)` | deux colonnes, une tranche | comme dans un pas ordinaire |
+| `$T(<$i><0>v)` | | une substitution, comme ailleurs |
+
+Après le dernier `>`, le reste est un chemin ordinaire dans le nœud atteint, avec ou sans point
+(`<1>v` ou `<1>.v`). Un saut peut suivre des pas ordinaires : sur une `foret`
+(`list.arbre`), `$F(1<0>v)` saute depuis l'arbre `1`.
+
+Deux sauts parcourent l'arbre et rendent une colonne :
+* `<*>` : les enfants, toutes arêtes confondues, dans l'ordre des arêtes. `$T(<*>v)` donne les
+  valeurs des enfants ;
+* `<**>` : le nœud puis tous ses descendants, en préordre. `$T(<**>v)` donne toutes les valeurs
+  de l'arbre, prêtes pour `type map -sum`.
+
+Une arête absente (une autre variante) ne donne pas d'enfant, et un enfant dont la variante n'a pas
+de charge (`nil`, `fin`) est sauté. L'écriture suit les sauts (`set T(<1><0>v) 40.0`).
+`<*>` et `<**>` ne s'écrivent pas.
+
+Les erreurs nomment les arêtes du type :
+* `$B(<>v)` : « <> is ambiguous; name the edge, as <g>: bin has 2 recursive edges
+  (noeud.g, noeud.d) » ;
+* `$T(<g>v)` : « the hop names no edge… » ;
+* `$F(<0>v)` sur la forêt elle-même : elle n'a pas d'arête vers elle-même.
+
+`pathprofile` résout les sauts avec le type donné : le profil est celui du chemin ordinaire
+équivalent (`<1><0>v` sur `arbre` : `fils.1.fils.0.v`). `<*>` et `<**>` y sont des pas
+`children` et `descendants`, lus élément par élément.
+
+`<` et `>` sont des délimiteurs dans un chemin. Un nom de champ qui en contient ne s'écrit plus
+nu. Une substitution reste opaque : un `<` dans `[( $i < $n )]` ne gêne pas.
+
 **Ce que le chemin sait de lui-même (v18m).** Le lecteur de chemins applique la même méthode.
 `::tcl::unsupported::pathprofile INDEX ?TYPE?` tire le profil de la compilation du chemin
 (l'ensemble de chemins et sa forme) et, si on le donne, du type *déclaré* du conteneur. Le type
