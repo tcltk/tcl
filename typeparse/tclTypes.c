@@ -15516,6 +15516,216 @@ MDCombine(int op, int fn, double x, double y, double *out)
     return 1;
 }
 
+/*
+ * v18m : le cache des programmes de type map. Le texte du corps est lu et
+ * compilé une fois (MExpr, MDCompile, MICompile) ; les appels suivants
+ * reprennent le programme. Une entrée par texte, par interprète ; tenue
+ * pendant l'appel (refs), détachée si la table est vidée en cours.
+ */
+
+#define MPC_MAX 512		/* au-delà : la table est vidée */
+#define MPC_SUBS 6		/* sous-programmes d'un cumul gardés */
+
+typedef struct MPSub {
+    int node, isInt;
+    MDProg p;
+} MPSub;
+
+typedef struct MPEntry {
+    int refs, detached;
+    MProg g;
+    int root;
+    Tcl_Size badOff;		/* g.badAt - texte, ou -1 (NULL) */
+    MDProg dp, mi;
+    int nsub;
+    MPSub sub[MPC_SUBS];
+} MPEntry;
+
+static void
+MPEntryFree(MPEntry *e)
+{
+    int k;
+
+    MProgFree(&e->g);
+    if (e->dp.ops) {
+	Tcl_Free(e->dp.ops);
+    }
+    if (e->mi.ops) {
+	Tcl_Free(e->mi.ops);
+    }
+    for (k = 0; k < e->nsub; k++) {
+	if (e->sub[k].p.ops) {
+	    Tcl_Free(e->sub[k].p.ops);
+	}
+    }
+    Tcl_Free(e);
+}
+
+static void
+MPCacheClear(Tcl_HashTable *t)
+{
+    Tcl_HashSearch hs;
+    Tcl_HashEntry *h;
+
+    for (h = Tcl_FirstHashEntry(t, &hs); h != NULL;
+	    h = Tcl_NextHashEntry(&hs)) {
+	MPEntry *e = (MPEntry *) Tcl_GetHashValue(h);
+
+	if (e->refs > 0) {
+	    e->detached = 1;	/* libérée à la fin de l'appel en cours */
+	} else {
+	    MPEntryFree(e);
+	}
+    }
+    Tcl_DeleteHashTable(t);
+    Tcl_InitHashTable(t, TCL_STRING_KEYS);
+}
+
+static void
+MPCacheDelete(void *cd, TCL_UNUSED(Tcl_Interp *))
+{
+    Tcl_HashTable *t = (Tcl_HashTable *) cd;
+
+    MPCacheClear(t);
+    Tcl_DeleteHashTable(t);
+    Tcl_Free(t);
+}
+
+/* l'entrée du texte (tenue : MPRelease à la fin) ; lue et compilée la
+ * première fois */
+static MPEntry *
+MPGet(Tcl_Interp *interp, const char *text)
+{
+    Tcl_HashTable *t = (Tcl_HashTable *) Tcl_GetAssocData(interp,
+	    "tclMapProg", NULL);
+    Tcl_HashEntry *h;
+    MPEntry *e;
+    int isNew;
+
+    if (t == NULL) {
+	t = (Tcl_HashTable *) Tcl_Alloc(sizeof(Tcl_HashTable));
+	Tcl_InitHashTable(t, TCL_STRING_KEYS);
+	Tcl_SetAssocData(interp, "tclMapProg", MPCacheDelete, t);
+    }
+    h = Tcl_FindHashEntry(t, text);
+    if (h != NULL) {
+	e = (MPEntry *) Tcl_GetHashValue(h);
+	e->refs++;
+	return e;
+    }
+    if (t->numEntries >= MPC_MAX) {
+	MPCacheClear(t);
+    }
+    e = (MPEntry *) Tcl_Alloc(sizeof(MPEntry));
+    memset(e, 0, sizeof(MPEntry));
+    e->g.p = text;
+    e->root = MExpr(&e->g);
+    MSkip(&e->g);
+    if (*e->g.p != '\0') {
+	MBAD(&e->g);
+    }
+    e->badOff = (e->g.badAt == NULL) ? -1 : (e->g.badAt - text);
+    e->g.p = NULL;
+    e->g.badAt = NULL;
+    if (!e->g.bad && MDType(&e->g, e->root) == 1) {
+	MDCompile(&e->g, e->root, &e->dp);
+	e->dp.ok = (e->dp.maxDepth <= 32);
+    }
+    if (!e->g.bad && MIType(&e->g, e->root)) {
+	MICompile(&e->g, e->root, &e->mi);
+	e->mi.ok = (e->mi.maxDepth <= 32);
+    }
+    h = Tcl_CreateHashEntry(t, text, &isNew);
+    Tcl_SetHashValue(h, e);
+    e->refs = 1;
+    return e;
+}
+
+static void
+MPRelease(MPEntry *e)
+{
+    if (--e->refs == 0 && e->detached) {
+	MPEntryFree(e);
+    }
+}
+
+/* le sous-programme du noeud (flottant ou entier) : du cache si possible,
+ * sinon compilé dans *out (*owned : à libérer par l'appelant) */
+static void
+MPSubGet(MPEntry *e, const MProg *g, int node, int isInt, MDProg *out,
+	int *owned)
+{
+    int k;
+
+    *owned = 0;
+    if (e != NULL) {
+	for (k = 0; k < e->nsub; k++) {
+	    if (e->sub[k].node == node && e->sub[k].isInt == isInt) {
+		*out = e->sub[k].p;
+		return;
+	    }
+	}
+	if (e->nsub < MPC_SUBS) {
+	    MPSub *s = &e->sub[e->nsub++];
+
+	    memset(s, 0, sizeof(*s));
+	    s->node = node;
+	    s->isInt = isInt;
+	    if (isInt) {
+		MICompile(g, node, &s->p);
+	    } else {
+		MDCompile(g, node, &s->p);
+	    }
+	    *out = s->p;
+	    return;
+	}
+    }
+    memset(out, 0, sizeof(*out));
+    if (isInt) {
+	MICompile(g, node, out);
+    } else {
+	MDCompile(g, node, out);
+    }
+    *owned = 1;
+}
+
+/* v18m : une petite réserve sur la pile pour les tableaux d'un appel
+ * (au-delà : Tcl_Alloc) */
+typedef struct MArena {
+    union {
+	char c[2048];
+	double d;
+	Tcl_WideInt w;
+	void *p;
+    } buf;
+    size_t used;
+} MArena;
+
+static void *
+MAAlloc(MArena *a, size_t sz)
+{
+    /* (au moins 16 : un tableau vide pris au bout de la réserve aurait
+     * l'adresse de sa fin, et MAFree le croirait du tas) */
+    sz = (sz == 0) ? 16 : (sz + 15) & ~(size_t) 15;
+    if (a->used + sz <= sizeof(a->buf)) {
+	void *p = a->buf.c + a->used;
+
+	a->used += sz;
+	return p;
+    }
+    return Tcl_Alloc(sz);
+}
+
+static void
+MAFree(MArena *a, void *p)
+{
+    uintptr_t q = (uintptr_t) p, b = (uintptr_t) a->buf.c;
+
+    if (p != NULL && (q < b || q >= b + sizeof(a->buf))) {
+	Tcl_Free(p);
+    }
+}
+
 static int
 TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	const MapFold *fold)
@@ -15560,6 +15770,11 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
     Tcl_WideInt rBlk = 0, rElt = 0, rExpr = 0;
     Tcl_Obj *rWhy = NULL;
     Tcl_Size rN = 0;
+    MPEntry *pe = NULL;		/* v18m : le programme du cache */
+    int ownA = 1, ownE = 1, ownI = 1;
+    MArena ma;			/* v18m : les petits tableaux, sur la pile */
+
+    ma.used = 0;
 
     memset(&dA, 0, sizeof(dA));
     memset(&dE, 0, sizeof(dE));
@@ -15595,7 +15810,7 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	}
     }
     npairs = (objc - 3) / 2;
-    pairs = (struct MapPair *) Tcl_Alloc(npairs * sizeof(struct MapPair));
+    pairs = (struct MapPair *) MAAlloc(&ma, npairs * sizeof(struct MapPair));
     for (k = 0; k < npairs; k++) {
 	Tcl_Obj *lo = MListContent(objv[3 + 2 * k]), *vbase;
 	Tcl_Obj *const *vel;
@@ -15658,36 +15873,29 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	total += pairs[k].nvars;
     }
 
-    /* le programme (une fois) */
+    /* le programme : lu et compilé une fois par texte (v18m : gardé dans
+     * le cache de l'interprète, partagé en lecture seule) */
     memset(&g, 0, sizeof(g));
-    g.p = bt;
+    memset(&dp, 0, sizeof(dp));
+    memset(&mi, 0, sizeof(mi));
+    memset(&iE, 0, sizeof(iE));
     if (TclTypeOpsMode() != TCL_TYPE_OPS_OFF) {
-	root = MExpr(&g);
-	MSkip(&g);
-	if (*g.p != '\0') {
-	    MBAD(&g);
-	}
+	pe = MPGet(interp, bt);
+	g = pe->g;
+	g.badAt = (pe->badOff < 0) ? NULL : bt + pe->badOff;
+	root = pe->root;
+	dp = pe->dp;
+	mi = pe->mi;
     } else {
 	g.bad = 1;
 	g.badAt = NULL;			/* (les opérations typées éteintes) */
     }
     fast = !g.bad;
-    memset(&dp, 0, sizeof(dp));
-    memset(&mi, 0, sizeof(mi));
-    memset(&iE, 0, sizeof(iE));
-    if (fast && MDType(&g, root) == 1) {
-	MDCompile(&g, root, &dp);
-	dp.ok = (dp.maxDepth <= 32);
-    }
-    if (fast && MIType(&g, root)) {
-	MICompile(&g, root, &mi);
-	mi.ok = (mi.maxDepth <= 32);
-    }
 
     /* les variables lues qui ne sont pas des variables de boucle : lues une
      * fois (l'expression est pure) */
-    slotOf = (int *) Tcl_Alloc((total ? total : 1) * sizeof(int));
-    vals = (MNum *) Tcl_Alloc(((g.nnames ? g.nnames : 1)) * sizeof(MNum));
+    slotOf = (int *) MAAlloc(&ma, (total ? total : 1) * sizeof(int));
+    vals = (MNum *) MAAlloc(&ma, ((g.nnames ? g.nnames : 1)) * sizeof(MNum));
     {
 	Tcl_Size v = 0;
 
@@ -15756,10 +15964,10 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
     }
 
     res = NULL;			/* fait au premier résultat objet */
-    num = (MNum *) Tcl_Alloc(((n > 0) ? n : 1) * sizeof(MNum));
-    lastVals = (Tcl_Obj **) Tcl_Alloc((total ? total : 1) * sizeof(Tcl_Obj *));
-    cnum = (MNum *) Tcl_Alloc((total ? total : 1) * sizeof(MNum));
-    keep = (Tcl_Obj **) Tcl_Alloc((npairs ? npairs : 1) * sizeof(Tcl_Obj *));
+    num = (MNum *) MAAlloc(&ma, ((n > 0) ? n : 1) * sizeof(MNum));
+    lastVals = (Tcl_Obj **) MAAlloc(&ma, (total ? total : 1) * sizeof(Tcl_Obj *));
+    cnum = (MNum *) MAAlloc(&ma, (total ? total : 1) * sizeof(MNum));
+    keep = (Tcl_Obj **) MAAlloc(&ma, (npairs ? npairs : 1) * sizeof(Tcl_Obj *));
 
     /* par blocs quand tout peut être en flottants : les colonnes du bloc
      * rassemblées dans de petits tableaux (lectures indépendantes), le
@@ -15806,8 +16014,8 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		|| (nd->kind == MN_FUNC && nd->nargs == 2
 		&& (nd->fn == MF_POWF || nd->fn == MF_ATAN2
 		|| nd->fn == MF_FMOD || nd->fn == MF_HYPOT)))) {
-	    unsigned char *mL = (unsigned char *) Tcl_Alloc(g.nnames + 1);
-	    unsigned char *mR = (unsigned char *) Tcl_Alloc(g.nnames + 1);
+	    unsigned char *mL = (unsigned char *) MAAlloc(&ma, g.nnames + 1);
+	    unsigned char *mR = (unsigned char *) MAAlloc(&ma, g.nnames + 1);
 	    int aSide = -1, okA = 1;
 
 	    L = (nd->kind == MN_FUNC) ? nd->args[0] : nd->a;
@@ -15832,7 +16040,7 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		    && (nd->kind == MN_ADD || nd->kind == MN_SUB
 		    || nd->kind == MN_MUL) && MIType(&g, aSide ? L : R)) {
 		/* en entiers : s op E, E par blocs */
-		MICompile(&g, aSide ? L : R, &iE);
+		MPSubGet(pe, &g, aSide ? L : R, 1, &iE, &ownI);
 		if (iE.maxDepth <= 32) {
 		    intSplit = 1;
 		    if (nd->kind == MN_ADD
@@ -15847,8 +16055,8 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 			&& MDType(&g, aSide ? L : R) == 1;
 
 		if (dTyped) {
-		    MDCompile(&g, aSide ? R : L, &dA);
-		    MDCompile(&g, aSide ? L : R, &dE);
+		    MPSubGet(pe, &g, aSide ? R : L, 0, &dA, &ownA);
+		    MPSubGet(pe, &g, aSide ? L : R, 0, &dE, &ownE);
 		    dblSplit = (dA.maxDepth <= 32 && dE.maxDepth <= 32);
 		}
 		if (dblSplit || intSplit) {
@@ -15881,18 +16089,26 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		    }
 		}
 	    }
-	    Tcl_Free(mL);
-	    Tcl_Free(mR);
+	    MAFree(&ma, mL);
+	    MAFree(&ma, mR);
 	}
     }
     if (blk) {
 	dDepth = (dp.maxDepth > dE.maxDepth) ? dp.maxDepth : dE.maxDepth;
 	iDepth = (mi.maxDepth > iE.maxDepth) ? mi.maxDepth : iE.maxDepth;
-	icols = (Tcl_WideInt **) Tcl_Alloc(g.nnames * sizeof(Tcl_WideInt *));
+	icols = (Tcl_WideInt **) MAAlloc(&ma, g.nnames * sizeof(Tcl_WideInt *));
 	imem = (Tcl_WideInt *) Tcl_Alloc(((size_t) g.nnames + iDepth + 1)
 		* MD_BLK * sizeof(Tcl_WideInt));
-	memset(imem, 0, ((size_t) g.nnames + iDepth + 1) * MD_BLK
-		* sizeof(Tcl_WideInt));
+	{
+	    /* v18m : un bloc a au plus min(n, MD_BLK) éléments ; seules ces
+	     * cases de chaque région sont lues (remettre les 256 à zéro
+	     * coûtait plus que le calcul sur une liste courte) */
+	    size_t bl = (size_t) ((n < MD_BLK) ? n : MD_BLK), r;
+
+	    for (r = 0; r < (size_t) g.nnames + iDepth + 1; r++) {
+		memset(imem + r * MD_BLK, 0, bl * sizeof(Tcl_WideInt));
+	    }
+	}
 	for (i = 0; i < g.nnames; i++) {
 	    icols[i] = NULL;
 	}
@@ -15901,11 +16117,16 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		icols[slotOf[j]] = imem + (size_t) slotOf[j] * MD_BLK;
 	    }
 	}
-	bcols = (double **) Tcl_Alloc(g.nnames * sizeof(double *));
+	bcols = (double **) MAAlloc(&ma, g.nnames * sizeof(double *));
 	bmem = (double *) Tcl_Alloc(((size_t) g.nnames + dDepth + 1)
 		* MD_BLK * sizeof(double));
-	memset(bmem, 0, ((size_t) g.nnames + dDepth + 1) * MD_BLK
-		* sizeof(double));
+	{
+	    size_t bl = (size_t) ((n < MD_BLK) ? n : MD_BLK), r;
+
+	    for (r = 0; r < (size_t) g.nnames + dDepth + 1; r++) {
+		memset(bmem + r * MD_BLK, 0, bl * sizeof(double));
+	    }
+	}
 	for (i = 0; i < g.nnames; i++) {
 	    bcols[i] = NULL;
 	}
@@ -16541,48 +16762,44 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	}
 	Tcl_Free(res);
     }
-    Tcl_Free(num);
-    Tcl_Free(lastVals);
-    Tcl_Free(cnum);
+    MAFree(&ma, num);
+    MAFree(&ma, lastVals);
+    MAFree(&ma, cnum);
     for (k = 0; k < nkeep; k++) {
 	Tcl_DecrRefCount(keep[k]);
     }
-    Tcl_Free(keep);
-    Tcl_Free(slotOf);
-    Tcl_Free(vals);
+    MAFree(&ma, keep);
+    MAFree(&ma, slotOf);
+    MAFree(&ma, vals);
     if (bcols != NULL) {
-	Tcl_Free(bcols);
+	MAFree(&ma, bcols);
 	Tcl_Free(bmem);
     }
     if (fObj != NULL) {
 	Tcl_DecrRefCount(fObj);
     }
-    if (dA.ops) {
+    if (dA.ops && ownA) {
 	Tcl_Free(dA.ops);
     }
-    if (dE.ops) {
+    if (dE.ops && ownE) {
 	Tcl_Free(dE.ops);
     }
-    if (mi.ops) {
-	Tcl_Free(mi.ops);
-    }
-    if (iE.ops) {
+    if (iE.ops && ownI) {
 	Tcl_Free(iE.ops);
     }
     if (icols != NULL) {
-	Tcl_Free(icols);
+	MAFree(&ma, icols);
 	Tcl_Free(imem);
     }
-    MProgFree(&g);
-    if (dp.ops) {
-	Tcl_Free(dp.ops);
+    if (pe != NULL) {
+	MPRelease(pe);	/* g, dp, mi : ceux du cache */
     }
   done:
     for (k = 0; k < npairs; k++) {
 	Tcl_DecrRefCount(pairs[k].list);
 	Tcl_DecrRefCount(pairs[k].varList);
     }
-    Tcl_Free(pairs);
+    MAFree(&ma, pairs);
     return rc;
 }
 
@@ -18685,6 +18902,10 @@ typedef struct VecSlot {
     int form[2];		/* type map : 0 inconnu, 1 oui, 2 non */
     Tcl_Obj *fex[2], *ffv[2];
     int fassign[2];
+    int fpure[2], ffresh[2];	/* MapExprPure de fex, une fois */
+    Tcl_Obj *vdup[4];		/* v18m : les copies des listes de noms de
+				 * la voie simple (reprises si le texte est
+				 * le même) */
 } VecSlot;
 
 typedef struct VecCache {
@@ -18706,6 +18927,11 @@ VecSlotReset(VecSlot *sl)
 	}
 	if (sl->ffv[k] != NULL) {
 	    Tcl_DecrRefCount(sl->ffv[k]);
+	}
+    }
+    for (k = 0; k < 4; k++) {
+	if (sl->vdup[k] != NULL) {
+	    Tcl_DecrRefCount(sl->vdup[k]);
 	}
     }
     memset(sl, 0, sizeof(*sl));
@@ -19343,12 +19569,28 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	}
 	n = len;
     }
-    n = -1;
     ce = VecScriptGet(interp, objv[objc - 1]);
     if (ce->why != NULL) {
 	*whyPtr = ce->why;
 	return TCL_CONTINUE;
     }
+    {
+	/* v18m : le seuil le plus bas que la forme du corps permet (le
+	 * calcul exact vient plus loin) : refusé ici, sans rien copier */
+	Tcl_Size low = (ce->npaths == 0) ? VEC_MIN : VEC_MIN_INDEX;
+
+	for (k = 0; k < ce->npaths; k++) {
+	    if (!(ce->pidx != NULL && ce->pidx[k].nv >= 0)
+		    && low < VEC_MIN_OBJ) {
+		low = VEC_MIN_OBJ;
+	    }
+	}
+	if (n < low) {
+	    *whyPtr = "short lists";
+	    return TCL_CONTINUE;
+	}
+    }
+    n = -1;
     gp = &ce->g;
     root = ce->root;
     asIs = ce->asIs;
@@ -20197,7 +20439,9 @@ VecNumericContract(Tcl_Interp *interp, Tcl_Obj *name)
     return tp != NULL && (TclTypeProfileOf(tp)->flags & TCLTP_NUMERIC);
 }
 
-#define VEC_MIN 16		/* en dessous : la boucle ordinaire */
+/* v18m : la voie simple (type map) est rentable dès 8 éléments, son coût
+ * fixe réduit (programme gardé, copies gardées, tableaux sur la pile) */
+#define VEC_MIN_SIMPLE 8
 
 /* un entier (grand ou non), au sens d'incr */
 static int
@@ -20234,10 +20478,59 @@ VecTypeMap(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     MapLog *l;
     const char *why = NULL;
 
-    for (k = 0; k < objc; k++) {
-	ov[k] = (k % 2 == 1 && k < objc - 1) ? Tcl_DuplicateObj(objv[k])
-		: objv[k];
-	Tcl_IncrRefCount(ov[k]);
+    if (!mapLogAny && objc >= 4) {
+	/* v18m : trop court pour la voie simple, sans relevé à faire : rien
+	 * à copier */
+	Tcl_Size len, nl = 0;
+
+	for (k = 2; k < objc - 1; k += 2) {
+	    if (Tcl_ListObjLength(NULL, objv[k], &len) == TCL_OK
+		    && len > nl) {
+		nl = len;
+	    }
+	}
+	if (nl < VEC_MIN_SIMPLE) {
+	    if (ov != small) {
+		Tcl_Free(ov);
+	    }
+	    return TCL_CONTINUE;
+	}
+    }
+    {
+	/* les listes de noms copiées (à l'abri d'un changement de
+	 * représentation du littéral) ; v18m : la copie gardée dans la case
+	 * du corps, reprise tant que le texte est le même */
+	VecSlot *sl = (objc >= 2) ? VecSlotOf(interp, objv[objc - 1]) : NULL;
+
+	for (k = 0; k < objc; k++) {
+	    if (k % 2 == 1 && k < objc - 1) {
+		Tcl_Obj **cp = (sl != NULL && k / 2 < 4) ? &sl->vdup[k / 2]
+			: NULL;
+		Tcl_Size l1, l2;
+		const char *t1, *t2;
+
+		if (cp != NULL && *cp != NULL) {
+		    t1 = Tcl_GetStringFromObj(objv[k], &l1);
+		    t2 = Tcl_GetStringFromObj(*cp, &l2);
+		    if (l1 == l2 && memcmp(t1, t2, (size_t) l1) == 0) {
+			ov[k] = *cp;
+			Tcl_IncrRefCount(ov[k]);
+			continue;
+		    }
+		}
+		ov[k] = Tcl_DuplicateObj(objv[k]);
+		if (cp != NULL) {
+		    if (*cp != NULL) {
+			Tcl_DecrRefCount(*cp);
+		    }
+		    *cp = ov[k];
+		    Tcl_IncrRefCount(*cp);
+		}
+	    } else {
+		ov[k] = objv[k];
+	    }
+	    Tcl_IncrRefCount(ov[k]);
+	}
     }
     l = MapRepEnter(interp, &rep, &save, 0);
     rc = VecTypeMapRun(interp, isLmap, objc, ov, &why);
@@ -20269,7 +20562,7 @@ VecTypeMapRun(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 {
     Tcl_Obj *ex = NULL, *fv = NULL, **av = NULL, *init = NULL;
     Tcl_Size k, n = -1, len, ac = 0;
-    int rc = TCL_CONTINUE, assign = 0, fresh = 0;
+    int rc = TCL_CONTINUE, assign = 0, fresh = 0, pure = 0, pureKnown = 0;
 
     if (TclTypeOpsMode() == TCL_TYPE_OPS_OFF
 	    || VecEnv(VEC_ENV_NOVECLOOP) || objc < 4
@@ -20289,6 +20582,9 @@ VecTypeMapRun(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	    ex = sl->fex[li];
 	    fv = sl->ffv[li];
 	    assign = sl->fassign[li];
+	    pureKnown = 1;
+	    pure = sl->fpure[li];
+	    fresh = sl->ffresh[li];
 	} else if (!VecBodyForm(interp, isLmap, objv[objc - 1], &ex, &fv,
 		&assign)) {
 	    if (ex != NULL) {
@@ -20311,13 +20607,17 @@ VecTypeMapRun(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 		Tcl_IncrRefCount(fv);
 	    }
 	    sl->fassign[li] = assign;
+	    pure = MapExprPure(Tcl_GetString(ex), &fresh);
+	    pureKnown = 1;
+	    sl->fpure[li] = pure;
+	    sl->ffresh[li] = fresh;
 	}
     }
     Tcl_IncrRefCount(ex);
     if (fv != NULL) {
 	Tcl_IncrRefCount(fv);
     }
-    if (!MapExprPure(Tcl_GetString(ex), &fresh)) {
+    if (!(pureKnown ? pure : MapExprPure(Tcl_GetString(ex), &fresh))) {
 	*whyPtr = "the expression is not in the vectorizable subset";
 	goto decline;
     }
@@ -20343,7 +20643,7 @@ VecTypeMapRun(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	}
 	n = len;
     }
-    if (n < VEC_MIN) {
+    if (n < VEC_MIN_SIMPLE) {
 	*whyPtr = "short lists";
 	goto decline;
     }
@@ -20486,7 +20786,8 @@ VecLoopObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
 		"?varList list ...? body");
 	return TCL_ERROR;
     }
-    /* d'abord le moins cher : assez d'éléments ? */
+    /* d'abord le moins cher : assez d'éléments ? (v18m : le plus petit des
+     * seuils ; chaque voie a le sien, VEC_MIN_SIMPLE, VEC_MIN_INDEX...) */
     for (k = 3; k < objc - 1; k += 2) {
 	Tcl_Size len;
 
@@ -20495,7 +20796,7 @@ VecLoopObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
 	}
     }
     rc = TCL_CONTINUE;
-    if (nl >= VEC_MIN) {
+    if (nl >= VEC_MIN_INDEX) {
 	av = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * (size_t) (objc - 1));
 	av[0] = Tcl_NewStringObj(isLmap ? "lmap" : "foreach", -1);
 	Tcl_IncrRefCount(av[0]);
@@ -20508,12 +20809,18 @@ VecLoopObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_Free(av);
     }
     if (rc == TCL_CONTINUE) {
-	Tcl_Obj *z = Tcl_NewWideIntObj(0);
+	/* {0 L1 L2 ...} (v18m : faite d'un coup) */
+	Tcl_Obj *lsmall[9], **le = (objc <= 17) ? lsmall
+		: (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * (size_t) objc);
+	Tcl_Size m = 0;
 
-	r = Tcl_NewListObj(0, NULL);
-	Tcl_ListObjAppendElement(NULL, r, z);
+	le[m++] = Tcl_NewWideIntObj(0);
 	for (k = 3; k < objc - 1; k += 2) {
-	    Tcl_ListObjAppendElement(NULL, r, objv[k]);
+	    le[m++] = objv[k];
+	}
+	r = Tcl_NewListObj(m, le);
+	if (le != lsmall) {
+	    Tcl_Free(le);
 	}
 	Tcl_ResetResult(interp);
 	Tcl_SetObjResult(interp, r);

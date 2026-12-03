@@ -33,7 +33,7 @@
   hors      I  : = ordinaire
   hors      D  : = ordinaire
   nonentier I  : = ordinaire
-  pas3      I  : = ordinaire
+  pas3      I  : = vectorisé
   negmod    I  : = vectorisé
   negmod    D  : = vectorisé
 == indices tirés au hasard
