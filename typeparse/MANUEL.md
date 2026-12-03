@@ -1198,6 +1198,33 @@ Les erreurs nomment les arêtes du type :
 `<` et `>` sont des délimiteurs dans un chemin. Un nom de champ qui en contient ne s'écrit plus
 nu. Une substitution reste opaque : un `<` dans `[( $i < $n )]` ne gêne pas.
 
+**Des champs dans un corps de boucle (v18m).** Un corps peut lire les champs de sa variable de
+boucle, `$a(x)`, et les défaire par `lassign $a xa ya`, sans perdre la vectorisation complexe.
+`scriptprofile` remplace chaque lecture `$a(chemin)` par une variable réservée (`$vecP0`,
+`$vecP1`…), et `paths` dit d'où elle vient :
+
+    ::tcl::unsupported::scriptprofile {lassign $a xa ya; set s [expr {$s + $xa*$ya}]}
+    ;# pure 1 … expr {xa = $vecP0; ya = $vecP1; s = ($s + $xa*$ya)}
+    ;#        paths {vecP0 {a 0} vecP1 {a 1}}
+
+La boucle lit chaque colonne une fois, en nombres bruts :
+* sur des cases, à son pas, sans objet ;
+* sur des objets, le champ de chaque élément par son rang, en un seul passage.
+
+La variable de boucle n'est pas découpée en éléments quand le corps ne la lit que par ses champs.
+Elle reçoit à la fin son dernier élément, typé comme la boucle ordinaire le donnerait. Une liste
+non typée, un index substitué (`$a($k)`), un champ qui n'est pas un nombre : la boucle ordinaire
+reprend.
+
+| corps, 10 000 points | objets | cases | ordinaire |
+|---|---|---|---|
+| `expr {s = $s + $a(x)*$a(y)}` | 0,53 ms | 0,45 ms | 1,7 ms |
+| `lassign $a xa ya; set s [expr {$s + $xa*$ya}]` | 0,88 ms | 0,54 ms | 1,9 ms |
+| `expr {x0 = min($x0, $a(x)); x1 = max($x1, $a(x))}` | 0,64 ms | 0,47 ms | 2,3 ms |
+| `if {$a(x) > 0 && $a(y) > 0} {incr c}` | 0,70 ms | 0,39 ms | 1,2 ms |
+
+`vecP` suivi d'un chiffre est réservé dans un corps, comme `vecIncr`.
+
 **Ce que le chemin sait de lui-même (v18m).** Le lecteur de chemins applique la même méthode.
 `::tcl::unsupported::pathprofile INDEX ?TYPE?` tire le profil de la compilation du chemin
 (l'ensemble de chemins et sa forme) et, si on le donne, du type *déclaré* du conteneur. Le type
