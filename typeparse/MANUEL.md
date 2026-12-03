@@ -1265,14 +1265,27 @@ le corps analysé, lire les colonnes, écrire les variables à la fin. Ce coût 
 analysé est retrouvé par l'adresse de son objet (vérifiée par le texte), sans refaire de clé, et
 le refus de `type map` est gardé avec lui. Les variables sont lues sans passer par le chemin
 d'erreur, et les interrupteurs `TCL_TYPE_NO…` ne sont relus que quand l'environnement change.
+La voie simple (`type map` : une expression, un cumul `set s [expr {$s + …}]`, un `lmap`) garde
+aussi son programme : le texte de l'expression est lu et compilé une fois par interprète, puis
+repris tel quel (les valeurs fixes, elles, sont relues à chaque appel) ; les copies des listes
+de noms de variables sont gardées avec le corps, et les petits tableaux d'un appel sont pris sur
+la pile. Sur un produit scalaire de 16 éléments, la boucle vectorisée coûtait presque deux fois
+la boucle ordinaire avant ces changements ; elle en coûte maintenant un peu plus de la moitié.
 Le seuil dépend de ce que coûte la boucle ordinaire :
 
 | forme du corps | vectorisé à partir de | gain à 16 | gain à 100 |
 |---|---|---|---|
 | lecture par indice d'une liste typée (`lindex $P $i`, objets ou cases) | 4 éléments | ×4 à ×6 | ×7 à ×16 |
+| voie simple : une expression, un cumul, un `lmap` | 8 | ×1,8 à ×2,5 | ×7 à ×9 |
 | lecture par indice d'une liste non typée | 10 | ×1,5 | ×2,7 |
 | champs de la variable de boucle (`$a(x)`), objets | 10 | ×1,5 | ×2,9 |
-| champs de la variable de boucle, cases ; corps sans chemin | 16 | ×1,1 à ×1,4 | ×1,3 à ×3 |
+| champs de la variable de boucle, cases ; voie complexe sans chemin | 16 | ×1,1 à ×1,4 | ×1,3 à ×3 |
+
+(Voie simple : instructions comptées par callgrind, `dot` et `lmap {expr {$x*2.0 + 1}}`.) Une
+boucle de 4 à 7 éléments dont le corps a une forme vectorisable paie le refus, environ 800
+instructions (0,1 µs). Jusqu'à cette version, la commande compilée ne tentait rien en dessous de
+16 éléments : les seuils de 4 et 10 n'étaient atteints qu'en dehors d'une procédure. Elle coupe
+maintenant au plus petit seuil, et chaque voie applique le sien.
 
 Une limite : un corps très léger, comme `if {$x > 10} {incr c}`, va un peu moins vite vectorisé
 (environ 75 ns par élément) qu'en bytecode (60 ns), à toutes les tailles. L'évaluateur de la voie

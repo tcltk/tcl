@@ -1,0 +1,61 @@
+== N = 3
+  dot (simple)           ordinaire =
+  lmap (simple)          ordinaire =
+  indice, typée          ordinaire =
+  indice, non typée      ordinaire =
+  champs, objets         ordinaire =
+  champs, cases          ordinaire =
+== N = 4
+  dot (simple)           ordinaire =
+  lmap (simple)          ordinaire =
+  indice, typée          complexe  =
+  indice, non typée      ordinaire =
+  champs, objets         ordinaire =
+  champs, cases          ordinaire =
+== N = 7
+  dot (simple)           ordinaire =
+  lmap (simple)          ordinaire =
+  indice, typée          complexe  =
+  indice, non typée      ordinaire =
+  champs, objets         ordinaire =
+  champs, cases          ordinaire =
+== N = 8
+  dot (simple)           simple    =
+  lmap (simple)          simple    =
+  indice, typée          complexe  =
+  indice, non typée      ordinaire =
+  champs, objets         ordinaire =
+  champs, cases          ordinaire =
+== N = 9
+  dot (simple)           simple    =
+  lmap (simple)          simple    =
+  indice, typée          complexe  =
+  indice, non typée      ordinaire =
+  champs, objets         ordinaire =
+  champs, cases          ordinaire =
+== N = 10
+  dot (simple)           simple    =
+  lmap (simple)          simple    =
+  indice, typée          complexe  =
+  indice, non typée      complexe  =
+  champs, objets         complexe  =
+  champs, cases          ordinaire =
+== N = 15
+  dot (simple)           simple    =
+  lmap (simple)          simple    =
+  indice, typée          complexe  =
+  indice, non typée      complexe  =
+  champs, objets         complexe  =
+  champs, cases          ordinaire =
+== N = 16
+  dot (simple)           simple    =
+  lmap (simple)          simple    =
+  indice, typée          complexe  =
+  indice, non typée      complexe  =
+  champs, objets         complexe  =
+  champs, cases          complexe  =
+== programme gardé
+  1 3 5 7 9 11 13 15 17 19
+  1.0 1.5 2.0 2.5 3.0 3.5 4.0 4.5 5.0 5.5
+  1 4 7 10 13 16 19 22 25 28
+  1 can't read "nope": no such variable
