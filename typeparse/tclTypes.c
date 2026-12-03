@@ -17236,6 +17236,461 @@ SpLiteral(Tcl_Token *t, const char **sPtr, Tcl_Size *lenPtr)
  * A value word, as an expression operand: [expr {E}] -> (E), $v -> $v, a
  * number -> itself. 0: none of these.
  */
+/*
+ * v18m, étape 3 : un indice affine. Une forme linéaire en variables
+ * entières, Σ coef·$v + c, éventuellement modulo un entier écrit ou une
+ * variable (au plus haut niveau seulement). Écrite comme lindex l'accepte :
+ * $v, $v+K, $v-K, ou [expr {E}] / [(E)] avec E fait d'entiers, de $v, de
+ * + - *, de parenthèses et d'un % final. Un produit de deux termes non
+ * constants n'est pas affine.
+ */
+static int VecPlainName(const char *p, Tcl_Size n);
+static int VecListHas(Tcl_Obj *list, Tcl_Obj *name);
+
+#define VEC_IDX_MAXV 4
+typedef struct VecIdx {
+    int nv;
+    Tcl_Obj *var[VEC_IDX_MAXV];
+    Tcl_WideInt coef[VEC_IDX_MAXV];
+    Tcl_WideInt c;
+    int mod;			/* 0 ; 1 : modLit ; 2 : modVar */
+    Tcl_WideInt modLit;
+    Tcl_Obj *modVar;
+} VecIdx;
+
+typedef struct VecLin {		/* une forme linéaire en cours */
+    int nv;
+    char *name[VEC_IDX_MAXV];
+    Tcl_WideInt coef[VEC_IDX_MAXV];
+    Tcl_WideInt c;
+} VecLin;
+
+typedef struct VecIdxParser {
+    const char *p, *end;
+    int bad;
+} VecIdxParser;
+
+static void
+VecLinFree(VecLin *l)
+{
+    int k;
+
+    for (k = 0; k < l->nv; k++) {
+	Tcl_Free(l->name[k]);
+    }
+    l->nv = 0;
+}
+
+static void
+VipSkip(VecIdxParser *ip)
+{
+    while (ip->p < ip->end && isspace(UCHAR(*ip->p))) {
+	ip->p++;
+    }
+}
+
+/* r += m·a (linéaire), sans dépassement */
+static int
+VecLinAdd(VecLin *r, const VecLin *a, Tcl_WideInt m)
+{
+    int k, j;
+    Tcl_WideInt t;
+
+    if (__builtin_mul_overflow(a->c, m, &t)
+	    || __builtin_add_overflow(r->c, t, &r->c)) {
+	return 0;
+    }
+    for (k = 0; k < a->nv; k++) {
+	for (j = 0; j < r->nv; j++) {
+	    if (strcmp(r->name[j], a->name[k]) == 0) {
+		break;
+	    }
+	}
+	if (j == r->nv) {
+	    if (r->nv == VEC_IDX_MAXV) {
+		return 0;
+	    }
+	    r->name[j] = (char *) Tcl_Alloc(strlen(a->name[k]) + 1);
+	    strcpy(r->name[j], a->name[k]);
+	    r->coef[j] = 0;
+	    r->nv++;
+	}
+	if (__builtin_mul_overflow(a->coef[k], m, &t)
+		|| __builtin_add_overflow(r->coef[j], t, &r->coef[j])) {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+static int VipSum(VecIdxParser *ip, VecLin *out);
+
+static int
+VipFactor(VecIdxParser *ip, VecLin *out)
+{
+    memset(out, 0, sizeof(*out));
+    VipSkip(ip);
+    if (ip->p >= ip->end) {
+	return 0;
+    }
+    if (*ip->p == '-' || *ip->p == '+') {
+	int neg = (*ip->p == '-');
+	VecLin f;
+
+	ip->p++;
+	if (!VipFactor(ip, &f)) {
+	    return 0;
+	}
+	if (!VecLinAdd(out, &f, neg ? -1 : 1)) {
+	    VecLinFree(&f);
+	    return 0;
+	}
+	VecLinFree(&f);
+	return 1;
+    }
+    if (*ip->p == '(') {
+	ip->p++;
+	if (!VipSum(ip, out)) {
+	    return 0;
+	}
+	VipSkip(ip);
+	if (ip->p >= ip->end || *ip->p != ')') {
+	    VecLinFree(out);
+	    return 0;
+	}
+	ip->p++;
+	return 1;
+    }
+    if (isdigit(UCHAR(*ip->p))) {
+	Tcl_WideInt v = 0;
+
+	if (*ip->p == '0' && ip->p + 1 < ip->end && isdigit(UCHAR(ip->p[1]))) {
+	    return 0;			/* (pas d'octal ambigu) */
+	}
+	while (ip->p < ip->end && isdigit(UCHAR(*ip->p))) {
+	    if (__builtin_mul_overflow(v, 10, &v)
+		    || __builtin_add_overflow(v, *ip->p - '0', &v)) {
+		return 0;
+	    }
+	    ip->p++;
+	}
+	if (ip->p < ip->end && (isalpha(UCHAR(*ip->p)) || *ip->p == '.')) {
+	    return 0;			/* 1.5, 0x10, 1e3 */
+	}
+	out->c = v;
+	return 1;
+    }
+    if (*ip->p == '$') {
+	const char *q = ++ip->p;
+
+	while (ip->p < ip->end && (isalnum(UCHAR(*ip->p)) || *ip->p == '_')) {
+	    ip->p++;
+	}
+	if (ip->p == q || (ip->p < ip->end && *ip->p == '(')) {
+	    return 0;
+	}
+	out->name[0] = (char *) Tcl_Alloc(ip->p - q + 1);
+	memcpy(out->name[0], q, ip->p - q);
+	out->name[0][ip->p - q] = '\0';
+	out->coef[0] = 1;
+	out->nv = 1;
+	return 1;
+    }
+    return 0;
+}
+
+static int
+VipTerm(VecIdxParser *ip, VecLin *out)
+{
+    if (!VipFactor(ip, out)) {
+	return 0;
+    }
+    while (1) {
+	VecLin f, r;
+
+	VipSkip(ip);
+	if (ip->p >= ip->end || *ip->p != '*' || (ip->p + 1 < ip->end
+		&& ip->p[1] == '*')) {
+	    return 1;
+	}
+	ip->p++;
+	if (!VipFactor(ip, &f)) {
+	    VecLinFree(out);
+	    return 0;
+	}
+	memset(&r, 0, sizeof(r));
+	/* un des deux doit être constant */
+	if (out->nv == 0) {
+	    if (!VecLinAdd(&r, &f, out->c)) {
+		VecLinFree(&f);
+		VecLinFree(&r);
+		return 0;
+	    }
+	} else if (f.nv == 0) {
+	    if (!VecLinAdd(&r, out, f.c)) {
+		VecLinFree(&f);
+		VecLinFree(&r);
+		VecLinFree(out);
+		return 0;
+	    }
+	} else {
+	    VecLinFree(&f);
+	    VecLinFree(out);
+	    return 0;			/* $i*$j : pas affine */
+	}
+	VecLinFree(&f);
+	VecLinFree(out);
+	*out = r;
+    }
+}
+
+static int
+VipSum(VecIdxParser *ip, VecLin *out)
+{
+    if (!VipTerm(ip, out)) {
+	return 0;
+    }
+    while (1) {
+	VecLin t;
+	int neg;
+
+	VipSkip(ip);
+	if (ip->p >= ip->end || (*ip->p != '+' && *ip->p != '-')) {
+	    return 1;
+	}
+	neg = (*ip->p == '-');
+	ip->p++;
+	if (!VipTerm(ip, &t)) {
+	    VecLinFree(out);
+	    return 0;
+	}
+	if (!VecLinAdd(out, &t, neg ? -1 : 1)) {
+	    VecLinFree(&t);
+	    VecLinFree(out);
+	    return 0;
+	}
+	VecLinFree(&t);
+    }
+}
+
+/* une expression d'indice : somme ?% (entier | $m)? ; 1 si affine */
+static int
+VecIdxParseExpr(const char *e, Tcl_Size len, VecIdx *ix)
+{
+    VecIdxParser ip;
+    VecLin l;
+    int k;
+
+    ip.p = e;
+    ip.end = e + len;
+    ip.bad = 0;
+    memset(ix, 0, sizeof(*ix));
+    if (!VipSum(&ip, &l)) {
+	return 0;
+    }
+    VipSkip(&ip);
+    if (ip.p < ip.end && *ip.p == '%') {
+	VecLin m;
+
+	ip.p++;
+	if (!VipFactor(&ip, &m)) {
+	    VecLinFree(&l);
+	    return 0;
+	}
+	if (m.nv == 0 && m.c > 0) {
+	    ix->mod = 1;
+	    ix->modLit = m.c;
+	} else if (m.nv == 1 && m.coef[0] == 1 && m.c == 0) {
+	    ix->mod = 2;
+	    ix->modVar = Tcl_NewStringObj(m.name[0], -1);
+	    Tcl_IncrRefCount(ix->modVar);
+	} else {
+	    VecLinFree(&m);
+	    VecLinFree(&l);
+	    return 0;
+	}
+	VecLinFree(&m);
+	VipSkip(&ip);
+    }
+    if (ip.p != ip.end) {
+	VecLinFree(&l);
+	if (ix->modVar != NULL) {
+	    Tcl_DecrRefCount(ix->modVar);
+	}
+	return 0;
+    }
+    ix->c = l.c;
+    for (k = 0; k < l.nv; k++) {
+	ix->var[ix->nv] = Tcl_NewStringObj(l.name[k], -1);
+	Tcl_IncrRefCount(ix->var[ix->nv]);
+	ix->coef[ix->nv++] = l.coef[k];
+    }
+    VecLinFree(&l);
+    return 1;
+}
+
+static void
+VecIdxFree(VecIdx *ix)
+{
+    int k;
+
+    for (k = 0; k < ix->nv; k++) {
+	Tcl_DecrRefCount(ix->var[k]);
+    }
+    if (ix->modVar != NULL) {
+	Tcl_DecrRefCount(ix->modVar);
+    }
+    memset(ix, 0, sizeof(*ix));
+}
+
+/*
+ * Le texte d'un indice de lindex (un mot) : $v, $v+K, $v-K, [expr {E}],
+ * [(E)], un entier. 1 si affine.
+ */
+static int
+VecIdxParse(const char *w, Tcl_Size len, VecIdx *ix)
+{
+    while (len > 0 && isspace(UCHAR(*w))) {
+	w++;
+	len--;
+    }
+    while (len > 0 && isspace(UCHAR(w[len - 1]))) {
+	len--;
+    }
+    if (len >= 2 && w[0] == '[' && w[len - 1] == ']') {
+	const char *b = w + 1, *e = w + len - 1;
+
+	while (b < e && isspace(UCHAR(*b))) {
+	    b++;
+	}
+	while (e > b && isspace(UCHAR(e[-1]))) {
+	    e--;
+	}
+	if (e - b >= 2 && *b == '(' && e[-1] == ')') {
+	    return VecIdxParseExpr(b, e - b, ix);	/* [(E)] */
+	}
+	if (e - b > 6 && strncmp(b, "expr", 4) == 0 && isspace(UCHAR(b[4]))) {
+	    const char *q = b + 4;
+
+	    while (q < e && isspace(UCHAR(*q))) {
+		q++;
+	    }
+	    if (q < e && *q == '{' && e[-1] == '}') {
+		return VecIdxParseExpr(q + 1, e - q - 2, ix);
+	    }
+	}
+	return 0;
+    }
+    /* un mot nu : ce que lindex accepte (X, X+Y, X-Y ; X et Y : un entier
+     * ou $v), que la grammaire d'expr lit pareil */
+    {
+	Tcl_Size k = 0;
+	int terms = 0;
+
+	while (k < len) {
+	    if (k > 0 || w[0] == '-') {
+		if (k > 0 && w[k] != '+' && w[k] != '-') {
+		    return 0;
+		}
+		if (k > 0 && terms >= 2) {
+		    return 0;
+		}
+		k++;
+	    }
+	    if (k < len && w[k] == '$') {
+		k++;
+		if (k >= len || !(isalnum(UCHAR(w[k])) || w[k] == '_')) {
+		    return 0;
+		}
+		while (k < len && (isalnum(UCHAR(w[k])) || w[k] == '_')) {
+		    k++;
+		}
+	    } else if (k < len && isdigit(UCHAR(w[k]))) {
+		while (k < len && isdigit(UCHAR(w[k]))) {
+		    k++;
+		}
+	    } else {
+		return 0;
+	    }
+	    terms++;
+	}
+	if (terms > 2) {
+	    return 0;
+	}
+    }
+    return VecIdxParseExpr(w, len, ix);
+}
+
+/*
+ * [lindex $P IDX ?K?] dans l'expression équivalente : la commande est lindex
+ * (la vraie), P une variable simple, IDX un mot, K un entier écrit. Rend la
+ * longueur du texte [ … ] reconnu (0 sinon), et ses parties.
+ */
+static Tcl_Size
+VecLindexAt(Tcl_Interp *interp, const char *s, Tcl_Size len, Tcl_Obj **pPtr,
+	Tcl_Obj **idxPtr, Tcl_Obj **subPtr)
+{
+    Tcl_Parse parse;
+    const char *src = s + 1, *end = s + len;
+    Tcl_Size total = 0;
+    Tcl_Token *t;
+    Tcl_CmdInfo info;
+    int ok = 0, k;
+
+    if (Tcl_ParseCommand(NULL, src, end - src, 1, &parse) != TCL_OK) {
+	return 0;
+    }
+    if (!(parse.term < end && *parse.term == ']' && !parse.incomplete)) {
+	Tcl_FreeParse(&parse);
+	return 0;		/* une seule commande dans [ ] */
+    }
+    total = (parse.term + 1) - s;
+    if (parse.numWords < 3 || parse.numWords > 4) {
+	goto done;
+    }
+    t = parse.tokenPtr;
+    if (t->type != TCL_TOKEN_SIMPLE_WORD || t[1].size != 6
+	    || strncmp(t[1].start, "lindex", 6) != 0
+	    || !Tcl_GetCommandInfo(interp, "lindex", &info)
+	    || info.objProc != Tcl_LindexObjCmd) {
+	goto done;
+    }
+    t += 1 + t->numComponents;
+    if (!(t->type == TCL_TOKEN_WORD && t->numComponents == 2
+	    && t[1].type == TCL_TOKEN_VARIABLE && t[1].numComponents == 1
+	    && VecPlainName(t[2].start, t[2].size))) {
+	goto done;
+    }
+    *pPtr = Tcl_NewStringObj(t[2].start, t[2].size);
+    t += 1 + t->numComponents;
+    *idxPtr = Tcl_NewStringObj(t->start, t->size);
+    if (parse.numWords == 4) {
+	t += 1 + t->numComponents;
+	if (t->type != TCL_TOKEN_SIMPLE_WORD) {
+	    TclDiscard(*pPtr);
+	    TclDiscard(*idxPtr);
+	    goto done;
+	}
+	for (k = 0; k < t[1].size; k++) {
+	    if (!isdigit(UCHAR(t[1].start[k]))) {
+		break;
+	    }
+	}
+	if (k == 0 || k != t[1].size) {
+	    TclDiscard(*pPtr);
+	    TclDiscard(*idxPtr);
+	    goto done;
+	}
+	*subPtr = Tcl_NewStringObj(t[1].start, t[1].size);
+    } else {
+	*subPtr = Tcl_NewObj();
+    }
+    ok = 1;
+  done:
+    Tcl_FreeParse(&parse);
+    return ok ? total : 0;
+}
+
 static int
 SpValue(Tcl_Interp *interp, Tcl_Token *t, Tcl_DString *out)
 {
@@ -17266,6 +17721,20 @@ SpValue(Tcl_Interp *interp, Tcl_Token *t, Tcl_DString *out)
 	/* v18m : $a(chemin), un chemin écrit (SpPathRewrite le lira) */
 	Tcl_DStringAppend(out, t[1].start, t[1].size);
 	return 1;
+    }
+    if (t->type == TCL_TOKEN_WORD && t->numComponents == 1
+	    && t[1].type == TCL_TOKEN_COMMAND) {
+	/* v18m : [lindex $P IDX ?K?], tel quel (SpPathRewrite le lira) */
+	Tcl_Obj *pv = NULL, *iv = NULL, *sv = NULL;
+
+	if (VecLindexAt(interp, t[1].start, t[1].size, &pv, &iv, &sv)
+		== t[1].size) {
+	    TclDiscard(pv);
+	    TclDiscard(iv);
+	    TclDiscard(sv);
+	    Tcl_DStringAppend(out, t[1].start, t[1].size);
+	    return 1;
+	}
     }
     if (t->type == TCL_TOKEN_WORD && t->numComponents == 1
 	    && t[1].type == TCL_TOKEN_COMMAND) {
@@ -17537,7 +18006,7 @@ static int VecPlainName(const char *p, Tcl_Size n);
  * une instruction du corps.
  */
 static int
-ProfLassignCmd(TCL_UNUSED(Tcl_Interp *), Tcl_Parse *parse, ScriptProf *sp)
+ProfLassignCmd(Tcl_Interp *interp, Tcl_Parse *parse, ScriptProf *sp)
 {
     Tcl_Token *w1;
     Tcl_Size k;
@@ -17547,10 +18016,49 @@ ProfLassignCmd(TCL_UNUSED(Tcl_Interp *), Tcl_Parse *parse, ScriptProf *sp)
 	return 0;
     }
     w1 = SpWord(parse, 1);
+    if (w1->type == TCL_TOKEN_WORD && w1->numComponents == 1
+	    && w1[1].type == TCL_TOKEN_COMMAND) {
+	/* v18m : lassign [lindex $P IDX] x y … : x = [lindex $P IDX 0] … */
+	Tcl_Obj *pv = NULL, *iv = NULL, *sv = NULL;
+
+	if (VecLindexAt(interp, w1[1].start, w1[1].size, &pv, &iv, &sv)
+		!= w1[1].size || sv->length > 0) {
+	    if (pv != NULL) {
+		TclDiscard(pv);
+		TclDiscard(iv);
+		TclDiscard(sv);
+	    }
+	    SpImpure(sp, "lassign: a list that is not $v or [lindex $P i]",
+		    NULL, 0);
+	    return 0;
+	}
+	TclDiscard(pv);
+	TclDiscard(iv);
+	TclDiscard(sv);
+	for (k = 2; k < parse->numWords; k++) {
+	    const char *n;
+	    Tcl_Size nl;
+	    char buf[32];
+
+	    if (!SpName(SpWord(parse, k), &n, &nl)) {
+		SpImpure(sp, "lassign: a name that is not a simple scalar",
+			NULL, 0);
+		return 0;
+	    }
+	    SpStatement(sp);
+	    Tcl_DStringAppend(&sp->ex, n, nl);
+	    Tcl_DStringAppend(&sp->ex, " = ", 3);
+	    Tcl_DStringAppend(&sp->ex, w1[1].start, w1[1].size - 1);
+	    snprintf(buf, sizeof(buf), " %" TCL_SIZE_MODIFIER "d]", k - 2);
+	    Tcl_DStringAppend(&sp->ex, buf, -1);
+	}
+	return 1;
+    }
     if (!(w1->type == TCL_TOKEN_WORD && w1->numComponents == 2
 	    && w1[1].type == TCL_TOKEN_VARIABLE && w1[1].numComponents == 1
 	    && VecPlainName(w1[2].start, w1[2].size))) {
-	SpImpure(sp, "lassign: a list that is not $v", NULL, 0);
+	SpImpure(sp, "lassign: a list that is not $v or [lindex $P i]", NULL,
+		0);
 	return 0;
     }
     for (k = 2; k < parse->numWords; k++) {
@@ -17673,13 +18181,50 @@ ScriptProfileInto(Tcl_Interp *interp, const char *script, Tcl_Size len,
  * texte simple (une substitution, une parenthèse) reste tel quel : expr le
  * dira impur.
  */
+static Tcl_Obj *
+SpPathPlaceholder(Tcl_Obj *paths, Tcl_Obj *entry)
+{
+    Tcl_Obj **pv, *ph;
+    Tcl_Size np, m;
+
+    Tcl_ListObjGetElements(NULL, paths, &np, &pv);
+    for (m = 0; m + 1 < np; m += 2) {
+	if (strcmp(Tcl_GetString(pv[m + 1]), Tcl_GetString(entry)) == 0) {
+	    TclDiscard(entry);
+	    return pv[m];
+	}
+    }
+    ph = Tcl_ObjPrintf("vecP%" TCL_SIZE_MODIFIER "d", np / 2);
+    Tcl_ListObjAppendElement(NULL, paths, ph);
+    Tcl_ListObjAppendElement(NULL, paths, entry);
+    return ph;
+}
+
 static void
-SpPathRewrite(const char *s, Tcl_Size len, Tcl_DString *out, Tcl_Obj *paths)
+SpPathRewrite(Tcl_Interp *interp, const char *s, Tcl_Size len,
+	Tcl_DString *out, Tcl_Obj *paths)
 {
     Tcl_Size i = 0;
 
     while (i < len) {
 	char c = s[i];
+
+	if (c == '[') {
+	    /* v18m, étape 3 : [lindex $P IDX ?K?] : {P IDX K} */
+	    Tcl_Obj *pv = NULL, *iv = NULL, *sv = NULL, *three[3], *ph;
+	    Tcl_Size n = VecLindexAt(interp, s + i, len - i, &pv, &iv, &sv);
+
+	    if (n > 0) {
+		three[0] = pv;
+		three[1] = iv;
+		three[2] = sv;
+		ph = SpPathPlaceholder(paths, Tcl_NewListObj(3, three));
+		Tcl_DStringAppend(out, "$", 1);
+		Tcl_DStringAppend(out, Tcl_GetString(ph), -1);
+		i += n;
+		continue;
+	    }
+	}
 
 	if (c == '"') {
 	    Tcl_Size j = i + 1;
@@ -17813,8 +18358,8 @@ TclScriptProfile(Tcl_Interp *interp, const char *script, Tcl_Size len,
 	Tcl_DString rw;
 
 	Tcl_DStringInit(&rw);
-	SpPathRewrite(Tcl_DStringValue(&sp.ex), Tcl_DStringLength(&sp.ex),
-		&rw, sp.paths);
+	SpPathRewrite(interp, Tcl_DStringValue(&sp.ex),
+		Tcl_DStringLength(&sp.ex), &rw, sp.paths);
 	Tcl_DStringSetLength(&sp.ex, 0);
 	Tcl_DStringAppend(&sp.ex, Tcl_DStringValue(&rw),
 		Tcl_DStringLength(&rw));
@@ -17869,6 +18414,48 @@ TclScriptProfile(Tcl_Interp *interp, const char *script, Tcl_Size len,
 				NULL, 0);
 		    }
 		}
+	    }
+	}
+	{
+	    /* v18m, étape 3 : chaque [lindex $P IDX] : IDX affine ; ni P ni
+	     * une variable de l'indice écrite par le corps */
+	    Tcl_Obj **pv;
+	    Tcl_Size np, m;
+
+	    Tcl_ListObjGetElements(NULL, sp.paths, &np, &pv);
+	    for (m = 1; m < np; m += 2) {
+		Tcl_Obj **ev;
+		Tcl_Size ne;
+		VecIdx ix;
+		Tcl_Size il;
+		const char *it;
+		int q;
+
+		if (Tcl_ListObjGetElements(NULL, pv[m], &ne, &ev) != TCL_OK
+			|| ne != 3) {
+		    continue;
+		}
+		it = Tcl_GetStringFromObj(ev[1], &il);
+		if (!VecIdxParse(it, il, &ix)) {
+		    SpImpure(&sp, "an index that is not affine (a·i + b, "
+			    "?% m?)", NULL, 0);
+		    continue;
+		}
+		if (VecListHas(w, ev[0])) {
+		    SpImpure(&sp, "a list read by index and written in the "
+			    "body", NULL, 0);
+		}
+		for (q = 0; q < ix.nv; q++) {
+		    if (VecListHas(w, ix.var[q])) {
+			SpImpure(&sp, "an index variable written in the body",
+				NULL, 0);
+		    }
+		}
+		if (ix.modVar != NULL && VecListHas(w, ix.modVar)) {
+		    SpImpure(&sp, "an index variable written in the body",
+			    NULL, 0);
+		}
+		VecIdxFree(&ix);
 	    }
 	}
 	if (sp.why != NULL) {
@@ -17999,12 +18586,25 @@ typedef struct VecScriptEntry {
     int root, asIs;
     int *written, *temp, *isInt;	/* par variable de g.names */
     Tcl_Obj *paths;		/* v18m : {vecP0 {a x} …}, ou NULL */
+    VecIdx *pidx;		/* v18m, étape 3 : par chemin, l'indice
+				 * analysé ({P IDX K}) ; nv = -1 : {a x} */
 } VecScriptEntry;
 
 static void
 VecScriptEntryFree(VecScriptEntry *ce)
 {
     MProgFree(&ce->g);
+    if (ce->pidx != NULL) {
+	Tcl_Size k, np = 0;
+
+	Tcl_ListObjLength(NULL, ce->paths, &np);
+	for (k = 0; k < np / 2; k++) {
+	    if (ce->pidx[k].nv >= 0) {
+		VecIdxFree(&ce->pidx[k]);
+	    }
+	}
+	Tcl_Free(ce->pidx);
+    }
     if (ce->paths != NULL) {
 	Tcl_DecrRefCount(ce->paths);
     }
@@ -18110,8 +18710,30 @@ VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
 
 	if (pa != NULL && Tcl_ListObjLength(NULL, pa, &np) == TCL_OK
 		&& np > 0) {
+	    Tcl_Size q;
+
 	    ce->paths = Tcl_DuplicateObj(pa);
 	    Tcl_IncrRefCount(ce->paths);
+	    ce->pidx = (VecIdx *) Tcl_Alloc(sizeof(VecIdx) * (size_t) (np / 2));
+	    for (q = 0; q < np / 2; q++) {
+		Tcl_Obj *ent, *it;
+		Tcl_Size ne, il;
+		const char *itx;
+
+		memset(&ce->pidx[q], 0, sizeof(VecIdx));
+		ce->pidx[q].nv = -1;
+		Tcl_ListObjIndex(NULL, ce->paths, 2 * q + 1, &ent);
+		Tcl_ListObjLength(NULL, ent, &ne);
+		if (ne == 3) {
+		    Tcl_ListObjIndex(NULL, ent, 1, &it);
+		    itx = Tcl_GetStringFromObj(it, &il);
+		    if (!VecIdxParse(itx, il, &ce->pidx[q])) {
+			ce->pidx[q].nv = -1;
+			ce->why = "an index that is not affine";
+			goto done;
+		    }
+		}
+	    }
 	}
     }
     /* l'expression équivalente, lue avec affectations et séquences */
@@ -18150,6 +18772,200 @@ VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
  * leur forme canonique (les cases n'ont pas d'écriture). NULL et *whyPtr :
  * la boucle ordinaire.
  */
+/* une case scalaire (genre 0 signé, 1 non signé, 2 flottant) en nombre */
+static int
+VecCellNum(const unsigned char *q, int ckind, int csize, MNum *out)
+{
+    if (ckind == 2) {
+	out->isD = 1;
+	if (csize == 8) {
+	    memcpy(&out->d, q, 8);
+	} else {
+	    float fl;
+
+	    memcpy(&fl, q, 4);
+	    out->d = fl;
+	}
+	return 1;
+    }
+    out->isD = 0;
+    switch (csize) {
+    case 1:
+	out->w = (ckind == 0) ? (Tcl_WideInt) *(const signed char *) q
+		: (Tcl_WideInt) *q;
+	return 1;
+    case 2: {
+	uint16_t u;
+
+	memcpy(&u, q, 2);
+	out->w = (ckind == 0) ? (Tcl_WideInt) (int16_t) u : u;
+	return 1;
+    }
+    case 4: {
+	uint32_t u;
+
+	memcpy(&u, q, 4);
+	out->w = (ckind == 0) ? (Tcl_WideInt) (int32_t) u : u;
+	return 1;
+    }
+    default: {
+	uint64_t u;
+
+	memcpy(&u, q, 8);
+	if (ckind == 1 && u > (uint64_t) INT64_MAX) {
+	    return 0;
+	}
+	out->w = (Tcl_WideInt) u;
+	return 1;
+    }
+    }
+}
+
+/*
+ * v18m, étape 3 : les entiers d'une liste de boucle (n). Un lseq (une
+ * série arithmétique) se lit par son début et son pas, sans un objet par
+ * élément ; sinon, chaque élément doit être un entier.
+ */
+static int
+VecIntSeq(Tcl_Obj *list, Tcl_Size n, Tcl_WideInt *out)
+{
+    Tcl_Obj *c = TCL_ANNOT_CONTENT(list), **ev;
+    Tcl_Size k, ne;
+    MNum v;
+
+    if (c->typePtr != NULL && strcmp(c->typePtr->name, "arithseries") == 0
+	    && n >= 1) {
+	Tcl_Obj *a = NULL, *b = NULL;
+	MNum va, vb;
+	Tcl_WideInt step = 0;
+	int ok;
+
+	Tcl_ListObjIndex(NULL, c, 0, &a);
+	if (a != NULL) {
+	    Tcl_IncrRefCount(a);
+	}
+	if (n >= 2) {
+	    Tcl_ListObjIndex(NULL, c, 1, &b);
+	    if (b != NULL) {
+		Tcl_IncrRefCount(b);
+	    }
+	}
+	ok = a != NULL && MNumOf(a, &va) && !va.isD
+		&& (n < 2 || (b != NULL && MNumOf(b, &vb) && !vb.isD
+		&& !__builtin_sub_overflow(vb.w, va.w, &step)));
+	if (a != NULL) {
+	    Tcl_DecrRefCount(a);
+	}
+	if (b != NULL) {
+	    Tcl_DecrRefCount(b);
+	}
+	if (ok) {
+	    Tcl_WideInt x = va.w;
+
+	    for (k = 0; k < n; k++) {
+		out[k] = x;
+		if (k + 1 < n && __builtin_add_overflow(x, step, &x)) {
+		    return 0;
+		}
+	    }
+	    return 1;
+	}
+    }
+    if (Tcl_ListObjGetElements(NULL, c, &ne, &ev) != TCL_OK || ne != n) {
+	return 0;
+    }
+    for (k = 0; k < n; k++) {
+	if (!MNumOf(ev[k], &v) || v.isD) {
+	    return 0;
+	}
+	out[k] = v.w;
+    }
+    return 1;
+}
+
+/*
+ * v18m, étape 3 : les valeurs P[idx[e]] (puis leur sous-élément sub, un
+ * rang, si sub >= 0) en nombres bruts : sur des cases (vue du champ, ou
+ * liste de scalaires) à l'indice ; sur des objets, typés ou non, l'élément
+ * puis son sous-élément. Un indice hors bornes : NULL (lindex rendrait
+ * {}, la boucle ordinaire le dira).
+ */
+static MNum *
+VecGatherNums(Tcl_Obj *P, const Tcl_WideInt *idx, Tcl_WideInt sub, Tcl_Size n,
+	int asIs, const char **whyPtr)
+{
+    MNum *out = (MNum *) Tcl_Alloc(sizeof(MNum) * (size_t) (n + 1));
+    Tcl_Obj *content = TCL_ANNOT_CONTENT(P), *col = NULL, **ev;
+    TclType *lt = NULL;
+    Tcl_Size e, len, cn;
+    const unsigned char *data;
+    size_t stride;
+    int ckind, csize;
+
+    if (TclIsAnnotated(P)) {
+	TclAnnotInfo(P, &content, &lt, NULL, NULL);
+    }
+    if (Tcl_ListObjLength(NULL, content, &len) != TCL_OK) {
+	*whyPtr = "a list read by index that is not a list";
+	goto fail;
+    }
+    for (e = 0; e < n; e++) {
+	if (idx[e] < 0 || idx[e] >= len) {
+	    *whyPtr = "an index out of the list (lindex would give {})";
+	    goto fail;
+	}
+    }
+    /* des cases */
+    if (lt != NULL && lt->kind == TCLT_LIST && lt->elem != NULL
+	    && TclCompactData(content, lt->elem, &cn) != NULL) {
+	if (sub >= 0 && lt->elem->kind == TCLT_PRODUCT
+		&& sub < lt->elem->nfields
+		&& (col = TclCompactFieldColumn(content, sub, lt)) != NULL) {
+	    Tcl_IncrRefCount(col);
+	} else if (sub < 0) {
+	    col = content;
+	    Tcl_IncrRefCount(col);
+	}
+	if (col != NULL) {
+	    int ok = TclCompactScalarInfo(col, &cn, &data, &stride, &ckind,
+		    &csize) && cn == len;
+
+	    for (e = 0; ok && e < n; e++) {
+		ok = VecCellNum(data + (size_t) idx[e] * stride, ckind, csize,
+			&out[e]);
+	    }
+	    Tcl_DecrRefCount(col);
+	    if (ok) {
+		return out;
+	    }
+	}
+    }
+    /* des objets */
+    if (Tcl_ListObjGetElements(NULL, content, &len, &ev) != TCL_OK) {
+	*whyPtr = "a list read by index that is not a list";
+	goto fail;
+    }
+    for (e = 0; e < n; e++) {
+	Tcl_Obj *v = ev[idx[e]];
+
+	if (sub >= 0 && (Tcl_ListObjIndex(NULL, TCL_ANNOT_CONTENT(v), sub, &v)
+		!= TCL_OK || v == NULL)) {
+	    *whyPtr = "a sub-element that is missing";
+	    goto fail;
+	}
+	if (!MNumOf(v, &out[e]) || (asIs && !MCanonText(v))) {
+	    *whyPtr = "a value read by index that is not a number (in "
+		    "canonical form)";
+	    goto fail;
+	}
+    }
+    return out;
+
+  fail:
+    Tcl_Free(out);
+    return NULL;
+}
+
 /* le corps lit-il la variable v elle-même (pas seulement ses chemins) ? */
 static int
 VecBodyReads(const VecScriptEntry *ce, Tcl_Obj *v)
@@ -18423,6 +19239,114 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	Tcl_ListObjIndex(NULL, ce->paths, 2 * k + 1, &pair);
 	Tcl_ListObjIndex(NULL, pair, 0, &vn);
 	Tcl_ListObjIndex(NULL, pair, 1, &ix);
+	if (ce->pidx != NULL && ce->pidx[k].nv >= 0) {
+	    /* v18m, étape 3 : [lindex $P IDX ?K?], IDX = a·i + b ?% m? */
+	    const VecIdx *xi = &ce->pidx[k];
+	    Tcl_Obj *Pobj, *sb, *iv;
+	    Tcl_WideInt a1 = 0, b = xi->c, m = 0, sub = -1, t, *iseq = NULL,
+		    *idx;
+	    int q, loopK = -1;
+	    MNum mv;
+
+	    for (j = 0; j < nl; j++) {
+		Tcl_ListObjIndex(NULL, objv[1 + 2 * j], 0, &vk);
+		if (strcmp(Tcl_GetString(vk), Tcl_GetString(vn)) == 0) {
+		    *whyPtr = "a list read by index that is a loop variable";
+		    goto done;
+		}
+	    }
+	    for (q = 0; q < xi->nv; q++) {
+		for (j = 0; j < nl; j++) {
+		    Tcl_ListObjIndex(NULL, objv[1 + 2 * j], 0, &vk);
+		    if (strcmp(Tcl_GetString(vk), Tcl_GetString(xi->var[q]))
+			    == 0) {
+			break;
+		    }
+		}
+		if (j < nl) {
+		    if (loopK >= 0) {
+			*whyPtr = "an index on two loop variables";
+			goto done;
+		    }
+		    loopK = (int) j;
+		    a1 = xi->coef[q];
+		} else {
+		    /* une variable fixe : un entier, lu maintenant */
+		    iv = Tcl_ObjGetVar2(interp, xi->var[q], NULL, 0);
+		    if (iv == NULL || !MNumOf(iv, &mv) || mv.isD
+			    || __builtin_mul_overflow(xi->coef[q], mv.w, &t)
+			    || __builtin_add_overflow(b, t, &b)) {
+			Tcl_ResetResult(interp);
+			*whyPtr = "an index variable that is not an integer";
+			goto done;
+		    }
+		}
+	    }
+	    if (xi->mod == 1) {
+		m = xi->modLit;
+	    } else if (xi->mod == 2) {
+		iv = Tcl_ObjGetVar2(interp, xi->modVar, NULL, 0);
+		if (iv == NULL || !MNumOf(iv, &mv) || mv.isD || mv.w <= 0) {
+		    Tcl_ResetResult(interp);
+		    *whyPtr = "a modulus that is not a positive integer";
+		    goto done;
+		}
+		m = mv.w;
+	    }
+	    Tcl_ListObjIndex(NULL, pair, 2, &sb);
+	    if (sb != NULL && sb->length > 0) {
+		Tcl_GetWideIntFromObj(NULL, sb, &sub);
+	    } else if (sb != NULL && Tcl_GetString(sb)[0] != '\0') {
+		Tcl_GetWideIntFromObj(NULL, sb, &sub);
+	    }
+	    Pobj = Tcl_ObjGetVar2(interp, vn, NULL, 0);
+	    if (Pobj == NULL) {
+		Tcl_ResetResult(interp);
+		*whyPtr = "a list read by index that does not exist";
+		goto done;
+	    }
+	    idx = (Tcl_WideInt *) Tcl_Alloc(sizeof(Tcl_WideInt) * (size_t) n);
+	    if (loopK >= 0) {
+		iseq = (Tcl_WideInt *) Tcl_Alloc(sizeof(Tcl_WideInt)
+			* (size_t) n);
+		if (!VecIntSeq(objv[2 + 2 * loopK], n, iseq)) {
+		    Tcl_Free(iseq);
+		    Tcl_Free(idx);
+		    *whyPtr = "an index on a loop variable that is not an "
+			    "integer";
+		    goto done;
+		}
+	    }
+	    for (e = 0; e < n; e++) {
+		Tcl_WideInt x = b;
+
+		if (iseq != NULL && (__builtin_mul_overflow(a1, iseq[e], &t)
+			|| __builtin_add_overflow(x, t, &x))) {
+		    break;
+		}
+		if (m > 0) {
+		    x %= m;		/* le signe du diviseur, comme expr */
+		    if (x < 0) {
+			x += m;
+		    }
+		}
+		idx[e] = x;
+	    }
+	    if (iseq != NULL) {
+		Tcl_Free(iseq);
+	    }
+	    if (e < n) {
+		Tcl_Free(idx);
+		*whyPtr = "an index that overflows";
+		goto done;
+	    }
+	    colnum[k] = VecGatherNums(Pobj, idx, sub, n, asIs, whyPtr);
+	    Tcl_Free(idx);
+	    if (colnum[k] == NULL) {
+		goto done;
+	    }
+	    continue;
+	}
 	for (j = 0; j < nl; j++) {
 	    Tcl_ListObjIndex(NULL, objv[1 + 2 * j], 0, &vk);
 	    if (strcmp(Tcl_GetString(vk), Tcl_GetString(vn)) == 0) {

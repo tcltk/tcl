@@ -12,7 +12,7 @@
   expr {s = $s + $vecP0}
       pure 0 why {the reserved name vecP<n>}
   lassign [f] x y
-      pure 0 why {lassign: a list that is not $v}
+      pure 0 why {lassign: a list that is not $v or [lindex $P i]}
 == cas fixes
   produit   P   : = vectorisé
   produit   C   : = vectorisé

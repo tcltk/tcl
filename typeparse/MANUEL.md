@@ -1225,6 +1225,41 @@ reprend.
 
 `vecP` suivi d'un chiffre est réservé dans un corps, comme `vecIncr`.
 
+**Des indices affines (v18m).** Un corps peut aussi lire une liste par un indice qui dépend de
+la variable de boucle, à condition que l'indice soit affine : `a·i + b`, une droite, avec
+éventuellement un modulo final. `a` est un entier écrit ; `b` et le modulo peuvent venir de
+variables que le corps n'écrit pas (`$n`, `$k`), lues à l'appel. Les formes reconnues :
+* `[lindex $P IDX]` dans une expression ou `set v [lindex $P IDX]` ;
+* `[lindex $P IDX K]`, avec un sous-indice `K` écrit ;
+* `lassign [lindex $P IDX] xa ya`.
+
+`IDX` s'écrit comme `lindex` l'accepte : `$i`, `$i+1`, `$i-1`, `[expr {2*$i + 1}]`,
+`[(($i+1) % $n)]`, `[expr {$n - 1 - $i}]`. Les indices se calculent en C ; un `lseq` se lit
+par son début et son pas, sans un objet par élément. Les valeurs se lisent une fois, en nombres
+bruts : dans les cases, dans des objets typés ou dans une liste non typée (des listes de listes,
+le style de `geo_brut.tcl`). La boucle ordinaire reprend quand un indice sort de la liste
+(`lindex` rendrait `{}`), quand la liste de boucle n'est pas faite d'entiers, ou quand `P` ou une
+variable de l'indice est écrit dans le corps. Un indice qui n'est pas affine (`$i*$i`, un indice
+lu dans une liste) laisse le corps impur.
+
+    foreach i [lseq $n] {
+        lassign [lindex $p $i] xa ya
+        lassign [lindex $p [expr {($i+1) % $n}]] xb yb
+        set s [expr {$s + $xa*$yb - $xb*$ya}]
+    }
+
+| 10 000 sommets | vectorisé | ordinaire |
+|---|---|---|
+| aire, liste non typée | 1,8 ms | 3,7 ms |
+| aire, `poly` en objets | 1,7 ms | 10,9 ms |
+| aire, `polyc` en cases | 1,0 ms | 22,5 ms |
+| point dedans, cases | 1,0 ms | 20,5 ms |
+| lissage `([lindex $L $i-1] + 2*[lindex $L $i] + [lindex $L $i+1]) / 4.0` | 0,64 ms | 11,8 ms |
+| paires `[lindex $L [expr {2*$i}]] * [lindex $L [expr {2*$i+1}]]` | 0,17 ms | 2,7 ms |
+
+La boucle ordinaire sur des cases est lente parce que chaque `lindex` refabrique un point ; la
+boucle vectorisée lit les cases directement.
+
 **Ce que le chemin sait de lui-même (v18m).** Le lecteur de chemins applique la même méthode.
 `::tcl::unsupported::pathprofile INDEX ?TYPE?` tire le profil de la compilation du chemin
 (l'ensemble de chemins et sa forme) et, si on le donne, du type *déclaré* du conteneur. Le type
