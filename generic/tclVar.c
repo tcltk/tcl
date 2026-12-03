@@ -1490,7 +1490,8 @@ TclPtrGetVarIdx(
     if (arrayPtr && TclIsVarArray(arrayPtr) && TclGetArrayDefault(arrayPtr)) {
 	return TclGetArrayDefault(arrayPtr);
     }
-    if (TclIsVarArrayElement(varPtr) && !arrayPtr) {
+    if (TclIsVarArrayElement(varPtr) && !arrayPtr
+	    && !TclIsVarDeadHash(varPtr)) {
 	/*
 	 * UGLY! Peek inside the implementation of things. This lets us get
 	 * the default of an array even when we've been [upvar]ed to just an
