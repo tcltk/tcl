@@ -1,0 +1,40 @@
+== profils
+  lassign [lindex $p $i] xa ya; set s [expr {$s + $xa*$ya}]
+      pure 1 paths {vecP0 {p {$i} 0} vecP1 {p {$i} 1}}
+  set s [expr {$s + [lindex $L $i]*[lindex $L $i+1]}]
+      pure 1 paths {vecP0 {L {$i} {}} vecP1 {L {$i+1} {}}}
+  set s [expr {$s + [lindex $L [(2*$i + 1)]]}]
+      pure 1 paths {vecP0 {L {[(2*$i + 1)]} {}}}
+  set s [expr {$s + [lindex $L [expr {($i + $k) % $n}] 1]}]
+      pure 1 paths {vecP0 {L {[expr {($i + $k) % $n}]} 1}}
+  set v [lindex $L $n-1-$i]
+      pure 0 why {an index that is not affine (a·i + b, ?% m?)}
+  set s [expr {$s + [lindex $L [expr {$i*$i}]]}]
+      pure 0 why {an index that is not affine (a·i + b, ?% m?)}
+  set s [expr {$s + [lindex $L [lindex $idx $i]]}]
+      pure 0 why {an index that is not affine (a·i + b, ?% m?)}
+  set s [expr {$s + [lindex $L $i]}]; set L 3
+      pure 0 why {a list read by index and written in the body}
+  set s [expr {$s + [lindex $L $i]}]; incr k
+      pure 1 paths {vecP0 {L {$i} {}}}
+== cas fixes
+  aire      U  : = vectorisé
+  aire      P  : = vectorisé
+  aire      C  : = vectorisé
+  lisse     I  : = vectorisé
+  lisse     D  : = vectorisé
+  pairs     I  : = vectorisé
+  pairs     D  : = vectorisé
+  envers    I  : = vectorisé
+  envers    D  : = vectorisé
+  sous      U  : = vectorisé
+  sous      P  : = vectorisé
+  sous      C  : = vectorisé
+  hors      I  : = ordinaire
+  hors      D  : = ordinaire
+  nonentier I  : = ordinaire
+  pas3      I  : = ordinaire
+  negmod    I  : = vectorisé
+  negmod    D  : = vectorisé
+== indices tirés au hasard
+  200 boucles, 38 vectorisées, 0 écarts
