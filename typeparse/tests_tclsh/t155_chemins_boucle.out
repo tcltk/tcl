@@ -1,0 +1,34 @@
+== profils
+  expr {s = $s + $a(x)*$a(y)}
+      pure 1 expr {(s = $s + $vecP0*$vecP1)} paths {vecP0 {a x} vecP1 {a y}}
+  set s [expr {$s + $a(x)*$a(y)}]
+      pure 1 expr {s = ($s + $vecP0*$vecP1)} paths {vecP0 {a x} vecP1 {a y}}
+  lassign $a xa ya; set s [expr {$s + $xa*$ya}]
+      pure 1 expr {xa = $vecP0; ya = $vecP1; s = ($s + $xa*$ya)} paths {vecP0 {a 0} vecP1 {a 1}}
+  set v $a(x)
+      pure 1 expr {v = $vecP0} paths {vecP0 {a x}}
+  expr {s = $s + $a($k)}
+      pure 0 why {a variable that is not a simple scalar}
+  expr {s = $s + $vecP0}
+      pure 0 why {the reserved name vecP<n>}
+  lassign [f] x y
+      pure 0 why {lassign: a list that is not $v}
+== cas fixes
+  produit   P   : = vectorisé
+  produit   C   : = vectorisé
+  set       P   : = vectorisé
+  set       C   : = vectorisé
+  lassign   P   : = vectorisé
+  lassign   C   : = vectorisé
+  boite     P   : = vectorisé
+  boite     C   : = vectorisé
+  compte    P   : = vectorisé
+  compte    C   : = vectorisé
+  entiers   X   : = vectorisé
+  entiers   XC  : = vectorisé
+  entiers2  X   : = vectorisé
+  entiers2  XC  : = vectorisé
+  rang      P   : = vectorisé
+  rang      C   : = vectorisé
+== corps tirés au hasard
+  300 boucles, la plupart vectorisées, 0 écarts

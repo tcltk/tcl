@@ -17177,6 +17177,7 @@ typedef struct ScriptProf {
     Tcl_Obj *whyCmd;		/* la commande en cause */
     Tcl_Obj *collects;		/* listes collectées (lappend) */
     Tcl_Obj *integers;		/* variables d'incr : entières */
+    Tcl_Obj *paths;		/* v18m : {vecP0 {a x} …} */
     int depth;
 } ScriptProf;
 
@@ -17257,6 +17258,13 @@ SpValue(Tcl_Interp *interp, Tcl_Token *t, Tcl_DString *out)
     if (t->type == TCL_TOKEN_WORD && t->numComponents == 2
 	    && t[1].type == TCL_TOKEN_VARIABLE && t[1].numComponents == 1) {
 	Tcl_DStringAppend(out, t[1].start, t[1].size);	/* $v */
+	return 1;
+    }
+    if (t->type == TCL_TOKEN_WORD && t->numComponents == 3
+	    && t[1].type == TCL_TOKEN_VARIABLE && t[1].numComponents == 2
+	    && t[3].type == TCL_TOKEN_TEXT) {
+	/* v18m : $a(chemin), un chemin écrit (SpPathRewrite le lira) */
+	Tcl_DStringAppend(out, t[1].start, t[1].size);
 	return 1;
     }
     if (t->type == TCL_TOKEN_WORD && t->numComponents == 1
@@ -17521,6 +17529,55 @@ ProfLappendCmd(Tcl_Interp *interp, Tcl_Parse *parse, ScriptProf *sp)
     return 1;
 }
 
+static int VecPlainName(const char *p, Tcl_Size n);
+
+/*
+ * v18m : lassign $a x y … : x = $a(0) ; y = $a(1) … (des chemins par rang,
+ * lus comme colonnes par la boucle). Le reste rendu par lassign est perdu :
+ * une instruction du corps.
+ */
+static int
+ProfLassignCmd(TCL_UNUSED(Tcl_Interp *), Tcl_Parse *parse, ScriptProf *sp)
+{
+    Tcl_Token *w1;
+    Tcl_Size k;
+
+    if (parse->numWords < 3) {
+	SpImpure(sp, "lassign: no variable", NULL, 0);
+	return 0;
+    }
+    w1 = SpWord(parse, 1);
+    if (!(w1->type == TCL_TOKEN_WORD && w1->numComponents == 2
+	    && w1[1].type == TCL_TOKEN_VARIABLE && w1[1].numComponents == 1
+	    && VecPlainName(w1[2].start, w1[2].size))) {
+	SpImpure(sp, "lassign: a list that is not $v", NULL, 0);
+	return 0;
+    }
+    for (k = 2; k < parse->numWords; k++) {
+	const char *n;
+	Tcl_Size nl;
+
+	if (!SpName(SpWord(parse, k), &n, &nl)) {
+	    SpImpure(sp, "lassign: a name that is not a simple scalar", NULL,
+		    0);
+	    return 0;
+	}
+	SpStatement(sp);
+	Tcl_DStringAppend(&sp->ex, n, nl);
+	Tcl_DStringAppend(&sp->ex, " = $", 4);
+	Tcl_DStringAppend(&sp->ex, w1[2].start, w1[2].size);
+	Tcl_DStringAppend(&sp->ex, "(", 1);
+	{
+	    char buf[32];
+
+	    snprintf(buf, sizeof(buf), "%" TCL_SIZE_MODIFIER "d", k - 2);
+	    Tcl_DStringAppend(&sp->ex, buf, -1);
+	}
+	Tcl_DStringAppend(&sp->ex, ")", 1);
+    }
+    return 1;
+}
+
 static const struct {
     const char *name;		/* (pour le relevé) */
     Tcl_ObjCmdProc *proc;
@@ -17531,6 +17588,7 @@ static const struct {
     {"expr", Tcl_ExprObjCmd, ProfExprCmd},
     {"if", Tcl_IfObjCmd, ProfIfCmd},
     {"lappend", Tcl_LappendObjCmd, ProfLappendCmd},
+    {"lassign", Tcl_LassignObjCmd, ProfLassignCmd},	/* v18m */
     {NULL, NULL, NULL}
 };
 
@@ -17608,6 +17666,101 @@ ScriptProfileInto(Tcl_Interp *interp, const char *script, Tcl_Size len,
 }
 
 /*
+ * v18m : les lectures de chemin $a(chemin) de l'expression équivalente
+ * deviennent des variables réservées $vecP0, $vecP1… (une par couple
+ * variable-chemin) ; paths les associe : {vecP0 {a x} …}. La boucle les lit
+ * comme des colonnes de la liste que parcourt a. Un index qui n'est pas un
+ * texte simple (une substitution, une parenthèse) reste tel quel : expr le
+ * dira impur.
+ */
+static void
+SpPathRewrite(const char *s, Tcl_Size len, Tcl_DString *out, Tcl_Obj *paths)
+{
+    Tcl_Size i = 0;
+
+    while (i < len) {
+	char c = s[i];
+
+	if (c == '"') {
+	    Tcl_Size j = i + 1;
+
+	    while (j < len && s[j] != '"') {
+		j += (s[j] == '\\' && j + 1 < len) ? 2 : 1;
+	    }
+	    j = (j < len) ? j + 1 : len;
+	    Tcl_DStringAppend(out, s + i, j - i);
+	    i = j;
+	    continue;
+	}
+	if (c == '{') {
+	    Tcl_Size j = i + 1;
+	    int lvl = 1;
+
+	    while (j < len && lvl > 0) {
+		lvl += (s[j] == '{') - (s[j] == '}');
+		j++;
+	    }
+	    Tcl_DStringAppend(out, s + i, j - i);
+	    i = j;
+	    continue;
+	}
+	if (c == '$' && i + 1 < len && (isalnum(UCHAR(s[i + 1]))
+		|| s[i + 1] == '_')) {
+	    Tcl_Size j = i + 1, q;
+
+	    while (j < len && (isalnum(UCHAR(s[j])) || s[j] == '_')) {
+		j++;
+	    }
+	    if (j < len && s[j] == '(') {
+		for (q = j + 1; q < len && s[q] != ')'
+			&& strchr("$[\\( \t\n\"{}", s[q]) == NULL; q++) {
+		}
+		if (q < len && s[q] == ')' && q > j + 1) {
+		    Tcl_Obj **pv, *pair, *ph = NULL;
+		    Tcl_Size np, m;
+
+		    Tcl_ListObjGetElements(NULL, paths, &np, &pv);
+		    for (m = 0; m + 1 < np; m += 2) {
+			Tcl_Obj *vn, *ix;
+
+			Tcl_ListObjIndex(NULL, pv[m + 1], 0, &vn);
+			Tcl_ListObjIndex(NULL, pv[m + 1], 1, &ix);
+			if ((Tcl_Size) strlen(Tcl_GetString(vn)) == j - i - 1
+				&& memcmp(Tcl_GetString(vn), s + i + 1,
+				j - i - 1) == 0
+				&& (Tcl_Size) strlen(Tcl_GetString(ix)) == q - j - 1
+				&& memcmp(Tcl_GetString(ix), s + j + 1,
+				q - j - 1) == 0) {
+			    ph = pv[m];
+			    break;
+			}
+		    }
+		    if (ph == NULL) {
+			Tcl_Obj *two[2];
+
+			ph = Tcl_ObjPrintf("vecP%" TCL_SIZE_MODIFIER "d", np / 2);
+			two[0] = Tcl_NewStringObj(s + i + 1, j - i - 1);
+			two[1] = Tcl_NewStringObj(s + j + 1, q - j - 1);
+			pair = Tcl_NewListObj(2, two);
+			Tcl_ListObjAppendElement(NULL, paths, ph);
+			Tcl_ListObjAppendElement(NULL, paths, pair);
+		    }
+		    Tcl_DStringAppend(out, "$", 1);
+		    Tcl_DStringAppend(out, Tcl_GetString(ph), -1);
+		    i = q + 1;
+		    continue;
+		}
+	    }
+	    Tcl_DStringAppend(out, s + i, j - i);
+	    i = j;
+	    continue;
+	}
+	Tcl_DStringAppend(out, s + i, 1);
+	i++;
+    }
+}
+
+/*
  * The profile of a script: the profile of its equivalent expression
  * (TclExprProfile), with "expr" (that expression), "collects" (lists
  * filled by lappend, which must not be read as numbers) and "integers"
@@ -17625,8 +17778,10 @@ TclScriptProfile(Tcl_Interp *interp, const char *script, Tcl_Size len,
     Tcl_DStringInit(&sp.ex);
     sp.collects = Tcl_NewListObj(0, NULL);
     sp.integers = Tcl_NewListObj(0, NULL);
+    sp.paths = Tcl_NewListObj(0, NULL);
     Tcl_IncrRefCount(sp.collects);
     Tcl_IncrRefCount(sp.integers);
+    Tcl_IncrRefCount(sp.paths);
     ok = ScriptProfileInto(interp, script, len, &sp);
     if (ok) {
 	/* vecIncr est la traduction d'incr : écrit par l'utilisateur, ce
@@ -17640,6 +17795,30 @@ TclScriptProfile(Tcl_Interp *interp, const char *script, Tcl_Size len,
 		break;
 	    }
 	}
+    }
+    if (ok) {
+	/* v18m : vecP0, vecP1… nomment les lectures de chemin */
+	Tcl_Size k;
+
+	for (k = 0; k + 5 <= len; k++) {
+	    if (memcmp(script + k, "vecP", 4) == 0
+		    && isdigit(UCHAR(script[k + 4]))) {
+		ok = 0;
+		SpImpure(&sp, "the reserved name vecP<n>", NULL, 0);
+		break;
+	    }
+	}
+    }
+    if (ok && sp.n > 0) {
+	Tcl_DString rw;
+
+	Tcl_DStringInit(&rw);
+	SpPathRewrite(Tcl_DStringValue(&sp.ex), Tcl_DStringLength(&sp.ex),
+		&rw, sp.paths);
+	Tcl_DStringSetLength(&sp.ex, 0);
+	Tcl_DStringAppend(&sp.ex, Tcl_DStringValue(&rw),
+		Tcl_DStringLength(&rw));
+	Tcl_DStringFree(&rw);
     }
     if (ok && sp.n > 0) {
 	if (TclExprProfile(interp, Tcl_DStringValue(&sp.ex),
@@ -17706,11 +17885,13 @@ TclScriptProfile(Tcl_Interp *interp, const char *script, Tcl_Size len,
 	    Tcl_DStringLength(&sp.ex)));
     TclDictPut(NULL, d, "collects", sp.collects);
     TclDictPut(NULL, d, "integers", sp.integers);
+    TclDictPut(NULL, d, "paths", sp.paths);
     if (sp.whyCmd != NULL) {
 	Tcl_DecrRefCount(sp.whyCmd);
     }
     Tcl_DecrRefCount(sp.collects);
     Tcl_DecrRefCount(sp.integers);
+    Tcl_DecrRefCount(sp.paths);
     Tcl_DStringFree(&sp.ex);
     *profilePtr = d;
     return TCL_OK;
@@ -17817,12 +17998,16 @@ typedef struct VecScriptEntry {
     MProg g;
     int root, asIs;
     int *written, *temp, *isInt;	/* par variable de g.names */
+    Tcl_Obj *paths;		/* v18m : {vecP0 {a x} …}, ou NULL */
 } VecScriptEntry;
 
 static void
 VecScriptEntryFree(VecScriptEntry *ce)
 {
     MProgFree(&ce->g);
+    if (ce->paths != NULL) {
+	Tcl_DecrRefCount(ce->paths);
+    }
     if (ce->written != NULL) {
 	Tcl_Free(ce->written);
 	Tcl_Free(ce->temp);
@@ -17919,6 +18104,16 @@ VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
 	ce->why = "an empty body";
 	goto done;
     }
+    {
+	Tcl_Obj *pa = VecDictList(prof, "paths");
+	Tcl_Size np;
+
+	if (pa != NULL && Tcl_ListObjLength(NULL, pa, &np) == TCL_OK
+		&& np > 0) {
+	    ce->paths = Tcl_DuplicateObj(pa);
+	    Tcl_IncrRefCount(ce->paths);
+	}
+    }
     /* l'expression équivalente, lue avec affectations et séquences */
     ce->g.p = Tcl_GetString(exo);
     ce->g.stmts = 1;
@@ -17946,12 +18141,189 @@ VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
     return ce;
 }
 
+/*
+ * v18m : la colonne $L(*.chemin) en nombres bruts, pour une lecture de
+ * chemin $a(chemin) dans un corps (a parcourt L). Sur des objets, un champ
+ * (ou un rang) de produit se lit en un passage, sans colonne d'objets ; sur
+ * des cases, la colonne (une vue) se lit à son pas ; sinon, la lecture du
+ * chemin, puis ses éléments. asIs : les nombres lus doivent être écrits sous
+ * leur forme canonique (les cases n'ont pas d'écriture). NULL et *whyPtr :
+ * la boucle ordinaire.
+ */
+/* le corps lit-il la variable v elle-même (pas seulement ses chemins) ? */
+static int
+VecBodyReads(const VecScriptEntry *ce, Tcl_Obj *v)
+{
+    int i;
+
+    for (i = 0; i < ce->g.nnames; i++) {
+	if (strcmp(Tcl_GetString(ce->g.names[i]), Tcl_GetString(v)) == 0) {
+	    return 1;
+	}
+    }
+    return 0;
+}
+
+static MNum *
+VecColumnNums(Tcl_Interp *interp, Tcl_Obj *list, Tcl_Obj *ix, Tcl_Size n,
+	int asIs, const char **whyPtr)
+{
+    MNum *out = (MNum *) Tcl_Alloc(sizeof(MNum) * (size_t) (n + 1));
+    Tcl_Obj *content = NULL, *col = NULL, *cc, **ev;
+    Tcl_Size fIdx = -1;
+    TclType *lt = NULL, *et;
+    Tcl_Size e, ne, cn;
+    const unsigned char *data;
+    size_t stride;
+    int ckind, csize;
+    Tcl_DString pd;
+
+    if (!TclIsAnnotated(list)
+	    || TclAnnotInfo(list, &content, &lt, NULL, NULL) != 1
+	    || lt == NULL || lt->kind != TCLT_LIST || lt->elem == NULL) {
+	*whyPtr = "a path read on the elements of an untyped list";
+	goto fail;
+    }
+    et = lt->elem;
+    {
+	const char *nm = Tcl_GetString(ix);
+
+	if (et->kind == TCLT_PRODUCT) {
+	    fIdx = TclTypeFieldIndex(et, nm);
+	}
+	if (fIdx < 0 && *nm >= '0' && *nm <= '9'
+		&& strspn(nm, "0123456789") == strlen(nm)) {
+	    fIdx = (Tcl_Size) atol(nm);
+	}
+    }
+    /* des cases de produits : la vue du champ, lue à son pas */
+    if (fIdx >= 0 && et->kind == TCLT_PRODUCT && fIdx < et->nfields
+	    && TclCompactData(content, et, &cn) != NULL && cn == n
+	    && (col = TclCompactFieldColumn(content, fIdx, lt)) != NULL) {
+	Tcl_IncrRefCount(col);
+	cc = col;
+	goto cells;
+    }
+    /* des objets : un champ par rang, en un passage */
+    if (TclCompactData(content, et, &cn) == NULL && !TclIsCompactView(content)
+	    && (et->kind == TCLT_PRODUCT || et->kind == TCLT_LIST)) {
+	Tcl_Size f = fIdx;
+
+	if (f >= 0 && (et->kind != TCLT_PRODUCT || f < et->nfields)
+		&& Tcl_ListObjGetElements(NULL, content, &ne, &ev) == TCL_OK
+		&& ne == n) {
+	    for (e = 0; e < n; e++) {
+		Tcl_Obj *fv;
+
+		if (Tcl_ListObjIndex(NULL, TCL_ANNOT_CONTENT(ev[e]), f, &fv)
+			!= TCL_OK || fv == NULL || !MNumOf(fv, &out[e])
+			|| (asIs && !MCanonText(fv))) {
+		    *whyPtr = "a field that is not a number (in canonical form)";
+		    goto fail;
+		}
+	    }
+	    return out;
+	}
+    }
+    /* sinon : la lecture du chemin */
+    Tcl_DStringInit(&pd);
+    Tcl_DStringAppend(&pd, "*.", 2);
+    Tcl_DStringAppend(&pd, Tcl_GetString(ix), -1);
+    if (TclTypePathRead(interp, list, Tcl_DStringValue(&pd), &col) != TCL_OK) {
+	Tcl_DStringFree(&pd);
+	Tcl_ResetResult(interp);
+	*whyPtr = "a path read that fails on the list (the loop will say why)";
+	goto fail;
+    }
+    Tcl_DStringFree(&pd);
+    /* (PathRead rend col avec une référence) */
+    cc = TCL_ANNOT_CONTENT(col);
+  cells:
+    if (TclCompactScalarInfo(cc, &cn, &data, &stride, &ckind, &csize)
+	    && cn == n) {
+	/* des cases : lues à leur pas */
+	for (e = 0; e < n; e++) {
+	    const unsigned char *q = data + (size_t) e * stride;
+
+	    if (ckind == 2) {
+		out[e].isD = 1;
+		if (csize == 8) {
+		    memcpy(&out[e].d, q, 8);
+		} else {
+		    float fl;
+
+		    memcpy(&fl, q, 4);
+		    out[e].d = fl;
+		}
+	    } else {
+		Tcl_WideInt w = 0;
+
+		out[e].isD = 0;
+		switch (csize) {
+		case 1:
+		    w = (ckind == 0) ? (Tcl_WideInt) *(const signed char *) q
+			    : (Tcl_WideInt) *q;
+		    break;
+		case 2: {
+		    uint16_t u;
+
+		    memcpy(&u, q, 2);
+		    w = (ckind == 0) ? (Tcl_WideInt) (int16_t) u : u;
+		    break;
+		}
+		case 4: {
+		    uint32_t u;
+
+		    memcpy(&u, q, 4);
+		    w = (ckind == 0) ? (Tcl_WideInt) (int32_t) u : u;
+		    break;
+		}
+		default: {
+		    uint64_t u;
+
+		    memcpy(&u, q, 8);
+		    if (ckind == 1 && u > (uint64_t) INT64_MAX) {
+			Tcl_DecrRefCount(col);
+			*whyPtr = "an unsigned 64-bit field too large";
+			goto fail;
+		    }
+		    w = (Tcl_WideInt) u;
+		    break;
+		}
+		}
+		out[e].w = w;
+	    }
+	}
+	Tcl_DecrRefCount(col);
+	return out;
+    }
+    if (Tcl_ListObjGetElements(NULL, cc, &ne, &ev) != TCL_OK || ne != n) {
+	Tcl_DecrRefCount(col);
+	*whyPtr = "a path read that is not one value per element";
+	goto fail;
+    }
+    for (e = 0; e < n; e++) {
+	if (!MNumOf(ev[e], &out[e]) || (asIs && !MCanonText(ev[e]))) {
+	    Tcl_DecrRefCount(col);
+	    *whyPtr = "a field that is not a number (in canonical form)";
+	    goto fail;
+	}
+    }
+    Tcl_DecrRefCount(col);
+    return out;
+
+  fail:
+    Tcl_Free(out);
+    return NULL;
+}
+
 static int
 VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	const char **whyPtr, Tcl_Size *nPtr)
 {
     Tcl_Obj **lists = NULL, ***elems = NULL, **saved = NULL;
-    Tcl_Size nl = (objc - 2) / 2, n = -1, k, e;
+    Tcl_Size nl = (objc - 2) / 2, n = -1, k, e, npaths = 0;
+    MNum **colnum = NULL;
     int *loopOf = NULL, *written, i, rc = TCL_CONTINUE, root, asIs;
     MNum *vars = NULL;
     const MProg *gp;
@@ -17980,32 +18352,92 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
     root = ce->root;
     asIs = ce->asIs;
     written = ce->written;
-    /* les listes : une variable simple chacune, même longueur */
+    if (ce->paths != NULL) {
+	Tcl_ListObjLength(NULL, ce->paths, &npaths);
+	npaths /= 2;
+    }
+    /* les listes : une variable simple chacune, même longueur ; puis
+     * (v18m) une colonne par lecture de chemin $a(x) */
     lists = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * (size_t) nl);
     elems = (Tcl_Obj ***) Tcl_Alloc(sizeof(Tcl_Obj **) * (size_t) nl);
     memset(lists, 0, sizeof(Tcl_Obj *) * (size_t) nl);
     for (k = 0; k < nl; k++) {
-	Tcl_Obj **vv;
+	Tcl_Obj **vv, *vname;
 	Tcl_Size nv, len;
+	int readsVar;
 
 	lists[k] = NULL;
+	elems[k] = NULL;
 	if (Tcl_ListObjGetElements(NULL, objv[1 + 2 * k], &nv, &vv) != TCL_OK
-		|| nv != 1 || !VecPlainVar(interp, vv[0])) {
+		|| nv != 1) {
 	    *whyPtr = "one simple untraced variable per list";
 	    goto done;
 	}
-	lists[k] = Tcl_DuplicateObj(objv[2 + 2 * k]);
-	Tcl_IncrRefCount(lists[k]);
-	if (Tcl_ListObjGetElements(NULL, lists[k], &len, &elems[k])
-		!= TCL_OK || (n >= 0 && len != n)) {
-	    *whyPtr = "lists of one length";
+	/* (le nom tenu à part : la recherche de la variable peut changer la
+	 * représentation de la liste des noms, et libérer vv[0]) */
+	vname = Tcl_NewStringObj(Tcl_GetString(vv[0]), -1);
+	Tcl_IncrRefCount(vname);
+	if (!VecPlainVar(interp, vname)) {
+	    Tcl_DecrRefCount(vname);
+	    *whyPtr = "one simple untraced variable per list";
 	    goto done;
+	}
+	readsVar = VecBodyReads(ce, vname);
+	Tcl_DecrRefCount(vname);
+	/* v18m : les éléments seulement si le corps lit la variable ; sinon
+	 * (une variable lue par ses chemins, ou absente) le dernier suffit,
+	 * et une liste en cases n'est ni copiée ni éclatée en objets */
+	if (readsVar) {
+	    lists[k] = Tcl_DuplicateObj(objv[2 + 2 * k]);
+	    Tcl_IncrRefCount(lists[k]);
+	    if (Tcl_ListObjGetElements(NULL, lists[k], &len, &elems[k])
+		    != TCL_OK || (n >= 0 && len != n)) {
+		*whyPtr = "lists of one length";
+		goto done;
+	    }
+	} else {
+	    lists[k] = objv[2 + 2 * k];
+	    Tcl_IncrRefCount(lists[k]);
+	    if (Tcl_ListObjLength(NULL, TCL_ANNOT_CONTENT(lists[k]), &len)
+		    != TCL_OK || (n >= 0 && len != n)) {
+		*whyPtr = "lists of one length";
+		goto done;
+	    }
 	}
 	n = len;
     }
     if (n < VEC_MIN) {
 	*whyPtr = "short lists";
 	goto done;
+    }
+    if (npaths > 0) {
+	colnum = (MNum **) Tcl_Alloc(sizeof(MNum *) * (size_t) npaths);
+	memset(colnum, 0, sizeof(MNum *) * (size_t) npaths);
+    }
+    for (k = 0; k < npaths; k++) {
+	/* v18m : vecPk lit $a(chemin) ; a parcourt la liste j : la colonne
+	 * se lit une fois, en nombres bruts (VecColumnNums) */
+	Tcl_Obj *pair, *vn, *ix, *vk;
+	Tcl_Size j;
+
+	Tcl_ListObjIndex(NULL, ce->paths, 2 * k + 1, &pair);
+	Tcl_ListObjIndex(NULL, pair, 0, &vn);
+	Tcl_ListObjIndex(NULL, pair, 1, &ix);
+	for (j = 0; j < nl; j++) {
+	    Tcl_ListObjIndex(NULL, objv[1 + 2 * j], 0, &vk);
+	    if (strcmp(Tcl_GetString(vk), Tcl_GetString(vn)) == 0) {
+		break;
+	    }
+	}
+	if (j == nl) {
+	    *whyPtr = "a path read on a variable that is not a loop variable";
+	    goto done;
+	}
+	/* (la liste reçue, pas sa copie : une copie peut perdre ses cases) */
+	if ((colnum[k] = VecColumnNums(interp, objv[2 + 2 * j], ix, n, asIs,
+		whyPtr)) == NULL) {
+	    goto done;
+	}
     }
     /* les variables du corps */
     vars = (MNum *) Tcl_Alloc(sizeof(MNum) * (size_t) (gp->nnames + 1));
@@ -18025,6 +18457,17 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    if (strcmp(Tcl_GetString(vn), Tcl_GetString(name)) == 0) {
 		loopOf[i] = (int) k;
 	    }
+	}
+	for (k = 0; k < npaths; k++) {
+	    Tcl_Obj *ph;
+
+	    Tcl_ListObjIndex(NULL, ce->paths, 2 * k, &ph);
+	    if (strcmp(Tcl_GetString(ph), Tcl_GetString(name)) == 0) {
+		loopOf[i] = (int) (nl + k);	/* une colonne */
+	    }
+	}
+	if (loopOf[i] >= nl) {
+	    continue;
 	}
 	if (!VecPlainVar(interp, name) && !(written[i]
 		&& VecNumericContract(interp, name))) {
@@ -18057,6 +18500,10 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	MNum out;
 
 	for (i = 0; i < gp->nnames; i++) {
+	    if (loopOf[i] >= nl) {
+		vars[i] = colnum[loopOf[i] - nl][e];	/* v18m : colonne */
+		continue;
+	    }
 	    if (loopOf[i] >= 0 && (!MNumOf(elems[loopOf[i]][e], &vars[i])
 		    || (asIs && !MCanonText(elems[loopOf[i]][e])))) {
 		*whyPtr = "an element that is not a number (in canonical "
@@ -18075,6 +18522,9 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
     for (i = 0; i < gp->nnames; i++) {
 	Tcl_Obj *v;
 
+	if (loopOf[i] >= nl) {
+	    continue;			/* une colonne : pas une variable */
+	}
 	if (written[i]) {
 	    v = vars[i].isD ? Tcl_NewDoubleObj(vars[i].d)
 		    : Tcl_NewWideIntObj(vars[i].w);
@@ -18087,7 +18537,7 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    int j;
 
 	    for (j = 0; j < i; j++) {
-		if (written[j] || loopOf[j] >= 0) {
+		if (written[j] || (loopOf[j] >= 0 && loopOf[j] < nl)) {
 		    if (saved[j] != NULL) {
 			Tcl_ObjSetVar2(interp, gp->names[j], NULL, saved[j], 0);
 		    } else {
@@ -18113,7 +18563,27 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    }
 	}
 	if (i == gp->nnames) {
-	    Tcl_ObjSetVar2(interp, vn, NULL, elems[k][n - 1], 0);
+	    Tcl_Obj *last = NULL;
+
+	    if (elems[k] != NULL) {
+		last = elems[k][n - 1];
+		Tcl_IncrRefCount(last);
+	    } else if (!TclIsAnnotated(lists[k])
+		    || TclTypePathRead(interp, lists[k], "end", &last)
+		    != TCL_OK) {
+		/* (le dernier élément, typé comme la boucle le donnerait ;
+		 * PathRead le rend avec une référence) */
+		Tcl_ResetResult(interp);
+		last = NULL;
+		Tcl_ListObjIndex(NULL, lists[k], n - 1, &last);
+		if (last != NULL) {
+		    Tcl_IncrRefCount(last);
+		}
+	    }
+	    if (last != NULL) {
+		Tcl_ObjSetVar2(interp, vn, NULL, last, 0);
+		Tcl_DecrRefCount(last);
+	    }
 	}
     }
     Tcl_ResetResult(interp);
@@ -18128,6 +18598,14 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    }
 	}
 	Tcl_Free(saved);
+    }
+    if (colnum != NULL) {
+	for (k = 0; k < npaths; k++) {
+	    if (colnum[k] != NULL) {
+		Tcl_Free(colnum[k]);
+	    }
+	}
+	Tcl_Free(colnum);
     }
     if (lists != NULL) {
 	for (k = 0; k < nl; k++) {
