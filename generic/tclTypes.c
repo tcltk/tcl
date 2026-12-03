@@ -13,6 +13,13 @@
 #include <stddef.h>
 #include <math.h>
 
+/* v18m : les interrupteurs TCL_TYPE_NO…, relus quand l'environnement change */
+#define VEC_ENV_NOVECLOOP	1
+#define VEC_ENV_NOSCRIPTLOOP	2
+#define VEC_ENV_NOBLOCK		4
+#define VEC_ENV_NOTUPLE		8
+static int VecEnv(int which);
+
 static TypeData *
 GetData(Tcl_Interp *interp)
 {
@@ -15759,7 +15766,7 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
      * programme appliqué au bloc entier, et les éléments marqués repris
      * un par un par le chemin ci-dessous */
     if (fast && (dp.ok || mi.ok) && n > 1
-	    && getenv("TCL_TYPE_NOBLOCK") == NULL) {
+	    && !VecEnv(VEC_ENV_NOBLOCK)) {
 	Tcl_Size v = 0;
 
 	/* les valeurs lues une fois : des doubles pour le programme
@@ -16510,7 +16517,7 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    rep->pass = (fold != NULL) ? "fold" : cellsOut ? "reduce"
 		    : "column";
 	}
-	if (fast && !blk && n > 1 && getenv("TCL_TYPE_NOBLOCK") == NULL) {
+	if (fast && !blk && n > 1 && !VecEnv(VEC_ENV_NOBLOCK)) {
 	    RepWhy(rep, Tcl_NewStringObj((fold != NULL)
 		    ? "blocks: the fold does not split (s op E, E without s)"
 		    : "blocks: the fixed values are neither all double nor "
@@ -16651,8 +16658,8 @@ MapTupleFast(Tcl_Interp *interp, Tcl_Size ac, Tcl_Obj *const av[],
 
     if (K < 1 || K > 64 || ac < 4 || (ac % 2) != 0
 	    || TclTypeOpsMode() == TCL_TYPE_OPS_OFF
-	    || getenv("TCL_TYPE_NOBLOCK") != NULL
-	    || getenv("TCL_TYPE_NOTUPLE") != NULL) {
+	    || VecEnv(VEC_ENV_NOBLOCK)
+	    || VecEnv(VEC_ENV_NOTUPLE)) {
 	return 0;
     }
     /* les colonnes : une variable chacune (une varList de plusieurs noms
@@ -17084,6 +17091,32 @@ MFresh(const MProg *g, int i)
     default:
 	return 1;
     }
+}
+
+/*
+ * v18m : les interrupteurs TCL_TYPE_NO… relus seulement quand
+ * l'environnement change (TclEnvEpoch avance à chaque écriture de env) :
+ * getenv parcourt tout l'environnement, à chaque boucle sinon.
+ */
+
+static int
+VecEnv(int which)
+{
+    static size_t epoch = (size_t) -1;
+    static int flags = 0;
+
+    if (epoch != TclEnvEpoch) {
+	int f = 0;
+
+	f |= (getenv("TCL_TYPE_NOVECLOOP") != NULL) ? VEC_ENV_NOVECLOOP : 0;
+	f |= (getenv("TCL_TYPE_NOSCRIPTLOOP") != NULL) ? VEC_ENV_NOSCRIPTLOOP
+		: 0;
+	f |= (getenv("TCL_TYPE_NOBLOCK") != NULL) ? VEC_ENV_NOBLOCK : 0;
+	f |= (getenv("TCL_TYPE_NOTUPLE") != NULL) ? VEC_ENV_NOTUPLE : 0;
+	flags = f;
+	epoch = TclEnvEpoch;
+    }
+    return (flags & which) != 0;
 }
 
 static int MapExprPure(const char *text, int *freshPtr);
@@ -18502,6 +18535,8 @@ TclScriptProfile(Tcl_Interp *interp, const char *script, Tcl_Size len,
 static int VecPlainVar(Tcl_Interp *interp, Tcl_Obj *name);
 static int VecNumericContract(Tcl_Interp *interp, Tcl_Obj *name);
 #define VEC_MIN 16		/* en dessous : la boucle ordinaire */
+#define VEC_MIN_INDEX 4		/* v18m : lecture par indice, liste typée */
+#define VEC_MIN_OBJ 10		/* v18m : liste non typée, champs d'objets */
 
 /* la chaîne de o est-elle l'écriture canonique de son nombre (celle
  * qu'aurait un résultat d'expr) ? sans chaîne : oui */
@@ -18588,12 +18623,24 @@ typedef struct VecScriptEntry {
     Tcl_Obj *paths;		/* v18m : {vecP0 {a x} …}, ou NULL */
     VecIdx *pidx;		/* v18m, étape 3 : par chemin, l'indice
 				 * analysé ({P IDX K}) ; nv = -1 : {a x} */
+    Tcl_Size npaths;		/* v18m : les chemins, défaits une fois */
+    Tcl_Obj **pvar, **pix;	/* par chemin : la variable, l'index */
+    Tcl_WideInt *psub;		/* {P IDX K} : K, ou -1 */
+    int *colOf;			/* par variable de g.names : son chemin, -1 */
 } VecScriptEntry;
 
 static void
 VecScriptEntryFree(VecScriptEntry *ce)
 {
     MProgFree(&ce->g);
+    if (ce->pvar != NULL) {
+	Tcl_Free(ce->pvar);
+	Tcl_Free(ce->pix);
+	Tcl_Free(ce->psub);
+    }
+    if (ce->colOf != NULL) {
+	Tcl_Free(ce->colOf);
+    }
     if (ce->pidx != NULL) {
 	Tcl_Size k, np = 0;
 
@@ -18616,49 +18663,140 @@ VecScriptEntryFree(VecScriptEntry *ce)
     Tcl_Free(ce);
 }
 
+/*
+ * v18m : le cache a deux niveaux. La table par texte (espace de noms +
+ * corps) garde les entrées ; devant elle, 64 cases rangées par l'adresse du
+ * Tcl_Obj du corps évitent de refaire la clé et de la hacher à chaque
+ * appel. Une case est vérifiée (même objet, même espace de noms, même
+ * époque, même texte : memcmp, pour qu'un objet libéré puis réutilisé ne
+ * passe jamais pour un autre) ; elle garde aussi le verdict de VecBodyForm
+ * (la forme de type map), pour foreach et pour lmap. Vider la table vide
+ * les cases.
+ */
+#define VEC_SLOTS 64
+
+typedef struct VecSlot {
+    Tcl_Obj *obj;		/* le corps (sans référence : vérifié) */
+    Tcl_Namespace *ns;
+    Tcl_Size epoch;
+    char *text;
+    Tcl_Size len;
+    VecScriptEntry *ce;		/* l'entrée de la table, ou NULL */
+    int form[2];		/* type map : 0 inconnu, 1 oui, 2 non */
+    Tcl_Obj *fex[2], *ffv[2];
+    int fassign[2];
+} VecSlot;
+
+typedef struct VecCache {
+    Tcl_HashTable text;
+    VecSlot slot[VEC_SLOTS];
+} VecCache;
+
 static void
-VecScriptCacheClear(Tcl_HashTable *t)
+VecSlotReset(VecSlot *sl)
+{
+    int k;
+
+    if (sl->text != NULL) {
+	Tcl_Free(sl->text);
+    }
+    for (k = 0; k < 2; k++) {
+	if (sl->fex[k] != NULL) {
+	    Tcl_DecrRefCount(sl->fex[k]);
+	}
+	if (sl->ffv[k] != NULL) {
+	    Tcl_DecrRefCount(sl->ffv[k]);
+	}
+    }
+    memset(sl, 0, sizeof(*sl));
+}
+
+static void
+VecScriptCacheClear(VecCache *c)
 {
     Tcl_HashSearch hs;
     Tcl_HashEntry *h;
+    int k;
 
-    for (h = Tcl_FirstHashEntry(t, &hs); h != NULL;
+    for (k = 0; k < VEC_SLOTS; k++) {
+	VecSlotReset(&c->slot[k]);
+    }
+    for (h = Tcl_FirstHashEntry(&c->text, &hs); h != NULL;
 	    h = Tcl_NextHashEntry(&hs)) {
 	VecScriptEntryFree((VecScriptEntry *) Tcl_GetHashValue(h));
     }
-    Tcl_DeleteHashTable(t);
-    Tcl_InitHashTable(t, TCL_STRING_KEYS);
+    Tcl_DeleteHashTable(&c->text);
+    Tcl_InitHashTable(&c->text, TCL_STRING_KEYS);
 }
 
 static void
 VecScriptCacheDelete(void *cd, TCL_UNUSED(Tcl_Interp *))
 {
-    Tcl_HashTable *t = (Tcl_HashTable *) cd;
+    VecCache *c = (VecCache *) cd;
 
-    VecScriptCacheClear(t);
-    Tcl_DeleteHashTable(t);
-    Tcl_Free(t);
+    VecScriptCacheClear(c);
+    Tcl_DeleteHashTable(&c->text);
+    Tcl_Free(c);
+}
+
+static VecCache *
+VecCacheOf(Tcl_Interp *interp)
+{
+    VecCache *c = (VecCache *) Tcl_GetAssocData(interp, "tclVecScript",
+	    NULL);
+
+    if (c == NULL) {
+	c = (VecCache *) Tcl_Alloc(sizeof(VecCache));
+	memset(c, 0, sizeof(VecCache));
+	Tcl_InitHashTable(&c->text, TCL_STRING_KEYS);
+	Tcl_SetAssocData(interp, "tclVecScript", VecScriptCacheDelete, c);
+    }
+    return c;
+}
+
+/* la case du corps, vérifiée ; remise à neuf si elle était à un autre */
+static VecSlot *
+VecSlotOf(Tcl_Interp *interp, Tcl_Obj *bodyObj)
+{
+    VecCache *c = VecCacheOf(interp);
+    VecSlot *sl = &c->slot[((uintptr_t) bodyObj >> 4) % VEC_SLOTS];
+    Tcl_Namespace *ns = Tcl_GetCurrentNamespace(interp);
+    Tcl_Size epoch = ((Interp *) interp)->compileEpoch, len;
+    const char *body = Tcl_GetStringFromObj(bodyObj, &len);
+
+    if (sl->obj == bodyObj && sl->ns == ns && sl->epoch == epoch
+	    && sl->len == len && memcmp(sl->text, body, (size_t) len) == 0) {
+	return sl;
+    }
+    VecSlotReset(sl);
+    sl->obj = bodyObj;
+    sl->ns = ns;
+    sl->epoch = epoch;
+    sl->len = len;
+    sl->text = (char *) Tcl_Alloc((size_t) len + 1);
+    memcpy(sl->text, body, (size_t) len + 1);
+    return sl;
 }
 
 static VecScriptEntry *
 VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
 {
-    Tcl_HashTable *t = (Tcl_HashTable *) Tcl_GetAssocData(interp,
-	    "tclVecScript", NULL);
+    VecCache *c = VecCacheOf(interp);
+    Tcl_HashTable *t = &c->text;
+    VecSlot *sl = VecSlotOf(interp, bodyObj);
     Tcl_Namespace *ns = Tcl_GetCurrentNamespace(interp);
     Tcl_Size epoch = ((Interp *) interp)->compileEpoch, blen;
     Tcl_DString key;
     Tcl_HashEntry *h;
     VecScriptEntry *ce;
-    const char *body = Tcl_GetStringFromObj(bodyObj, &blen);
+    const char *body;
     Tcl_Obj *prof = NULL, *writes, *temps, *ints, *collects, *exo, *pure;
     int isNew, b = 0, i;
 
-    if (t == NULL) {
-	t = (Tcl_HashTable *) Tcl_Alloc(sizeof(Tcl_HashTable));
-	Tcl_InitHashTable(t, TCL_STRING_KEYS);
-	Tcl_SetAssocData(interp, "tclVecScript", VecScriptCacheDelete, t);
+    if (sl->ce != NULL) {
+	return sl->ce;		/* v18m : la case suffit */
     }
+    body = Tcl_GetStringFromObj(bodyObj, &blen);
     Tcl_DStringInit(&key);
     Tcl_DStringAppend(&key, ns->fullName, TCL_AUTO_LENGTH);
     Tcl_DStringAppend(&key, "\n", 1);
@@ -18668,13 +18806,16 @@ VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
 	ce = (VecScriptEntry *) Tcl_GetHashValue(h);
 	if (ce->epoch == epoch) {
 	    Tcl_DStringFree(&key);
+	    sl->ce = ce;
 	    return ce;
 	}
+	/* (une autre époque : aucune case valide ne la désigne) */
 	VecScriptEntryFree(ce);
 	Tcl_DeleteHashEntry(h);
     }
     if (t->numEntries >= VEC_CACHE) {
-	VecScriptCacheClear(t);
+	VecScriptCacheClear(c);
+	sl = VecSlotOf(interp, bodyObj);	/* (la case a été vidée) */
     }
     ce = (VecScriptEntry *) Tcl_Alloc(sizeof(VecScriptEntry));
     memset(ce, 0, sizeof(VecScriptEntry));
@@ -18682,6 +18823,7 @@ VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
     h = Tcl_CreateHashEntry(t, Tcl_DStringValue(&key), &isNew);
     Tcl_SetHashValue(h, ce);
     Tcl_DStringFree(&key);
+    sl->ce = ce;
 
     TclScriptProfile(interp, body, blen, &prof);
     Tcl_IncrRefCount(prof);
@@ -18757,6 +18899,47 @@ VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
 	ce->written[i] = VecListHas(writes, ce->g.names[i]);
 	ce->temp[i] = VecListHas(temps, ce->g.names[i]);
 	ce->isInt[i] = VecListHas(ints, ce->g.names[i]);
+    }
+    /* v18m : les chemins défaits une fois (les objets restent tenus par
+     * ce->paths), et pour chaque variable du corps son chemin */
+    ce->colOf = (int *) Tcl_Alloc(sizeof(int) * (size_t) (ce->g.nnames + 1));
+    for (i = 0; i < ce->g.nnames; i++) {
+	ce->colOf[i] = -1;
+    }
+    if (ce->paths != NULL) {
+	Tcl_Size q, np;
+
+	Tcl_ListObjLength(NULL, ce->paths, &np);
+	ce->npaths = np / 2;
+	ce->pvar = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *)
+		* (size_t) (ce->npaths + 1));
+	ce->pix = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *)
+		* (size_t) (ce->npaths + 1));
+	ce->psub = (Tcl_WideInt *) Tcl_Alloc(sizeof(Tcl_WideInt)
+		* (size_t) (ce->npaths + 1));
+	for (q = 0; q < ce->npaths; q++) {
+	    Tcl_Obj *ph, *pair, *sb = NULL;
+	    Tcl_Size ne;
+
+	    Tcl_ListObjIndex(NULL, ce->paths, 2 * q, &ph);
+	    Tcl_ListObjIndex(NULL, ce->paths, 2 * q + 1, &pair);
+	    Tcl_ListObjIndex(NULL, pair, 0, &ce->pvar[q]);
+	    Tcl_ListObjIndex(NULL, pair, 1, &ce->pix[q]);
+	    ce->psub[q] = -1;
+	    Tcl_ListObjLength(NULL, pair, &ne);
+	    if (ne == 3) {
+		Tcl_ListObjIndex(NULL, pair, 2, &sb);
+		if (sb != NULL && Tcl_GetString(sb)[0] != '\0') {
+		    Tcl_GetWideIntFromObj(NULL, sb, &ce->psub[q]);
+		}
+	    }
+	    for (i = 0; i < ce->g.nnames; i++) {
+		if (strcmp(Tcl_GetString(ce->g.names[i]), Tcl_GetString(ph))
+			== 0) {
+		    ce->colOf[i] = (int) q;
+		}
+	    }
+	}
     }
   done:
     Tcl_DecrRefCount(prof);
@@ -19140,6 +19323,7 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
     Tcl_Obj **lists = NULL, ***elems = NULL, **saved = NULL;
     Tcl_Size nl = (objc - 2) / 2, n = -1, k, e, npaths = 0;
     MNum **colnum = NULL;
+    Tcl_Obj **vnames = NULL;	/* v18m : les noms des variables de boucle */
     int *loopOf = NULL, *written, i, rc = TCL_CONTINUE, root, asIs;
     MNum *vars = NULL;
     const MProg *gp;
@@ -19151,9 +19335,10 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
     for (k = 0; k < nl; k++) {
 	Tcl_Size len;
 
-	/* d'abord le moins cher : assez d'éléments, même longueur */
-	if (Tcl_ListObjLength(NULL, objv[2 + 2 * k], &len) != TCL_OK
-		|| len < VEC_MIN || (n >= 0 && len != n)) {
+	/* d'abord le moins cher : assez d'éléments (le plus petit seuil ;
+	 * celui de la forme du corps vient ensuite), même longueur */
+	if (Tcl_ListObjLength(NULL, TCL_ANNOT_CONTENT(objv[2 + 2 * k]), &len)
+		!= TCL_OK || len < VEC_MIN_INDEX || (n >= 0 && len != n)) {
 	    return TCL_CONTINUE;
 	}
 	n = len;
@@ -19168,15 +19353,14 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
     root = ce->root;
     asIs = ce->asIs;
     written = ce->written;
-    if (ce->paths != NULL) {
-	Tcl_ListObjLength(NULL, ce->paths, &npaths);
-	npaths /= 2;
-    }
+    npaths = ce->npaths;
     /* les listes : une variable simple chacune, même longueur ; puis
      * (v18m) une colonne par lecture de chemin $a(x) */
     lists = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * (size_t) nl);
     elems = (Tcl_Obj ***) Tcl_Alloc(sizeof(Tcl_Obj **) * (size_t) nl);
     memset(lists, 0, sizeof(Tcl_Obj *) * (size_t) nl);
+    vnames = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * (size_t) nl);
+    memset(vnames, 0, sizeof(Tcl_Obj *) * (size_t) nl);
     for (k = 0; k < nl; k++) {
 	Tcl_Obj **vv, *vname;
 	Tcl_Size nv, len;
@@ -19189,17 +19373,17 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    *whyPtr = "one simple untraced variable per list";
 	    goto done;
 	}
-	/* (le nom tenu à part : la recherche de la variable peut changer la
-	 * représentation de la liste des noms, et libérer vv[0]) */
+	/* (le nom tenu à part, une fois : la recherche d'une variable peut
+	 * changer la représentation de la liste des noms et libérer vv[0] ;
+	 * la relire ensuite la ferait aller et venir) */
 	vname = Tcl_NewStringObj(Tcl_GetString(vv[0]), -1);
 	Tcl_IncrRefCount(vname);
+	vnames[k] = vname;
 	if (!VecPlainVar(interp, vname)) {
-	    Tcl_DecrRefCount(vname);
 	    *whyPtr = "one simple untraced variable per list";
 	    goto done;
 	}
 	readsVar = VecBodyReads(ce, vname);
-	Tcl_DecrRefCount(vname);
 	/* v18m : les éléments seulement si le corps lit la variable ; sinon
 	 * (une variable lue par ses chemins, ou absente) le dernier suffit,
 	 * et une liste en cases n'est ni copiée ni éclatée en objets */
@@ -19222,9 +19406,48 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	}
 	n = len;
     }
-    if (n < VEC_MIN) {
-	*whyPtr = "short lists";
-	goto done;
+    /*
+     * v18m : le seuil selon la forme du corps (mesuré : en dessous, la
+     * boucle ordinaire est aussi rapide ou plus) : un corps sans chemin,
+     * VEC_MIN ; une lecture par indice sur une liste typée, VEC_MIN_INDEX ;
+     * sur une liste non typée, ou des champs d'objets, VEC_MIN_OBJ ; des
+     * champs en cases, VEC_MIN. Le plus grand des seuils du corps.
+     */
+    {
+	Tcl_Size minN = (npaths == 0) ? VEC_MIN : VEC_MIN_INDEX, need;
+
+	for (k = 0; k < npaths; k++) {
+	    if (ce->pidx != NULL && ce->pidx[k].nv >= 0) {
+		Tcl_Obj *Pv = Tcl_ObjGetVar2(interp, ce->pvar[k], NULL, 0);
+
+		need = (Pv != NULL && TclIsAnnotated(Pv)) ? VEC_MIN_INDEX
+			: VEC_MIN_OBJ;
+		if (Pv == NULL) {
+		    Tcl_ResetResult(interp);
+		}
+	    } else {
+		Tcl_Size j2;
+
+		need = VEC_MIN_OBJ;
+		for (j2 = 0; j2 < nl; j2++) {
+		    if (strcmp(Tcl_GetString(vnames[j2]),
+			    Tcl_GetString(ce->pvar[k])) == 0) {
+			Tcl_Obj *c2 = TCL_ANNOT_CONTENT(objv[2 + 2 * j2]);
+
+			if (TclIsCompact(c2) || TclIsCompactView(c2)) {
+			    need = VEC_MIN;
+			}
+		    }
+		}
+	    }
+	    if (need > minN) {
+		minN = need;
+	    }
+	}
+	if (n < minN) {
+	    *whyPtr = "short lists";
+	    goto done;
+	}
     }
     if (npaths > 0) {
 	colnum = (MNum **) Tcl_Alloc(sizeof(MNum *) * (size_t) npaths);
@@ -19233,23 +19456,19 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
     for (k = 0; k < npaths; k++) {
 	/* v18m : vecPk lit $a(chemin) ; a parcourt la liste j : la colonne
 	 * se lit une fois, en nombres bruts (VecColumnNums) */
-	Tcl_Obj *pair, *vn, *ix, *vk;
+	Tcl_Obj *vn = ce->pvar[k], *ix = ce->pix[k], *vk;
 	Tcl_Size j;
-
-	Tcl_ListObjIndex(NULL, ce->paths, 2 * k + 1, &pair);
-	Tcl_ListObjIndex(NULL, pair, 0, &vn);
-	Tcl_ListObjIndex(NULL, pair, 1, &ix);
 	if (ce->pidx != NULL && ce->pidx[k].nv >= 0) {
 	    /* v18m, étape 3 : [lindex $P IDX ?K?], IDX = a·i + b ?% m? */
 	    const VecIdx *xi = &ce->pidx[k];
-	    Tcl_Obj *Pobj, *sb, *iv;
+	    Tcl_Obj *Pobj, *iv;
 	    Tcl_WideInt a1 = 0, b = xi->c, m = 0, sub = -1, t, *iseq = NULL,
 		    *idx;
 	    int q, loopK = -1;
 	    MNum mv;
 
 	    for (j = 0; j < nl; j++) {
-		Tcl_ListObjIndex(NULL, objv[1 + 2 * j], 0, &vk);
+		vk = vnames[j];
 		if (strcmp(Tcl_GetString(vk), Tcl_GetString(vn)) == 0) {
 		    *whyPtr = "a list read by index that is a loop variable";
 		    goto done;
@@ -19257,7 +19476,7 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    }
 	    for (q = 0; q < xi->nv; q++) {
 		for (j = 0; j < nl; j++) {
-		    Tcl_ListObjIndex(NULL, objv[1 + 2 * j], 0, &vk);
+		    vk = vnames[j];
 		    if (strcmp(Tcl_GetString(vk), Tcl_GetString(xi->var[q]))
 			    == 0) {
 			break;
@@ -19293,12 +19512,7 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		}
 		m = mv.w;
 	    }
-	    Tcl_ListObjIndex(NULL, pair, 2, &sb);
-	    if (sb != NULL && sb->length > 0) {
-		Tcl_GetWideIntFromObj(NULL, sb, &sub);
-	    } else if (sb != NULL && Tcl_GetString(sb)[0] != '\0') {
-		Tcl_GetWideIntFromObj(NULL, sb, &sub);
-	    }
+	    sub = ce->psub[k];
 	    Pobj = Tcl_ObjGetVar2(interp, vn, NULL, 0);
 	    if (Pobj == NULL) {
 		Tcl_ResetResult(interp);
@@ -19348,7 +19562,7 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    continue;
 	}
 	for (j = 0; j < nl; j++) {
-	    Tcl_ListObjIndex(NULL, objv[1 + 2 * j], 0, &vk);
+	    vk = vnames[j];
 	    if (strcmp(Tcl_GetString(vk), Tcl_GetString(vn)) == 0) {
 		break;
 	    }
@@ -19377,18 +19591,13 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	for (k = 0; k < nl; k++) {
 	    Tcl_Obj *vn;
 
-	    Tcl_ListObjIndex(NULL, objv[1 + 2 * k], 0, &vn);
+	    vn = vnames[k];
 	    if (strcmp(Tcl_GetString(vn), Tcl_GetString(name)) == 0) {
 		loopOf[i] = (int) k;
 	    }
 	}
-	for (k = 0; k < npaths; k++) {
-	    Tcl_Obj *ph;
-
-	    Tcl_ListObjIndex(NULL, ce->paths, 2 * k, &ph);
-	    if (strcmp(Tcl_GetString(ph), Tcl_GetString(name)) == 0) {
-		loopOf[i] = (int) (nl + k);	/* une colonne */
-	    }
+	if (ce->colOf[i] >= 0) {
+	    loopOf[i] = (int) (nl + ce->colOf[i]);	/* une colonne */
 	}
 	if (loopOf[i] >= nl) {
 	    continue;
@@ -19401,7 +19610,21 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	if (loopOf[i] >= 0) {
 	    continue;
 	}
-	cur = Tcl_ObjGetVar2(interp, name, NULL, 0);
+	/* v18m : sans le chemin d'erreur de Tcl_ObjGetVar2 (une variable
+	 * absente, un temporaire, construisait un code d'erreur) */
+	{
+	    Var *vp, *ap = NULL;
+
+	    vp = TclObjLookupVarEx(interp, name, NULL, 0, NULL, 0, 0, &ap);
+	    if (vp == NULL || TclIsVarUndefined(vp)) {
+		cur = NULL;
+	    } else if (TclIsVarDirectReadable(vp) && ap == NULL) {
+		cur = vp->value.objPtr;
+	    } else {
+		cur = Tcl_ObjGetVar2(interp, name, NULL, 0);
+	    }
+	    Tcl_ResetResult(interp);
+	}
 	if (cur != NULL) {
 	    saved[i] = cur;
 	    Tcl_IncrRefCount(cur);
@@ -19480,7 +19703,7 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
     for (k = 0; k < nl; k++) {
 	Tcl_Obj *vn;
 
-	Tcl_ListObjIndex(NULL, objv[1 + 2 * k], 0, &vn);
+	vn = vnames[k];
 	for (i = 0; i < gp->nnames; i++) {
 	    if (loopOf[i] == (int) k) {
 		break;
@@ -19531,6 +19754,14 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	}
 	Tcl_Free(colnum);
     }
+    if (vnames != NULL) {
+	for (k = 0; k < nl; k++) {
+	    if (vnames[k] != NULL) {
+		Tcl_DecrRefCount(vnames[k]);
+	    }
+	}
+	Tcl_Free(vnames);
+    }
     if (lists != NULL) {
 	for (k = 0; k < nl; k++) {
 	    if (lists[k] != NULL) {
@@ -19578,8 +19809,8 @@ VecScriptLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     int rc;
 
     if (isLmap || TclTypeOpsMode() == TCL_TYPE_OPS_OFF
-	    || getenv("TCL_TYPE_NOVECLOOP") != NULL
-	    || getenv("TCL_TYPE_NOSCRIPTLOOP") != NULL) {
+	    || VecEnv(VEC_ENV_NOVECLOOP)
+	    || VecEnv(VEC_ENV_NOSCRIPTLOOP)) {
 	return TCL_CONTINUE;
     }
     l = MapRepEnter(interp, &rep, &save, 0);
@@ -20041,12 +20272,46 @@ VecTypeMapRun(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     int rc = TCL_CONTINUE, assign = 0, fresh = 0;
 
     if (TclTypeOpsMode() == TCL_TYPE_OPS_OFF
-	    || getenv("TCL_TYPE_NOVECLOOP") != NULL || objc < 4
+	    || VecEnv(VEC_ENV_NOVECLOOP) || objc < 4
 	    || (objc % 2) != 0) {
 	return TCL_CONTINUE;
     }
-    if (!VecBodyForm(interp, isLmap, objv[objc - 1], &ex, &fv, &assign)) {
-	return TCL_CONTINUE;
+    {
+	/* v18m : le verdict de VecBodyForm, gardé dans la case du corps (le
+	 * corps n'est plus relu à chaque appel) */
+	VecSlot *sl = VecSlotOf(interp, objv[objc - 1]);
+	int li = isLmap ? 1 : 0;
+
+	if (sl->form[li] == 2) {
+	    return TCL_CONTINUE;
+	}
+	if (sl->form[li] == 1) {
+	    ex = sl->fex[li];
+	    fv = sl->ffv[li];
+	    assign = sl->fassign[li];
+	} else if (!VecBodyForm(interp, isLmap, objv[objc - 1], &ex, &fv,
+		&assign)) {
+	    if (ex != NULL) {
+		TclDiscard(ex);
+	    }
+	    if (fv != NULL) {
+		TclDiscard(fv);
+	    }
+	    /* (la case peut avoir été remise à neuf par un autre corps) */
+	    sl = VecSlotOf(interp, objv[objc - 1]);
+	    sl->form[li] = 2;
+	    return TCL_CONTINUE;
+	} else {
+	    sl = VecSlotOf(interp, objv[objc - 1]);
+	    sl->form[li] = 1;
+	    sl->fex[li] = ex;
+	    Tcl_IncrRefCount(ex);
+	    sl->ffv[li] = fv;
+	    if (fv != NULL) {
+		Tcl_IncrRefCount(fv);
+	    }
+	    sl->fassign[li] = assign;
+	}
     }
     Tcl_IncrRefCount(ex);
     if (fv != NULL) {

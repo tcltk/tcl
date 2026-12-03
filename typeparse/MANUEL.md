@@ -1260,6 +1260,24 @@ lu dans une liste) laisse le corps impur.
 La boucle ordinaire sur des cases est lente parce que chaque `lindex` refabrique un point ; la
 boucle vectorisée lit les cases directement.
 
+**À partir de quand c'est rentable (v18m).** Une boucle vectorisée paie un coût fixe : trouver
+le corps analysé, lire les colonnes, écrire les variables à la fin. Ce coût est petit : le corps
+analysé est retrouvé par l'adresse de son objet (vérifiée par le texte), sans refaire de clé, et
+le refus de `type map` est gardé avec lui. Les variables sont lues sans passer par le chemin
+d'erreur, et les interrupteurs `TCL_TYPE_NO…` ne sont relus que quand l'environnement change.
+Le seuil dépend de ce que coûte la boucle ordinaire :
+
+| forme du corps | vectorisé à partir de | gain à 16 | gain à 100 |
+|---|---|---|---|
+| lecture par indice d'une liste typée (`lindex $P $i`, objets ou cases) | 4 éléments | ×4 à ×6 | ×7 à ×16 |
+| lecture par indice d'une liste non typée | 10 | ×1,5 | ×2,7 |
+| champs de la variable de boucle (`$a(x)`), objets | 10 | ×1,5 | ×2,9 |
+| champs de la variable de boucle, cases ; corps sans chemin | 16 | ×1,1 à ×1,4 | ×1,3 à ×3 |
+
+Une limite : un corps très léger, comme `if {$x > 10} {incr c}`, va un peu moins vite vectorisé
+(environ 75 ns par élément) qu'en bytecode (60 ns), à toutes les tailles. L'évaluateur de la voie
+complexe parcourt un arbre ; il ne gagne que quand le corps fait assez de travail par élément.
+
 **Ce que le chemin sait de lui-même (v18m).** Le lecteur de chemins applique la même méthode.
 `::tcl::unsupported::pathprofile INDEX ?TYPE?` tire le profil de la compilation du chemin
 (l'ensemble de chemins et sa forme) et, si on le donne, du type *déclaré* du conteneur. Le type
