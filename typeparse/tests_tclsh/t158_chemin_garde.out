@@ -1,0 +1,10 @@
+m3 : 200 matrices, 0 écarts
+mi n=3 : 0 6 (attendu 0 6)
+mi n=5 : 0 6 (attendu 0 6)
+mi n=2 : 1 list index "2" out of range (attendu 1 cannot use non-numeric string "" as right operand of "-")
+avant : 972.0
+après : 120.0 (attendu 120.0)
+pts : 18.0
+pts court : 1 list index "2" out of range
+lot : 972.0
+lot : 180.0

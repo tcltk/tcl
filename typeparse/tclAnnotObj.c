@@ -8495,6 +8495,147 @@ TclCompactReadPath(Tcl_Obj *v, Tcl_Size idx, Tcl_Size nnames,
 }
 
 /*
+ * v18m : L(i.j...) numérique d'une liste en cases, le chemin gardé. La
+ * marche dans la disposition (CompactWalk) ne dépend que de la disposition
+ * et des noms : elle est gardée par fil, dans 64 cases choisies par
+ * l'adresse de l'objet d'index (le littéral du bytecode), vérifiées par le
+ * texte et par la disposition (tenue par la case, libérée à la sortie du
+ * fil). Seul le rang, écrit en chiffres, est gardé tel quel ; il est revu
+ * contre la longueur à chaque lecture.
+ */
+
+#define CPATH_SLOTS 64
+#define CPATH_TEXT 40
+
+typedef struct CPathEntry {
+    Tcl_Obj *key;		/* sans référence : vérifiée par le texte */
+    TclCompactLayout *lay;	/* tenue */
+    TclType *tp;		/* le type de la partie */
+    Tcl_Size len, idx;
+    int node;
+    char text[CPATH_TEXT];
+} CPathEntry;
+
+typedef struct CPathCache {
+    int init;
+    CPathEntry e[CPATH_SLOTS];
+} CPathCache;
+
+static Tcl_ThreadDataKey cpathKey;
+#ifdef SELF_TLS
+static SELF_TLS CPathCache *cpathTls = NULL;	/* (sans Tcl_GetThreadData) */
+#endif
+
+static void
+CPathExit(TCL_UNUSED(void *))
+{
+    CPathCache *c = (CPathCache *) Tcl_GetThreadData(&cpathKey,
+	    sizeof(CPathCache));
+    int k;
+
+    for (k = 0; k < CPATH_SLOTS; k++) {
+	TclCompactLayoutRelease(c->e[k].lay);
+	c->e[k].lay = NULL;
+	c->e[k].key = NULL;
+    }
+#ifdef SELF_TLS
+    cpathTls = NULL;
+#endif
+}
+
+static CPathCache *
+CPathGet(void)
+{
+    CPathCache *c;
+
+#ifdef SELF_TLS
+    if (cpathTls != NULL) {
+	return cpathTls;
+    }
+#endif
+    c = (CPathCache *) Tcl_GetThreadData(&cpathKey, sizeof(CPathCache));
+    if (!c->init) {
+	c->init = 1;
+	Tcl_CreateThreadExitHandler(CPathExit, NULL);
+    }
+#ifdef SELF_TLS
+    cpathTls = c;
+#endif
+    return c;
+}
+
+#define CPATH_SLOT(key) \
+    ((int) (((uintptr_t) (key) >> 4) % CPATH_SLOTS))
+
+/* la partie, si le chemin de key est gardé pour la disposition de v ;
+ * sinon NULL (l'appelant fait la lecture ordinaire puis TclCompactPathKeep) */
+Tcl_Obj *
+TclCompactReadKept(Tcl_Obj *v, Tcl_Obj *key, TclType **tpPtr)
+{
+    CPathCache *c;
+    CPathEntry *e;
+    TclCompactBuf *b;
+    Tcl_Size len;
+    const char *t;
+    const CNode *nd;
+
+    if (v->typePtr != &compactListType) {
+	return NULL;
+    }
+    b = COMPACT_BUF(v);
+    c = CPathGet();
+    e = &c->e[CPATH_SLOT(key)];
+    if (e->key != key || e->lay != b->lay || e->idx >= b->n) {
+	return NULL;
+    }
+    t = Tcl_GetStringFromObj(key, &len);
+    if (len != e->len || memcmp(t, e->text, (size_t) len) != 0) {
+	return NULL;
+    }
+    nd = &b->lay->node[e->node];
+    *tpPtr = e->tp;
+    return DecodeScalar(nd, b->data + (size_t) e->idx * b->stride + nd->off);
+}
+
+/* garde le chemin key (rang idx écrit en chiffres, puis names) pour la
+ * disposition de v, si la partie est un scalaire */
+void
+TclCompactPathKeep(Tcl_Obj *v, Tcl_Obj *key, Tcl_Size idx, Tcl_Size nnames,
+	const char *const names[])
+{
+    CPathCache *c;
+    CPathEntry *e;
+    TclCompactBuf *b;
+    TclType *tp;
+    Tcl_Size len;
+    const char *t;
+    int i;
+
+    if (v->typePtr != &compactListType) {
+	return;
+    }
+    b = COMPACT_BUF(v);
+    t = Tcl_GetStringFromObj(key, &len);
+    if (len >= CPATH_TEXT || (i = CompactWalk(b, nnames, names, &tp)) < 0
+	    || b->lay->node[i].kind == CN_PROD) {
+	return;
+    }
+    c = CPathGet();
+    e = &c->e[CPATH_SLOT(key)];
+    if (e->lay != b->lay) {
+	TclCompactLayoutRelease(e->lay);
+	e->lay = b->lay;
+	e->lay->refCount++;
+    }
+    e->key = key;
+    e->tp = tp;
+    e->idx = idx;
+    e->node = i;
+    e->len = len;
+    memcpy(e->text, t, (size_t) len);
+}
+
+/*
  * L(idx.names...) = value écrit sur place dans la case, quand la partie
  * est un scalaire et que rien d'autre ne voit ces cases : V non partagé,
  * son tampon non plus (ni copie, ni vue vivante). value doit être un nombre

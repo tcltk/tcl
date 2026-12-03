@@ -1529,3 +1529,15 @@ d'une liste en cases de produits (`$P(*.x)`) est une vue sur les mêmes
 cases (base, début, pas, nombre), sans copie ; la base partagée est copiée
 avant toute écriture. `TCL_TYPE_NOVIEW=1` les remplace par des copies (pour
 comparer).
+
+Lire une case dans une expression (v18m) : `$M(1.2)`, `$P(3.x)` sur une
+variable typée en cases lisent le nombre dans la case, sans fabriquer la
+ligne ni l'élément. Le chemin suivi dans la disposition (rang, puis champs
+ou rangs) est gardé, par fil et par texte de chemin, pour chaque disposition
+de cases : une expression qui relit `$M(0.0)`, `$N(1.2)`… ne refait ni le
+découpage du texte ni la marche (environ 350 instructions par lecture au lieu
+de 1 100) ; seul le rang est revu contre la longueur de la liste. Un produit
+de matrices 3×3 écrit en une expression (`proc {matrix}matmul@ari
+{{matrix}M; {matrix}N} {((…), (…), (…))}`, 54 lectures) passe de 9,6 à
+5,6 µs ; sans le retour typé, de 8,3 à 3,5 µs. Le retour typé, qui refait
+les cases en passant par le texte, en prend maintenant la plus grande part.
