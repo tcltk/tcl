@@ -1,0 +1,24 @@
+--- a/generic/tclProc.c
++++ b/generic/tclProc.c
+@@ -1894,6 +1894,21 @@
+ 	return TCL_ERROR;
+     }
+ 
++    /*
++     * TIP 764 (v18m): a typed procedure whose body is one pure expression
++     * may run it as a straight-line program over the argument cells
++     * (TclTypedProcStraight); TCL_CONTINUE means: run the body as usual.
++     */
++
++    if (procPtr->typedSig != NULL && TclTypedProcStraight(interp,
++	    procPtr->typedSig, procPtr->bodyPtr) == TCL_OK) {
++	freePtr = iPtr->framePtr;
++	Tcl_PopCallFrame(interp);	/* Pop but do not free. */
++	TclStackFree(interp, freePtr->compiledLocals);
++	TclStackFree(interp, freePtr);
++	return TCL_OK;
++    }
++
+ #if defined(TCL_COMPILE_DEBUG)
+     if (tclTraceExec >= 1) {
+ 	CallFrame *framePtr = iPtr->varFramePtr;

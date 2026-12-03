@@ -8636,6 +8636,132 @@ TclCompactPathKeep(Tcl_Obj *v, Tcl_Obj *key, Tcl_Size idx, Tcl_Size nnames,
 }
 
 /*
+ * v18m : le programme en ligne droite d'un corps-expression (tclTypes.c,
+ * TclTypedProcStraight) lit des nombres dans des cases et écrit le résultat
+ * dans des cases neuves, sans objet entre les deux.
+ */
+
+/* le décalage dans la case de l'élément de type et de la partie names,
+ * si c'est un scalaire ; *isFlt, *size : sa sorte. 0 : pas une partie
+ * scalaire de la disposition. */
+int
+TclCompactLeafOff(TclType *et, Tcl_Size nnames, const char *const names[],
+	size_t *offPtr, int *isFlt, int *sizePtr)
+{
+    TclCompactLayout *lay = TclCompactLayoutOf(et);
+    TclCompactBuf tmp;
+    TclType *t;
+    int i;
+
+    if (lay == NULL) {
+	return 0;
+    }
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.lay = lay;
+    tmp.et = et;
+    i = CompactWalkFrom(&tmp, 0, et, nnames, names, &t);
+    if (i < 0 || lay->node[i].kind == CN_PROD) {
+	return 0;
+    }
+    *offPtr = lay->node[i].off;
+    *isFlt = (lay->node[i].kind == CN_FLT);
+    *sizePtr = lay->node[i].size;
+    return 1;
+}
+
+/* les cases de v, si v est une liste en cases de la disposition lay */
+int
+TclCompactCellsOf(Tcl_Obj *v, const TclCompactLayout *lay,
+	const unsigned char **dataPtr, Tcl_Size *nPtr, size_t *stridePtr)
+{
+    TclCompactBuf *b;
+
+    if (v == NULL || v->typePtr != &compactListType) {
+	return 0;
+    }
+    b = COMPACT_BUF(v);
+    if (b->lay != lay) {
+	return 0;
+    }
+    *dataPtr = b->data;
+    *nPtr = b->n;
+    *stridePtr = b->stride;
+    return 1;
+}
+
+/* le nombre de parties scalaires d'un élément de type et, si elles sont
+ * toutes des flottants ; -1 sinon */
+Tcl_Size
+TclCompactFloatLeaves(TclType *et)
+{
+    TclCompactLayout *lay = TclCompactLayoutOf(et);
+    Tcl_Size k = 0;
+    int i;
+
+    if (lay == NULL) {
+	return -1;
+    }
+    for (i = 0; i < lay->nnodes; i++) {
+	if (lay->node[i].kind == CN_PROD) {
+	    continue;
+	}
+	if (lay->node[i].kind != CN_FLT) {
+	    return -1;
+	}
+	k++;
+    }
+    return k;
+}
+
+/* une valeur du type liste tp (en cases), de n éléments, dont les parties
+ * scalaires sont leaves (dans l'ordre de la disposition, élément par
+ * élément) ; NULL si l'élément n'est pas fait que de flottants */
+Tcl_Obj *
+TclCompactNewDoubles(Tcl_Interp *interp, TclType *tp, const double *leaves,
+	Tcl_Size n)
+{
+    TclCompactLayout *lay;
+    TclCompactBuf *b;
+    Tcl_ObjInternalRep ir;
+    Tcl_Obj *v;
+    Tcl_Size k, m = 0;
+    int i;
+
+    if (tp->kind != TCLT_LIST || tp->elem == NULL
+	    || TclCompactFloatLeaves(tp->elem) < 0
+	    || (lay = TclCompactLayoutOf(tp->elem)) == NULL) {
+	return NULL;
+    }
+    b = NewCompactBuf(tp->elem, lay, n);
+    for (k = 0; k < n; k++) {
+	unsigned char *cell = b->data + (size_t) k * lay->size;
+
+	for (i = 0; i < lay->nnodes; i++) {
+	    const CNode *nd = &lay->node[i];
+
+	    if (nd->kind == CN_PROD) {
+		continue;
+	    }
+	    if (nd->size == 4) {
+		float f = (float) leaves[m++];
+
+		memcpy(cell + nd->off, &f, 4);
+	    } else {
+		memcpy(cell + nd->off, &leaves[m++], 8);
+	    }
+	}
+    }
+    b->n = n;
+    b->norm = tp->compactWanted || tp->elem->compactWanted;
+    v = Tcl_NewObj();
+    ir.twoPtrValue.ptr1 = b;
+    ir.twoPtrValue.ptr2 = NULL;
+    Tcl_StoreInternalRep(v, &compactListType, &ir);
+    TclInvalidateStringRep(v);
+    return TclNewAnnotatedOwn(v, TypeRefObj(interp, tp, -1));
+}
+
+/*
  * L(idx.names...) = value écrit sur place dans la case, quand la partie
  * est un scalaire et que rien d'autre ne voit ces cases : V non partagé,
  * son tampon non plus (ni copie, ni vue vivante). value doit être un nombre
