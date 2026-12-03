@@ -17733,6 +17733,46 @@ VecScriptLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     return rc;
 }
 
+/*
+ * ::tcl::unsupported::storage VALUE (v18m) : comment le contenu est rangé,
+ * pour comparer un profil de chemin à la lecture réelle. Lecture seule.
+ */
+static int
+StorageObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Tcl_Obj *v = objv[1];
+    TclType *tp = NULL;
+    const char *s;
+
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "value");
+	return TCL_ERROR;
+    }
+    if (TclIsAnnotated(v)) {
+	Tcl_Obj *c = NULL;
+
+	if (TclAnnotInfo(v, &c, &tp, NULL, NULL) == 1 && c != NULL) {
+	    v = c;
+	}
+    }
+    if (TclIsCompactView(v)) {
+	s = "cells view";
+    } else if (TclIsCompactElem(v)) {
+	s = "cells element";
+    } else if (TclIsCompact(v)) {
+	s = "cells";
+    } else if (TclIsObjView(v)) {
+	s = "objects view";
+    } else if (TclHasInternalRep(v, &tclListType)) {
+	s = "list";
+    } else {
+	s = "other";
+    }
+    Tcl_SetObjResult(interp, Tcl_NewStringObj(s, -1));
+    return TCL_OK;
+}
+
 /* ::tcl::unsupported::scriptprofile SCRIPT (v18l) */
 static int
 ScriptProfileObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
@@ -20010,6 +20050,10 @@ TclTypesInit(Tcl_Interp *interp)
 	    TclExprProfileObjCmd, NULL, NULL);	/* v18l */
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::scriptprofile",
 	    ScriptProfileObjCmd, NULL, NULL);	/* v18l */
+    Tcl_CreateObjCommand2(interp, "::tcl::unsupported::pathprofile",
+	    TclPathProfileObjCmd, NULL, NULL);	/* v18m */
+    Tcl_CreateObjCommand2(interp, "::tcl::unsupported::storage",
+	    StorageObjCmd, NULL, NULL);	/* v18m */
     TclAnnotLostInit(interp);
     {
 	/*

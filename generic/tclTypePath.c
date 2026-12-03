@@ -2627,7 +2627,10 @@ FastChain(Tcl_Interp *interp, Tcl_Obj *a, const IndexPath *p)
     for (i = 0; i < p->n; i++) {
 	const IndexStep *st = &p->step[i];
 
-	if (st->kind != IS_NAME || st->atom || TclIsCompact(v)) {
+	if (st->kind != IS_NAME || st->atom || TclIsCompact(v)
+		/* v18m : une liste abstraite (lseq) rend par Tcl_ListObjIndex
+		 * un objet neuf, pas prêté : le chemin général s'en charge */
+		|| TclObjTypeHasProc(v, indexProc)) {
 	    return NULL;
 	}
 	if (i > 0 && !SimpleFieldType(tp)) {
@@ -6352,4 +6355,639 @@ TclTypedVarFlagsOp(int flags)
 	return TCLTV_LAPPEND;
     }
     return (flags & TCL_APPEND_VALUE) ? TCLTV_APPEND : 0;
+}
+
+/* --------------------------------------------------------------------
+ * Le profil d'un chemin (v18m)
+ *
+ *	Même méthode que TclExprProfile : ce que le chemin fait, tiré de sa
+ *	compilation (l'ensemble de chemins et sa forme) et, si on le donne,
+ *	du type DÉCLARÉ du conteneur (un contrat : toujours vrai, rien n'est
+ *	deviné de la valeur). Diagnostic seul.
+ *
+ *	Le texte est celui de la source, $name(TEXTE) : les substitutions
+ *	($i, [(…)], [cmd]) y sont repérées comme Tcl le ferait, et deviennent
+ *	des portées opaques, comme à l'exécution ; on garde leur texte.
+ * -------------------------------------------------------------------- */
+
+/* longueur de [ … ] en p (crochets compris), -1 et un message sinon */
+static Tcl_Size
+PPBracketLen(Tcl_Interp *interp, const char *p, const char *end)
+{
+    Tcl_Parse nested;
+    const char *src = p + 1;
+
+    while (1) {
+	if (Tcl_ParseCommand(interp, src, end - src, 1, &nested) != TCL_OK) {
+	    return -1;
+	}
+	src = nested.commandStart + nested.commandSize;
+	if (nested.term < end && *nested.term == ']' && !nested.incomplete) {
+	    Tcl_FreeParse(&nested);
+	    return src - p;
+	}
+	Tcl_FreeParse(&nested);
+	if (src >= end) {
+	    if (interp != NULL) {
+		Tcl_SetObjResult(interp, Tcl_NewStringObj(
+			"missing close-bracket", -1));
+	    }
+	    return -1;
+	}
+    }
+}
+
+/* ce qu'une substitution lit : {text T kind var|expr|command ...} */
+static Tcl_Obj *
+PPSubstProfile(Tcl_Interp *interp, const char *p, Tcl_Size n)
+{
+    Tcl_Obj *d = Tcl_NewDictObj(), *reads = Tcl_NewListObj(0, NULL);
+
+    TclDictPut(NULL, d, "text", Tcl_NewStringObj(p, n));
+    if (*p == '$') {
+	Tcl_Parse parse;
+
+	TclDictPut(NULL, d, "kind", Tcl_NewStringObj("var", -1));
+	if (Tcl_ParseVarName(NULL, p, n, &parse, 0) == TCL_OK) {
+	    if (parse.numTokens > 1) {
+		Tcl_Token *t = parse.tokenPtr + 1;
+
+		Tcl_ListObjAppendElement(NULL, reads,
+			Tcl_NewStringObj(t->start, t->size));
+		if (parse.tokenPtr[0].numComponents > 1) {
+		    TclDictPut(NULL, d, "kind",
+			    Tcl_NewStringObj("array element", -1));
+		}
+	    }
+	    Tcl_FreeParse(&parse);
+	}
+    } else {
+	/* [ … ] : une expression ((E) de la TIP 759, ou expr {E}), ou une
+	 * commande quelconque */
+	const char *b = p + 1, *e = p + n - 1, *eb = NULL, *ee = NULL;
+	Tcl_Obj *prof = NULL;
+
+	while (b < e && isspace(UCHAR(*b))) {
+	    b++;
+	}
+	while (e > b && isspace(UCHAR(e[-1]))) {
+	    e--;
+	}
+	if (b < e && *b == '(' && e[-1] == ')') {
+	    eb = b;
+	    ee = e;
+	} else if (e - b > 5 && strncmp(b, "expr", 4) == 0
+		&& isspace(UCHAR(b[4]))) {
+	    const char *q = b + 4;
+
+	    while (q < e && isspace(UCHAR(*q))) {
+		q++;
+	    }
+	    if (q < e && *q == '{' && e[-1] == '}') {
+		eb = q + 1;
+		ee = e - 1;
+	    }
+	}
+	if (eb != NULL) {
+	    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+
+	    TclDictPut(NULL, d, "kind", Tcl_NewStringObj("expr", -1));
+	    if (TclExprProfile(interp, eb, ee - eb, &prof) == TCL_OK) {
+		Tcl_Obj *r = NULL, *pu = NULL;
+
+		Tcl_IncrRefCount(prof);
+		TclDictGet(NULL, prof, "reads", &r);
+		TclDictGet(NULL, prof, "pure", &pu);
+		if (r != NULL) {
+		    Tcl_DecrRefCount(reads);
+		    reads = Tcl_DuplicateObj(r);
+		}
+		TclDictPut(NULL, d, "pure", pu ? pu : Tcl_NewBooleanObj(0));
+		Tcl_DecrRefCount(prof);
+	    } else {
+		TclDictPut(NULL, d, "pure", Tcl_NewBooleanObj(0));
+	    }
+	    Tcl_RestoreInterpState(interp, st);
+	} else {
+	    const char *q = b;
+
+	    while (q < e && !isspace(UCHAR(*q))) {
+		q++;
+	    }
+	    TclDictPut(NULL, d, "kind", Tcl_NewStringObj("command", -1));
+	    TclDictPut(NULL, d, "command", Tcl_NewStringObj(b, q - b));
+	    TclDictPut(NULL, d, "pure", Tcl_NewBooleanObj(0));
+	}
+    }
+    TclDictPut(NULL, d, "reads", reads);
+    return d;
+}
+
+/*
+ * Le texte source d'un index en objet pathindex : les substitutions sont
+ * des portées (gardant leur texte) ; leurs profils vont dans substs.
+ */
+static Tcl_Obj *
+PPSourceIndex(Tcl_Interp *interp, const char *text, Tcl_Size len,
+	Tcl_Obj *substs)
+{
+    const char *p = text, *end = text + len, *lit = text;
+    Tcl_Obj **parts = (Tcl_Obj **) Tcl_Alloc((2 * len + 2) * sizeof(Tcl_Obj *));
+    char *flags = (char *) Tcl_Alloc(2 * len + 2);
+    Tcl_Size np = 0, i;
+    Tcl_Obj *res = NULL;
+
+    while (p < end) {
+	if (*p == '$' || *p == '[') {
+	    Tcl_Size n;
+
+	    if (*p == '$') {
+		Tcl_Parse parse;
+
+		if (Tcl_ParseVarName(interp, p, end - p, &parse, 0)
+			!= TCL_OK) {
+		    goto done;
+		}
+		n = parse.tokenPtr[0].size;
+		Tcl_FreeParse(&parse);
+		if (n <= 1) {
+		    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+			    "a \"$\" without a variable name", -1));
+		    goto done;
+		}
+	    } else if ((n = PPBracketLen(interp, p, end)) < 0) {
+		goto done;
+	    }
+	    if (p > lit) {
+		parts[np] = Tcl_NewStringObj(lit, p - lit);
+		flags[np++] = 0;
+	    }
+	    parts[np] = Tcl_NewStringObj(p, n);
+	    flags[np++] = 1;
+	    Tcl_ListObjAppendElement(NULL, substs, PPSubstProfile(interp, p, n));
+	    p += n;
+	    lit = p;
+	} else if (*p == '\\' && p + 1 < end) {
+	    p += 2;
+	} else {
+	    p++;
+	}
+    }
+    if (p > lit || np == 0) {
+	parts[np] = Tcl_NewStringObj(lit, p - lit);
+	flags[np++] = 0;
+    }
+    res = TclPathIndexNew(parts, np, flags);
+
+  done:
+    for (i = 0; i < np; i++) {
+	TclDiscard(parts[i]);
+    }
+    Tcl_Free(parts);
+    Tcl_Free(flags);
+    return res;
+}
+
+/* le texte d'un pas, comme on l'écrirait */
+static Tcl_Obj *
+PPStepText(const IndexStep *s)
+{
+    switch (s->kind) {
+    case IS_KEY:
+	return Tcl_ObjPrintf("'%s'", Tcl_GetString(s->a));
+    case IS_TAG:
+	return Tcl_ObjPrintf("\"%s\"", Tcl_GetString(s->a));
+    case IS_ALL:
+	return Tcl_NewStringObj("*", 1);
+    case IS_RANGE:
+	if (s->wstarts != NULL) {
+	    Tcl_Obj *o = Tcl_ObjPrintf("(%s):%s",
+		    Tcl_GetString(s->wstarts), Tcl_GetString(s->wbound));
+	    Tcl_Size k, n;
+	    Tcl_Obj **ev;
+
+	    /* (0 1):b : écrit (0,1):b */
+	    if (Tcl_ListObjGetElements(NULL, s->wstarts, &n, &ev) == TCL_OK) {
+		TclDiscard(o);
+		o = Tcl_NewStringObj("(", 1);
+		for (k = 0; k < n; k++) {
+		    Tcl_AppendPrintfToObj(o, "%s%s", k ? "," : "",
+			    Tcl_GetString(ev[k]));
+		}
+		Tcl_AppendPrintfToObj(o, "):%s", Tcl_GetString(s->wbound));
+	    }
+	    if (s->c != NULL) {
+		Tcl_AppendPrintfToObj(o, ":%s", Tcl_GetString(s->c));
+	    }
+	    return o;
+	}
+	if (s->c != NULL) {
+	    return Tcl_ObjPrintf("%s:%s:%s", Tcl_GetString(s->a),
+		    Tcl_GetString(s->b), Tcl_GetString(s->c));
+	}
+	return Tcl_ObjPrintf("%s:%s", Tcl_GetString(s->a), Tcl_GetString(s->b));
+    default:
+	return Tcl_DuplicateObj(s->a);
+    }
+}
+
+/* un texte venu d'une substitution ($ ou [ : impossibles dans un nom) */
+static int
+PPSubstituted(Tcl_Obj *o)
+{
+    const char *s = (o != NULL) ? Tcl_GetString(o) : "";
+
+    return strchr(s, '$') != NULL || strchr(s, '[') != NULL;
+}
+
+/* les feuilles (cases scalaires) d'un type, à plat ; 1 pour un scalaire */
+static int
+PPLeaves(TclType *tp)
+{
+    size_t st, off[64];
+    int size[64], fl[64], k;
+
+    if (tp == NULL) {
+	return -1;
+    }
+    if (tp->kind == TCLT_INT || tp->kind == TCLT_DOUBLE) {
+	return 1;
+    }
+    k = TclCompactFlat(tp, &st, 64, off, size, fl);
+    return k;
+}
+
+/*
+ * Un chemin, avec le type déclaré : le rôle de chaque pas, le type rendu,
+ * et la lecture (cases à pas fixe, vue sur les objets, rassemblement).
+ */
+static Tcl_Obj *
+PPPath(const IndexPath *p, TclType *tp)
+{
+    Tcl_Obj *d = Tcl_NewDictObj(), *steps = Tcl_NewListObj(0, NULL);
+    Tcl_Obj *text = Tcl_NewObj();
+    TclType *cur = tp, *listAt = NULL;
+    Tcl_Size k, firstMulti = -1, multi = 0, after = 0;
+    int leaf = 0, fixed = 1, dyn = 0, dynOff = 0, knownType = (tp != NULL);
+    const char *err = NULL;
+
+    for (k = 0; k < p->n; k++) {
+	const IndexStep *s = &p->step[k];
+	const char *role = "name";
+	int isMulti = (s->kind == IS_ALL || s->kind == IS_RANGE);
+	int sub = PPSubstituted(s->a) || PPSubstituted(s->b)
+		|| PPSubstituted(s->c);
+
+	if (k > 0) {
+	    Tcl_AppendToObj(text, ".", 1);
+	}
+	{
+	    Tcl_Obj *st = PPStepText(s);
+
+	    Tcl_AppendObjToObj(text, st);
+	    TclDiscard(st);
+	}
+	dyn |= sub;
+	if (isMulti) {
+	    multi++;
+	}
+	if (firstMulti >= 0 && k > firstMulti) {
+	    after++;
+	    if (isMulti) {
+		fixed = 0;
+	    }
+	}
+	if (knownType && cur != NULL && err == NULL) {
+	    while (cur != NULL && cur->formOf != NULL && cur->kind == TCLT_VAR) {
+		cur = cur->formOf;
+	    }
+	    switch (cur->kind) {
+	    case TCLT_LIST:
+		role = (s->kind == IS_ALL) ? "all" : (s->kind == IS_RANGE)
+			? (s->wstarts != NULL ? "window" : "range")
+			: sub ? "index (substituted)" : "index";
+		if (isMulti && firstMulti < 0) {
+		    firstMulti = k;
+		    listAt = cur;
+		} else if (firstMulti >= 0 && !isMulti) {
+		    /* un indice dans une liste list(n) de la case : un
+		     * décalage fixe s'il est écrit en chiffres */
+		    int nl = PPLeaves(cur->elem);
+
+		    if (!sub && nl > 0 && IsIntegerName(Tcl_GetString(s->a))) {
+			leaf += atol(Tcl_GetString(s->a)) * nl;
+		    } else {
+			fixed = 0;
+		    }
+		}
+		cur = cur->elem;
+		break;
+	    case TCLT_PRODUCT:
+		if (s->kind == IS_ALL) {
+		    role = "all fields";
+		    cur = NULL;
+		} else if (s->kind == IS_NAME && !sub) {
+		    Tcl_Size f = TclTypeFieldIndex(cur, Tcl_GetString(s->a));
+		    Tcl_Size g;
+
+		    if (f < 0 && IsIntegerName(Tcl_GetString(s->a))) {
+			f = atol(Tcl_GetString(s->a));
+		    }
+		    if (f < 0 || f >= cur->nfields
+			    || cur->fields[f].type == NULL) {
+			err = "no such field";
+			cur = NULL;
+			break;
+		    }
+		    role = "field";
+		    if (firstMulti >= 0) {
+			for (g = 0; g < f; g++) {
+			    int nl = PPLeaves(cur->fields[g].type);
+
+			    if (nl < 0) {
+				fixed = 0;
+			    } else {
+				leaf += nl;
+			    }
+			}
+		    }
+		    cur = cur->fields[f].type;
+		} else if (sub && s->kind == IS_NAME) {
+		    /* un champ connu à l'exécution seulement : si tous les
+		     * champs ont le même type scalaire, le type rendu est
+		     * connu, et en cases le décalage seul est dynamique */
+		    Tcl_Size g;
+		    TclType *same = cur->nfields > 0 ? cur->fields[0].type : NULL;
+		    int scal = 1;
+
+		    role = "field (substituted)";
+		    for (g = 0; g < cur->nfields; g++) {
+			if (cur->fields[g].type != same) {
+			    same = NULL;
+			}
+			if (PPLeaves(cur->fields[g].type) != 1) {
+			    scal = 0;
+			}
+		    }
+		    if (scal) {
+			dynOff = 1;
+		    } else {
+			fixed = 0;
+		    }
+		    cur = same;
+		} else {
+		    role = "field";
+		    cur = NULL;
+		    fixed = 0;
+		}
+		break;
+	    case TCLT_DICT:
+		role = (s->kind == IS_ALL) ? "all values" : "key";
+		cur = cur->elem;
+		fixed = 0;
+		break;
+	    case TCLT_SUM:
+		role = "variant";
+		cur = NULL;
+		fixed = 0;
+		break;
+	    default:
+		err = "a scalar is not indexable";
+		cur = NULL;
+		break;
+	    }
+	} else if (knownType) {
+	    role = "?";
+	}
+	Tcl_ListObjAppendElement(NULL, steps, Tcl_NewStringObj(role, -1));
+	Tcl_ListObjAppendElement(NULL, steps, PPStepText(s));
+    }
+    TclDictPut(NULL, d, "path", text);
+    TclDictPut(NULL, d, "steps", steps);
+    TclDictPut(NULL, d, "kind", Tcl_NewStringObj(multi == 0 ? "scalar"
+	    : multi == 1 ? "column" : "nested", -1));
+    if (dyn) {
+	TclDictPut(NULL, d, "substituted", Tcl_NewBooleanObj(1));
+    }
+    if (!knownType) {
+	return d;
+    }
+    if (err != NULL) {
+	TclDictPut(NULL, d, "error", Tcl_NewStringObj(err, -1));
+	return d;
+    }
+    TclDictPut(NULL, d, "type", Tcl_NewStringObj(cur && cur->name
+	    ? cur->name : "?", -1));
+    if (listAt != NULL) {
+	TclType *et = listAt->elem;
+	int compact = listAt->compactWanted
+		|| (et != NULL && et->compactWanted);
+	const IndexStep *ms = &p->step[firstMulti];
+	Tcl_Obj *rd;
+
+	if (compact && et != NULL) {
+	    size_t stride, off[64];
+	    int size[64], fl[64], nl = TclCompactFlat(et, &stride, 64, off,
+		    size, fl);
+	    int nres = PPLeaves(cur);
+
+	    if (nl < 0) {
+		rd = Tcl_NewStringObj("per element (cells without a flat "
+			"layout)", -1);
+	    } else if (!fixed) {
+		rd = Tcl_NewStringObj("per element", -1);
+	    } else if (dynOff) {
+		rd = Tcl_ObjPrintf("cells stride %d, offset at run time "
+			"(substituted field)", (int) stride);
+	    } else if (nres == 1 && leaf < nl) {
+		rd = Tcl_ObjPrintf("cells stride %d offset %d %s(%d)",
+			(int) stride, (int) off[leaf], fl[leaf] ? "double"
+			: "int", size[leaf] * 8);
+	    } else {
+		rd = Tcl_ObjPrintf("cells stride %d offset %d, %d leaves",
+			(int) stride, (int) (leaf < nl ? off[leaf] : 0), nres);
+	    }
+	} else if (after == 0) {
+	    rd = Tcl_NewStringObj(PPLeaves(et) > 0
+		    ? "elements (cells if the value is compact)" : "elements",
+		    -1);
+	} else {
+	    rd = Tcl_NewStringObj("gather", -1);
+	}
+	TclDictPut(NULL, d, "read", rd);
+	if (ms->kind == IS_RANGE) {
+	    TclDictPut(NULL, d, "step", ms->c == NULL ? Tcl_NewIntObj(1)
+		    : PPSubstituted(ms->c) ? Tcl_ObjPrintf("%s (substituted)",
+		    Tcl_GetString(ms->c)) : Tcl_DuplicateObj(ms->c));
+	}
+    } else if (multi == 0) {
+	TclDictPut(NULL, d, "read", Tcl_NewStringObj("scalar", -1));
+    } else {
+	TclDictPut(NULL, d, "read", Tcl_NewStringObj("per element", -1));
+    }
+    return d;
+}
+
+/* la forme, en liste imbriquée des numéros de chemins */
+static Tcl_Obj *
+PPShape(const Shape *sh)
+{
+    Tcl_Obj *l;
+    Tcl_Size i;
+
+    if (sh->leaf >= 0) {
+	return Tcl_NewWideIntObj(sh->leaf);
+    }
+    l = Tcl_NewListObj(0, NULL);
+    for (i = 0; i < sh->n; i++) {
+	Tcl_ListObjAppendElement(NULL, l, PPShape(&sh->kid[i]));
+    }
+    return l;
+}
+
+int
+TclPathProfile(
+    Tcl_Interp *interp,
+    const char *text,
+    Tcl_Size len,
+    TclType *tp,		/* type déclaré du conteneur, ou NULL */
+    Tcl_Obj **profilePtr)
+{
+    Tcl_Obj *substs = Tcl_NewListObj(0, NULL), *idx, *d, *paths, *reads;
+    PathSet set;
+    Tcl_Size i, ncol = 0, nscal = 0, nwin = 0, ns;
+    Tcl_Obj **sv;
+    const char *form, *worst = "scalar";
+
+    Tcl_IncrRefCount(substs);
+    idx = PPSourceIndex(interp, text, len, substs);
+    if (idx == NULL) {
+	Tcl_DecrRefCount(substs);
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(idx);
+    if (CompileIndex(interp, Tcl_GetString(idx), idx, &set) != TCL_OK) {
+	Tcl_DecrRefCount(idx);
+	Tcl_DecrRefCount(substs);
+	return TCL_ERROR;
+    }
+    d = Tcl_NewDictObj();
+    paths = Tcl_NewListObj(0, NULL);
+    for (i = 0; i < set.n; i++) {
+	Tcl_Obj *pd = PPPath(&set.path[i], tp), *k = NULL, *r = NULL;
+	Tcl_Size j;
+
+	Tcl_ListObjAppendElement(NULL, paths, pd);
+	TclDictGet(NULL, pd, "kind", &k);
+	if (strcmp(Tcl_GetString(k), "scalar") == 0) {
+	    nscal++;
+	} else if (strcmp(Tcl_GetString(k), "column") == 0) {
+	    ncol++;
+	}
+	for (j = 0; j < set.path[i].n; j++) {
+	    nwin += (set.path[i].step[j].wstarts != NULL);
+	}
+	if (TclDictGet(NULL, pd, "error", &r) == TCL_OK && r != NULL) {
+	    worst = "error";
+	} else if (strcmp(worst, "error") != 0
+		&& TclDictGet(NULL, pd, "read", &r) == TCL_OK && r != NULL) {
+	    const char *rs = Tcl_GetString(r);
+
+	    /* le pire : scalaire < cases < éléments < rassemblement < par
+	     * élément */
+	    static const char *const order[] = {
+		"scalar", "cells", "elements", "gather", "per element", NULL
+	    };
+	    int a = 0, b = 0;
+
+	    while (order[a] != NULL && strncmp(rs, order[a],
+		    strlen(order[a])) != 0) {
+		a++;
+	    }
+	    while (order[b] != NULL && strcmp(worst, order[b]) != 0) {
+		b++;
+	    }
+	    if (order[a] != NULL && a > b) {
+		worst = order[a];
+	    }
+	}
+    }
+    if (!set.multi && set.n == 1) {
+	form = "scalar";
+    } else if (nscal == set.n) {
+	form = "tuple";
+    } else if (ncol == set.n && nwin == set.n) {
+	form = "window";
+    } else if (ncol == set.n) {
+	form = set.n == 1 ? "column" : "columns";
+    } else {
+	form = "nested";
+    }
+    TclDictPut(NULL, d, "shape", Tcl_NewStringObj(form, -1));
+    TclDictPut(NULL, d, "count", Tcl_NewWideIntObj(set.n));
+    TclDictPut(NULL, d, "tree", PPShape(&set.shape));
+    if (tp != NULL) {
+	TclDictPut(NULL, d, "read", Tcl_NewStringObj(worst, -1));
+    }
+    /* les variables lues par les substitutions */
+    reads = Tcl_NewListObj(0, NULL);
+    Tcl_ListObjGetElements(NULL, substs, &ns, &sv);
+    for (i = 0; i < ns; i++) {
+	Tcl_Obj *r = NULL, **rv;
+	Tcl_Size nr, j;
+
+	TclDictGet(NULL, sv[i], "reads", &r);
+	if (r != NULL && Tcl_ListObjGetElements(NULL, r, &nr, &rv) == TCL_OK) {
+	    for (j = 0; j < nr; j++) {
+		Tcl_Size nn, q;
+		Tcl_Obj **xv;
+		int seen = 0;
+
+		Tcl_ListObjGetElements(NULL, reads, &nn, &xv);
+		for (q = 0; q < nn; q++) {
+		    seen |= (strcmp(Tcl_GetString(xv[q]),
+			    Tcl_GetString(rv[j])) == 0);
+		}
+		if (!seen) {
+		    Tcl_ListObjAppendElement(NULL, reads, rv[j]);
+		}
+	    }
+	}
+    }
+    TclDictPut(NULL, d, "reads", reads);
+    TclDictPut(NULL, d, "substs", substs);
+    TclDictPut(NULL, d, "paths", paths);
+    SetFree(&set);
+    Tcl_DecrRefCount(idx);
+    Tcl_DecrRefCount(substs);
+    *profilePtr = d;
+    return TCL_OK;
+}
+
+/* ::tcl::unsupported::pathprofile INDEX ?TYPE? (v18m) */
+int
+TclPathProfileObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Tcl_Obj *d;
+    Tcl_Size len, tl;
+    const char *s, *t;
+    TclType *tp = NULL;
+
+    if (objc != 2 && objc != 3) {
+	Tcl_WrongNumArgs(interp, 1, objv, "index ?type?");
+	return TCL_ERROR;
+    }
+    if (objc == 3) {
+	t = Tcl_GetStringFromObj(objv[2], &tl);
+	if ((tp = TclTypeParse(interp, t, tl)) == NULL) {
+	    return TCL_ERROR;
+	}
+    }
+    s = Tcl_GetStringFromObj(objv[1], &len);
+    if (TclPathProfile(interp, s, len, tp, &d) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
 }
