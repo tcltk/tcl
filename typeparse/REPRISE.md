@@ -337,6 +337,18 @@ autres :
   nœuds non lus sont calculés (on ne peut pas les retirer : une racine d'un négatif non lue
   fait échouer le corps) ; `SLDepsOk` cherche le nom à chaque appel quand l'espace de noms
   n'est pas celui du cadre.
+* *Procédures vectorisées* (4 décembre, fait) : voie `procs` de `TclVecEachloop` (la
+  première), `VecProcLoop` : `lmap x $L {f ARG …}` (`VecPCallParse`, dans la case du corps ;
+  `VecPCallForm` à la compilation : f doit être une procédure typée à ce moment). Éléments
+  vérifiés comme la ligne droite avant la liaison (`SLWordCheck`), valeurs en objets lues à
+  plat (`SLFlatten`), graphe par blocs de 32 (`SLNodesRunN` ; puissance et fonctions un
+  élément à la fois par `SLNodesRun`), résultats par `SLResultObj` (commun avec `SLRun`).
+  Variable de boucle : `VecPlainVar` ; variables lues : sans trace. Fuzz `fzvp` (local).
+  Mesures : 1 000 matrices, `vonmises` (91 opérations) 7,6 ms → 0,49 ms ; petites
+  procédures (cross, nrm, cmul) ×1,7 à ×2 : les objets (lire les éléments, faire les
+  résultats) dominent. Pistes : `foreach … {lappend r [f …]}`, un pli (`max`, `+`) sur le
+  résultat sans le faire en objets, plusieurs variables de boucle, une collection en cases
+  lue directement (sans ses éléments en objets).
 * *Le graphe de forme vient de l'analyseur d'expr* (4 décembre, fait) : à la compilation
   du corps (`TclSetByteCodeFromAny`, ou la branche TIP 759 de `TclCompileScript`), patch
   `procs-graphe-forme.patch`, `TclTypedProcShapeAux` fait le graphe de forme (`SLShape` :

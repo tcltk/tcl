@@ -1688,6 +1688,25 @@ une expression (des blancs après la parenthèse fermante : le corps lui-même �
 ligne droite. Demande le patch `noyau/procs-graphe-forme.patch` (l'appel dans la compilation
 du corps).
 
+**Procédures vectorisées (v18m).** Un `lmap` dont le corps est un seul appel d'une procédure
+typée en ligne droite, la variable de boucle passée en argument, est vectorisé : le graphe de
+la procédure (avec ce qu'elle développe) est calculé par blocs de 32 éléments, nœud par nœud
+sur tout le bloc, sans appel par élément ; chaque résultat est fait comme la procédure le
+rendrait.
+
+    type def mat3s list.mat3
+    set {mat3s}FT {*}$Fs                       ;# une collection typée, faite une fois
+    lmap F $FT {vonmises $F $lambda $mu}       ;# 1 000 points : 0,49 ms, contre 7,6 ms
+
+Les autres arguments sont des variables (lues une fois) ou des nombres flottants écrits. Le
+sens de la boucle est gardé : chaque élément doit entrer tel quel dans son champ (une valeur
+typée de ce type même, comme les éléments d'une collection typée ; un nombre flottant pour un
+`{double}`) ; au moindre écart — une liste nue, un élément d'un autre type, un entier, une
+variable absente, un calcul refusé (division par zéro), une trace sur la procédure ou sur une
+des variables — rien n'est fait et la boucle ordinaire s'exécute (avec ses erreurs). À la
+fin, la variable de boucle vaut le dernier élément. La procédure doit exister (et être typée)
+quand la boucle est compilée. `TCL_TYPE_NOVECLOOP=1` l'éteint.
+
 `::tcl::unsupported::straight -graph PROC` rend le graphe exécuté, lisible par un script :
 
     ::tcl::unsupported::straight -graph triple       ;# [dot $u [cross $v $w]]

@@ -24,6 +24,7 @@ entre les feuilles, procédures développées (`ops` : les opérations calculée
 | solide : invariants, von Mises     | 2,26 µs   | 4,20 µs | 0,69 µs      | ×3,3 |  42 |
 | 1 000 points F → E → S → von Mises | 7,01 ms   | 15,8 ms | 3,98 ms      | ×1,8 |     |
 | … en une procédure (développées)   | 7,01 ms   |         | 2,67 ms      | ×2,6 |  91 |
+| … vectorisée, `lmap F $FT {vonmises $F …}` | 7,61 ms | | 0,49 ms | ×15,6 | 91 |
 
 L'inverse est écrit comme dans le livre, le déterminant répété dans les 9 éléments : il n'est
 calculé qu'une fois (42 opérations au lieu d'environ 160). Écrit avec `det = …;`, un renommage reconnu en ligne
@@ -40,3 +41,8 @@ ligne droite de `inv3x` : 41 opérations, sans appel. La version ordinaire, qui 
 `cross_tcl` et `dot_tcl`, coûte presque deux fois l’écriture à plat (4,8 µs). `vonmises` compose
 `green`, `hooke` et `invariants` en une procédure : une ligne droite de 91 opérations par
 point.
+
+`chaine2` vectorise la même chaîne : `lmap F $FT {vonmises $F $lambda $mu}` sur une collection
+typée de matrices (`list.mat3`) ; le graphe de `vonmises` est calculé par blocs de 32 points,
+sans appel par point. Faire la collection typée coûte, une fois, 0,59 ms : même en la comptant,
+×7 sur le Tcl ordinaire.
