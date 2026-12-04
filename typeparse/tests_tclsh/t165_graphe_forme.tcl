@@ -38,3 +38,20 @@ puts "  instr : [::tcl::unsupported::straight instr]"
 puts "== -graph sur une procédure refusée : le rapport"
 puts "  [::tcl::unsupported::straight -graph chaine]"
 puts "  [catch {::tcl::unsupported::straight -graphe inv2} e] $e"
+puts "== le raccourci imbriqué \[( E )\] (TIP 759)"
+proc {double}dbl {{double}x} {( 2.0*$x )}
+proc {m2}r1 {{m2}m} {( ((a,b),(c,d)) = $m; (([( $a + 1.0 )] * 2.0, $b), ($c, $d)) )}
+proc {m2}r2 {{m2}m} {( ((a,b),(c,d)) = $m; (([dbl [( $a + 1.0 )]], $b), ($c, $d)) )}
+proc {m2}r3 {{m2}m} {( ((a,b),(c,d)) = $m; e = [( $a*$d )]; (($e, $b), ($c, $d)) )}
+proc {m2}r4 {{m2}m} {( ((a,b),(c,d)) = $m; ([( $a, $b )], ($c, $d)) )}
+proc {m2}r5 {{m2}m} {( ((a,b),(c,d)) = $m; (([( $a > 0.0 )], $b), ($c, $d)) )}
+proc {m2}r6 {{m2}m} {( ((a,b),(c,d)) = $m; (([dbl [( 1 + 2 )]], $b), ($c, $d)) )}
+proc {m2}r7 {{m2}m} {( ((a,b),(c,d)) = $m; (([ ( $a + 1.0 ) ], $b), ($c, $d)) )}
+foreach p {r1 r2 r3 r4 r5 r6 r7} {
+    set s [::tcl::unsupported::straight $p]
+    set v1 [list [catch {$p $M} e] $e]
+    set ::env(TCL_TYPE_NOSTRAIGHT) 1
+    set v2 [list [catch {$p $M} e] $e]
+    unset ::env(TCL_TYPE_NOSTRAIGHT)
+    puts "  $p : [expr {$v1 eq $v2 ? "=" : "≠"}] $v1 : $s"
+}

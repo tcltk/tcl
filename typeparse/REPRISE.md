@@ -337,6 +337,20 @@ autres :
   nœuds non lus sont calculés (on ne peut pas les retirer : une racine d'un négatif non lue
   fait échouer le corps) ; `SLDepsOk` cherche le nom à chaque appel quand l'espace de noms
   n'est pas celui du cadre.
+* *Raccourci imbriqué `[( E )]`* (4 décembre, fait) : dans une expression, `Tcl_ParseExpr`
+  rend un jeton `SUB_EXPR` **sans composant** (texte `[( … )]`) — le même code de jeton que
+  le nœud intérieur à composants : remarque de l'utilisateur, à trancher pour la TIP (un type
+  `TCL_TOKEN_EXPR_SUBST`, ou un `SUB_EXPR` qui garde l'arbre de l'expression) ; dans un mot de
+  commande (`Tcl_ParseCommand` avec l'interpréteur), un composant `SUB_EXPR` ; dans un corps,
+  la commande `[( E )]` (`SHShorthandCmd`). Les trois sont relus par `SHShorthand`
+  (`Tcl_ParseExpr` du texte `( E )`) ; un argument calculé passe par `SHWhole` (défaut :
+  `SHScalar`). t165 (r1–r7), fuzz `fzshort`, `fzinl2` (locaux).
+* *Arbre canonique des expressions* (document de l'utilisateur, « Canonical expressions »,
+  novembre 2026 ; décidé le 4 décembre) : `::tcl::expr::parse` et `::tcl::expr::format` en C,
+  depuis l'arbre d'expr (les jetons de `Tcl_ParseExpr`, comme le graphe de forme), arbre de
+  triplets `{L op R}`, `{{} - X}`, `{{} f ARGS}`, `{{} () ELEMENTS}`, `{C ? {A : B}}`, garantie
+  d'aller-retour ; puis le graphe de forme fait depuis l'arbre canonique (partage par la forme
+  canonique, table de hachage) ; puis `type map` ; la dérivation symbolique ensuite.
 * *Procédures vectorisées* (4 décembre, fait) : voie `procs` de `TclVecEachloop` (la
   première), `VecProcLoop` : `lmap x $L {f ARG …}` (`VecPCallParse`, dans la case du corps ;
   `VecPCallForm` à la compilation : f doit être une procédure typée à ce moment). Éléments
