@@ -1,0 +1,21 @@
+== formes
+  produit de matrices (ligne par ligne)    =  imbriquée
+  une ligne × la transposée                =  imbriquée
+  norme de chaque ligne                    =  imbriquée
+  deux départs, deux cumuls                =  imbriquée
+  départ par variable, valeur fixe lue     =  imbriquée
+  matrice en cases                         =  imbriquée
+  s = $x (valeur gardée telle quelle)      =  imbriquée
+  4×4 : translation ∘ rotation             =  imbriquée
+  4×4 appliquée à un point                 =  imbriquée
+  3×3 (sous le seuil)                      =  ordinaire
+== refusées ou rendues
+  entiers                                  =  ordinaire
+  départ entier (set s 0)                  =  ordinaire
+  longueurs diverses                       =  ordinaire
+  lignes de longueurs diverses             =  ordinaire
+  division par zéro                        =  ordinaire
+  trace sur s                              =  ordinaire
+  la ligne lue comme un nombre             =  ordinaire
+== régression : lappend dans un corps de foreach
+  -2.0 1.0 4.0 -4.0 -1.0 | 0.0 0.5 1.0 1.5 2.0

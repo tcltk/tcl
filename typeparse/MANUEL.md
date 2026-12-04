@@ -1346,6 +1346,39 @@ Une limite de commandes ou de temps sur l'interpréteur (`interp limit`) rend la
 boucle ordinaire, qui les compte et les vérifie à chaque tour (`for`, `foreach`, `lmap`, et les
 corps en ligne droite).
 
+**Les boucles imbriquées (v18m).** Un `lmap` dont le corps est un pli :
+
+    lmap cb $T {
+        set s 0.0
+        foreach x $ra y $cb {set s [expr {$s + $x*$y}]}
+        set s
+    }
+
+(une ou plusieurs valeurs de départ `set s NOMBRE` ou `set s $v`, une boucle `foreach` dont les
+listes sont la variable de la boucle extérieure — une ligne — ou des listes fixes, un corps
+intérieur flottant, puis `set s`) se fait d'un trait : les lignes sont rassemblées une fois en
+un tableau de doubles, le corps intérieur compilé une fois (le programme flottant, par blocs
+s'il s'y prête), et chaque pli intérieur se fait sans interprète ni objet par tour. Les
+variables valent ensuite ce qu'elles vaudraient après la boucle ordinaire. Toutes les valeurs
+doivent être des doubles (un départ `set s 0` entier, une ligne d'entiers : la boucle
+ordinaire) ; les lignes peuvent être en cases. Produit de matrices `lmap ra $A {lmap cb $T
+{…}}` (meilleur de 5) :
+
+| n | boucle ordinaire | chaque pli seul | imbriquée |
+|---|---|---|---|
+| 8 | 121 µs | 127 µs | 27 µs |
+| 16 | 692 µs | 521 µs | 82 µs |
+| 32 | 4 480 µs | 2 124 µs | 324 µs |
+| 64 | 31 852 µs | 9 484 µs | 1 764 µs |
+
+Au-dessous de 12 éléments en tout (lignes × colonnes), la boucle ordinaire : mesuré, un 3×3
+(9) va aussi vite d'une façon que de l'autre (9,9 contre 10,0 µs), un 4×4 2,4 fois plus vite
+(21,1 contre 8,7 µs) — les transformations affines de l'espace en coordonnées homogènes
+(rotation, translation : composition de deux 4×4, ou une 4×4 appliquée à un point). Pour un
+3×3 fixe, l'écriture déroulée en ligne droite (`matmul@ari`, 1,3 µs) reste la meilleure. `mapreport` dit
+`pass nest` ; `TCL_TYPE_NONEST=1` l'éteint. Pas encore : un `foreach` extérieur qui collecte
+par `lappend`, les boucles `for` imbriquées de l'écriture naïve.
+
 Seuils, mesurés en comptant l'essai lui-même : 12 tours pour un corps flottant qui lit par
 indice, 28 sinon. Avec un départ et une borne écrits (`for {set i 0} {$i < 5} …`), le nombre
 de tours est connu à la compilation et une boucle trop courte ne fait aucun essai ; avec une
