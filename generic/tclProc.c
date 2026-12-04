@@ -1880,9 +1880,26 @@ TclNRInterpProcCore(
 {
     Interp *iPtr = (Interp *) interp;
     Proc *procPtr = iPtr->varFramePtr->procPtr;
-    int result;
+    int result, tried = 0;
     CallFrame *freePtr;
     ByteCode *codePtr;
+
+    /*
+     * TIP 764 (v18m): when every argument is already of its field's type,
+     * the straight-line program runs on the call's words, before any local
+     * is made (TclTypedProcStraightArgs). Otherwise the arguments are bound
+     * and it may run after (below), unless it was tried and refused.
+     */
+
+    if (procPtr->typedSig != NULL && TclTypedProcStraightArgs(interp,
+	    procPtr->typedSig, procPtr->bodyPtr,
+	    iPtr->varFramePtr->objc - skip, iPtr->varFramePtr->objv + skip,
+	    &tried) == TCL_OK) {
+	freePtr = iPtr->framePtr;
+	Tcl_PopCallFrame(interp);	/* Pop but do not free. */
+	TclStackFree(interp, freePtr);	/* No compiledLocals yet. */
+	return TCL_OK;
+    }
 
     result = InitArgsAndLocals(interp, skip);
     if (result != TCL_OK) {
@@ -1900,7 +1917,7 @@ TclNRInterpProcCore(
      * (TclTypedProcStraight); TCL_CONTINUE means: run the body as usual.
      */
 
-    if (procPtr->typedSig != NULL && TclTypedProcStraight(interp,
+    if (procPtr->typedSig != NULL && !tried && TclTypedProcStraight(interp,
 	    procPtr->typedSig, procPtr->bodyPtr) == TCL_OK) {
 	freePtr = iPtr->framePtr;
 	Tcl_PopCallFrame(interp);	/* Pop but do not free. */
