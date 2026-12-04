@@ -13,3 +13,7 @@ trace      0.23 0.14
 redéfini   0.23 0.14 0.0 1.0
 limite     1 command count limit exceeded
 sans argument : 0.0
+== sous-expressions partagées entre les feuilles
+  1 inputs 4 parts 4 ops 9
+  {4.0 -1.0} {-7.0 2.0}
+  singulière : 0 {Inf -Inf} {-Inf Inf}

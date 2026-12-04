@@ -32,3 +32,14 @@ interp delete s
 for {set i 0} {$i < 300} {incr i} {cm $Z $W; sc $Z 1.5; cm {1 2} {3 4}}
 proc {double}compte {} {return 0.0}
 puts "sans argument : [compte]"
+
+puts "== sous-expressions partagées entre les feuilles"
+type def {-compact}m2 list(2).list(2).double
+# le déterminant écrit dans chaque feuille, des produits commutés
+proc {m2}inv2d {{m2}m} {( ((a,b),(c,d)) = $m;
+    (($d/($a*$d - $b*$c), -$b/($d*$a - $c*$b)),
+     (-$c/($a*$d - $b*$c), $a/($a*$d - $c*$b))) )}
+puts "  [::tcl::unsupported::straight inv2d]"
+set {m2}M2 {2.0 1.0} {7.0 4.0}
+puts "  [inv2d $M2]"
+puts "  singulière : [catch {inv2d {{1.0 2.0} {2.0 4.0}}} e] $e"

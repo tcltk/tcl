@@ -17,9 +17,9 @@
   f : = 0 {2.0 3.0 4.0} v3 cells
   f redéfinie : = 0 {2.0 4.0 6.0} v3 cells
 == affectation par tuples
-  mmt : 1 inputs 18 parts 9
-  inv2 : 1 inputs 4 parts 4
-  mixte : 1 inputs 10 parts 9
+  mmt : 1 inputs 18 parts 9 ops 45
+  inv2 : 1 inputs 4 parts 4 ops 0
+  mixte : 1 inputs 10 parts 9 ops 3
   faux1 : 0 why {this statement is not a tuple assignment PATTERN = $param of a parameter in cells} part { ((a,b),(d,e,f),(g,h,i)) = $m}
   faux2 : 0 why {this statement is not a tuple assignment PATTERN = $param of a parameter in cells} part { ((m,b,c),(d,e,f),(g,h,i)) = $m}
   faux3 : 0 why {this statement is not a tuple assignment PATTERN = $param of a parameter in cells} part { x = $m(0.0) * 2.0}
@@ -32,11 +32,11 @@
   une affectation scalaire : = 0 {{2.0 0.0 0.0} {0.0 0.0 0.0} {0.0 0.0 0.0}} matrix cells
   200 paires au hasard : 0 écarts
 == collections typées en objets
-  mo : 1 inputs 18 parts 9
-  mx : 1 inputs 18 parts 9
-  invo : 1 inputs 4 parts 4
-  milieu : 1 inputs 4 parts 2
-  lignes : 1 inputs 9 parts 9
+  mo : 1 inputs 18 parts 9 ops 45
+  mx : 1 inputs 18 parts 9 ops 45
+  invo : 1 inputs 4 parts 4 ops 0
+  milieu : 1 inputs 4 parts 2 ops 4
+  lignes : 1 inputs 9 parts 9 ops 1
   objets × objets : = 0 {{10.0 2.0 5.0} {22.0 5.0 14.0} {34.0 8.0 23.0}} m3o list
   cases × objets : = 0 {{10.0 2.0 5.0} {22.0 5.0 14.0} {34.0 8.0 23.0}} m3o list
   produits en objets : = 0 {{3.0 4.0} {1.0 2.0}} sego list

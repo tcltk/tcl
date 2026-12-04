@@ -1666,7 +1666,8 @@ défaire. Une constante entière dans une feuille (`1/2*$x`, `$x*$k` avec
 `{int}k`) la laisse au corps : la division entière ne se traduit pas.
 
 `::tcl::unsupported::straight PROC` dit si une procédure s'exécute ainsi :
-`1 inputs 18 parts 9`, ou `0 why …` avec la partie refusée :
+`1 inputs 18 parts 9 ops 45` (entrées, feuilles du tuple, opérations après partage), ou
+`0 why …` avec la partie refusée :
 
     ::tcl::unsupported::straight cmd
     # 0 why {this part is not a float computation on cells or {double}
@@ -1714,6 +1715,14 @@ l'appel, **avant la liaison** : aucune locale n'est créée. Sinon (une liste nu
 un `{double}`…), les arguments sont liés et vérifiés comme d'habitude, puis la ligne droite
 lit les locales. Un retour produit de flottants simples (`{cplx}`) est fait directement, sans
 repasser par le retour typé. Demande le patch `noyau/procs-avant-liaison.patch`.
+
+Les feuilles **partagent leurs calculs** : toutes sont compilées dans un seul graphe, où une
+sous-expression identique (même opération, mêmes opérandes ; `$a*$b` et `$b*$a` aussi, `+`
+et `*` étant commutatifs au bit près) n'est calculée qu'une fois. On peut donc écrire la formule
+du livre telle quelle : l'inverse 3×3 par la comatrice, le déterminant répété dans les 9
+éléments, fait 42 opérations au lieu d'environ 160 ; la déformation de Green, symétrique, ne
+calcule qu'une fois chaque terme. Les résultats sont ceux du corps, au bit près (mêmes
+opérations, même ordre ; l'associativité n'est pas touchée).
 
 Exemples : `exemples/ligne_droite/formules.tcl` — complexes, quaternions (produit de
 Hamilton, matrice de rotation), inverse 3×3 par la comatrice, et la déformation d'un solide

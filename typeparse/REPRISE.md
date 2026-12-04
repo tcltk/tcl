@@ -319,8 +319,12 @@ autres :
   (`TclTypedProcStraightArgs`, patch `procs-avant-liaison.patch`), et le retour direct d'un
   produit de flottants (`SLFlatProduct`) : produit complexe 1,32 → 0,73 µs (Tcl ordinaire
   0,80). Reste : la déclaration des locales quand on lie (`DeclareField`, ~0,08 µs par
-  argument) ; l'inverse 3×3 recalcule le déterminant dans chacune des 9 feuilles (pas de
-  sous-expression commune entre feuilles).
+  argument).
+* *Sous-expressions communes entre les feuilles* (4 décembre, fait) : un seul graphe de nœuds
+  pour toutes les feuilles (`SLNodeGet`, `SLNodeOf`, `SLNodesRun`), `+` et `*` aux opérandes
+  rangés ; l'inverse 3×3 passe de ~160 à 42 opérations (1,66 → 0,85 µs). Recherche linéaire
+  des nœuds à la compilation (une table de hachage si des corps de milliers de nœuds
+  apparaissent). Pas d'associativité ni de factorisation (changeraient les arrondis).
 * *Procédures typées enchaînées hors ligne droite* : la chaîne F → E → S → von Mises sur
   1 000 points coûte 17,4 ms typée sans ligne droite contre 7,9 ms en Tcl ordinaire (le
   retour typé puis la relecture de chaque matrice) ; 6,2 ms en ligne droite.
@@ -328,6 +332,23 @@ autres :
   typées en cases ; `=0` est le défaut (les passages notés « `TCL_TYPES_COMPACT=0` » plus haut
   testaient donc le défaut). Repassé le 3 décembre avec `=1` contre la v18m du matin : seuls
   t156, t157, t160 diffèrent (attendu), sans écart de résultat.
+
+**Pour la TIP 772 (affectation par tuples), noté le 4 décembre 2026.** Idées venues des
+formules en ligne droite (`exemples/ligne_droite/formules.tcl`), du ressort de la TIP 772 et
+non de la TIP 764 :
+* *Nommer à la fois une sous-structure et ses éléments* : `(r0:(a,b,c), r1:(d,e,f), r2) = $m`
+  (syntaxe à concevoir ; `nom:(motif)` semble bien) : `r0` la ligne, `a b c` ses éléments.
+* *Affecter un résultat intermédiaire*, scalaire ou tuple, déstructuré de la même manière
+  (`det = …;`, `((A,B,C),…) = (…);`) : en ligne droite, une case de calcul, sans coût.
+* *Formules du livre en procédures*, développées dans le corps qui les appelle (`[cross $u $v]`,
+  `dot`, `det2`) : l'équivalent des opérateurs utilisateur `\cross` de la TIP 759.
+Exemple visé, l'inverse 3×3 par les produits vectoriels des lignes (~41 opérations au lieu
+de ~160) :
+
+    proc {mat3}inv3 {{mat3}m} {( (r0:(a,b,c), r1, r2) = $m;
+        ((A,B,C), (D,E,F), (G,H,I)) = ([cross $r1 $r2], [cross $r2 $r0], [cross $r0 $r1]);
+        det = $a*$A + $b*$B + $c*$C;
+        (($A/$det, $D/$det, $G/$det), ($B/$det, $E/$det, $H/$det), ($C/$det, $F/$det, $I/$det)) )}
 
 **Ballet céleste (à garder en tête, 21 novembre 2026).** Faire de la démonstration
 Terre-Lune (`earthmoon.tcl`, matrices 4×4, opérateurs utilisateur `\name`) une application

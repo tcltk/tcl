@@ -28147,10 +28147,28 @@ typedef struct SLInput {
 } SLInput;
 
 typedef struct SLLeaf {
-    MDProg d;
+    MDProg d;			/* (plus utilisé depuis le partage) */
     int nvars;
-    int *map;			/* slot du programme -> entrée */
+    int *map;
+    int root;			/* v18m : le nœud qui donne la feuille */
 } SLLeaf;
+
+/*
+ * v18m : les feuilles partagent leurs calculs. Toutes les feuilles sont
+ * compilées dans un seul graphe de nœuds (numérotation des valeurs) : un
+ * nœud identique (même opération, mêmes opérandes) n'est créé qu'une fois,
+ * et calculé une fois à l'exécution, dans l'ordre de création. + et * sont
+ * commutatifs au bit près (IEEE 754) : leurs opérandes sont rangés. Le
+ * résultat de chaque feuille est celui de l'arbre (mêmes opérations, même
+ * ordre) ; les mêmes nœuds refusent (non fini, division par zéro...).
+ */
+typedef struct SLNode {
+    int op;			/* MD_VAR (a : l'entrée), MD_CONST (k),
+				 * MD_NEG, MD_ADD... MD_POW, MD_F1, MD_F2 */
+    int fn;			/* MD_F1, MD_F2 : la fonction */
+    int a, b;			/* les opérandes (nœuds) */
+    double k;
+} SLNode;
 
 typedef struct SLProg {
     Tcl_Obj *body;		/* le corps compilé (tenu) */
@@ -28174,6 +28192,10 @@ typedef struct SLProg {
     int nshape, capShape;	/* la forme du tuple rendu : -n un tuple de n
 				 * morceaux, k >= 0 la feuille k */
     int *shape;
+    int nnode, capNode;		/* v18m : le graphe partagé des feuilles */
+    SLNode *node;
+    int nops;			/* ... ses opérations (ni entrée ni
+				 * constante), pour le rapport */
 } SLProg;
 
 static void
@@ -28211,6 +28233,9 @@ SLFree(SLProg *p)
     }
     if (p->leaf != NULL) {
 	Tcl_Free(p->leaf);
+    }
+    if (p->node != NULL) {
+	Tcl_Free(p->node);
     }
     Tcl_Free(p);
 }
@@ -28632,12 +28657,167 @@ SLArgOf(TclTypedSig *sig, const char *name, Tcl_Size len)
 /* une feuille : $P(chemin) et $d remplacés par $slK, puis le programme */
 static int
 SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
+	const char *e);
+
+/* Le nœud (op, fn, a, b, k) : l'existant s'il y en a un, sinon un nouveau. */
+static int
+SLNodeGet(SLProg *p, int op, int fn, int a, int b, double k)
+{
+    int i;
+
+    if ((op == MD_ADD || op == MD_MUL) && a > b) {
+	int t = a;			/* commutatifs au bit près */
+
+	a = b;
+	b = t;
+    }
+    for (i = 0; i < p->nnode; i++) {
+	const SLNode *n = &p->node[i];
+
+	if (n->op == op && n->fn == fn && n->a == a && n->b == b
+		&& memcmp(&n->k, &k, sizeof(double)) == 0) {
+	    return i;
+	}
+    }
+    if (p->nnode == p->capNode) {
+	p->capNode = p->capNode ? 2 * p->capNode : 64;
+	p->node = (SLNode *) Tcl_Realloc(p->node,
+		p->capNode * sizeof(SLNode));
+    }
+    p->node[p->nnode].op = op;
+    p->node[p->nnode].fn = fn;
+    p->node[p->nnode].a = a;
+    p->node[p->nnode].b = b;
+    p->node[p->nnode].k = k;
+    if (op != MD_VAR && op != MD_CONST) {
+	p->nops++;
+    }
+    return p->nnode++;
+}
+
+/* L'arbre g (le nœud i) dans le graphe partagé ; -1 si hors du programme. */
+static int
+SLNodeOf(SLProg *p, const MProg *g, int i)
+{
+    const MNode *nd = &g->n[i];
+    int a, b;
+
+    switch (nd->kind) {
+    case MN_VAR:
+	return SLNodeGet(p, MD_VAR, 0,
+		atoi(Tcl_GetString(g->names[nd->slot]) + 3), -1, 0.0);
+    case MN_CONST:
+	return SLNodeGet(p, MD_CONST, 0, -1, -1,
+		nd->k.isD ? nd->k.d : (double) nd->k.w);
+    case MN_POS:
+	return SLNodeOf(p, g, nd->a);
+    case MN_NEG:
+	a = SLNodeOf(p, g, nd->a);
+	return (a < 0) ? -1 : SLNodeGet(p, MD_NEG, 0, a, -1, 0.0);
+    case MN_FUNC:
+	a = SLNodeOf(p, g, nd->args[0]);
+	if (a < 0) {
+	    return -1;
+	}
+	if (nd->nargs == 2) {
+	    b = SLNodeOf(p, g, nd->args[1]);
+	    return (b < 0) ? -1 : SLNodeGet(p, MD_F2, nd->fn, a, b, 0.0);
+	}
+	return SLNodeGet(p, MD_F1, nd->fn, a, -1, 0.0);
+    case MN_ADD: case MN_SUB: case MN_MUL: case MN_DIV: case MN_POW:
+	a = SLNodeOf(p, g, nd->a);
+	b = (a < 0) ? -1 : SLNodeOf(p, g, nd->b);
+	if (b < 0) {
+	    return -1;
+	}
+	return SLNodeGet(p, nd->kind == MN_ADD ? MD_ADD : nd->kind == MN_SUB
+		? MD_SUB : nd->kind == MN_MUL ? MD_MUL : nd->kind == MN_DIV
+		? MD_DIV : MD_POW, 0, a, b, 0.0);
+    default:
+	return -1;
+    }
+}
+
+/* Le graphe sur les entrées in : val[] (nnode doubles). 0 : un nœud refuse,
+ * comme MDRun (non fini, division par zéro, racine d'un négatif...). */
+static int
+SLNodesRun(const SLProg *p, const double *in, double *val)
+{
+    int i;
+
+    for (i = 0; i < p->nnode; i++) {
+	const SLNode *n = &p->node[i];
+	double x, y, r;
+
+	switch (n->op) {
+	case MD_VAR:
+	    val[i] = in[n->a];
+	    continue;
+	case MD_CONST:
+	    val[i] = n->k;
+	    continue;
+	case MD_NEG:
+	    val[i] = -val[n->a];
+	    continue;
+	case MD_F1:
+	    x = val[n->a];
+	    switch (n->fn) {
+	    case MF_ABS: r = fabs(x); break;
+	    case MF_SQRT: if (x < 0) return 0; r = sqrt(x); break;
+	    case MF_SIN: r = sin(x); break;
+	    case MF_COS: r = cos(x); break;
+	    case MF_TAN: r = tan(x); break;
+	    case MF_ASIN: r = asin(x); break;
+	    case MF_ACOS: r = acos(x); break;
+	    case MF_ATAN: r = atan(x); break;
+	    case MF_SINH: r = sinh(x); break;
+	    case MF_COSH: r = cosh(x); break;
+	    case MF_TANH: r = tanh(x); break;
+	    case MF_EXP: r = exp(x); break;
+	    case MF_LOG: if (x <= 0) return 0; r = log(x); break;
+	    case MF_LOG10: if (x <= 0) return 0; r = log10(x); break;
+	    case MF_FLOOR: r = floor(x); break;
+	    case MF_CEIL: r = ceil(x); break;
+	    default: r = x; break;		/* double() */
+	    }
+	    break;
+	case MD_F2:
+	    x = val[n->a];
+	    y = val[n->b];
+	    switch (n->fn) {
+	    case MF_POWF: r = pow(x, y); break;
+	    case MF_ATAN2: r = atan2(x, y); break;
+	    case MF_FMOD: if (y == 0.0) return 0; r = fmod(x, y); break;
+	    default: r = hypot(x, y); break;
+	    }
+	    break;
+	default:
+	    x = val[n->a];
+	    y = val[n->b];
+	    switch (n->op) {
+	    case MD_ADD: r = x + y; break;
+	    case MD_SUB: r = x - y; break;
+	    case MD_MUL: r = x * y; break;
+	    case MD_DIV: if (y == 0.0) return 0; r = x / y; break;
+	    default: r = pow(x, y); break;
+	    }
+	    break;
+	}
+	if (isnan(r) || isinf(r)) {
+	    return 0;
+	}
+	val[i] = r;
+    }
+    return 1;
+}
+
+static int
+SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
 	const char *e)
 {
     Tcl_DString ds;
     const char *q;
     MProg g;
-    MDProg d;
     SLLeaf *lf;
     int root, ok = 0, k;
 
@@ -28715,13 +28895,9 @@ SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
 	MProgFree(&g);
 	goto done;
     }
-    memset(&d, 0, sizeof(d));
-    MDCompile(&g, root, &d);
-    if (d.maxDepth > 32) {
-	if (d.ops != NULL) {
-	    Tcl_Free(d.ops);
-	}
-	MProgFree(&g);
+    k = SLNodeOf(p, &g, root);
+    MProgFree(&g);
+    if (k < 0) {
 	goto done;
     }
     if (p->nleaf == p->capLeaf) {
@@ -28730,13 +28906,8 @@ SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
 		p->capLeaf * sizeof(SLLeaf));
     }
     lf = &p->leaf[p->nleaf++];
-    lf->d = d;
-    lf->nvars = g.nnames;
-    lf->map = (int *) Tcl_Alloc((g.nnames ? g.nnames : 1) * sizeof(int));
-    for (k = 0; k < g.nnames; k++) {
-	lf->map[k] = atoi(Tcl_GetString(g.names[k]) + 3);	/* slP<k> */
-    }
-    MProgFree(&g);
+    memset(lf, 0, sizeof(*lf));
+    lf->root = k;
     ok = 1;
   done:
     if (!ok && p->whyLeaf == NULL) {
@@ -29059,6 +29230,8 @@ StraightObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_ListObjAppendElement(NULL, r, Tcl_NewIntObj(p->nin));
 	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("parts", 5));
 	Tcl_ListObjAppendElement(NULL, r, Tcl_NewIntObj(p->nleaf));
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("ops", 3));
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewIntObj(p->nops));
     } else {
 	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("why", 3));
 	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj(
@@ -29228,9 +29401,9 @@ SLRun(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
     TclTypedSig *sig = (TclTypedSig *) sigv;
     SLProg *p;
     size_t uid, gen = 0;
-    double inbuf[64], outbuf[64], *in = inbuf, *out = outbuf;
-    MNum vals[64];
-    int k, j, rc = TCL_CONTINUE;
+    double inbuf[64], outbuf[64], valbuf[256], *in = inbuf, *out = outbuf;
+    double *val = valbuf;
+    int k, rc = TCL_CONTINUE;
     Tcl_Obj *res;
 
     if (sig == NULL || sig->retText == NULL || bodyPtr == NULL
@@ -29333,19 +29506,14 @@ SLRun(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
 	*triedPtr = 1;			/* les entrées lues : le calcul seul
 					 * peut encore refuser */
     }
+    if (p->nnode > 256) {
+	val = (double *) Tcl_Alloc(p->nnode * sizeof(double));
+    }
+    if (!SLNodesRun(p, in, val)) {
+	goto done;			/* non fini, division par zéro... */
+    }
     for (k = 0; k < p->nleaf; k++) {
-	const SLLeaf *lf = &p->leaf[k];
-
-	if (lf->nvars > 64) {
-	    goto done;
-	}
-	for (j = 0; j < lf->nvars; j++) {
-	    vals[j].isD = 1;
-	    vals[j].d = in[lf->map[j]];
-	}
-	if (!MDRun(&lf->d, vals, &out[k])) {
-	    goto done;			/* non fini, division par zéro... */
-	}
+	out[k] = val[p->leaf[k].root];
     }
     if (p->cells) {
 	res = TclCompactNewDoubles(interp, p->retTp, out, p->nelem);
@@ -29383,6 +29551,9 @@ SLRun(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
     }
     if (out != outbuf) {
 	Tcl_Free(out);
+    }
+    if (val != valbuf) {
+	Tcl_Free(val);
     }
     return rc;
 }
