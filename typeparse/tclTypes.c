@@ -10944,21 +10944,12 @@ typedef struct MProg {
     int nn, cap;
     Tcl_Obj **names;		/* les variables lues, dans l'ordre */
     int nnames, capNames;
-    const char *p;		/* lecture */
     int bad;			/* hors du sous-ensemble */
-    const char *badAt;		/* là où la lecture s'est arrêtée */
-    int stmts;			/* v18l : affectations et ; admises */
+    Tcl_Obj *badText;		/* v18n : la première partie hors du
+				 * sous-ensemble, sous forme canonique (pour
+				 * type map -report) ; NULL : opérations
+				 * typées éteintes */
 } MProg;
-
-/* hors du sous-ensemble compilé : la première position est gardée (pour
- * type map -report) */
-#define MBAD(g) \
-    do {								\
-	if (!(g)->bad) {						\
-	    (g)->badAt = (g)->p;					\
-	}								\
-	(g)->bad = 1;							\
-    } while (0)
 
 static int
 MNew(MProg *g, int kind)
@@ -10972,16 +10963,7 @@ MNew(MProg *g, int kind)
     return g->nn++;
 }
 
-static void
-MSkip(MProg *g)
-{
-    while (*g->p == ' ' || *g->p == '\t' || *g->p == '\n' || *g->p == '\r') {
-	g->p++;
-    }
-}
-
-static int MExpr(MProg *g);
-static int MSeq(MProg *g);
+static int MParse(MProg *g, const char *text, int stmts);
 
 static int
 MSlot(MProg *g, const char *s, Tcl_Size len)
@@ -11013,421 +10995,311 @@ MIdent(char c)
 	    || (c >= '0' && c <= '9') || c == '_';
 }
 
+/*
+ * v18n (4 décembre) : l'expression est lue par l'analyseur d'expr lui-même
+ * (Tcl_ParseExpr), mise sous forme d'arbre canonique (CEParseTok, comme le
+ * graphe de forme de la ligne droite), puis traduite noeud par noeud. Les
+ * priorités, les blancs, les parenthèses sont donc ceux d'expr, sans
+ * seconde lecture. Le sous-ensemble est inchangé : nombres (entier ou
+ * flottant), variables simples ${x}, opérateurs arithmétiques et de
+ * comparaison, && || ! ?:, fonctions de mapFuncs ; avec stmts, x = E et ;.
+ * En plus : le raccourci [( E )], lu comme E.
+ */
+
+static Tcl_Obj *CEParseTok(Tcl_Interp *interp, Tcl_Token *t, int bare,
+	int depth);
+
+/* hors du sous-ensemble : la première partie est gardée */
 static int
-MPrimary(MProg *g)
+MBadTree(MProg *g, Tcl_Obj *t)
 {
-    int r;
-
-    MSkip(g);
-    if (g->bad) {
-	return -1;
+    if (!g->bad && g->badText == NULL) {
+	g->badText = t;
+	Tcl_IncrRefCount(t);
+    } else if (t->refCount == 0) {
+	Tcl_DecrRefCount(Tcl_NewListObj(1, &t));	/* (libéré) */
     }
-    if (*g->p == '(') {
-	g->p++;
-	r = g->stmts ? MSeq(g) : MExpr(g);
-	MSkip(g);
-	if (*g->p != ')') {
-	    MBAD(g);
-	    return -1;
-	}
-	g->p++;
-	return r;
-    }
-    if (*g->p == '$') {
-	const char *s = ++g->p;
-
-	while (MIdent(*g->p)) {
-	    g->p++;
-	}
-	if (g->p == s || *g->p == '(' || *g->p == ':') {
-	    g->p = s - 1;		/* (le $) */
-	    MBAD(g);			/* ${x}, $a(i), $::x : expr */
-	    return -1;
-	}
-	r = MNew(g, MN_VAR);
-	g->n[r].slot = MSlot(g, s, g->p - s);
-	return r;
-    }
-    if ((*g->p >= '0' && *g->p <= '9') || *g->p == '.') {
-	const char *s = g->p;
-	Tcl_Obj *t;
-	void *ptr;
-	int type;
-
-	if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X' || s[1] == 'b'
-		|| s[1] == 'B' || s[1] == 'o' || s[1] == 'O')) {
-	    g->p += 2;
-	    while (MIdent(*g->p)) {
-		g->p++;
-	    }
-	} else {
-	    while (MIdent(*g->p) || *g->p == '.'
-		    || ((*g->p == '+' || *g->p == '-')
-		    && (g->p[-1] == 'e' || g->p[-1] == 'E'))) {
-		g->p++;
-	    }
-	}
-	t = Tcl_NewStringObj(s, g->p - s);
-	r = -1;
-	if (Tcl_GetNumberFromObj(NULL, t, &ptr, &type) == TCL_OK
-		&& (type == TCL_NUMBER_INT || type == TCL_NUMBER_DOUBLE)) {
-	    r = MNew(g, MN_CONST);
-	    if (type == TCL_NUMBER_INT) {
-		g->n[r].k.w = *(Tcl_WideInt *) ptr;
-	    } else {
-		g->n[r].k.isD = 1;
-		g->n[r].k.d = *(double *) ptr;
-	    }
-	} else {
-	    MBAD(g);
-	}
-	Tcl_DecrRefCount(t);
-	return r;
-    }
-    if ((*g->p >= 'a' && *g->p <= 'z') || (*g->p >= 'A' && *g->p <= 'Z')) {
-	const char *s = g->p;
-	int k;
-
-	while (MIdent(*g->p)) {
-	    g->p++;
-	}
-	MSkip(g);
-	if (*g->p != '(') {
-	    g->p = s;
-	    MBAD(g);			/* eq, ne, in, true... : expr */
-	    return -1;
-	}
-	for (k = 0; mapFuncs[k].name; k++) {
-	    if ((size_t) (g->p - s) >= strlen(mapFuncs[k].name)
-		    && strncmp(s, mapFuncs[k].name, strlen(mapFuncs[k].name)) == 0
-		    && !MIdent(s[strlen(mapFuncs[k].name)])) {
-		break;
-	    }
-	}
-	if (mapFuncs[k].name == NULL) {
-	    g->p = s;			/* (le nom de la fonction) */
-	    MBAD(g);
-	    return -1;
-	}
-	r = MNew(g, MN_FUNC);
-	g->n[r].fn = mapFuncs[k].fn;
-	g->p++;				/* ( */
-	MSkip(g);
-	if (*g->p != ')') {
-	    for (;;) {
-		int a = MExpr(g);
-
-		if (g->bad || g->n[r].nargs == 8) {
-		    MBAD(g);
-		    return -1;
-		}
-		g->n[r].args[g->n[r].nargs++] = a;
-		MSkip(g);
-		if (*g->p == ',') {
-		    g->p++;
-		    continue;
-		}
-		break;
-	    }
-	}
-	MSkip(g);
-	if (*g->p != ')' || g->n[r].nargs < mapFuncs[k].minArgs
-		|| g->n[r].nargs > mapFuncs[k].maxArgs) {
-	    MBAD(g);
-	    return -1;
-	}
-	g->p++;
-	return r;
-    }
-    MBAD(g);
+    g->bad = 1;
     return -1;
 }
 
-/* unaires (plus forts que **, comme dans expr : -2**2 vaut 4) */
+static int MFromTree(MProg *g, Tcl_Obj *t, int stmts, int depth);
+
+/* le texte d'une expression : son arbre, traduit */
 static int
-MUnary(MProg *g)
+MFromText(MProg *g, const char *text, Tcl_Size len, int stmts, int depth)
 {
+    Tcl_Parse parse;
+    Tcl_Obj *t = NULL;
+    int r;
+
+    if (len < 0) {
+	len = (Tcl_Size) strlen(text);
+    }
+    if (depth > 200) {
+	return MBadTree(g, Tcl_NewStringObj(text, len));
+    }
+    if (Tcl_ParseExpr(NULL, text, len, &parse) != TCL_OK) {
+	return MBadTree(g, Tcl_NewStringObj(text, len));
+    }
+    if (parse.numTokens > 0) {
+	t = CEParseTok(NULL, parse.tokenPtr, 0, 0);
+    }
+    Tcl_FreeParse(&parse);
+    if (t == NULL) {
+	return MBadTree(g, Tcl_NewStringObj(text, len));
+    }
+    Tcl_IncrRefCount(t);
+    r = MFromTree(g, t, stmts, depth + 1);
+    Tcl_DecrRefCount(t);
+    return g->bad ? -1 : r;
+}
+
+/* la lecture d'un programme (stmts : un corps, x = E et ;) ; -1 et g->bad
+ * hors du sous-ensemble */
+static int
+MParse(MProg *g, const char *text, int stmts)
+{
+    return MFromText(g, text, -1, stmts, 0);
+}
+
+/* un nom simple (celui d'une variable lue ou affectée) */
+static int
+MName(const char *s, Tcl_Size len)
+{
+    Tcl_Size k;
+
+    if (len == 0) {
+	return 0;
+    }
+    for (k = 0; k < len; k++) {
+	if (!MIdent(s[k])) {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+static int
+MFromTree(MProg *g, Tcl_Obj *t, int stmts, int depth)
+{
+    Tcl_Obj **ev;
+    Tcl_Size n, tl, ol;
+    const char *tx, *op;
     int r, kind;
 
-    MSkip(g);
-    if (*g->p == '-' || *g->p == '+' || (*g->p == '!' && g->p[1] != '=')) {
-	kind = (*g->p == '-') ? MN_NEG : (*g->p == '+') ? MN_POS : MN_NOT;
-	g->p++;
-	r = MNew(g, kind);
-	{
-	    int sub_ = MUnary(g);	/* v18l : MNew peut déplacer g->n */
-	    g->n[r].a = sub_;
-	}
-	return r;
-    }
-    return MPrimary(g);
-}
-
-static int
-MPower(MProg *g)
-{
-    int a = MUnary(g), r;
-
-    MSkip(g);
-    if (g->p[0] == '*' && g->p[1] == '*') {
-	g->p += 2;
-	r = MNew(g, MN_POW);
-	g->n[r].a = a;
-	{
-	    int sub_ = MPower(g);	/* v18l : MNew peut déplacer g->n */
-	    g->n[r].b = sub_;		/* à droite */
-	}
-	return r;
-    }
-    return a;
-}
-
-static int
-MMul(MProg *g)
-{
-    int a = MPower(g), r, kind;
-
-    for (;;) {
-	MSkip(g);
-	if (g->p[0] == '*' && g->p[1] != '*') {
-	    kind = MN_MUL;
-	} else if (g->p[0] == '/') {
-	    kind = MN_DIV;
-	} else if (g->p[0] == '%') {
-	    kind = MN_MOD;
-	} else {
-	    return a;
-	}
-	g->p++;
-	r = MNew(g, kind);
-	g->n[r].a = a;
-	{
-	    int sub_ = MPower(g);	/* v18l : MNew peut déplacer g->n */
-	    g->n[r].b = sub_;
-	}
-	a = r;
-    }
-}
-
-static int
-MAdd(MProg *g)
-{
-    int a = MMul(g), r, kind;
-
-    for (;;) {
-	MSkip(g);
-	if (g->p[0] == '+') {
-	    kind = MN_ADD;
-	} else if (g->p[0] == '-') {
-	    kind = MN_SUB;
-	} else {
-	    return a;
-	}
-	g->p++;
-	r = MNew(g, kind);
-	g->n[r].a = a;
-	{
-	    int sub_ = MMul(g);	/* v18l : MNew peut déplacer g->n */
-	    g->n[r].b = sub_;
-	}
-	a = r;
-    }
-}
-
-static int
-MRel(MProg *g)
-{
-    int a = MAdd(g), r, kind;
-
-    for (;;) {
-	MSkip(g);
-	if (g->p[0] == '<' && g->p[1] == '<') {
-	    MBAD(g);
-	    return -1;
-	} else if (g->p[0] == '>' && g->p[1] == '>') {
-	    MBAD(g);
-	    return -1;
-	} else if (g->p[0] == '<' && g->p[1] == '=') {
-	    kind = MN_LE; g->p += 2;
-	} else if (g->p[0] == '>' && g->p[1] == '=') {
-	    kind = MN_GE; g->p += 2;
-	} else if (g->p[0] == '<') {
-	    kind = MN_LT; g->p++;
-	} else if (g->p[0] == '>') {
-	    kind = MN_GT; g->p++;
-	} else {
-	    return a;
-	}
-	r = MNew(g, kind);
-	g->n[r].a = a;
-	{
-	    int sub_ = MAdd(g);	/* v18l : MNew peut déplacer g->n */
-	    g->n[r].b = sub_;
-	}
-	a = r;
-    }
-}
-
-static int
-MEqual(MProg *g)
-{
-    int a = MRel(g), r, kind;
-
-    for (;;) {
-	MSkip(g);
-	if (g->p[0] == '=' && g->p[1] == '=') {
-	    kind = MN_EQ;
-	} else if (g->p[0] == '!' && g->p[1] == '=') {
-	    kind = MN_NE;
-	} else {
-	    if (g->p[0] == '&' && g->p[1] != '&') {
-		MBAD(g);		/* & | ^ : expr */
-	    }
-	    if ((g->p[0] == '|' && g->p[1] != '|') || g->p[0] == '^'
-		    || g->p[0] == '~' || g->p[0] == '=') {
-		MBAD(g);
-	    }
-	    return a;
-	}
-	g->p += 2;
-	r = MNew(g, kind);
-	g->n[r].a = a;
-	{
-	    int sub_ = MRel(g);	/* v18l : MNew peut déplacer g->n */
-	    g->n[r].b = sub_;
-	}
-	a = r;
-    }
-}
-
-static int
-MAnd(MProg *g)
-{
-    int a = MEqual(g), r;
-
-    for (;;) {
-	MSkip(g);
-	if (g->p[0] != '&' || g->p[1] != '&') {
-	    return a;
-	}
-	g->p += 2;
-	r = MNew(g, MN_AND);
-	g->n[r].a = a;
-	{
-	    int sub_ = MEqual(g);	/* v18l : MNew peut déplacer g->n */
-	    g->n[r].b = sub_;
-	}
-	a = r;
-    }
-}
-
-static int
-MOr(MProg *g)
-{
-    int a = MAnd(g), r;
-
-    for (;;) {
-	MSkip(g);
-	if (g->p[0] != '|' || g->p[1] != '|') {
-	    return a;
-	}
-	g->p += 2;
-	r = MNew(g, MN_OR);
-	g->n[r].a = a;
-	{
-	    int sub_ = MAnd(g);	/* v18l : MNew peut déplacer g->n */
-	    g->n[r].b = sub_;
-	}
-	a = r;
-    }
-}
-
-static int
-MExpr(MProg *g)
-{
-    int c = MOr(g), r;
-
-    MSkip(g);
-    if (*g->p != '?') {
-	return c;
-    }
-    g->p++;
-    r = MNew(g, MN_COND);
-    g->n[r].a = c;
-    {
-        int sub_ = MExpr(g);	/* v18l : MNew peut déplacer g->n */
-        g->n[r].b = sub_;
-    }
-    MSkip(g);
-    if (*g->p != ':') {
-	MBAD(g);
+    if (g->bad) {
 	return -1;
     }
-    g->p++;
-    {
-        int sub_ = MExpr(g);	/* v18l : MNew peut déplacer g->n */
-        g->n[r].c = sub_;
+    if (depth > 400 || Tcl_ListObjGetElements(NULL, t, &n, &ev) != TCL_OK
+	    || n == 0) {
+	return MBadTree(g, t);
     }
-    return r;
-}
-
-/*
- * v18l : un corps (g->stmts) : des affectations v = E (associatives à
- * droite, sous ?:) et des instructions séparées par ; (aussi entre
- * parenthèses, comme la TIP 759).
- */
-static int
-MAssign(MProg *g)
-{
-    MSkip(g);
-    if (g->stmts && (isalpha(UCHAR(*g->p)) || *g->p == '_')) {
-	const char *s = g->p, *e;
-
-	while (MIdent(*g->p)) {
-	    g->p++;
+    if (n == 1) {
+	/* une feuille : son texte canonique */
+	tx = Tcl_GetStringFromObj(t, &tl);
+	while (tl > 0 && isspace(UCHAR(*tx))) {
+	    tx++;
+	    tl--;
 	}
-	e = g->p;
-	MSkip(g);
-	if (*g->p == '=' && g->p[1] != '=') {
-	    int r, slot, a;
+	while (tl > 0 && isspace(UCHAR(tx[tl - 1]))) {
+	    tl--;
+	}
+	if (tl > 3 && tx[0] == '$' && tx[1] == '{' && tx[tl - 1] == '}') {
+	    /* ${x} (pas ${a(i)}, ${::x} : expr) */
+	    if (!MName(tx + 2, tl - 3)) {
+		return MBadTree(g, t);
+	    }
+	    r = MNew(g, MN_VAR);
+	    g->n[r].slot = MSlot(g, tx + 2, tl - 3);
+	    return r;
+	}
+	if (tl > 6 && tx[0] == '"' && tx[1] == '[' && tx[2] == '('
+		&& tx[tl - 3] == ')' && tx[tl - 2] == ']' && tx[tl - 1] == '"') {
+	    /* [( E )] : E (comme l'analyseur d'expr, le crochet suivi de la
+	     * parenthèse) */
+	    return MFromText(g, tx + 3, tl - 6, stmts, depth + 1);
+	}
+	if (tl > 0 && tx[0] != '{' && tx[0] != '"' && tx[0] != '$') {
+	    Tcl_Obj *o = Tcl_NewStringObj(tx, tl);
+	    void *ptr;
+	    int type;
 
-	    g->p++;
-	    slot = MSlot(g, s, e - s);
-	    a = MAssign(g);
-	    r = MNew(g, MN_ASSIGN);
-	    g->n[r].slot = slot;
+	    Tcl_IncrRefCount(o);
+	    r = -1;
+	    if (Tcl_GetNumberFromObj(NULL, o, &ptr, &type) == TCL_OK
+		    && (type == TCL_NUMBER_INT || type == TCL_NUMBER_DOUBLE)) {
+		r = MNew(g, MN_CONST);
+		if (type == TCL_NUMBER_INT) {
+		    g->n[r].k.w = *(Tcl_WideInt *) ptr;
+		} else {
+		    g->n[r].k.isD = 1;
+		    g->n[r].k.d = *(double *) ptr;
+		}
+	    }
+	    Tcl_DecrRefCount(o);
+	    return (r < 0) ? MBadTree(g, t) : r;
+	}
+	return MBadTree(g, t);		/* {texte}, "[f ...]", ${a(i)}... */
+    }
+    if (n != 3) {
+	return MBadTree(g, t);
+    }
+    op = Tcl_GetStringFromObj(ev[1], &ol);
+    if (Tcl_GetCharLength(ev[0]) == 0) {
+	/* {} op X : un unaire, ou une fonction et ses arguments */
+	if (ol == 1 && (op[0] == '-' || op[0] == '+' || op[0] == '!')) {
+	    int a = MFromTree(g, ev[2], stmts, depth + 1);
+
+	    if (a < 0) {
+		return -1;
+	    }
+	    r = MNew(g, (op[0] == '-') ? MN_NEG : (op[0] == '+') ? MN_POS
+		    : MN_NOT);
 	    g->n[r].a = a;
 	    return r;
 	}
-	g->p = s;
-    }
-    return MExpr(g);
-}
+	{
+	    Tcl_Obj *args[9], *c = ev[2];
+	    int k, na = 0, fn, av[8];
 
-static int
-MSeq(MProg *g)
-{
-    int r = MAssign(g);
+	    for (k = 0; mapFuncs[k].name; k++) {
+		if ((Tcl_Size) strlen(mapFuncs[k].name) == ol
+			&& memcmp(mapFuncs[k].name, op, (size_t) ol) == 0) {
+		    break;
+		}
+	    }
+	    if (mapFuncs[k].name == NULL) {
+		return MBadTree(g, t);	/* ~, (), une autre fonction */
+	    }
+	    fn = k;
+	    /* les arguments : une chaîne de « , » à gauche */
+	    if (Tcl_GetCharLength(c) > 0) {
+		for (;;) {
+		    Tcl_Obj **cv;
+		    Tcl_Size cn, cl;
+		    const char *co = NULL;
 
-    while (g->stmts && !g->bad) {
-	int q, b;
-
-	MSkip(g);
-	if (*g->p != ';') {
-	    break;
+		    if (na == 9 || Tcl_ListObjGetElements(NULL, c, &cn, &cv)
+			    != TCL_OK) {
+			return MBadTree(g, t);
+		    }
+		    if (cn == 3) {
+			co = Tcl_GetStringFromObj(cv[1], &cl);
+			if (cl != 1 || co[0] != ',') {
+			    co = NULL;
+			}
+		    }
+		    if (co != NULL) {
+			args[na++] = cv[2];
+			c = cv[0];
+			continue;
+		    }
+		    args[na++] = c;
+		    break;
+		}
+	    }
+	    if (na < mapFuncs[fn].minArgs || na > mapFuncs[fn].maxArgs
+		    || na > 8) {
+		return MBadTree(g, t);
+	    }
+	    for (k = 0; k < na; k++) {	/* (dans l'ordre écrit) */
+		if ((av[k] = MFromTree(g, args[na - 1 - k], stmts,
+			depth + 1)) < 0) {
+		    return -1;
+		}
+	    }
+	    r = MNew(g, MN_FUNC);
+	    g->n[r].fn = mapFuncs[fn].fn;
+	    g->n[r].nargs = na;
+	    for (k = 0; k < na; k++) {
+		g->n[r].args[k] = av[k];
+	    }
+	    return r;
 	}
-	g->p++;
-	MSkip(g);
-	if (*g->p == ')' || *g->p == '\0') {
-	    break;
-	}
-	b = MAssign(g);
-	q = MNew(g, MN_SEQ);
-	g->n[q].a = r;
-	g->n[q].b = b;
-	r = q;
     }
-    return r;
+    if (ol == 1 && op[0] == '?') {
+	Tcl_Obj **bv;
+	Tcl_Size bn, bl = 0;
+	const char *bo = NULL;
+	int c, a, b;
+
+	if (Tcl_ListObjGetElements(NULL, ev[2], &bn, &bv) != TCL_OK
+		|| bn != 3) {
+	    return MBadTree(g, t);
+	}
+	bo = Tcl_GetStringFromObj(bv[1], &bl);
+	if (bl != 1 || bo[0] != ':') {
+	    return MBadTree(g, t);
+	}
+	if ((c = MFromTree(g, ev[0], stmts, depth + 1)) < 0
+		|| (a = MFromTree(g, bv[0], stmts, depth + 1)) < 0
+		|| (b = MFromTree(g, bv[2], stmts, depth + 1)) < 0) {
+	    return -1;
+	}
+	r = MNew(g, MN_COND);
+	g->n[r].a = c;
+	g->n[r].b = a;
+	g->n[r].c = b;
+	return r;
+    }
+    if (stmts && ol == 1 && op[0] == '=') {
+	/* v = E (v : un nom nu) */
+	int slot, a;
+
+	tx = Tcl_GetStringFromObj(ev[0], &tl);
+	if (!MName(tx, tl) || (tx[0] >= '0' && tx[0] <= '9')) {
+	    return MBadTree(g, t);	/* (a, b) = ..., ${v} = ... */
+	}
+	slot = MSlot(g, tx, tl);
+	if ((a = MFromTree(g, ev[2], stmts, depth + 1)) < 0) {
+	    return -1;
+	}
+	r = MNew(g, MN_ASSIGN);
+	g->n[r].slot = slot;
+	g->n[r].a = a;
+	return r;
+    }
+    if (stmts && ol == 1 && op[0] == ';') {
+	int a, b;
+
+	if ((a = MFromTree(g, ev[0], stmts, depth + 1)) < 0) {
+	    return -1;
+	}
+	if (Tcl_GetCharLength(ev[2]) == 0) {
+	    return a;			/* (un ; final) */
+	}
+	if ((b = MFromTree(g, ev[2], stmts, depth + 1)) < 0) {
+	    return -1;
+	}
+	r = MNew(g, MN_SEQ);
+	g->n[r].a = a;
+	g->n[r].b = b;
+	return r;
+    }
+#define MOP(s_, k_) \
+    if (ol == (Tcl_Size) strlen(s_) && memcmp(op, s_, (size_t) ol) == 0) { \
+	kind = k_;							\
+    } else
+    MOP("+", MN_ADD) MOP("-", MN_SUB) MOP("*", MN_MUL) MOP("/", MN_DIV)
+    MOP("%", MN_MOD) MOP("**", MN_POW) MOP("<", MN_LT) MOP("<=", MN_LE)
+    MOP(">", MN_GT) MOP(">=", MN_GE) MOP("==", MN_EQ) MOP("!=", MN_NE)
+    MOP("&&", MN_AND) MOP("||", MN_OR) {
+	return MBadTree(g, t);		/* eq, in, &, <<, = hors corps... */
+    }
+#undef MOP
+    {
+	int a, b;
+
+	if ((a = MFromTree(g, ev[0], stmts, depth + 1)) < 0
+		|| (b = MFromTree(g, ev[2], stmts, depth + 1)) < 0) {
+	    return -1;
+	}
+	r = MNew(g, kind);
+	g->n[r].a = a;
+	g->n[r].b = b;
+	return r;
+    }
 }
 
 /* Évaluation. 0 : l'élément passe par expr (débordement, division par zéro,
@@ -12969,6 +12841,9 @@ MProgFree(MProg *g)
     if (g->n) {
 	Tcl_Free(g->n);
     }
+    if (g->badText != NULL) {
+	Tcl_DecrRefCount(g->badText);
+    }
 }
 
 /* un nombre simple (entier 64 bits ou flottant), contenu d'une valeur typée
@@ -13145,9 +13020,7 @@ PredNumOf(const TclType *tp)
 	t = PredGlobals(t0, &pn->gnames, &pn->ng);
 	Tcl_DecrRefCount(t0);
 	Tcl_IncrRefCount(t);
-	pn->g.p = Tcl_GetString(t);
-	pn->root = MExpr(&pn->g);
-	MSkip(&pn->g);
+	pn->root = MParse(&pn->g, Tcl_GetString(t), 0);
 	for (k = 0; k < pn->g.nnames; k++) {
 	    const char *nm = Tcl_GetString(pn->g.names[k]);
 
@@ -13155,8 +13028,7 @@ PredNumOf(const TclType *tp)
 		bad = 1;
 	    }
 	}
-	if (bad || pn->g.bad || pn->root < 0 || *pn->g.p != '\0'
-		|| pn->g.nnames > 8) {
+	if (bad || pn->g.bad || pn->root < 0 || pn->g.nnames > 8) {
 	    MProgFree(&pn->g);
 	    for (k = 0; k < pn->ng; k++) {
 		Tcl_DecrRefCount(pn->gnames[k]);
@@ -13167,7 +13039,6 @@ PredNumOf(const TclType *tp)
 	    Tcl_Free(pn);
 	    mt->predProg = (void *) 1;
 	} else {
-	    pn->g.p = NULL;
 	    mt->predProg = pn;
 	}
 	Tcl_DecrRefCount(t);
@@ -14399,25 +14270,27 @@ RepBody(MapRep *r, Tcl_Obj *desc)
 }
 
 /* « not vectorizable near "…" » : là où la lecture s'est arrêtée */
-static Tcl_Obj *
-RepNotCompiled(const MProg *g, const char *text)
-{
-    const char *at = g->badAt;
+static Tcl_Obj *SHTreeText(Tcl_Interp *interp, Tcl_Obj *t, int bare);
 
-    if (at == NULL) {
+/* « not vectorizable near "…" » : la première partie hors du sous-ensemble,
+ * sous forme canonique (v18n) */
+static Tcl_Obj *
+RepNotCompiled(Tcl_Interp *interp, const MProg *g)
+{
+    Tcl_Obj *tx, *r;
+    Tcl_Size l;
+    const char *s;
+
+    if (g->badText == NULL) {
 	return Tcl_NewStringObj("expr: typed operations are off", -1);
     }
-    if (at < text || at > text + strlen(text)) {
-	at = text;
-    }
-    while (*at == ' ' || *at == '\t' || *at == '\n') {
-	at++;
-    }
-    if (*at == '\0') {
-	return Tcl_NewStringObj("expr: not vectorizable (unbalanced)", -1);
-    }
-    return Tcl_ObjPrintf("expr: not vectorizable near \"%.24s%s\"", at,
-	    strlen(at) > 24 ? "..." : "");
+    tx = SHTreeText(interp, g->badText, 0);
+    Tcl_IncrRefCount(tx);
+    s = Tcl_GetStringFromObj(tx, &l);
+    r = Tcl_ObjPrintf("expr: not vectorizable near \"%.32s%s\"", s,
+	    l > 32 ? "..." : "");
+    Tcl_DecrRefCount(tx);
+    return r;
 }
 
 static void
@@ -16071,7 +15944,6 @@ typedef struct MPEntry {
     int refs, detached;
     MProg g;
     int root;
-    Tcl_Size badOff;		/* g.badAt - texte, ou -1 (NULL) */
     MDProg dp, mi;
     int nsub;
     MPSub sub[MPC_SUBS];
@@ -16154,15 +16026,7 @@ MPGet(Tcl_Interp *interp, const char *text)
     }
     e = (MPEntry *) Tcl_Alloc(sizeof(MPEntry));
     memset(e, 0, sizeof(MPEntry));
-    e->g.p = text;
-    e->root = MExpr(&e->g);
-    MSkip(&e->g);
-    if (*e->g.p != '\0') {
-	MBAD(&e->g);
-    }
-    e->badOff = (e->g.badAt == NULL) ? -1 : (e->g.badAt - text);
-    e->g.p = NULL;
-    e->g.badAt = NULL;
+    e->root = MParse(&e->g, text, 0);
     if (!e->g.bad && MDType(&e->g, e->root) == 1) {
 	MDCompile(&e->g, e->root, &e->dp);
 	e->dp.ok = (e->dp.maxDepth <= 32);
@@ -16417,14 +16281,13 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
     memset(&iE, 0, sizeof(iE));
     if (TclTypeOpsMode() != TCL_TYPE_OPS_OFF) {
 	pe = MPGet(interp, bt);
-	g = pe->g;
-	g.badAt = (pe->badOff < 0) ? NULL : bt + pe->badOff;
+	g = pe->g;			/* (badText : celui de l'entrée) */
 	root = pe->root;
 	dp = pe->dp;
 	mi = pe->mi;
     } else {
 	g.bad = 1;
-	g.badAt = NULL;			/* (les opérations typées éteintes) */
+	g.badText = NULL;		/* (les opérations typées éteintes) */
     }
     fast = !g.bad;
 
@@ -17262,7 +17125,7 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    RepSetObj(&rep->inputs, in);
 	}
 	if (!fast) {
-	    desc = g.bad ? RepNotCompiled(&g, bt) : (rWhy != NULL
+	    desc = g.bad ? RepNotCompiled(interp, &g) : (rWhy != NULL
 		    && strncmp(Tcl_GetString(rWhy), "expr:", 5) == 0)
 		    ? rWhy : Tcl_NewStringObj("expr", -1);
 	} else {
@@ -17497,15 +17360,10 @@ MapTupleFast(Tcl_Interp *interp, Tcl_Size ac, Tcl_Obj *const av[],
     for (j = 0; j < K; j++) {
 	int root;
 
-	g[j].p = Tcl_GetString(parts[j]);
-	root = MExpr(&g[j]);
-	MSkip(&g[j]);
-	if (g[j].bad || *g[j].p != '\0' || MDType(&g[j], root) != 1) {
-	    if (*g[j].p != '\0' && !g[j].bad) {
-		MBAD(&g[j]);
-	    }
+	root = MParse(&g[j], Tcl_GetString(parts[j]), 0);
+	if (g[j].bad || MDType(&g[j], root) != 1) {
 	    if (rep != NULL && why == NULL && g[j].bad) {
-		Tcl_Obj *nc = RepNotCompiled(&g[j], Tcl_GetString(parts[j]));
+		Tcl_Obj *nc = RepNotCompiled(interp, &g[j]);
 
 		Tcl_IncrRefCount(nc);
 		why = Tcl_ObjPrintf("component %" TCL_SIZE_MODIFIER "d: %s", j,
@@ -17913,10 +17771,8 @@ MapExprPure(const char *text, int *freshPtr)
     int ok, root;
 
     memset(&g, 0, sizeof(g));
-    g.p = text;
-    root = MExpr(&g);
-    MSkip(&g);
-    ok = !g.bad && *g.p == '\0';
+    root = MParse(&g, text, 0);
+    ok = !g.bad;
     if (freshPtr != NULL) {
 	*freshPtr = ok && root >= 0 && MFresh(&g, root);
     }
@@ -19696,15 +19552,11 @@ VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
 	}
     }
     /* l'expression équivalente, lue avec affectations et séquences */
-    ce->g.p = Tcl_GetString(exo);
-    ce->g.stmts = 1;
-    ce->root = MSeq(&ce->g);
-    MSkip(&ce->g);
-    if (ce->g.bad || *ce->g.p != '\0' || ce->root < 0) {
+    ce->root = MParse(&ce->g, Tcl_GetString(exo), 1);
+    if (ce->g.bad || ce->root < 0) {
 	ce->why = "the equivalent expression is outside the vectorizable subset";
 	goto done;
     }
-    ce->g.p = NULL;
     /* une affectation qui peut garder un opérande tel quel (v = $w,
      * max, ?:) : la chaîne d'un nombre lu doit alors être son écriture
      * canonique, sinon la boucle ordinaire (qui garderait "03", "1.50") */
@@ -31066,6 +30918,9 @@ CEChain(Tcl_Interp *interp, Tcl_Token **ops, int n, int bare, int depth)
 static Tcl_Obj *
 CEError(Tcl_Interp *interp, const char *what, const char *s, Tcl_Size len)
 {
+    if (interp == NULL) {
+	return NULL;			/* (type map : sans message) */
+    }
     Tcl_SetObjResult(interp, Tcl_ObjPrintf("%s: \"%.*s\"", what, (int) len,
 	    s));
     Tcl_SetErrorCode(interp, "TCL", "EXPR", "CANONICAL", (char *) NULL);

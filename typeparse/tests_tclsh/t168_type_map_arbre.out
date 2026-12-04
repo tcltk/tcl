@@ -1,0 +1,21 @@
+simple                 simple     4.0 0.0 0.75 13 4.75 =
+accolades              simple     4.0 0.0 0.75 13 4.75 =
+raccourci              simple     5.0 -3.5 -0.5 11 7.25 =
+raccourci ×2           simple     1.0 -1.5 0.75 9 2.5 =
+blancs                 simple     3.0 -1.0 -0.25 12 3.75 =
+-2**2                  simple     2.25 4 0.0625 16 9 =
+2**3**2                no         8 2 2 8 8 =
+    vectorized (scalar)
+! et ==                simple     1 1 1 1 1 =
+?: imbriqués           simple     1 3 2 1 1 =
+min à 3                simple     0.5 -2 -1 0.5 0.5 =
+Inf                    simple     1.5 -2 0.25 4 3 =
+refus : eq             no         2 2 2 2 2 =
+    expr: not vectorizable near "(${x} eq ${y})"
+refus : f              no         5.5 -1.0 -1.75 10 5.5 =
+    expr: not vectorizable near "double2(${y})"
+refus : ::             no         9.5 6 8.25 12 11 =
+    expr: not vectorizable near "${::tcl_platform(pointerSize)}"
+refus : [cmd]          no         3.5 0 2.25 6 5 =
+    expr: not vectorizable near ""[string length ab]""
+profil : 1
