@@ -24375,23 +24375,42 @@ static int
 TupleIndex(Tcl_Interp *interp, Tcl_Obj *list, Tcl_Obj *const *pv,
 	Tcl_Size np, Tcl_Obj **res)
 {
-    Tcl_Obj *cur = list;
+    Tcl_Obj *cur = list, *held = NULL;
     Tcl_Size k;
     Tcl_WideInt idx;
 
+    /* v18m : chaque niveau tenu. L'élément d'une liste en cases est un
+     * objet neuf (sans référence) : les niveaux intermédiaires (les lignes
+     * d'une matrice) n'étaient jamais libérés. Le résultat est rendu avec
+     * une référence pour l'appelant. */
     for (k = 0; k < np; k++) {
 	Tcl_Obj *e = NULL;
 
 	if (Tcl_GetWideIntFromObj(interp, pv[k], &idx) != TCL_OK
 		|| Tcl_ListObjIndex(interp, cur, (Tcl_Size) idx, &e) != TCL_OK) {
+	    if (held != NULL) {
+		Tcl_DecrRefCount(held);
+	    }
 	    return TCL_ERROR;
 	}
 	if (e == NULL) {
+	    if (held != NULL) {
+		Tcl_DecrRefCount(held);
+	    }
 	    *res = Tcl_NewObj();	/* absent : "" (les niveaux suivants
 					 * aussi, comme listIndexImm) */
+	    Tcl_IncrRefCount(*res);
 	    return TCL_OK;
 	}
+	Tcl_IncrRefCount(e);
+	if (held != NULL) {
+	    Tcl_DecrRefCount(held);
+	}
+	held = e;
 	cur = e;
+    }
+    if (held == NULL) {
+	Tcl_IncrRefCount(cur);		/* (aucun niveau : la liste même) */
     }
     *res = cur;
     return TCL_OK;
@@ -24426,7 +24445,6 @@ TclTupleAssign(Tcl_Interp *interp, Tcl_Obj *names, Tcl_Obj *value,
 	    Tcl_DecrRefCount(pv[i]);
 	    goto error;
 	}
-	Tcl_IncrRefCount(val);
 	if (lv >= 0) {
 	    Interp *iPtr = (Interp *) interp;
 	    Var *varPtr = &iPtr->varFramePtr->compiledLocals[lv];
@@ -24439,7 +24457,6 @@ TclTupleAssign(Tcl_Interp *interp, Tcl_Obj *names, Tcl_Obj *value,
 	} else if (TupleIndex(interp, names, ev + 1, ne - 1, &name) != TCL_OK) {
 	    ok = 0;
 	} else {
-	    Tcl_IncrRefCount(name);
 	    ok = (Tcl_ObjSetVar2(interp, name, NULL, val, TCL_LEAVE_ERR_MSG)
 		    != NULL);
 	    Tcl_DecrRefCount(name);
@@ -28142,6 +28159,11 @@ typedef struct SLProg {
     SLInput *in;
     int nleaf, capLeaf;
     SLLeaf *leaf;
+    int nal;			/* v18m : les noms d'une affectation par
+				 * tuples ((a,b,c),…) = $m : un nom, un champ
+				 * de la signature et son chemin (i.j) */
+    char *alName[64], *alPath[64];
+    Tcl_Size alArg[64];
 } SLProg;
 
 static void
@@ -28154,6 +28176,10 @@ SLFree(SLProg *p)
     }
     DecrIf(p->body);
     DecrIf(p->whyLeaf);
+    for (k = 0; k < p->nal; k++) {
+	Tcl_Free(p->alName[k]);
+	Tcl_Free(p->alPath[k]);
+    }
     for (k = 0; k < p->nin; k++) {
 	if (p->in[k].path != NULL) {
 	    Tcl_Free(p->in[k].path);
@@ -28465,6 +28491,31 @@ SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
 	n0 = q + 1;
 	for (n1 = n0; n1 < e && (isalnum(UCHAR(*n1)) || *n1 == '_'); n1++) {
 	}
+	{
+	    /* un nom d'une affectation par tuples : la case qu'il nomme */
+	    int a2;
+
+	    for (a2 = 0; a2 < p->nal; a2++) {
+		if ((Tcl_Size) strlen(p->alName[a2]) == n1 - n0
+			&& memcmp(p->alName[a2], n0, (size_t) (n1 - n0)) == 0) {
+		    break;
+		}
+	    }
+	    if (a2 < p->nal) {
+		if (n1 < e && *n1 == '(') {
+		    goto done;
+		}
+		in = SLInputOf(interp, sig, p, p->alArg[a2], p->alPath[a2],
+			(Tcl_Size) strlen(p->alPath[a2]));
+		if (in < 0) {
+		    goto done;
+		}
+		q = n1 - 1;
+		snprintf(tmp, sizeof(tmp), "$slP%d", in);
+		Tcl_DStringAppend(&ds, tmp, -1);
+		continue;
+	    }
+	}
 	if (n1 == n0 || (arg = SLArgOf(sig, n0, n1 - n0)) < 0) {
 	    goto done;
 	}
@@ -28529,6 +28580,193 @@ SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
     return ok;
 }
 
+
+/* v18m : les morceaux de (s..e) séparés par des ; de premier niveau (s la
+ * parenthèse ouvrante, e - 1 la fermante) ; -1 si ce n'en est pas */
+static int
+SLSplitSemi(const char *s, const char *e, const char **ps, const char **pe,
+	int max)
+{
+    const char *c = SLClose(s, e), *q, *start;
+    int n = 0;
+
+    if (*s != '(' || c != e - 1) {
+	return -1;
+    }
+    start = s + 1;
+    for (q = s + 1; q < c; q++) {
+	if (*q == '(' || *q == '[' || *q == '{' || *q == '"') {
+	    const char *z = SLClose(q, c);
+
+	    if (z == NULL) {
+		return -1;
+	    }
+	    q = z;
+	    continue;
+	}
+	if (*q == ';') {
+	    if (n == max) {
+		return -1;
+	    }
+	    ps[n] = start;
+	    pe[n++] = q;
+	    start = q + 1;
+	}
+    }
+    if (n == max) {
+	return -1;
+    }
+    ps[n] = start;
+    pe[n++] = c;
+    return n;
+}
+
+/* le motif s..e d'une affectation par tuples, de type t, au chemin path
+ * dans le champ arg : chaque nom devient un alias de la case */
+static int
+SLPattern(TclTypedSig *sig, SLProg *p, const char *s, const char *e,
+	TclType *t, Tcl_Size arg, Tcl_DString *path, int depth)
+{
+    const char *ps[64], *pe[64];
+    int m, k;
+
+    SLTrim(&s, &e);
+    if (s == e || depth > 8) {
+	return 0;
+    }
+    if (t->kind == TCLT_DOUBLE) {
+	const char *q;
+	Tcl_Size len = e - s;
+
+	if (!(isalpha(UCHAR(*s)) || *s == '_') || p->nal == 64
+		|| Tcl_DStringLength(path) == 0) {
+	    return 0;
+	}
+	for (q = s; q < e; q++) {
+	    if (!(isalnum(UCHAR(*q)) || *q == '_')) {
+		return 0;
+	    }
+	}
+	/* ni un paramètre, ni un nom déjà pris */
+	if (SLArgOf(sig, s, len) >= 0) {
+	    return 0;
+	}
+	for (k = 0; k < p->nal; k++) {
+	    if ((Tcl_Size) strlen(p->alName[k]) == len
+		    && memcmp(p->alName[k], s, (size_t) len) == 0) {
+		return 0;
+	    }
+	}
+	p->alName[p->nal] = (char *) Tcl_Alloc((size_t) len + 1);
+	memcpy(p->alName[p->nal], s, (size_t) len);
+	p->alName[p->nal][len] = '\0';
+	p->alPath[p->nal] = (char *) Tcl_Alloc((size_t)
+		Tcl_DStringLength(path) + 1);
+	strcpy(p->alPath[p->nal], Tcl_DStringValue(path));
+	p->alArg[p->nal++] = arg;
+	return 1;
+    }
+    if (!((t->kind == TCLT_LIST && t->arity > 0)
+	    || (t->kind == TCLT_PRODUCT && t->nfields > 0))) {
+	return 0;
+    }
+    m = SLSplit(s, e, ps, pe, 64);
+    if (m != (t->kind == TCLT_LIST ? t->arity : t->nfields)) {
+	return 0;
+    }
+    for (k = 0; k < m; k++) {
+	Tcl_Size old = Tcl_DStringLength(path);
+	TclType *ct = (t->kind == TCLT_LIST) ? t->elem : t->fields[k].type;
+	char buf[32];
+	int ok;
+
+	if (ct == NULL) {
+	    return 0;
+	}
+	if (old > 0) {
+	    Tcl_DStringAppend(path, ".", 1);
+	}
+	if (t->kind == TCLT_LIST) {
+	    snprintf(buf, sizeof(buf), "%d", k);
+	    Tcl_DStringAppend(path, buf, -1);
+	} else {
+	    Tcl_DStringAppend(path, Tcl_GetString(t->fields[k].name), -1);
+	}
+	ok = SLPattern(sig, p, ps[k], pe[k], ct, arg, path, depth + 1);
+	Tcl_DStringSetLength(path, old);
+	if (!ok) {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+/* une affectation MOTIF = $param ; 0 si ce n'en est pas une */
+static int
+SLAssign(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
+	const char *e)
+{
+    const char *q, *eq = NULL, *n0;
+    int depth = 0;
+    Tcl_Size arg;
+    TclType *tp;
+    Tcl_DString path;
+    int ok;
+
+    SLTrim(&s, &e);
+    for (q = s; q < e; q++) {
+	if (*q == '(') {
+	    depth++;
+	} else if (*q == ')') {
+	    depth--;
+	} else if (*q == '=' && depth == 0) {
+	    if ((q + 1 < e && q[1] == '=') || (q > s && strchr("<>!=",
+		    q[-1]) != NULL)) {
+		return 0;
+	    }
+	    eq = q;
+	    break;
+	}
+    }
+    if (eq == NULL) {
+	return 0;
+    }
+    q = eq + 1;
+    while (q < e && isspace(UCHAR(*q))) {
+	q++;
+    }
+    if (q >= e || *q != '$') {
+	return 0;
+    }
+    n0 = ++q;
+    while (q < e && (isalnum(UCHAR(*q)) || *q == '_')) {
+	q++;
+    }
+    while (q < e && isspace(UCHAR(*q))) {
+	q++;
+    }
+    if (q != e || (arg = SLArgOf(sig, n0, q - n0)) < 0) {
+	/* (des espaces finaux sont retirés par SLTrim : q == e) */
+	const char *z = n0;
+
+	while (z < e && (isalnum(UCHAR(*z)) || *z == '_')) {
+	    z++;
+	}
+	if (z == n0 || (arg = SLArgOf(sig, n0, z - n0)) < 0) {
+	    return 0;
+	}
+    }
+    tp = TclAnnotTypeOf(interp, sig->a[arg].typeText);
+    if (tp == NULL) {
+	Tcl_ResetResult(interp);
+	return 0;
+    }
+    Tcl_DStringInit(&path);
+    ok = SLPattern(sig, p, s, eq, tp, arg, &path, 0);
+    Tcl_DStringFree(&path);
+    return ok;
+}
+
 static void
 SLFreeAny(void *p)
 {
@@ -28568,6 +28806,28 @@ SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
     if (s == e || *s != '(') {
 	p->why = "the body is not one parenthesized expression";
 	return p;
+    }
+    {
+	/* v18m : ( MOTIF = $m ; … ; TUPLE ) : des affectations par tuples,
+	 * puis le tuple rendu */
+	const char *ps[17], *pe[17];
+	int ns = SLSplitSemi(s, e, ps, pe, 16), k;
+
+	if (ns > 1) {
+	    for (k = 0; k < ns - 1; k++) {
+		if (!SLAssign(interp, sig, p, ps[k], pe[k])) {
+		    p->why = "this statement is not a tuple assignment "
+			    "PATTERN = $param of a parameter in cells";
+		    DecrIf(p->whyLeaf);
+		    p->whyLeaf = Tcl_NewStringObj(ps[k], pe[k] - ps[k]);
+		    Tcl_IncrRefCount(p->whyLeaf);
+		    return p;
+		}
+	    }
+	    s = ps[ns - 1];
+	    e = pe[ns - 1];
+	    SLTrim(&s, &e);
+	}
     }
     if (!SLMatch(interp, sig, p, s, e, rt, 0)
 	    || p->nleaf != rt->arity * per) {
