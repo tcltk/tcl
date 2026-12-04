@@ -4184,9 +4184,13 @@ TclAnnotHasOldLabel(Tcl_Obj *objPtr)
 Tcl_Obj *
 TclAnnotLabelOf(Tcl_Obj *objPtr)
 {
-    Tcl_Obj *pd = PendingOf(objPtr, 0), **elv, *res = NULL;
+    Tcl_Obj *pd, **elv, *res = NULL;
     Tcl_Size n, i, l;
 
+    if (TclAnnotIsSettled(objPtr)) {
+	return NULL;			/* v18m : sans note, pas d'étiquette */
+    }
+    pd = PendingOf(objPtr, 0);
     Tcl_IncrRefCount(pd);
     if (Tcl_ListObjGetElements(NULL, pd, &n, &elv) == TCL_OK) {
 	for (i = 0; i < n && res == NULL; i++) {

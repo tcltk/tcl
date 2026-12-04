@@ -28122,8 +28122,9 @@ SetRet(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *out)
  * cases de longueur fixe faite de flottants, et dont les feuilles sont des
  * calculs en flottants sur $P(i.chemin) (P un paramètre typé en cases,
  * chemin littéral) et sur des paramètres {double} : chaque feuille devient
- * un programme MD (celui de type map). À l'appel, après la liaison des
- * arguments (tclProc.c, TclNRInterpProcCore), les entrées sont lues dans
+ * un programme MD (celui de type map). À l'appel (tclProc.c,
+ * TclNRInterpProcCore), avant la liaison si les mots sont déjà typés
+ * (TclTypedProcStraightArgs), sinon après, les entrées sont lues dans
  * les cases, les feuilles calculées en doubles, et le résultat écrit dans
  * des cases neuves : ni objet entre les deux, ni retour par le texte. Au
  * moindre écart (une entrée qui n'est pas dans ses cases, un rang hors de
@@ -29114,8 +29115,114 @@ SLReadObj(Tcl_Obj *v, const SLInput *ip, double *out)
     return 1;
 }
 
+static int SLRun(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
+	Tcl_Obj *const words[], Tcl_Size nwords, int *triedPtr);
+
+/* Le retour est-il un produit de champs double simples, sans dépliage ? */
+static int
+SLFlatProduct(const SLProg *p, const TclTypedSig *sig)
+{
+    const TclType *rt = p->retTp;
+    Tcl_Size i;
+
+    if (sig->unfold != 0 || rt == NULL || rt->kind != TCLT_PRODUCT
+	    || rt->compactWanted || rt->binTag != NULL
+	    || rt->nfields != p->nleaf || rt->nfields == 0
+	    || rt->nfields > 16) {
+	return 0;
+    }
+    for (i = 0; i < rt->nfields; i++) {
+	const TclType *ft = rt->fields[i].type;
+
+	if (ft == NULL || ft->kind != TCLT_DOUBLE || ft->binLink != NULL
+		|| ft->pred != NULL) {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
 int
 TclTypedProcStraight(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr)
+{
+    return SLRun(interp, sigv, bodyPtr, NULL, 0, NULL);
+}
+
+/*
+ * v18m : la ligne droite AVANT la liaison des arguments, sur les mots de
+ * l'appel : seulement pour un appel simple (que des champs positionnels, le
+ * bon nombre de mots) dont chaque entrée est déjà du type de son champ (une
+ * valeur typée réglée de ce type, ou un nombre flottant pour un {double}).
+ * Aucune locale n'est déclarée. TCL_OK : le résultat est posé ;
+ * TCL_CONTINUE : lier comme d'habitude (*triedPtr : le calcul a été tenté et
+ * refusé, inutile de recommencer après la liaison).
+ */
+int
+TclTypedProcStraightArgs(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
+	Tcl_Size objc, Tcl_Obj *const objv[], int *triedPtr)
+{
+    TclTypedSig *sig = (TclTypedSig *) sigv;
+    Tcl_Size j;
+
+    *triedPtr = 0;
+    if (sig == NULL || sig->n <= 0 || sig->nopts > 0 || sig->vpos >= 0
+	    || sig->rest || sig->npos != sig->n || objc != sig->npos) {
+	return TCL_CONTINUE;
+    }
+    for (j = 0; j < sig->n; j++) {
+	if (sig->a[j].isVar || sig->a[j].optKind != OPT_NONE) {
+	    return TCL_CONTINUE;
+	}
+    }
+    return SLRun(interp, sigv, bodyPtr, objv, objc, triedPtr);
+}
+
+/* Le mot d'appel de l'entrée ip, s'il est déjà du type de son champ. */
+static Tcl_Obj *
+SLWordOf(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Size arg,
+	Tcl_Obj *const words[], Tcl_Size nwords, size_t gen)
+{
+    TypedArg *a = &sig->a[arg];
+    Tcl_Obj *o = NULL;
+    TclType *vt = NULL;
+    Tcl_Size j;
+
+    for (j = 0; j < nwords; j++) {
+	if (sig->pos[j] == arg) {
+	    o = words[j];
+	    break;
+	}
+    }
+    if (o == NULL) {
+	return NULL;
+    }
+    if (a->ctp == NULL || a->ctpGen != gen) {
+	a->ctp = TclAnnotTypeOf(interp, a->typeText);
+	a->ctpGen = gen;
+    }
+    if (a->ctp == NULL) {
+	return NULL;
+    }
+    if (TclIsAnnotated(o)) {
+	/* le raccourci de DeclareTypedTp : réglée, et de ce type même */
+	if (!TclAnnotIsSettled(o)
+		|| TclAnnotInfo(o, NULL, &vt, NULL, NULL) != 1
+		|| vt != a->ctp) {
+	    return NULL;
+	}
+	return o;
+    }
+    /* un nombre nu pour un {double} simple (le cas rapide de la liaison) */
+    if (a->ctp->kind == TCLT_DOUBLE && !a->ctp->nominal
+	    && a->ctp->binLink == NULL && a->ctp->pred == NULL) {
+	return o;
+    }
+    return NULL;
+}
+
+static int
+SLRun(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
+	Tcl_Obj *const words[], Tcl_Size nwords, int *triedPtr)
 {
     Interp *iPtr = (Interp *) interp;
     TclTypedSig *sig = (TclTypedSig *) sigv;
@@ -29165,14 +29272,22 @@ TclTypedProcStraight(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr)
     }
     for (k = 0; k < p->nin; k++) {
 	const SLInput *ip = &p->in[k];
-	Var *var = FieldVar(interp, &sig->a[ip->arg]);
 	Tcl_Obj *o, *v;
 	TclType *vt;
 
-	if (var == NULL || TclIsVarLink(var) || TclIsVarArray(var)
-		|| !TclIsVarDirectReadable(var)
-		|| (o = var->value.objPtr) == NULL) {
-	    goto done;
+	if (words != NULL) {
+	    if ((o = SLWordOf(interp, sig, ip->arg, words, nwords, gen))
+		    == NULL) {
+		goto done;
+	    }
+	} else {
+	    Var *var = FieldVar(interp, &sig->a[ip->arg]);
+
+	    if (var == NULL || TclIsVarLink(var) || TclIsVarArray(var)
+		    || !TclIsVarDirectReadable(var)
+		    || (o = var->value.objPtr) == NULL) {
+		goto done;
+	    }
 	}
 	if (ip->cell) {
 	    const unsigned char *data;
@@ -29214,6 +29329,10 @@ TclTypedProcStraight(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr)
 	    in[k] = m.d;
 	}
     }
+    if (triedPtr != NULL) {
+	*triedPtr = 1;			/* les entrées lues : le calcul seul
+					 * peut encore refuser */
+    }
     for (k = 0; k < p->nleaf; k++) {
 	const SLLeaf *lf = &p->leaf[k];
 
@@ -29234,6 +29353,17 @@ TclTypedProcStraight(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr)
 	    SetRet(interp, sig, res);
 	    rc = TCL_OK;
 	}
+    } else if (SLFlatProduct(p, sig)) {
+	/* v18m : un produit de flottants simples ({cplx}) : la valeur typée
+	 * faite directement (ce que ScalarProductQuick ferait de la liste) */
+	Tcl_Obj *ev[16];
+
+	for (k = 0; k < p->nleaf; k++) {
+	    ev[k] = Tcl_NewDoubleObj(out[k]);
+	}
+	SetRet(interp, sig, TclNewAnnotatedOwn(Tcl_NewListObj(p->nleaf, ev),
+		TclTypeRefFor(interp, p->retTp, -1)));
+	rc = TCL_OK;
     } else {
 	/* en listes, puis le même retour typé que le corps ordinaire */
 	int pos = 0;

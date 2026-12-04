@@ -311,15 +311,16 @@ autres :
   foreach+string match 50 → 55 ; mémoire ~56 Ko → 8 Ko. Proposition : le défaut pour les
   types qui le permettent, `{-compact}` restant le contrat (normaliser, refuser) ; à décider
   après une comparaison des exemples et des bancs dans les deux modes (code orienté chaînes).
-* *Coût d'appel d'une procédure typée* (mesuré le 4 décembre, `exemples/ligne_droite/
-  formules.tcl`) : deux arguments `{cplx}` à vérifier coûtent ~0,36 µs (corps vide :
-  0,76 µs contre 0,40 non typé). Pour une petite formule (produit complexe : 6 opérations),
-  c'est tout le temps : ligne droite 1,32 µs contre 0,80 en Tcl ordinaire. Pistes : ne pas
-  revérifier un argument déjà du bon type (étiquette réglée), lier les entrées de la ligne
-  droite sans passer par les variables locales.
-* *Retour d'un produit* : le tuple rendu en liste de doubles repasse par
-  `ScalarProductQuick` (~0,25 µs de plus qu'un retour en cases, `{cplx}` contre `{-compact}
-  list(2).double`) : le construire directement, comme pour les cases.
+* *Coût d'appel d'une procédure typée* (4 décembre, fait) : deux arguments `{cplx}` coûtaient
+  ~0,36 µs (corps vide : 0,76 µs contre 0,40 non typé), presque tout dans `TclAnnotLabelOf`,
+  qui refaisait la liste des notes de chaque argument pour y chercher une étiquette `{/v}` :
+  une valeur réglée n'en a pas, elle sort tout de suite (0,56 µs). Puis la ligne droite
+  avant la liaison, sur les mots de l'appel quand ils sont déjà du type de leur champ
+  (`TclTypedProcStraightArgs`, patch `procs-avant-liaison.patch`), et le retour direct d'un
+  produit de flottants (`SLFlatProduct`) : produit complexe 1,32 → 0,73 µs (Tcl ordinaire
+  0,80). Reste : la déclaration des locales quand on lie (`DeclareField`, ~0,08 µs par
+  argument) ; l'inverse 3×3 recalcule le déterminant dans chacune des 9 feuilles (pas de
+  sous-expression commune entre feuilles).
 * *Procédures typées enchaînées hors ligne droite* : la chaîne F → E → S → von Mises sur
   1 000 points coûte 17,4 ms typée sans ligne droite contre 7,9 ms en Tcl ordinaire (le
   retour typé puis la relecture de chaque matrice) ; 6,2 ms en ligne droite.

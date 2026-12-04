@@ -1707,6 +1707,14 @@ Un paramètre peut aussi être un **produit** de flottants (`{cplx}z` avec
 `type def cplx {{double}re; {double}im}`), lu par ses champs : `(a,b) = $z`, ou `$p(a.re)`
 pour un produit de produits.
 
+Quand chaque argument est **déjà du type de son champ** (une valeur typée réglée de ce type
+même, ou un nombre flottant pour un `{double}`) et que l'appel est simple (que des champs
+positionnels, ni options ni défaut à prendre), la ligne droite s'exécute sur les mots de
+l'appel, **avant la liaison** : aucune locale n'est créée. Sinon (une liste nue, un entier pour
+un `{double}`…), les arguments sont liés et vérifiés comme d'habitude, puis la ligne droite
+lit les locales. Un retour produit de flottants simples (`{cplx}`) est fait directement, sans
+repasser par le retour typé. Demande le patch `noyau/procs-avant-liaison.patch`.
+
 Exemples : `exemples/ligne_droite/formules.tcl` — complexes, quaternions (produit de
 Hamilton, matrice de rotation), inverse 3×3 par la comatrice, et la déformation d'un solide
 (Green-Lagrange, loi de Hooke, invariants et von Mises), chacun comparé à la même formule en

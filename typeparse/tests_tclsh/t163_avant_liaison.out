@@ -1,0 +1,15 @@
+typés      0.23 0.14 cplx
+nus        0.23 0.14
+autre type 1 argument "z": type mismatch: expected cplx but got autre (use an explicit cast)
+v2         1 argument "z": type mismatch: expected cplx but got v2 (use an explicit cast)
+k double   0.6 0.8  k int 0.6 0.8  k chaîne 1 argument "k": expected floating-point number but got "x"
+division 0 Inf 0.4 / 0 Inf Inf
+défaut     0.6 0.8 0.8999999999999999 1.2000000000000002
+nombre     1 wrong # args: should be "cm z w"
+trop       1 wrong # args: should be "cm z w"
+chaîne     0.033299999999999996 0.06440000000000001
+  trace: cm {0.3 0.4} {0.5 -0.2}
+trace      0.23 0.14
+redéfini   0.23 0.14 0.0 1.0
+limite     1 command count limit exceeded
+sans argument : 0.0
