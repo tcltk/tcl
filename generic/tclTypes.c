@@ -29554,6 +29554,60 @@ SHOperands(Tcl_Token *op, Tcl_Token *end, Tcl_Token **ops, int max)
 
 static int SHExpr(Tcl_Interp *interp, SLShape *sh, Tcl_Token *t);
 
+/* v18m : le raccourci de la TIP 759 imbriqué, [( E )] : sa valeur est
+ * celle de E (le corps l'évalue par expr) ; s..len, le texte ( E ) */
+static int
+SHShorthand(Tcl_Interp *interp, SLShape *sh, const char *s, Tcl_Size len)
+{
+    Tcl_Parse parse;
+    int r;
+    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+
+    if (len < 2 || s[0] != '(' || s[len - 1] != ')'
+	    || Tcl_ParseExpr(interp, s, len, &parse) != TCL_OK) {
+	Tcl_RestoreInterpState(interp, st);
+	return SHFail(sh, SH_WHY_PART, s, len);
+    }
+    Tcl_RestoreInterpState(interp, st);
+    r = SHExpr(interp, sh, parse.tokenPtr);
+    Tcl_FreeParse(&parse);
+    return r;
+}
+
+/* [ ( E ) ] : une commande qui n'est que le raccourci ; le texte ( E ), ou
+ * NULL */
+static const char *
+SHShorthandCmd(Tcl_Interp *interp, const char *s, Tcl_Size len,
+	Tcl_Size *lenPtr)
+{
+    Tcl_Parse parse;
+    const char *r = NULL, *end;
+    Tcl_InterpState st;
+    int code;
+
+    if (len < 2 || s[0] != '[' || s[len - 1] != ']') {
+	return NULL;
+    }
+    /* (avec l'interpréteur : un [( … )] d'un mot s'analyse par expr) */
+    st = Tcl_SaveInterpState(interp, TCL_OK);
+    code = Tcl_ParseCommand(interp, s + 1, len - 2, 1, &parse);
+    Tcl_RestoreInterpState(interp, st);
+    if (code != TCL_OK) {
+	return NULL;
+    }
+    end = parse.commandStart + parse.commandSize;
+    if (parse.numWords == 1 && parse.tokenPtr[0].type == TCL_TOKEN_WORD
+	    && parse.tokenPtr[0].numComponents == 1
+	    && parse.tokenPtr[1].type == TCL_TOKEN_SUB_EXPR
+	    && TclParseAllWhiteSpace(end, (s + len - 1) - end)
+		== (s + len - 1) - end) {
+	r = parse.tokenPtr[1].start;
+	*lenPtr = parse.tokenPtr[1].size;
+    }
+    Tcl_FreeParse(&parse);
+    return r;
+}
+
 /* un mot d'un appel (Tcl_ParseCommand) : $x, $x(chemin), [f ...], un
  * nombre */
 static int
@@ -29581,6 +29635,11 @@ SHWord(Tcl_Interp *interp, SLShape *sh, Tcl_Token *w)
 	}
 	Tcl_DecrRefCount(o);
 	return r;
+    }
+    if (w->numComponents == 1 && c->type == TCL_TOKEN_SUB_EXPR
+	    && c->size >= 4 && c->start[0] == '[' && c->start[1] == '(') {
+	/* [( E )] dans un mot : le texte ( E ) entre les crochets */
+	return SHShorthand(interp, sh, c->start + 1, c->size - 2);
     }
     if (w->numComponents == 1 || (c->type == TCL_TOKEN_VARIABLE
 	    && (int) c->numComponents + 1 == (int) w->numComponents)) {
@@ -29621,8 +29680,15 @@ SHCall(Tcl_Interp *interp, SLShape *sh, const char *s, Tcl_Size len)
     if (len < 2 || s[0] != '[' || s[len - 1] != ']') {
 	return SHFail(sh, SH_WHY_PART, s, len);
     }
-    if (Tcl_ParseCommand(NULL, s + 1, len - 2, 1, &parse) != TCL_OK) {
-	return SHFail(sh, SH_WHY_PART, s, len);
+    {
+	/* (avec l'interpréteur : un [( … )] d'un mot s'analyse par expr) */
+	Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+	int code = Tcl_ParseCommand(interp, s + 1, len - 2, 1, &parse);
+
+	Tcl_RestoreInterpState(interp, st);
+	if (code != TCL_OK) {
+	    return SHFail(sh, SH_WHY_PART, s, len);
+	}
     }
     /* une seule commande, tout le texte */
     if (parse.numWords < 1 || parse.numWords > 17
@@ -29718,13 +29784,29 @@ SHExpr(Tcl_Interp *interp, SLShape *sh, Tcl_Token *t)
 		t->size);
 	return r;
     }
-    case TCL_TOKEN_COMMAND:
+    case TCL_TOKEN_COMMAND: {
+	const char *e;
+	Tcl_Size el;
+
 	if (t->numComponents != 1) {
 	    return SHFail(sh, SH_WHY_PART, t->start, t->size);
 	}
+	if ((e = SHShorthandCmd(interp, c->start, c->size, &el)) != NULL) {
+	    return SHShorthand(interp, sh, e, el);	/* [( E )] */
+	}
 	return SHCall(interp, sh, c->start, c->size);
+    }
     case TCL_TOKEN_OPERATOR:
 	break;
+    case TCL_TOKEN_SUB_EXPR:
+	/* v18m : [( E )] dans une expression (un jeton SUB_EXPR sans
+	 * composant, le texte avec ses crochets : la TIP 759) */
+	if (c->numComponents == 0 && t->numComponents == 1 && c->size >= 4
+		&& c->start[0] == '[' && c->start[1] == '('
+		&& c->start[c->size - 1] == ']') {
+	    return SHShorthand(interp, sh, c->start + 1, c->size - 2);
+	}
+	return SHFail(sh, SH_WHY_PART, t->start, t->size);
     default:
 	return SHFail(sh, SH_WHY_PART, t->start, t->size);
     }
@@ -30146,8 +30228,17 @@ SHWhole(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, SLShape *sh,
 	}
 	return ok;
     }
-    default:
-	return 0;
+    default: {
+	/* v18m : un calcul flottant (un argument [( E )]) : sa valeur */
+	int typ, r = SHScalar(interp, sig, p, sh, x, &typ, 0);
+
+	if (r < 0 || typ != 1) {
+	    return 0;
+	}
+	SLValSet(v, NULL, 0, 1);
+	v->nodes[v->n++] = r;
+	return 1;
+    }
     }
 }
 

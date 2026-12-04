@@ -1707,6 +1707,11 @@ des variables — rien n'est fait et la boucle ordinaire s'exécute (avec ses er
 fin, la variable de boucle vaut le dernier élément. La procédure doit exister (et être typée)
 quand la boucle est compilée. `TCL_TYPE_NOVECLOOP=1` l'éteint.
 
+Le raccourci de la TIP 759 imbriqué, `[( E )]`, vaut `E` : dans une expression
+(`[( $a + 1.0 )] * 2.0`), en argument d'un appel développé (`[dbl [( $x + 1.0 )]]`), à droite
+d'un renommage, ou à une place du tuple rendu (`[( $a, $b )]`). Un `[ ( E ) ]` (avec des
+blancs) n'est pas le raccourci : le corps échoue, la ligne droite le refuse.
+
 `::tcl::unsupported::straight -graph PROC` rend le graphe exécuté, lisible par un script :
 
     ::tcl::unsupported::straight -graph triple       ;# [dot $u [cross $v $w]]
