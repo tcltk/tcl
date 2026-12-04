@@ -22,8 +22,14 @@
 					 * programme en ligne droite */
 #define VEC_ENV_NOLINEAR	32	/* TCL_TYPE_NOLINEAR : la voie
 					 * complexe par l'arbre (MEval) */
+#define VEC_ENV_NONEST		64	/* TCL_TYPE_NONEST : pas de boucles
+					 * imbriquées */
 static int VecEnv(int which);
 static void SLFreeAny(void *p);
+static void VecNestFreeAny(void *p);
+static void DecrIf(Tcl_Obj *o);
+static int VecNestForm(Tcl_Interp *interp, const char *body, Tcl_Size len);
+static TclVecEachloopProc VecNestLoop;
 static Tcl_ObjCmdProc2 StraightObjCmd;
 
 static TypeData *
@@ -17803,6 +17809,7 @@ TclVecEachloop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     static int init = 0;
 
     if (!init) {
+	TclVecRegister("nest", VecNestLoop, 1);	/* v18m, avant typemap */
 	TclVecRegister("typemap", VecTypeMap, 0);
 	TclVecRegister("script", VecScriptLoop, -1);	/* après typemap */
 	init = 1;
@@ -17858,6 +17865,7 @@ VecEnv(int which)
 	f |= (getenv("TCL_TYPE_NOTUPLE") != NULL) ? VEC_ENV_NOTUPLE : 0;
 	f |= (getenv("TCL_TYPE_NOSTRAIGHT") != NULL) ? VEC_ENV_NOSTRAIGHT : 0;
 	f |= (getenv("TCL_TYPE_NOLINEAR") != NULL) ? VEC_ENV_NOLINEAR : 0;
+	f |= (getenv("TCL_TYPE_NONEST") != NULL) ? VEC_ENV_NONEST : 0;
 	flags = f;
 	epoch = TclEnvEpoch;
     }
@@ -19350,6 +19358,20 @@ VecDictList(Tcl_Obj *d, const char *key)
     return v;
 }
 
+/* v18m : la longueur d'une liste du profil (et non celle de son texte :
+ * une liste sans texte a ->length 0 ; c'est ainsi qu'un lappend passait
+ * pour une absence de collecte) */
+static Tcl_Size
+VecListLen(Tcl_Obj *l)
+{
+    Tcl_Size n = 0;
+
+    if (l == NULL || Tcl_ListObjLength(NULL, l, &n) != TCL_OK) {
+	return 1;		/* (illisible : pas vide) */
+    }
+    return n;
+}
+
 /*
  * v18l : le corps analysé une fois. Le cache de l'interpréteur garde, par
  * espace de noms et par texte de corps, le programme lu (MProg), ses
@@ -19460,6 +19482,8 @@ typedef struct VecSlot {
     Tcl_Obj *vdup[4];		/* v18m : les copies des listes de noms de
 				 * la voie simple (reprises si le texte est
 				 * le même) */
+    int nestKnown;		/* v18m : la forme imbriquée lue ... */
+    void *nest;			/* ... (VecNest), ou NULL */
 } VecSlot;
 
 typedef struct VecCache {
@@ -19488,6 +19512,7 @@ VecSlotReset(VecSlot *sl)
 	    Tcl_DecrRefCount(sl->vdup[k]);
 	}
     }
+    VecNestFreeAny(sl->nest);
     memset(sl, 0, sizeof(*sl));
 }
 
@@ -19618,11 +19643,11 @@ VecScriptGet(Tcl_Interp *interp, Tcl_Obj *bodyObj)
     ints = VecDictList(prof, "integers");
     collects = VecDictList(prof, "collects");
     exo = VecDictList(prof, "expr");
-    if (collects != NULL && collects->length > 0) {
+    if (collects != NULL && VecListLen(collects) > 0) {
 	ce->why = "a list collected by lappend (not yet vectorized)";
 	goto done;
     }
-    if (exo == NULL || exo->length == 0) {
+    if (exo == NULL || *Tcl_GetString(exo) == '\0') {
 	ce->why = "an empty body";
 	goto done;
     }
@@ -20171,6 +20196,128 @@ VecColumnNums(Tcl_Interp *interp, Tcl_Obj *list, Tcl_Obj *ix, Tcl_Size n,
     return NULL;
 }
 
+
+/*
+ * v18m : le corps flottant d'une entrée de la voie complexe sur n
+ * éléments (par blocs s'il a des sous-calculs à sortir, sinon élément par
+ * élément). dv : les variables (nnames + nh), entrées et valeurs de départ
+ * déjà posées ; dcol[i] : la colonne de doubles de la variable i, ou NULL ;
+ * dld : les variables à colonne (nld) ; vars : les valeurs fixes (MNum,
+ * lues par MDRunBlock). 1 : fait (les variables écrites dans dv) ; 0 : un
+ * élément refuse (non fini, division par zéro...).
+ */
+typedef struct VecDxWork {
+    double *scratch, *hmem;
+    double **bcols;
+} VecDxWork;
+
+static void
+VecDxWorkInit(VecDxWork *w, const VecScriptEntry *ce)
+{
+    w->scratch = (double *) Tcl_Alloc(sizeof(double)
+	    * (size_t) (ce->hDepth + 1) * MD_BLK);
+    w->hmem = (double *) Tcl_Alloc(sizeof(double)
+	    * (size_t) (ce->nh + 1) * MD_BLK);
+    w->bcols = (double **) Tcl_Alloc(sizeof(double *)
+	    * (size_t) (ce->g.nnames + 1));
+}
+
+static void
+VecDxWorkFree(VecDxWork *w)
+{
+    Tcl_Free(w->scratch);
+    Tcl_Free(w->hmem);
+    Tcl_Free(w->bcols);
+}
+
+static int
+VecDxRun(const VecScriptEntry *ce, VecDxWork *w, Tcl_Size n, double *dv,
+	double *const *dcol, const int *dld, int nld, const MNum *vars,
+	const char **progPtr)
+{
+    const MProg *gp = &ce->g;
+    Tcl_Size e;
+    int i, q;
+
+    if (ce->nh > 0 && !VecEnv(VEC_ENV_NOBLOCK)) {
+	/* par blocs : les sous-calculs dans des colonnes, puis le résidu
+	 * élément par élément (ou s = s op T d'un trait) */
+	double *hmem = w->hmem;
+	unsigned char bad[MD_BLK];
+	Tcl_Size st0;
+	int h;
+
+	*progPtr = "blocks";
+	for (st0 = 0; st0 < n; st0 += MD_BLK) {
+	    int nb = (n - st0 > MD_BLK) ? MD_BLK : (int) (n - st0), b;
+
+	    for (i = 0; i < gp->nnames; i++) {
+		w->bcols[i] = (dcol[i] != NULL) ? dcol[i] + st0 : NULL;
+	    }
+	    memset(bad, 0, (size_t) nb);
+	    for (h = 0; h < ce->nh; h++) {
+		MDRunBlock(&ce->hp[h], w->bcols, vars, nb, w->scratch, bad,
+			hmem + (size_t) h * MD_BLK);
+	    }
+	    if (memchr(bad, 1, (size_t) nb) != NULL) {
+		return 0;
+	    }
+	    if (ce->accW >= 0) {
+		/* les T du bloc sont finis : un cumul qui devient infini ou
+		 * NaN le reste (inf + T, inf * T, NaN...), le contrôle se fait
+		 * donc à la fin du bloc */
+		double acc = dv[ce->accW];
+		const double *t = hmem + (size_t) ce->accH * MD_BLK;
+
+		switch (ce->accOp) {
+		case MD_ADD:
+		    for (b = 0; b < nb; b++) {
+			acc += t[b];
+		    }
+		    break;
+		case MD_SUB:
+		    for (b = 0; b < nb; b++) {
+			acc -= t[b];
+		    }
+		    break;
+		default:
+		    for (b = 0; b < nb; b++) {
+			acc *= t[b];
+		    }
+		    break;
+		}
+		if (isnan(acc) || isinf(acc)) {
+		    return 0;
+		}
+		dv[ce->accW] = acc;
+		continue;
+	    }
+	    for (b = 0; b < nb; b++) {
+		for (q = 0; q < nld; q++) {
+		    dv[dld[q]] = dcol[dld[q]][st0 + b];
+		}
+		for (h = 0; h < ce->nh; h++) {
+		    dv[gp->nnames + h] = hmem[(size_t) h * MD_BLK + b];
+		}
+		if (!MDXRun(&ce->dres, dv)) {
+		    return 0;
+		}
+	    }
+	}
+	return 1;
+    }
+    *progPtr = "float";
+    for (e = 0; e < n; e++) {
+	for (q = 0; q < nld; q++) {
+	    dv[dld[q]] = dcol[dld[q]][e];
+	}
+	if (!MDXRun(&ce->dx, dv)) {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
 static int
 VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	const char **whyPtr, Tcl_Size *nPtr, const char **progPtr)
@@ -20648,99 +20795,16 @@ VecScriptRun(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		okD = 0;
 	    }
 	}
-	if (okD && ce->nh > 0 && !VecEnv(VEC_ENV_NOBLOCK)) {
-	    /* par blocs : les sous-calculs dans des colonnes, puis le
-	     * résidu élément par élément (ou s = s op T d'un trait) */
-	    double *scratch = (double *) Tcl_Alloc(sizeof(double)
-		    * (size_t) (ce->hDepth + 1) * MD_BLK);
-	    double *hmem = (double *) Tcl_Alloc(sizeof(double)
-		    * (size_t) ce->nh * MD_BLK);
-	    double **bcols = (double **) Tcl_Alloc(sizeof(double *)
-		    * (size_t) (gp->nnames + 1));
-	    unsigned char bad[MD_BLK];
-	    Tcl_Size st0;
-	    int h, q, fail = 0;
+	if (okD) {
+	    VecDxWork w;
 
-	    for (st0 = 0; !fail && st0 < n; st0 += MD_BLK) {
-		int nb = (n - st0 > MD_BLK) ? MD_BLK : (int) (n - st0), b;
-
-		for (i = 0; i < gp->nnames; i++) {
-		    bcols[i] = (dcol[i] != NULL) ? dcol[i] + st0 : NULL;
-		}
-		memset(bad, 0, (size_t) nb);
-		for (h = 0; h < ce->nh; h++) {
-		    MDRunBlock(&ce->hp[h], bcols, vars, nb, scratch, bad,
-			    hmem + (size_t) h * MD_BLK);
-		}
-		if (memchr(bad, 1, (size_t) nb) != NULL) {
-		    fail = 1;
-		    break;
-		}
-		if (ce->accW >= 0) {
-		    /* les T du bloc sont finis : un cumul qui devient infini
-		     * ou NaN le reste (inf + T, inf * T, NaN...), le contrôle
-		     * se fait donc à la fin du bloc */
-		    double acc = dv[ce->accW];
-		    const double *t = hmem + (size_t) ce->accH * MD_BLK;
-
-		    switch (ce->accOp) {
-		    case MD_ADD:
-			for (b = 0; b < nb; b++) {
-			    acc += t[b];
-			}
-			break;
-		    case MD_SUB:
-			for (b = 0; b < nb; b++) {
-			    acc -= t[b];
-			}
-			break;
-		    default:
-			for (b = 0; b < nb; b++) {
-			    acc *= t[b];
-			}
-			break;
-		    }
-		    if (isnan(acc) || isinf(acc)) {
-			fail = 1;
-		    }
-		    dv[ce->accW] = acc;
-		    continue;
-		}
-		for (b = 0; b < nb; b++) {
-		    for (q = 0; q < nld; q++) {
-			dv[dld[q]] = dcol[dld[q]][st0 + b];
-		    }
-		    for (h = 0; h < ce->nh; h++) {
-			dv[gp->nnames + h] = hmem[(size_t) h * MD_BLK + b];
-		    }
-		    if (!MDXRun(&ce->dres, dv)) {
-			fail = 1;
-			break;
-		    }
-		}
-	    }
-	    Tcl_Free(scratch);
-	    Tcl_Free(hmem);
-	    Tcl_Free(bcols);
-	    *progPtr = "blocks";
-	    if (fail) {
+	    VecDxWorkInit(&w, ce);
+	    okD = VecDxRun(ce, &w, n, dv, dcol, dld, nld, vars, progPtr);
+	    VecDxWorkFree(&w);
+	    if (!okD) {
 		*whyPtr = "an element errs (overflow, division by zero...)";
 		goto done;
 	    }
-	}
-	if (okD && !(ce->nh > 0 && !VecEnv(VEC_ENV_NOBLOCK))) {
-	    for (e = 0; e < n; e++) {
-		int q;
-
-		for (q = 0; q < nld; q++) {
-		    dv[dld[q]] = dcol[dld[q]][e];
-		}
-		if (!MDXRun(&ce->dx, dv)) {
-		    *whyPtr = "an element errs (overflow, division by zero...)";
-		    goto done;
-		}
-	    }
-	    *progPtr = "float";
 	}
 	if (okD) {
 	    for (i = 0; i < gp->nnames; i++) {
@@ -20963,6 +21027,629 @@ VecScriptLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
 
 	    MapLogAdd(interp, l, "foreach", NULL, why);
+	    Tcl_RestoreInterpState(interp, st);
+	}
+	MapRepFree(&rep);
+    }
+    return rc;
+}
+
+/*
+ * v18m : les boucles imbriquées (point 3). Une boucle lmap dont le corps est
+ *
+ *	set s DÉPART ; … ; foreach x $L1 ?y $L2 …? {corps pur} ; set s
+ *
+ * (DÉPART un nombre écrit ou $v ; L1, L2… la variable de la boucle
+ * extérieure, une ligne de sa liste, ou une liste fixe) : pour chaque
+ * élément de la liste extérieure, la boucle intérieure est un pli du même
+ * corps flottant (VecScriptGet, VecDxRun) sur une ligne de doubles. Les
+ * lignes sont rassemblées une fois en un tableau de doubles, le corps
+ * intérieur compilé une fois : ni interprète, ni objet par tour. C'est le
+ * produit de matrices écrit lmap cb $T {set s 0.0; foreach x $ra y $cb
+ * {set s [expr {$s + $x*$y}]}; set s}.
+ */
+#define NEST_MAXV 8
+#define NEST_MIN 12		/* éléments en tout (lignes × colonnes) ;
+				 * mesuré : 3×3 à égalité, 4×4 ×2,4 */
+
+typedef struct VecNest {
+    int ok;
+    int refs, dead;		/* tenue pendant un appel : la case du corps
+				 * peut être reprise (VecScriptGet du corps
+				 * intérieur) et la libérer en cours */
+    int ninit;
+    Tcl_Obj *initName[NEST_MAXV], *initLit[NEST_MAXV], *initVar[NEST_MAXV];
+    int nin;
+    Tcl_Obj *inVar[NEST_MAXV], *inList[NEST_MAXV];
+    Tcl_Obj *inner, *res;
+} VecNest;
+
+static void
+VecNestFree(VecNest *nf)
+{
+    int k;
+
+    if (nf == NULL) {
+	return;
+    }
+    for (k = 0; k < nf->ninit; k++) {
+	DecrIf(nf->initName[k]);
+	DecrIf(nf->initLit[k]);
+	DecrIf(nf->initVar[k]);
+    }
+    for (k = 0; k < nf->nin; k++) {
+	DecrIf(nf->inVar[k]);
+	DecrIf(nf->inList[k]);
+    }
+    DecrIf(nf->inner);
+    DecrIf(nf->res);
+    Tcl_Free(nf);
+}
+
+/* un mot écrit tel quel (sans substitution) */
+static Tcl_Obj *
+NestLit(const Tcl_Token *t)
+{
+    if (t->type != TCL_TOKEN_SIMPLE_WORD) {
+	return NULL;
+    }
+    return Tcl_NewStringObj(t[1].start, t[1].size);
+}
+
+/* un mot $nom (un scalaire, sans index) */
+static Tcl_Obj *
+NestVar(const Tcl_Token *t)
+{
+    if (t->type != TCL_TOKEN_WORD || t->numComponents != 2
+	    || t[1].type != TCL_TOKEN_VARIABLE || t[1].numComponents != 1) {
+	return NULL;
+    }
+    return Tcl_NewStringObj(t[2].start, t[2].size);
+}
+
+static int
+NestIn(Tcl_Obj *const *v, int n, Tcl_Obj *name)
+{
+    int k;
+
+    for (k = 0; k < n; k++) {
+	if (strcmp(Tcl_GetString(v[k]), Tcl_GetString(name)) == 0) {
+	    return k;
+	}
+    }
+    return -1;
+}
+
+/* la forme du corps ; NULL si ce n'en est pas une */
+static VecNest *
+VecNestParse(Tcl_Interp *interp, const char *text, Tcl_Size len)
+{
+    VecNest *nf = (VecNest *) Tcl_Alloc(sizeof(VecNest));
+    const char *p = text, *end = text + len;
+    int phase = 0, ok = 1;
+
+    memset(nf, 0, sizeof(VecNest));
+    while (ok && p < end) {
+	Tcl_Parse parse;
+	const Tcl_Token *w[2 * NEST_MAXV + 2];
+	const Tcl_Token *t;
+	Tcl_Obj *c0 = NULL;
+	int k;
+
+	if (Tcl_ParseCommand(NULL, p, end - p, 0, &parse) != TCL_OK) {
+	    ok = 0;
+	    break;
+	}
+	p = parse.commandStart + parse.commandSize;
+	if (parse.numWords == 0) {
+	    Tcl_FreeParse(&parse);
+	    continue;
+	}
+	if (parse.numWords > 2 * NEST_MAXV + 2) {
+	    ok = 0;
+	    Tcl_FreeParse(&parse);
+	    break;
+	}
+	for (t = parse.tokenPtr, k = 0; k < parse.numWords; k++) {
+	    w[k] = t;
+	    t += t->numComponents + 1;
+	}
+	c0 = NestLit(w[0]);
+	if (c0 == NULL) {
+	    ok = 0;
+	} else if (strcmp(Tcl_GetString(c0), "set") == 0
+		&& parse.numWords == 3 && phase == 0
+		&& nf->ninit < NEST_MAXV) {
+	    /* set s DÉPART */
+	    Tcl_Obj *nm = NestLit(w[1]), *lit = NestLit(w[2]),
+		    *var = (lit == NULL) ? NestVar(w[2]) : NULL;
+
+	    if (nm == NULL || (lit == NULL && var == NULL)
+		    || strchr(Tcl_GetString(nm), '(') != NULL
+		    || NestIn(nf->initName, nf->ninit, nm) >= 0) {
+		ok = 0;
+		DecrIf(nm);
+		DecrIf(lit);
+		DecrIf(var);
+	    } else {
+		k = nf->ninit++;
+		nf->initName[k] = nm;
+		Tcl_IncrRefCount(nm);
+		nf->initLit[k] = lit;
+		nf->initVar[k] = var;
+		if (lit != NULL) {
+		    Tcl_IncrRefCount(lit);
+		}
+		if (var != NULL) {
+		    Tcl_IncrRefCount(var);
+		}
+	    }
+	} else if (strcmp(Tcl_GetString(c0), "foreach") == 0 && phase == 0
+		&& parse.numWords >= 4 && parse.numWords % 2 == 0
+		&& nf->ninit > 0) {
+	    /* foreach x $L1 ?y $L2? {corps} */
+	    for (k = 1; ok && k < parse.numWords - 1; k += 2) {
+		Tcl_Obj *v = NestLit(w[k]), *l = NestVar(w[k + 1]);
+		Tcl_Size nv;
+
+		if (v == NULL || l == NULL
+			|| Tcl_ListObjLength(NULL, v, &nv) != TCL_OK || nv != 1
+			|| strchr(Tcl_GetString(v), '(') != NULL
+			|| NestIn(nf->initName, nf->ninit, v) >= 0
+			|| NestIn(nf->initName, nf->ninit, l) >= 0
+			|| NestIn(nf->inVar, nf->nin, v) >= 0) {
+		    ok = 0;
+		    DecrIf(v);
+		    DecrIf(l);
+		} else {
+		    nf->inVar[nf->nin] = v;
+		    nf->inList[nf->nin++] = l;
+		    Tcl_IncrRefCount(v);
+		    Tcl_IncrRefCount(l);
+		}
+	    }
+	    if (ok) {
+		nf->inner = NestLit(w[parse.numWords - 1]);
+		if (nf->inner == NULL) {
+		    ok = 0;
+		} else {
+		    Tcl_IncrRefCount(nf->inner);
+		    phase = 1;
+		}
+	    }
+	} else if (strcmp(Tcl_GetString(c0), "set") == 0
+		&& parse.numWords == 2 && phase == 1) {
+	    /* set s : le résultat */
+	    Tcl_Obj *nm = NestLit(w[1]);
+
+	    if (nm == NULL || NestIn(nf->initName, nf->ninit, nm) < 0) {
+		ok = 0;
+		DecrIf(nm);
+	    } else {
+		nf->res = nm;
+		Tcl_IncrRefCount(nm);
+		phase = 2;
+	    }
+	} else {
+	    ok = 0;
+	}
+	DecrIf(c0);
+	Tcl_FreeParse(&parse);
+    }
+    if (!ok || phase != 2) {
+	VecNestFree(nf);
+	return NULL;
+    }
+    /* le corps intérieur : vectorisable */
+    {
+	Tcl_Size il;
+	const char *is = Tcl_GetStringFromObj(nf->inner, &il);
+
+	if (!TclVecCompilable(interp, 0, is, il)) {
+	    VecNestFree(nf);
+	    return NULL;
+	}
+    }
+    nf->ok = 1;
+    return nf;
+}
+
+static void
+VecNestFreeAny(void *p)
+{
+    VecNest *nf = (VecNest *) p;
+
+    if (nf != NULL && nf->refs > 0) {
+	nf->dead = 1;			/* (libérée à la fin de l'appel) */
+	return;
+    }
+    VecNestFree(nf);
+}
+
+/* (pour la compilation : la forme seule) */
+static int
+VecNestForm(Tcl_Interp *interp, const char *body, Tcl_Size len)
+{
+    VecNest *nf = VecNestParse(interp, body, len);
+
+    if (nf == NULL) {
+	return 0;
+    }
+    VecNestFree(nf);
+    return 1;
+}
+
+/* les doubles d'une liste (cases ou objets) dans out[0..m) ; 0 sinon */
+static int
+NestRow(Tcl_Obj *row, Tcl_Size m, int asIs, double *out)
+{
+    Tcl_Obj *c = TCL_ANNOT_CONTENT(row), **ev;
+    const unsigned char *cd;
+    Tcl_Size cl, k;
+    size_t cs;
+    int ck, cz;
+
+    if (TclCompactScalarInfo(c, &cl, &cd, &cs, &ck, &cz)) {
+	if (cl != m) {
+	    return 0;
+	}
+	for (k = 0; k < m; k++) {
+	    MNum v;
+
+	    if (!VecCellNum(cd + (size_t) k * cs, ck, cz, &v) || v.isD != 1) {
+		return 0;
+	    }
+	    out[k] = v.d;
+	}
+	return 1;
+    }
+    if (Tcl_ListObjGetElements(NULL, row, &cl, &ev) != TCL_OK || cl != m) {
+	return 0;
+    }
+    for (k = 0; k < m; k++) {
+	MNum v;
+
+	if (!MNumOf(ev[k], &v) || v.isD != 1 || (asIs && !MCanonText(ev[k]))) {
+	    return 0;
+	}
+	out[k] = v.d;
+    }
+    return 1;
+}
+
+static int
+VecNestRun(Tcl_Interp *interp, VecNest *nf, Tcl_Obj *outName,
+	Tcl_Obj *listObj, const char **whyPtr, Tcl_Size *nPtr,
+	const char **progPtr)
+{
+    VecScriptEntry *ce;
+    const MProg *gp;
+    Tcl_Obj **rows, *src[NEST_MAXV], *initVal[NEST_MAXV], *res;
+    double *mat[NEST_MAXV], *dv = NULL, **dcol = NULL, *out = NULL;
+    MNum *vars = NULL;
+    int *dld = NULL, *slotIn = NULL, *slotInit = NULL, nld = 0, i, k;
+    int resSlot = -1, rc = TCL_CONTINUE;
+    Tcl_Size n, m = -1, e;
+    VecDxWork w;
+    int haveW = 0;
+
+    memset(mat, 0, sizeof(mat));
+    memset(src, 0, sizeof(src));
+    ce = VecScriptGet(interp, nf->inner);
+    if (ce->why != NULL || !ce->dxOK || ce->npaths > 0) {
+	*whyPtr = "an inner body that is not a float computation";
+	return TCL_CONTINUE;
+    }
+    gp = &ce->g;
+    if (Tcl_ListObjGetElements(NULL, listObj, &n, &rows) != TCL_OK
+	    || n == 0) {
+	*whyPtr = "an outer list that is not a list";
+	return TCL_CONTINUE;
+    }
+    if (NestIn(nf->initName, nf->ninit, outName) >= 0
+	    || NestIn(nf->inVar, nf->nin, outName) >= 0) {
+	*whyPtr = "an outer variable written inside";
+	return TCL_CONTINUE;
+    }
+    /* les listes intérieures : une ligne de la liste extérieure, ou fixe */
+    for (k = 0; k < nf->nin; k++) {
+	Tcl_Size len;
+
+	if (strcmp(Tcl_GetString(nf->inList[k]), Tcl_GetString(outName))
+		== 0) {
+	    src[k] = NULL;
+	    if (Tcl_ListObjLength(NULL, rows[0], &len) != TCL_OK) {
+		goto refuse;
+	    }
+	} else {
+	    src[k] = Tcl_ObjGetVar2(interp, nf->inList[k], NULL, 0);
+	    if (src[k] == NULL
+		    || Tcl_ListObjLength(NULL, src[k], &len) != TCL_OK) {
+		Tcl_ResetResult(interp);
+		goto refuse;
+	    }
+	}
+	if (m >= 0 && len != m) {
+	    goto refuse;		/* (des listes de longueurs diverses) */
+	}
+	m = len;
+    }
+    if (m <= 0 || n * m < NEST_MIN) {
+	*whyPtr = "short lists";
+	return TCL_CONTINUE;
+    }
+    /* les variables : sans témoin */
+    if (!VecPlainVar(interp, outName)) {
+	goto refuse;
+    }
+    for (k = 0; k < nf->nin; k++) {
+	if (!VecPlainVar(interp, nf->inVar[k])) {
+	    goto refuse;
+	}
+    }
+    for (k = 0; k < nf->ninit; k++) {
+	if (!VecPlainVar(interp, nf->initName[k])) {
+	    goto refuse;
+	}
+	if (nf->initLit[k] != NULL) {
+	    initVal[k] = nf->initLit[k];
+	} else {
+	    initVal[k] = Tcl_ObjGetVar2(interp, nf->initVar[k], NULL, 0);
+	    if (initVal[k] == NULL) {
+		Tcl_ResetResult(interp);
+		goto refuse;
+	    }
+	}
+    }
+    /* les noms du corps intérieur */
+    dv = (double *) Tcl_Alloc(sizeof(double) * (size_t) (gp->nnames
+	    + ce->nh + 1));
+    dcol = (double **) Tcl_Alloc(sizeof(double *) * (size_t) (gp->nnames
+	    + 1));
+    dld = (int *) Tcl_Alloc(sizeof(int) * (size_t) (gp->nnames + 1));
+    vars = (MNum *) Tcl_Alloc(sizeof(MNum) * (size_t) (gp->nnames + 1));
+    slotIn = (int *) Tcl_Alloc(sizeof(int) * (size_t) (gp->nnames + 1));
+    slotInit = (int *) Tcl_Alloc(sizeof(int) * (size_t) (gp->nnames + 1));
+    for (i = 0; i < gp->nnames; i++) {
+	int a = NestIn(nf->inVar, nf->nin, gp->names[i]);
+	int b = NestIn(nf->initName, nf->ninit, gp->names[i]);
+
+	dcol[i] = NULL;
+	dv[i] = 0.0;
+	vars[i].isD = 1;
+	vars[i].d = 0.0;
+	slotIn[i] = a;
+	slotInit[i] = b;
+	if (ce->written[i] && b < 0) {
+	    goto refuse;		/* (écrit, sans valeur de départ) */
+	}
+	if (a >= 0) {
+	    dld[nld++] = i;
+	} else if (b >= 0) {
+	    MNum v;
+
+	    if (!MNumOf(TCL_ANNOT_CONTENT(initVal[b]), &v) || v.isD != 1
+		    || (ce->asIs && !MCanonText(initVal[b]))) {
+		goto refuse;
+	    }
+	    vars[i] = v;
+	} else if (strcmp(Tcl_GetString(gp->names[i]),
+		Tcl_GetString(outName)) == 0) {
+	    goto refuse;		/* (la ligne lue comme un nombre) */
+	} else {
+	    /* une valeur fixe */
+	    Tcl_Obj *fv = Tcl_ObjGetVar2(interp, gp->names[i], NULL, 0);
+	    MNum v;
+
+	    if (fv == NULL) {
+		Tcl_ResetResult(interp);
+		if (ce->temp[i]) {
+		    continue;
+		}
+		goto refuse;
+	    }
+	    if (!MNumOf(TCL_ANNOT_CONTENT(fv), &v) || v.isD != 1
+		    || (ce->asIs && !MCanonText(fv))) {
+		goto refuse;
+	    }
+	    vars[i] = v;
+	    dv[i] = v.d;
+	}
+	if (strcmp(Tcl_GetString(gp->names[i]), Tcl_GetString(nf->res))
+		== 0) {
+	    resSlot = i;
+	}
+    }
+    if (resSlot < 0 || !ce->written[resSlot]) {
+	goto refuse;
+    }
+    /* les lignes et les listes fixes, en doubles, une fois */
+    for (k = 0; k < nf->nin; k++) {
+	int j = (src[k] == NULL) ? -1 : k;
+
+	if (src[k] == NULL) {
+	    /* une seule copie de la liste extérieure, même lue deux fois */
+	    for (j = 0; j < k; j++) {
+		if (src[j] == NULL) {
+		    break;
+		}
+	    }
+	    if (j < k) {
+		mat[k] = NULL;
+		continue;
+	    }
+	    mat[k] = (double *) Tcl_Alloc(sizeof(double) * (size_t) (n * m));
+	    for (e = 0; e < n; e++) {
+		if (!NestRow(rows[e], m, ce->asIs, mat[k] + e * m)) {
+		    *whyPtr = "an element that is not a double";
+		    goto done;
+		}
+	    }
+	} else {
+	    mat[k] = (double *) Tcl_Alloc(sizeof(double) * (size_t) m);
+	    if (!NestRow(src[k], m, ce->asIs, mat[k])) {
+		*whyPtr = "an element that is not a double";
+		goto done;
+	    }
+	}
+    }
+    /* le pli, ligne par ligne */
+    out = (double *) Tcl_Alloc(sizeof(double) * (size_t) n);
+    VecDxWorkInit(&w, ce);
+    haveW = 1;
+    for (e = 0; e < n; e++) {
+	for (i = 0; i < gp->nnames; i++) {
+	    if (slotInit[i] >= 0) {
+		dv[i] = vars[i].d;
+	    } else if (slotIn[i] >= 0) {
+		int a = slotIn[i], j;
+
+		if (src[a] != NULL) {
+		    dcol[i] = mat[a];
+		} else {
+		    for (j = 0; mat[j] == NULL || src[j] != NULL; j++) {
+		    }
+		    dcol[i] = mat[j] + e * m;
+		}
+	    }
+	}
+	if (!VecDxRun(ce, &w, m, dv, dcol, dld, nld, vars, progPtr)) {
+	    *whyPtr = "an element errs (overflow, division by zero...)";
+	    goto done;
+	}
+	out[e] = dv[resSlot];
+    }
+    /* les variables, comme après la boucle ordinaire */
+    {
+	Tcl_Obj *last = rows[n - 1], *o;
+
+	if (Tcl_ObjSetVar2(interp, outName, NULL, last, TCL_LEAVE_ERR_MSG)
+		== NULL) {
+	    rc = TCL_ERROR;
+	    goto done;
+	}
+	for (k = 0; k < nf->nin; k++) {
+	    if (Tcl_ListObjIndex(NULL, src[k] != NULL ? src[k] : last, m - 1,
+		    &o) != TCL_OK || o == NULL
+		    || Tcl_ObjSetVar2(interp, nf->inVar[k], NULL, o,
+		    TCL_LEAVE_ERR_MSG) == NULL) {
+		rc = TCL_ERROR;
+		goto done;
+	    }
+	}
+	for (k = 0; k < nf->ninit; k++) {
+	    int s2;
+
+	    for (s2 = 0; s2 < gp->nnames; s2++) {
+		if (slotInit[s2] == k && ce->written[s2]) {
+		    break;
+		}
+	    }
+	    o = (s2 < gp->nnames) ? Tcl_NewDoubleObj(dv[s2]) : initVal[k];
+	    if (Tcl_ObjSetVar2(interp, nf->initName[k], NULL, o,
+		    TCL_LEAVE_ERR_MSG) == NULL) {
+		rc = TCL_ERROR;
+		goto done;
+	    }
+	}
+    }
+    res = Tcl_NewListObj(0, NULL);
+    for (e = 0; e < n; e++) {
+	Tcl_ListObjAppendElement(NULL, res, Tcl_NewDoubleObj(out[e]));
+    }
+    Tcl_SetObjResult(interp, res);
+    *nPtr = n * m;
+    rc = TCL_OK;
+    goto done;
+  refuse:
+    if (*whyPtr == NULL) {
+	*whyPtr = "a variable that does not fit (traced, typed, missing, not a "
+		"double...)";
+    }
+  done:
+    if (haveW) {
+	VecDxWorkFree(&w);
+    }
+    for (k = 0; k < NEST_MAXV; k++) {
+	if (mat[k] != NULL) {
+	    Tcl_Free(mat[k]);
+	}
+    }
+    if (dv != NULL) {
+	Tcl_Free(dv);
+	Tcl_Free(dcol);
+	Tcl_Free(dld);
+	Tcl_Free(vars);
+	Tcl_Free(slotIn);
+	Tcl_Free(slotInit);
+    }
+    if (out != NULL) {
+	Tcl_Free(out);
+    }
+    return rc;
+}
+
+static int
+VecNestLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    VecSlot *sl;
+    VecNest *nf;
+    Tcl_Obj **vv, *outName;
+    Tcl_Size nv;
+    MapRep rep, *save;
+    MapLog *l;
+    const char *why = NULL, *prog = "float";
+    Tcl_Size n = 0;
+    int rc;
+
+    if (!isLmap || objc != 4 || TclTypeOpsMode() == TCL_TYPE_OPS_OFF
+	    || VecEnv(VEC_ENV_NOVECLOOP) || VecEnv(VEC_ENV_NONEST)) {
+	return TCL_CONTINUE;
+    }
+    sl = VecSlotOf(interp, objv[3]);
+    if (sl == NULL) {
+	return TCL_CONTINUE;
+    }
+    if (sl->nestKnown == 0) {
+	Tcl_Size bl;
+	const char *bs = Tcl_GetStringFromObj(objv[3], &bl);
+
+	sl->nest = VecNestParse(interp, bs, bl);
+	sl->nestKnown = 1;
+    }
+    nf = (VecNest *) sl->nest;
+    if (nf == NULL || Tcl_ListObjGetElements(NULL, objv[1], &nv, &vv)
+	    != TCL_OK || nv != 1) {
+	return TCL_CONTINUE;
+    }
+    /* le nom copié : la liste des noms (un littéral) change de forme quand
+     * le nom sert à chercher la variable, et libère ses éléments */
+    outName = Tcl_NewStringObj(Tcl_GetString(vv[0]), -1);
+    Tcl_IncrRefCount(outName);
+    nf->refs++;
+    l = MapRepEnter(interp, &rep, &save, 0);
+    rc = VecNestRun(interp, nf, outName, objv[2], &why, &n, &prog);
+    MapRepLeave(save);
+    Tcl_DecrRefCount(outName);
+    if (--nf->refs == 0 && nf->dead) {
+	VecNestFree(nf);
+    }
+    if (l != NULL) {
+	if (rc == TCL_OK) {
+	    rep.pass = "nest";
+	    rep.prog = prog;
+	    rep.elements = n;
+	    if (strcmp(prog, "blocks") == 0) {
+		rep.blocks = n;
+	    } else {
+		rep.elementwise = n;
+	    }
+	    MapLogAdd(interp, l, "lmap", &rep, NULL);
+	} else if (rc == TCL_CONTINUE && why != NULL) {
+	    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+
+	    MapLogAdd(interp, l, "lmap", NULL, why);
 	    Tcl_RestoreInterpState(interp, st);
 	}
 	MapRepFree(&rep);
@@ -21646,6 +22333,10 @@ TclVecCompilable(Tcl_Interp *interp, int isLmap, const char *body,
 		&& !(assign == 1 && !fresh);
 	Tcl_DecrRefCount(ex);
     }
+    if (!ok && isLmap) {
+	/* v18m : un lmap dont le corps est un pli imbriqué */
+	ok = VecNestForm(interp, body, len);
+    }
     if (!ok && !isLmap) {
 	/* v18l : un corps pur au sens du profil des commandes */
 	Tcl_Obj *d = NULL, *pure, *col;
@@ -21656,7 +22347,7 @@ TclVecCompilable(Tcl_Interp *interp, int isLmap, const char *body,
 	pure = VecDictList(d, "pure");
 	col = VecDictList(d, "collects");
 	ok = pure != NULL && Tcl_GetBooleanFromObj(NULL, pure, &pb) == TCL_OK
-		&& pb && (col == NULL || col->length == 0);
+		&& pb && (col == NULL || VecListLen(col) == 0);
 	Tcl_DecrRefCount(d);
     }
     if (fv != NULL) {
