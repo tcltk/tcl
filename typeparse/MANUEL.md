@@ -1680,8 +1680,10 @@ défaire. Une constante entière dans une feuille (`1/2*$x`, `$x*$k` avec
 compilé comme une expression, son **graphe de forme** est fait au même moment, de la lecture
 même du corps (`Tcl_ParseExpr`), et gardé avec le bytecode (AuxData) : les instructions
 (`MOTIF = VALEUR`), les calculs (partagés), les références (`$x`, `$x(chemin)`), les appels
-(`[f …]`), le tuple rendu — ou bien pourquoi il n'y en a pas, avec le morceau en cause
-(`part {$a < $b}`, `part {round($a)}`, `part {"x"}`). Il ne dépend pas des types : au premier
+(`[f …]`), le tuple rendu — ou bien pourquoi il n'y en a pas, avec le morceau en cause écrit
+sous sa forme canonique (`part {(${a} < ${b})}`, `part {round(${a})}`, `part {{x}}`). Le graphe
+est fait depuis l'arbre canonique de l'expression (celui de `::tcl::expr::parse`) : deux
+sous-expressions de même forme canonique, dans une même instruction, sont un seul nœud. Il ne dépend pas des types : au premier
 appel, puis à chaque redéfinition d'un type ou d'une procédure développée, il est lié aux
 types des paramètres et du retour, et donne le programme exécuté. Pas de corps compilé comme
 une expression (des blancs après la parenthèse fermante : le corps lui-même échoue), pas de
