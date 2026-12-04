@@ -69,6 +69,12 @@ proc {mat3}inv3 {{mat3}m} {( ((a,b,c),(d,e,f),(g,h,i)) = $m;
      (($d*$h - $e*$g) / ($a*($e*$i - $f*$h) - $b*($d*$i - $f*$g) + $c*($d*$h - $e*$g)),
       ($b*$g - $a*$h) / ($a*($e*$i - $f*$h) - $b*($d*$i - $f*$g) + $c*($d*$h - $e*$g)),
       ($a*$e - $b*$d) / ($a*($e*$i - $f*$h) - $b*($d*$i - $f*$g) + $c*($d*$h - $e*$g)))) )}
+# la même, le déterminant nommé : un renommage, pas une variable
+proc {mat3}inv3n {{mat3}m} {( ((a,b,c),(d,e,f),(g,h,i)) = $m;
+    det = $a*($e*$i - $f*$h) - $b*($d*$i - $f*$g) + $c*($d*$h - $e*$g);
+    ((($e*$i - $f*$h) / $det, ($c*$h - $b*$i) / $det, ($b*$f - $c*$e) / $det),
+     (($f*$g - $d*$i) / $det, ($a*$i - $c*$g) / $det, ($c*$d - $a*$f) / $det),
+     (($d*$h - $e*$g) / $det, ($b*$g - $a*$h) / $det, ($a*$e - $b*$d) / $det)) )}
 proc inv3_tcl {m} {
     lassign $m r0 r1 r2; lassign $r0 a b c; lassign $r1 d e f; lassign $r2 g h i
     set det [expr {$a*($e*$i - $f*$h) - $b*($d*$i - $f*$g) + $c*($d*$h - $e*$g)}]
@@ -166,6 +172,7 @@ compare "complexes : quotient"           {cdiv $Z $W}  {cdiv_tcl $z $w}
 compare "quaternions : produit"          {qmul $P $Q}  {qmul_tcl $p $q}
 compare "quaternion → matrice de rotation" {qrot $Q}    {qrot_tcl $q}
 compare "matrice 3×3 : inverse"          {inv3 $M}     {inv3_tcl $m}
+compare "matrice 3×3 : inverse, det nommé" {inv3n $M}  {inv3_tcl $m}
 compare "solide : déformation de Green"  {green $F}    {green_tcl $f}
 set {mat3}E {*}[green_tcl $f]
 set e [green_tcl $f]

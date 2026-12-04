@@ -16,13 +16,15 @@ partagées entre les feuilles (`ops` : les opérations calculées, `::tcl::unsup
 | quaternions : produit de Hamilton  | 1,69 µs   | 2,91 µs | 0,82 µs      | ×2,1 |  28 |
 | quaternion → matrice de rotation   | 2,22 µs   | 3,29 µs | 0,63 µs      | ×3,5 |  30 |
 | matrice 3×3 : inverse (comatrice)  | 2,73 µs   | 8,62 µs | 0,85 µs      | ×3,2 |  42 |
+| inverse, `det = …;` nommé          | 2,73 µs   | 4,79 µs | 0,83 µs      | ×3,3 |  42 |
 | solide : déformation de Green      | 2,97 µs   | 4,99 µs | 0,85 µs      | ×3,5 |  39 |
 | solide : loi de Hooke              | 2,09 µs   | 5,01 µs | 0,93 µs      | ×2,2 |  16 |
 | solide : invariants, von Mises     | 2,42 µs   | 4,29 µs | 0,84 µs      | ×2,9 |  42 |
 | 1 000 points F → E → S → von Mises | 7,74 ms   | 18,2 ms | 4,60 ms      | ×1,7 |     |
 
 L'inverse est écrit comme dans le livre, le déterminant répété dans les 9 éléments : il n'est
-calculé qu'une fois (42 opérations au lieu d'environ 160).
+calculé qu'une fois (42 opérations au lieu d'environ 160). Écrit avec `det = …;`, un renommage reconnu en ligne
+droite, il fait les mêmes 42 opérations (le corps ordinaire, lui, y gagne : 8,6 → 4,8 µs).
 
 Quand les arguments sont déjà typés (ici `set {cplx}Z …`, ou le retour d'une autre procédure
 typée), la ligne droite les lit dans les mots de l'appel, sans créer de locale ; un retour

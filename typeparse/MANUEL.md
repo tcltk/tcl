@@ -1693,7 +1693,15 @@ seulement lu là où le tuple rendu le lit. Le motif doit avoir exactement la fo
 paramètre (listes de longueur fixe, produits), et ses noms ne doivent pas être des paramètres.
 Le produit 3×3 s'écrit ainsi en 245 caractères (hors blancs) au lieu de 457 avec `$M(i.j)`, et
 s'exécute en ligne droite à la même vitesse (1,55 µs contre 1,45 ; 7,0 µs sans la ligne
-droite). Pas d'affectation d'un scalaire (`x = $m(0.0)*2;`) : le corps s'exécute comme avant.
+droite).
+
+Une **affectation de confort**, qui n'est qu'un renommage, est reconnue aussi : un nom = une
+expression flottante (`det = $a*$e - $b*$d;`), ou un tuple de noms = un tuple d'expressions de
+la même forme (`(p,q) = ($a*$d, $b*$c);`, toutes les valeurs prises avant les noms : `(p,q) =
+($q,$p)` échange). Le nom désigne le calcul, sans variable à l'exécution ; il peut être
+réaffecté (`s = $s*2.0;` : le nouveau calcul). Ni un paramètre (`k = $k*2.0;`), ni un nom d'une
+affectation `MOTIF = $param`, ni une valeur entière (`n = 2;`, dont l'arithmétique serait
+entière) : le corps s'exécute alors comme avant.
 La procédure doit être typée : la ligne droite reste un avantage des types.
 
 **Collections typées en objets (v18m).** Les paramètres et le retour n'ont pas besoin d'être en

@@ -28196,6 +28196,11 @@ typedef struct SLProg {
     SLNode *node;
     int nops;			/* ... ses opérations (ni entrée ni
 				 * constante), pour le rapport */
+    int nlet;			/* v18m : les affectations de confort
+				 * (x = E ; (p,q) = (E1, E2)) : un nom pour
+				 * un nœud, sans variable à l'exécution */
+    char *letName[64];
+    int letNode[64];
 } SLProg;
 
 static void
@@ -28236,6 +28241,9 @@ SLFree(SLProg *p)
     }
     if (p->node != NULL) {
 	Tcl_Free(p->node);
+    }
+    for (k = 0; k < p->nlet; k++) {
+	Tcl_Free(p->letName[k]);
     }
     Tcl_Free(p);
 }
@@ -28703,9 +28711,14 @@ SLNodeOf(SLProg *p, const MProg *g, int i)
     int a, b;
 
     switch (nd->kind) {
-    case MN_VAR:
-	return SLNodeGet(p, MD_VAR, 0,
-		atoi(Tcl_GetString(g->names[nd->slot]) + 3), -1, 0.0);
+    case MN_VAR: {
+	const char *nm = Tcl_GetString(g->names[nd->slot]);
+
+	if (nm[2] == 'N') {
+	    return atoi(nm + 3);	/* slN<k> : un nom affecté, son nœud */
+	}
+	return SLNodeGet(p, MD_VAR, 0, atoi(nm + 3), -1, 0.0);
+    }
     case MN_CONST:
 	return SLNodeGet(p, MD_CONST, 0, -1, -1,
 		nd->k.isD ? nd->k.d : (double) nd->k.w);
@@ -28811,15 +28824,15 @@ SLNodesRun(const SLProg *p, const double *in, double *val)
     return 1;
 }
 
+/* L'expression flottante s..e dans le graphe : son nœud, ou -1. */
 static int
-SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
+SLExprNode(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
 	const char *e)
 {
     Tcl_DString ds;
     const char *q;
     MProg g;
-    SLLeaf *lf;
-    int root, ok = 0, k;
+    int root, k = -1;
 
     Tcl_DStringInit(&ds);
     for (q = s; q < e; q++) {
@@ -28837,6 +28850,27 @@ SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
 	}
 	n0 = q + 1;
 	for (n1 = n0; n1 < e && (isalnum(UCHAR(*n1)) || *n1 == '_'); n1++) {
+	}
+	{
+	    /* un nom d'une affectation de confort : son nœud (la dernière
+	     * affectation de ce nom) */
+	    int l2;
+
+	    for (l2 = p->nlet - 1; l2 >= 0; l2--) {
+		if ((Tcl_Size) strlen(p->letName[l2]) == n1 - n0
+			&& memcmp(p->letName[l2], n0, (size_t) (n1 - n0)) == 0) {
+		    break;
+		}
+	    }
+	    if (l2 >= 0) {
+		if (n1 < e && *n1 == '(') {
+		    goto done;
+		}
+		q = n1 - 1;
+		snprintf(tmp, sizeof(tmp), "$slN%d", p->letNode[l2]);
+		Tcl_DStringAppend(&ds, tmp, -1);
+		continue;
+	    }
 	}
 	{
 	    /* un nom d'une affectation par tuples : la case qu'il nomme */
@@ -28897,6 +28931,18 @@ SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
     }
     k = SLNodeOf(p, &g, root);
     MProgFree(&g);
+  done:
+    Tcl_DStringFree(&ds);
+    return k;
+}
+
+static int
+SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
+	const char *e)
+{
+    SLLeaf *lf;
+    int ok = 0, k = SLExprNode(interp, sig, p, s, e);
+
     if (k < 0) {
 	goto done;
     }
@@ -28914,7 +28960,6 @@ SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
 	p->whyLeaf = Tcl_NewStringObj(s, e - s);
 	Tcl_IncrRefCount(p->whyLeaf);
     }
-    Tcl_DStringFree(&ds);
     return ok;
 }
 
@@ -29105,6 +29150,123 @@ SLAssign(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
     return ok;
 }
 
+/*
+ * v18m : une affectation de confort, MOTIF = VALEUR : un nom = une
+ * expression flottante, ou un tuple de noms = un tuple d'expressions de la
+ * même forme ((p,q) = ($a*$d, $b*$c)). Ce n'est qu'un renommage : chaque
+ * nom désigne le nœud de son expression, sans variable à l'exécution. Les
+ * valeurs sont toutes compilées avant que les noms soient pris (comme
+ * l'affectation par tuples : (a,b) = ($b,$a) échange). Un nom peut être
+ * réaffecté (il désigne alors le nouveau nœud) ; pas un paramètre ni un
+ * nom d'une affectation MOTIF = $param. 0 si ce n'en est pas une.
+ */
+static int
+SLLetCollect(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p,
+	const char *ls, const char *le, const char *rs, const char *re,
+	const char **names, int *lens, int *nodes, int *n, int depth)
+{
+    SLTrim(&ls, &le);
+    SLTrim(&rs, &re);
+    if (ls == le || rs == re || depth > 8) {
+	return 0;
+    }
+    if (*ls == '(') {
+	const char *lps[64], *lpe[64], *rps[64], *rpe[64];
+	int m = SLSplit(ls, le, lps, lpe, 64), k;
+
+	if (m < 2 || SLSplit(rs, re, rps, rpe, 64) != m) {
+	    return 0;
+	}
+	for (k = 0; k < m; k++) {
+	    if (!SLLetCollect(interp, sig, p, lps[k], lpe[k], rps[k], rpe[k],
+		    names, lens, nodes, n, depth + 1)) {
+		return 0;
+	    }
+	}
+	return 1;
+    } else {
+	const char *q;
+	int k;
+
+	if (!(isalpha(UCHAR(*ls)) || *ls == '_') || *n == 64) {
+	    return 0;
+	}
+	for (q = ls; q < le; q++) {
+	    if (!(isalnum(UCHAR(*q)) || *q == '_')) {
+		return 0;
+	    }
+	}
+	if (SLArgOf(sig, ls, le - ls) >= 0) {
+	    return 0;			/* un paramètre : pas un renommage */
+	}
+	for (k = 0; k < p->nal; k++) {
+	    if ((Tcl_Size) strlen(p->alName[k]) == le - ls
+		    && memcmp(p->alName[k], ls, (size_t) (le - ls)) == 0) {
+		return 0;
+	    }
+	}
+	for (k = 0; k < *n; k++) {
+	    if (lens[k] == le - ls && memcmp(names[k], ls,
+		    (size_t) (le - ls)) == 0) {
+		return 0;		/* (p,p) = … */
+	    }
+	}
+	if ((nodes[*n] = SLExprNode(interp, sig, p, rs, re)) < 0) {
+	    return 0;
+	}
+	names[*n] = ls;
+	lens[(*n)++] = (int) (le - ls);
+	return 1;
+    }
+}
+
+static int
+SLLet(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
+	const char *e)
+{
+    const char *q, *eq = NULL, *names[64];
+    int depth = 0, lens[64], nodes[64], n = 0, k, j;
+
+    SLTrim(&s, &e);
+    for (q = s; q < e; q++) {
+	if (*q == '(') {
+	    depth++;
+	} else if (*q == ')') {
+	    depth--;
+	} else if (*q == '=' && depth == 0) {
+	    if ((q + 1 < e && q[1] == '=') || (q > s && strchr("<>!=",
+		    q[-1]) != NULL)) {
+		return 0;
+	    }
+	    eq = q;
+	    break;
+	}
+    }
+    if (eq == NULL || !SLLetCollect(interp, sig, p, s, eq, eq + 1, e, names,
+	    lens, nodes, &n, 0)) {
+	return 0;
+    }
+    for (k = 0; k < n; k++) {
+	for (j = 0; j < p->nlet; j++) {
+	    if ((int) strlen(p->letName[j]) == lens[k]
+		    && memcmp(p->letName[j], names[k], (size_t) lens[k]) == 0) {
+		break;
+	    }
+	}
+	if (j == p->nlet) {
+	    if (p->nlet == 64) {
+		return 0;
+	    }
+	    p->letName[j] = (char *) Tcl_Alloc((size_t) lens[k] + 1);
+	    memcpy(p->letName[j], names[k], (size_t) lens[k]);
+	    p->letName[j][lens[k]] = '\0';
+	    p->nlet++;
+	}
+	p->letNode[j] = nodes[k];	/* réaffecté : le nouveau nœud */
+    }
+    return 1;
+}
+
 static void
 SLFreeAny(void *p)
 {
@@ -29158,9 +29320,11 @@ SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
 
 	if (ns > 1) {
 	    for (k = 0; k < ns - 1; k++) {
-		if (!SLAssign(interp, sig, p, ps[k], pe[k])) {
-		    p->why = "this statement is not a tuple assignment "
-			    "PATTERN = $param of a parameter in cells";
+		if (!SLAssign(interp, sig, p, ps[k], pe[k])
+			&& !SLLet(interp, sig, p, ps[k], pe[k])) {
+		    p->why = "this statement is neither a tuple assignment "
+			    "PATTERN = $param nor a renaming NAME = float "
+			    "expression (or a tuple of them)";
 		    DecrIf(p->whyLeaf);
 		    p->whyLeaf = Tcl_NewStringObj(ps[k], pe[k] - ps[k]);
 		    Tcl_IncrRefCount(p->whyLeaf);
