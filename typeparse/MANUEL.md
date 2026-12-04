@@ -1688,6 +1688,31 @@ une expression (des blancs après la parenthèse fermante : le corps lui-même �
 ligne droite. Demande le patch `noyau/procs-graphe-forme.patch` (l'appel dans la compilation
 du corps).
 
+**Expressions canoniques (v18m, `::tcl::expr`).** Ce que la liste canonique fait pour une
+commande, l'arbre canonique le fait pour `expr` (document « Canonical expressions », novembre
+2026). `::tcl::expr::parse EXPR` rend l'arbre de triplets, lu par l'analyseur d'`expr` lui-même ;
+`::tcl::expr::format ARBRE` en écrit la forme canonique, entièrement parenthésée, chaque feuille
+protégée ; `::tcl::expr::literal VALEUR` fait la feuille d'une valeur (`{valeur}`, ou `"…"`
+échappé), qui ne sera jamais relue comme du code.
+
+    ::tcl::expr::parse {$a > 3 ? $a * $b : -$b}
+    # {{${a}} > 3} ? {{{${a}} * {${b}}} : {{} - {${b}}}}
+    ::tcl::expr::format [::tcl::expr::parse {$a + max($b, 3) * 2}]
+    # (${a} + (max(${b}, 3) * 2))
+    set t [list [::tcl::expr::literal {[exit]}] eq [::tcl::expr::literal x]]
+    expr [::tcl::expr::format $t]              ;# ({[exit]} eq {x}) → 0, rien n'est exécuté
+
+L'arbre : `{}` (rien : la gauche d'un unaire, les arguments de `rand()`) ; une feuille, son
+texte canonique (`${a}`, `${A(k)}`, `{x y}`, `16`, `0x10`, `"[cmd]"`, `"$a$b"`) ; un nœud
+`{L op R}`. Unaire `{{} - X}`, appel `{{} max ARGS}`, liste (TIP 759) `{{} () ELEMENTS}`,
+arguments et éléments en chaîne de `,`, ternaire `{C ? {A : B}}`. Un nombre garde son texte
+(`0x10` n'est pas `16` pour `eq`), une chaîne est mise entre accolades, une commande et une
+chaîne à substitutions entre guillemets ; un nom nu seulement à gauche de `=` ou à droite de
+`is`. Garanties (vérifiées sur la suite et au hasard) : `parse [format $t]` rend `$t`, et
+`expr [format [parse $e]]` donne la valeur de `expr $e`. `format` refuse un arbre faux : une
+feuille qui n'est pas une seule opérande protégée (`[exit]`, `exit`), un opérateur inconnu, un
+nœud de deux éléments (`value "{${a}} +" matches no variant of exprtree`).
+
 **Procédures vectorisées (v18m).** Un `lmap` dont le corps est un seul appel d'une procédure
 typée en ligne droite, la variable de boucle passée en argument, est vectorisé : le graphe de
 la procédure (avec ce qu'elle développe) est calculé par blocs de 32 éléments, nœud par nœud

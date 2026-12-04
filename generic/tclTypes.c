@@ -32,6 +32,9 @@ static void DecrIf(Tcl_Obj *o);
 static int VecNestForm(Tcl_Interp *interp, const char *body, Tcl_Size len);
 static TclVecEachloopProc VecNestLoop;
 static Tcl_ObjCmdProc2 StraightObjCmd;
+static Tcl_ObjCmdProc2 ExprParseObjCmd;
+static Tcl_ObjCmdProc2 ExprFormatObjCmd;
+static Tcl_ObjCmdProc2 ExprLiteralObjCmd;
 
 static TypeData *
 GetData(Tcl_Interp *interp)
@@ -24588,6 +24591,12 @@ TclTypesInit(Tcl_Interp *interp)
 	    TclPathProfileObjCmd, NULL, NULL);	/* v18m */
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::storage",
 	    StorageObjCmd, NULL, NULL);	/* v18m */
+    Tcl_CreateObjCommand2(interp, "::tcl::expr::parse", ExprParseObjCmd,
+	    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tcl::expr::format", ExprFormatObjCmd,
+	    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tcl::expr::literal", ExprLiteralObjCmd,
+	    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::straight",
 	    StraightObjCmd, NULL, NULL);	/* v18m */
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::vecfor",
@@ -30663,6 +30672,622 @@ SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
     }
 }
 
+
+
+/*
+ * v18m : les expressions canoniques (document « Canonical expressions »,
+ * novembre 2026). ::tcl::expr::parse EXPR rend l'arbre de triplets d'une
+ * expression, lu par l'analyseur d'expr lui-même (les jetons de
+ * Tcl_ParseExpr) ; ::tcl::expr::format ARBRE en écrit la forme canonique,
+ * entièrement parenthésée, chaque feuille protégée. Garantie : évaluée par
+ * expr, la forme canonique donne exactement l'arbre dont elle vient ; et
+ * parse [format $t] rend $t.
+ *
+ * L'arbre : {} (rien : la gauche d'un unaire, les arguments de rand()) ;
+ * une feuille {${a}}, {{x y}}, {16}, {"[cmd]"} (sa forme canonique) ; un
+ * nœud {L op R}. Unaire {{} - X} ; appel {{} max ARGS} ; liste (TIP 759)
+ * {{} () ELEMENTS} ; arguments et éléments en chaîne de « , » ; ternaire
+ * {C ? {A : B}}.
+ */
+
+static const char *const ceBinOps[] = {
+    "+", "-", "*", "/", "%", "**", "==", "!=", "<", ">", "<=", ">=",
+    "eq", "ne", "lt", "gt", "le", "ge", "in", "ni", "&&", "||", "&", "|",
+    "^", "<<", ">>", "=", ";", ",", "is", ":", NULL
+};
+
+static int
+CEIsBinOp(const char *s, Tcl_Size len)
+{
+    int k;
+
+    for (k = 0; ceBinOps[k]; k++) {
+	if ((Tcl_Size) strlen(ceBinOps[k]) == len
+		&& memcmp(ceBinOps[k], s, (size_t) len) == 0) {
+	    return 1;
+	}
+    }
+    return 0;
+}
+
+static int
+CEIsName(const char *s, Tcl_Size len, int dots)
+{
+    Tcl_Size k;
+
+    if (len == 0 || !(isalpha(UCHAR(s[0])) || s[0] == '_' || s[0] == ':')) {
+	return 0;
+    }
+    for (k = 0; k < len; k++) {
+	if (!(isalnum(UCHAR(s[k])) || s[k] == '_' || s[k] == ':'
+		|| (dots && (s[k] == '.' || s[k] == '/')))) {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+/* une valeur en littéral protégé : {valeur} si les accolades la gardent
+ * telle quelle, sinon "valeur" avec ses caractères spéciaux échappés */
+static void
+CELiteral(Tcl_Obj *out, const char *v, Tcl_Size len)
+{
+    Tcl_Size k;
+    int level = 0, braces = 1;
+
+    for (k = 0; k < len && braces; k++) {
+	if (v[k] == '\\') {
+	    if (k + 1 >= len || v[k + 1] == '\n') {
+		braces = 0;		/* \ final, ou \-fin de ligne */
+	    }
+	    k++;
+	} else if (v[k] == '{') {
+	    level++;
+	} else if (v[k] == '}') {
+	    if (level == 0) {
+		braces = 0;
+	    } else {
+		level--;
+	    }
+	}
+    }
+    if (braces && level == 0) {
+	Tcl_AppendToObj(out, "{", 1);
+	Tcl_AppendToObj(out, v, len);
+	Tcl_AppendToObj(out, "}", 1);
+	return;
+    }
+    Tcl_AppendToObj(out, "\"", 1);
+    for (k = 0; k < len; k++) {
+	char c = v[k];
+
+	switch (c) {
+	case '\\': case '"': case '$': case '[': case ']':
+	    Tcl_AppendPrintfToObj(out, "\\%c", c);
+	    break;
+	case '\n': Tcl_AppendToObj(out, "\\n", 2); break;
+	case '\t': Tcl_AppendToObj(out, "\\t", 2); break;
+	case '\r': Tcl_AppendToObj(out, "\\r", 2); break;
+	default:
+	    if ((unsigned char) c < 0x20) {
+		Tcl_AppendPrintfToObj(out, "\\x%02x", (unsigned char) c);
+	    } else {
+		Tcl_AppendToObj(out, &c, 1);
+	    }
+	}
+    }
+    Tcl_AppendToObj(out, "\"", 1);
+}
+
+/* un nombre écrit tel quel (son texte fait partie de la valeur : eq, ni,
+ * une liste le montrent ; 0x10 n'est pas 16 pour eq), ou NULL */
+static Tcl_Obj *
+CENumber(const char *s, Tcl_Size len)
+{
+    Tcl_Obj *o = Tcl_NewStringObj(s, len);
+    void *ptr;
+    int type;
+
+    Tcl_IncrRefCount(o);
+    if (Tcl_GetNumberFromObj(NULL, o, &ptr, &type) != TCL_OK
+	    || (type == TCL_NUMBER_NAN)) {
+	Tcl_DecrRefCount(o);
+	return NULL;
+    }
+    /* (une copie sans représentation interne : le texte seul) */
+    {
+	Tcl_Obj *r = Tcl_NewStringObj(s, len);
+
+	Tcl_DecrRefCount(o);
+	return r;
+    }
+}
+
+/* une feuille : son texte canonique même (une liste d'un élément) */
+static Tcl_Obj *
+CELeaf(Tcl_Obj *text)
+{
+    return text;
+}
+
+static Tcl_Obj *
+CENode(Tcl_Obj *l, const char *op, Tcl_Size oplen, Tcl_Obj *r)
+{
+    Tcl_Obj *e[3];
+
+    e[0] = l;
+    e[1] = Tcl_NewStringObj(op, oplen);
+    e[2] = r;
+    return Tcl_NewListObj(3, e);
+}
+
+static Tcl_Obj *CEParseTok(Tcl_Interp *interp, Tcl_Token *t, int bare,
+	int depth);
+static int CEFormatArgs(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out,
+	int depth);
+
+/* la chaîne de « , » de n opérandes ({} s'il n'y en a pas) */
+static Tcl_Obj *
+CEChain(Tcl_Interp *interp, Tcl_Token **ops, int n, int depth)
+{
+    Tcl_Obj *acc;
+    int k;
+
+    if (n == 0) {
+	return Tcl_NewObj();
+    }
+    if ((acc = CEParseTok(interp, ops[0], 0, depth + 1)) == NULL) {
+	return NULL;
+    }
+    for (k = 1; k < n; k++) {
+	Tcl_Obj *r = CEParseTok(interp, ops[k], 0, depth + 1);
+
+	if (r == NULL) {
+	    Tcl_DecrRefCount(Tcl_NewListObj(1, &acc));
+	    return NULL;
+	}
+	acc = CENode(acc, ",", 1, r);
+    }
+    return acc;
+}
+
+static Tcl_Obj *
+CEError(Tcl_Interp *interp, const char *what, const char *s, Tcl_Size len)
+{
+    Tcl_SetObjResult(interp, Tcl_ObjPrintf("%s: \"%.*s\"", what, (int) len,
+	    s));
+    Tcl_SetErrorCode(interp, "TCL", "EXPR", "CANONICAL", (char *) NULL);
+    return NULL;
+}
+
+/* l'arbre du jeton SUB_EXPR t (bare : un nom nu permis ici, la gauche de
+ * « = » ou la droite de « is ») */
+static Tcl_Obj *
+CEParseTok(Tcl_Interp *interp, Tcl_Token *t, int bare, int depth)
+{
+    Tcl_Token *c = t + 1, *end = t + 1 + t->numComponents, *ops[256];
+    Tcl_Obj *out;
+    int n;
+
+    if (depth > 200) {
+	return CEError(interp, "expression too deep", t->start, t->size);
+    }
+    if (t->type != TCL_TOKEN_SUB_EXPR || t->numComponents < 1) {
+	return CEError(interp, "unexpected token", t->start, t->size);
+    }
+    if (c->type != TCL_TOKEN_OPERATOR) {
+	/* une feuille */
+	out = Tcl_NewObj();
+	if (t->start[0] == '{' && t->numComponents == 1
+		&& c->type == TCL_TOKEN_TEXT) {
+	    CELiteral(out, c->start, c->size);
+	} else if (t->start[0] == '"' && t->numComponents == 1
+		&& c->type == TCL_TOKEN_TEXT) {
+	    CELiteral(out, c->start, c->size);
+	} else if (t->start[0] == '"') {
+	    /* une chaîne avec des substitutions : telle qu'écrite */
+	    Tcl_AppendToObj(out, t->start, t->size);
+	} else if (c->type == TCL_TOKEN_TEXT && t->numComponents == 1) {
+	    Tcl_Obj *num = CENumber(c->start, c->size);
+
+	    if (num != NULL) {
+		Tcl_DecrRefCount(out);
+		out = num;
+	    } else if (bare && CEIsName(c->start, c->size, 1)) {
+		Tcl_AppendToObj(out, c->start, c->size);
+	    } else {
+		CELiteral(out, c->start, c->size);	/* true, un mot */
+	    }
+	} else if (c->type == TCL_TOKEN_VARIABLE
+		&& (int) t->numComponents == (int) c->numComponents + 1) {
+	    int simple = (c->numComponents == 1
+		    || (c->numComponents == 2 && c[2].type == TCL_TOKEN_TEXT));
+	    Tcl_Size k2;
+
+	    for (k2 = 0; simple && k2 < c[1].size; k2++) {
+		simple = c[1].start[k2] != '}' && c[1].start[k2] != '{';
+	    }
+	    for (k2 = 0; simple && c->numComponents == 2 && k2 < c[2].size;
+		    k2++) {
+		simple = c[2].start[k2] != '}' && c[2].start[k2] != '{'
+			&& c[2].start[k2] != '\\';
+	    }
+	    if (simple && c[1].type == TCL_TOKEN_TEXT) {
+		Tcl_AppendToObj(out, "${", 2);
+		Tcl_AppendToObj(out, c[1].start, c[1].size);
+		if (c->numComponents == 2) {
+		    Tcl_AppendPrintfToObj(out, "(%.*s)", (int) c[2].size,
+			    c[2].start);
+		}
+		Tcl_AppendToObj(out, "}", 1);
+	    } else {
+		/* un indice calculé : la variable entre guillemets, telle
+		 * qu'écrite (la même lecture) */
+		Tcl_AppendToObj(out, "\"", 1);
+		for (k2 = 0; k2 < t->size; k2++) {
+		    if (t->start[k2] == '"') {
+			Tcl_AppendToObj(out, "\\", 1);
+		    }
+		    Tcl_AppendToObj(out, t->start + k2, 1);
+		}
+		Tcl_AppendToObj(out, "\"", 1);
+	    }
+	} else if ((c->type == TCL_TOKEN_COMMAND
+		|| (c->type == TCL_TOKEN_SUB_EXPR && c->numComponents == 0))
+		&& t->numComponents == 1) {
+	    /* [cmd], [( E )] : "[cmd]" */
+	    Tcl_AppendToObj(out, "\"", 1);
+	    Tcl_AppendToObj(out, c->start, c->size);
+	    Tcl_AppendToObj(out, "\"", 1);
+	} else {
+	    Tcl_DecrRefCount(out);
+	    return CEError(interp, "cannot write this operand canonically",
+		    t->start, t->size);
+	}
+	return CELeaf(out);
+    }
+    n = SHOperands(c, end, ops, 256);
+    if (n < 0) {
+	return CEError(interp, "unexpected tokens", t->start, t->size);
+    }
+    if (c->size == 1 && c->start[0] == '(') {
+	Tcl_Obj *el = CEChain(interp, ops, n, depth);
+
+	return (el == NULL) ? NULL : CENode(Tcl_NewObj(), "()", 2, el);
+    }
+    if (c->size == 1 && c->start[0] == '?' && n == 3) {
+	Tcl_Obj *cc, *a, *b;
+
+	if ((cc = CEParseTok(interp, ops[0], 0, depth + 1)) == NULL) {
+	    return NULL;
+	}
+	Tcl_IncrRefCount(cc);
+	a = CEParseTok(interp, ops[1], 0, depth + 1);
+	b = (a == NULL) ? NULL : CEParseTok(interp, ops[2], 0, depth + 1);
+	if (b == NULL) {
+	    if (a != NULL) {
+		Tcl_DecrRefCount(Tcl_NewListObj(1, &a));
+	    }
+	    Tcl_DecrRefCount(cc);
+	    return NULL;
+	}
+	out = CENode(cc, "?", 1, CENode(a, ":", 1, b));
+	Tcl_DecrRefCount(cc);
+	return out;
+    }
+    if (n == 2 && CEIsBinOp(c->start, c->size)) {
+	Tcl_Obj *l, *r;
+	int isAssign = (c->size == 1 && c->start[0] == '=');
+	int isIs = (c->size == 2 && memcmp(c->start, "is", 2) == 0);
+
+	if ((l = CEParseTok(interp, ops[0], isAssign, depth + 1)) == NULL) {
+	    return NULL;
+	}
+	Tcl_IncrRefCount(l);
+	r = CEParseTok(interp, ops[1], isIs, depth + 1);
+	if (r == NULL) {
+	    Tcl_DecrRefCount(l);
+	    return NULL;
+	}
+	out = CENode(l, c->start, c->size, r);
+	Tcl_DecrRefCount(l);
+	return out;
+    }
+    if (n == 1 && c->size == 1 && strchr("-+!~", c->start[0]) != NULL) {
+	Tcl_Obj *x = CEParseTok(interp, ops[0], 0, depth + 1);
+
+	return (x == NULL) ? NULL : CENode(Tcl_NewObj(), c->start, 1, x);
+    }
+    if (CEIsName(c->start, c->size, 0)) {
+	/* une fonction (le nom de l'opérateur), ses arguments */
+	Tcl_Obj *args = CEChain(interp, ops, n, depth);
+
+	return (args == NULL) ? NULL
+		: CENode(Tcl_NewObj(), c->start, c->size, args);
+    }
+    return CEError(interp, "cannot write this operator canonically",
+	    t->start, t->size);
+}
+
+static int
+ExprParseObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Tcl_Parse parse;
+    Tcl_Size len;
+    const char *s;
+    Tcl_Obj *r;
+
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "expression");
+	return TCL_ERROR;
+    }
+    s = Tcl_GetStringFromObj(objv[1], &len);
+    {
+	/* une expression qui commence par [( : Tcl_ParseExpr la prend pour
+	 * la mesure d'un raccourci de la TIP 759 (dans un mot) et ne rend
+	 * pas de jetons ; entre parenthèses, la même expression */
+	const char *p = s;
+	Tcl_DString ds;
+
+	Tcl_DStringInit(&ds);
+	while (p < s + len && isspace(UCHAR(*p))) {
+	    p++;
+	}
+	if (s + len - p >= 2 && p[0] == '[' && p[1] == '(') {
+	    Tcl_DStringAppend(&ds, "(", 1);
+	    Tcl_DStringAppend(&ds, s, len);
+	    Tcl_DStringAppend(&ds, ")", 1);
+	}
+	if (Tcl_ParseExpr(interp, Tcl_DStringLength(&ds) ? Tcl_DStringValue(&ds)
+		: s, Tcl_DStringLength(&ds) ? Tcl_DStringLength(&ds) : len,
+		&parse) != TCL_OK) {
+	    Tcl_DStringFree(&ds);
+	    return TCL_ERROR;
+	}
+	if (parse.numTokens == 0) {
+	    Tcl_FreeParse(&parse);
+	    Tcl_DStringFree(&ds);
+	    (void) CEError(interp, "empty expression", s, len);
+	    return TCL_ERROR;
+	}
+	r = CEParseTok(interp, parse.tokenPtr, 0, 0);
+	Tcl_FreeParse(&parse);
+	Tcl_DStringFree(&ds);
+    }
+    if (r == NULL) {
+	return TCL_ERROR;
+    }
+    Tcl_SetObjResult(interp, r);
+    return TCL_OK;
+}
+
+/* une feuille de l'arbre : une seule opérande, sous une forme protégée */
+static int
+CELeafOk(Tcl_Interp *interp, const char *s, Tcl_Size len, int bare)
+{
+    Tcl_Parse parse;
+    const char *end = s + len;
+    int ok = 0;
+    Tcl_Obj *num;
+
+    if (len == 0) {
+	return 0;
+    }
+    if (s[0] == '$' && len > 3 && s[1] == '{') {
+	if (Tcl_ParseVarName(NULL, s, len, &parse, 0) == TCL_OK) {
+	    ok = parse.numTokens > 0
+		    && parse.tokenPtr[0].type == TCL_TOKEN_VARIABLE
+		    && parse.tokenPtr[0].start + parse.tokenPtr[0].size == end;
+	    Tcl_FreeParse(&parse);
+	}
+	return ok;
+    }
+    if (s[0] == '{') {
+	const char *term;
+
+	if (Tcl_ParseBraces(NULL, s, len, &parse, 0, &term) == TCL_OK) {
+	    ok = (term == end);
+	    Tcl_FreeParse(&parse);
+	}
+	return ok;
+    }
+    if (s[0] == '"') {
+	const char *term;
+
+	if (Tcl_ParseQuotedString(interp, s, len, &parse, 0, &term)
+		== TCL_OK) {
+	    ok = (term == end);
+	    Tcl_FreeParse(&parse);
+	}
+	Tcl_ResetResult(interp);
+	return ok;
+    }
+    if ((num = CENumber(s, len)) != NULL) {
+	Tcl_DecrRefCount(Tcl_NewListObj(1, &num));
+	return 1;
+    }
+    (void) interp;
+    return bare && CEIsName(s, len, 1);
+}
+
+static int
+CEFormat(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out, int bare, int depth)
+{
+    Tcl_Obj **ev;
+    Tcl_Size n, ol;
+    const char *op;
+
+    if (depth > 200 || Tcl_ListObjGetElements(interp, t, &n, &ev)
+	    != TCL_OK) {
+	if (depth > 200) {
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj("tree too deep", -1));
+	}
+	return TCL_ERROR;
+    }
+    if (n == 0) {
+	return TCL_OK;			/* rien */
+    }
+    if (n == 1) {
+	Tcl_Size ll;
+	const char *l = Tcl_GetStringFromObj(t, &ll);
+
+	while (ll > 0 && isspace(UCHAR(*l))) {	/* (le texte, sans blancs) */
+	    l++;
+	    ll--;
+	}
+	while (ll > 0 && isspace(UCHAR(l[ll - 1]))) {
+	    ll--;
+	}
+
+	if (!CELeafOk(interp, l, ll, bare)) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "leaf \"%s\" is not a canonical operand", l));
+	    Tcl_SetErrorCode(interp, "TCL", "EXPR", "CANONICAL", (char *) NULL);
+	    return TCL_ERROR;
+	}
+	Tcl_AppendToObj(out, l, ll);
+	return TCL_OK;
+    }
+    if (n != 3) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		"value \"%s\" matches no variant of exprtree", Tcl_GetString(t)));
+	Tcl_SetErrorCode(interp, "TCL", "EXPR", "CANONICAL", (char *) NULL);
+	return TCL_ERROR;
+    }
+    op = Tcl_GetStringFromObj(ev[1], &ol);
+    if (Tcl_ListObjLength(NULL, ev[0], &n) == TCL_OK && n == 0) {
+	/* unaire, appel, liste */
+	if (ol == 2 && strcmp(op, "()") == 0) {
+	    Tcl_AppendToObj(out, "(", 1);
+	    if (CEFormatArgs(interp, ev[2], out, depth) != TCL_OK) {
+		return TCL_ERROR;
+	    }
+	    Tcl_AppendToObj(out, ")", 1);
+	    return TCL_OK;
+	}
+	if (ol == 1 && strchr("-+!~", op[0]) != NULL) {
+	    Tcl_AppendPrintfToObj(out, "(%s ", op);
+	    if (CEFormat(interp, ev[2], out, 0, depth + 1) != TCL_OK) {
+		return TCL_ERROR;
+	    }
+	    Tcl_AppendToObj(out, ")", 1);
+	    return TCL_OK;
+	}
+	if (CEIsName(op, ol, 0)) {
+	    Tcl_AppendPrintfToObj(out, "%s(", op);
+	    if (CEFormatArgs(interp, ev[2], out, depth) != TCL_OK) {
+		return TCL_ERROR;
+	    }
+	    Tcl_AppendToObj(out, ")", 1);
+	    return TCL_OK;
+	}
+    } else if (ol == 1 && op[0] == '?') {
+	Tcl_Obj **bv;
+	Tcl_Size bn;
+
+	if (Tcl_ListObjGetElements(interp, ev[2], &bn, &bv) != TCL_OK
+		|| bn != 3 || strcmp(Tcl_GetString(bv[1]), ":") != 0) {
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		    "the right of \"?\" must be {A : B}", -1));
+	    Tcl_SetErrorCode(interp, "TCL", "EXPR", "CANONICAL", (char *) NULL);
+	    return TCL_ERROR;
+	}
+	Tcl_AppendToObj(out, "(", 1);
+	if (CEFormat(interp, ev[0], out, 0, depth + 1) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	Tcl_AppendToObj(out, " ? ", 3);
+	if (CEFormat(interp, bv[0], out, 0, depth + 1) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	Tcl_AppendToObj(out, " : ", 3);
+	if (CEFormat(interp, bv[2], out, 0, depth + 1) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	Tcl_AppendToObj(out, ")", 1);
+	return TCL_OK;
+    } else if (CEIsBinOp(op, ol) && strcmp(op, ",") != 0
+	    && strcmp(op, ":") != 0) {
+	Tcl_AppendToObj(out, "(", 1);
+	if (CEFormat(interp, ev[0], out, strcmp(op, "=") == 0, depth + 1)
+		!= TCL_OK) {
+	    return TCL_ERROR;
+	}
+	Tcl_AppendPrintfToObj(out, " %s ", op);
+	if (CEFormat(interp, ev[2], out, strcmp(op, "is") == 0, depth + 1)
+		!= TCL_OK) {
+	    return TCL_ERROR;
+	}
+	Tcl_AppendToObj(out, ")", 1);
+	return TCL_OK;
+    }
+    Tcl_SetObjResult(interp, Tcl_ObjPrintf("unknown operator \"%s\"", op));
+    Tcl_SetErrorCode(interp, "TCL", "EXPR", "CANONICAL", (char *) NULL);
+    return TCL_ERROR;
+}
+
+/* les arguments (ou éléments) : la chaîne de « , », séparés par ", " */
+static int
+CEFormatArgs(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out, int depth)
+{
+    Tcl_Obj **ev;
+    Tcl_Size n;
+
+    if (Tcl_ListObjGetElements(interp, t, &n, &ev) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    if (n == 3 && strcmp(Tcl_GetString(ev[1]), ",") == 0) {
+	if (CEFormatArgs(interp, ev[0], out, depth + 1) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	Tcl_AppendToObj(out, ", ", 2);
+	return CEFormat(interp, ev[2], out, 0, depth + 1);
+    }
+    return CEFormat(interp, t, out, 0, depth + 1);
+}
+
+/* ::tcl::expr::literal VALEUR : la feuille d'une valeur, protégée
+ * ({valeur}, ou "…" échappé) : jamais relue comme du code */
+static int
+ExprLiteralObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Tcl_Obj *out;
+    Tcl_Size len;
+    const char *v;
+
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "value");
+	return TCL_ERROR;
+    }
+    v = Tcl_GetStringFromObj(objv[1], &len);
+    out = Tcl_NewObj();
+    CELiteral(out, v, len);
+    Tcl_SetObjResult(interp, out);
+    return TCL_OK;
+}
+
+static int
+ExprFormatObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Tcl_Obj *out;
+
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "tree");
+	return TCL_ERROR;
+    }
+    out = Tcl_NewObj();
+    Tcl_IncrRefCount(out);
+    if (CEFormat(interp, objv[1], out, 0, 0) != TCL_OK) {
+	Tcl_DecrRefCount(out);
+	return TCL_ERROR;
+    }
+    Tcl_SetObjResult(interp, out);
+    Tcl_DecrRefCount(out);
+    return TCL_OK;
+}
 
 /*
  * v18m : straight -graph PROC : le graphe exécuté, lisible par un script :

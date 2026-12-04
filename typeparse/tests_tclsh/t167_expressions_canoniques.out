@@ -1,0 +1,74 @@
+$a > 3 ? $a * $b : -$b
+   arbre  : {{${a}} > 3} ? {{{${a}} * {${b}}} : {{} - {${b}}}}
+   forme  : ((${a} > 3) ? (${a} * ${b}) : (- ${b}))
+   aller-retour : =  valeur : = 35
+$a + max($b, 3) * 2
+   arbre  : {${a}} + {{{} max {{${b}} , 3}} * 2}
+   forme  : (${a} + (max(${b}, 3) * 2))
+   aller-retour : =  valeur : = 19
+srand(3) > 0
+   arbre  : {{} srand 3} > 0
+   forme  : (srand(3) > 0)
+   aller-retour : =  valeur : = 1
+{[exit]} eq {a $b "c}
+   arbre  : {{[exit]}} eq {{a $b "c}}
+   forme  : ({[exit]} eq {a $b "c})
+   aller-retour : =  valeur : = 0
+0x10 + 1e3 + {16} + "x y" ne "a"
+   arbre  : {{{0x10 + 1e3} + {{16}}} + {{x y}}} ne {{a}}
+   forme  : ((((0x10 + 1e3) + {16}) + {x y}) ne {a})
+   aller-retour : =  valeur : = cannot use a list as right operand of "+"
+$a ** 2 ** 3
+   arbre  : {${a}} ** {2 ** 3}
+   forme  : (${a} ** (2 ** 3))
+   aller-retour : =  valeur : = 390625
+($a, $b, 1.5)
+   arbre  : {} () {{{${a}} , {${b}}} , 1.5}
+   forme  : (${a}, ${b}, 1.5)
+   aller-retour : =  valeur : = 5 7 1.5
+hypot($a, $b) + abs(-$a) + !0 + ~5
+   arbre  : {{{{} hypot {{${a}} , {${b}}}} + {{} abs {{} - {${a}}}}} + {{} ! 0}} + {{} ~ 5}
+   forme  : (((hypot(${a}, ${b}) + abs((- ${a}))) + (! 0)) + (~ 5))
+   aller-retour : =  valeur : = 8.602325267042627
+true && $a in {5 6}
+   arbre  : {{true}} && {{${a}} in {{5 6}}}
+   forme  : ({true} && (${a} in {5 6}))
+   aller-retour : =  valeur : = 1
+"$a$b" eq "57"
+   arbre  : {"$a$b"} eq {{57}}
+   forme  : ("$a$b" eq {57})
+   aller-retour : =  valeur : = 1
+[llength {a b c}] * 2
+   arbre  : {"[llength {a b c}]"} * 2
+   forme  : ("[llength {a b c}]" * 2)
+   aller-retour : =  valeur : = 6
+1 + [( $a + 1 )] * 2
+   arbre  : 1 + {{"[( $a + 1 )]"} * 2}
+   forme  : (1 + ("[( $a + 1 )]" * 2))
+   aller-retour : =  valeur : = 13
+== construire avec des valeurs, refuser les arbres faux
+{{a b}} eq {{a b}} -> ({a b} eq {a b}) -> 1
+{{[exit]}} eq {{x}} -> ({[exit]} eq {x}) -> 0
+literal a\}b -> "a}b" -> 1 / 1
+literal x\\ -> "x\\" -> 1 / 1
+literal {a
+b} -> {a
+b} -> 1 / 1
+literal {$x [y]} -> {$x [y]} -> 1 / 1
+literal \\\n -> "\\\n" -> 1 / 1
+literal {"q} -> {"q} -> 1 / 1
+literal {} -> {} -> 1 / 1
+{[exit]} + 1 : 1 leaf "[exit]" is not a canonical operand
+{exit} + 1 : 1 leaf "exit" is not a canonical operand
+{${a}} + : 1 value "{${a}} +" matches no variant of exprtree
+{${a}} bogus 1 : 1 unknown operator "bogus"
+{} max : 1 value "{} max" matches no variant of exprtree
+{1 ? 2} : 0 {1 ? 2}
+{} - {[exit]} : 1 leaf "[exit]" is not a canonical operand
+{{${a}} ? {1 , 2}} : 0 {{${a}} ? {1 , 2}}
+{{a b}} eq x : 1 leaf "x" is not a canonical operand
+{${a}}junk + 1 : 1 list element in braces followed by "junk" instead of space
+1 + {"[exit]"} : 0 (1 + "[exit]")
+== défaut de la TIP 759 (antérieur) : une expression qui commence par [( 
+  expr {[( $a + 1 )] * 2} = 6 (attendu 12 ; avec un blanc devant : 12)
+  sa forme canonique : ("[( $a + 1 )]" * 2) = 12
