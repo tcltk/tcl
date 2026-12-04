@@ -43,3 +43,13 @@ puts "  [::tcl::unsupported::straight inv2d]"
 set {m2}M2 {2.0 1.0} {7.0 4.0}
 puts "  [inv2d $M2]"
 puts "  singulière : [catch {inv2d {{1.0 2.0} {2.0 4.0}}} e] $e"
+
+puts "== renommages (affectations de confort)"
+proc {m2}inv2n {{m2}m} {( ((a,b),(c,d)) = $m; det = $a*$d - $b*$c;
+    (($d/$det, -$b/$det), (-$c/$det, $a/$det)) )}
+proc {m2}echange {{m2}m} {( ((a,b),(c,d)) = $m; (p,q) = ($a+$b, $c+$d); (p,q) = ($q, $p);
+    s = $p*2.0; s = $s + $q; (($p, $q), ($s, $a)) )}
+proc {m2}entier {{m2}m} {( ((a,b),(c,d)) = $m; n = 2; (($a*$n, $b), ($c, $d)) )}
+proc {m2}param {{m2}m; {double}k} {( ((a,b),(c,d)) = $m; k = $k*2.0; (($a*$k, $b), ($c, $d)) )}
+foreach p {inv2n echange entier param} {puts "  $p : [lrange [::tcl::unsupported::straight $p] 0 0]"}
+puts "  [inv2n $M2] [echange $M2] [entier $M2] [param $M2 1.5]"

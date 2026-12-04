@@ -320,6 +320,11 @@ autres :
   produit de flottants (`SLFlatProduct`) : produit complexe 1,32 → 0,73 µs (Tcl ordinaire
   0,80). Reste : la déclaration des locales quand on lie (`DeclareField`, ~0,08 µs par
   argument).
+* *Affectations de confort* (4 décembre, fait) : `x = E;` et `(p,q) = (E1, E2);` en ligne
+  droite, un nom pour un nœud du graphe (`SLLet`, `SLLetCollect`) ; réaffectation permise,
+  valeurs prises avant les noms. Refusés : un paramètre, un alias de `MOTIF = $param`, une
+  valeur entière (`n = 2`) — on pourrait accepter une constante entière comme double là où
+  l'arithmétique resterait flottante. Fuzz `fzlet` (local).
 * *Sous-expressions communes entre les feuilles* (4 décembre, fait) : un seul graphe de nœuds
   pour toutes les feuilles (`SLNodeGet`, `SLNodeOf`, `SLNodesRun`), `+` et `*` aux opérandes
   rangés ; l'inverse 3×3 passe de ~160 à 42 opérations (1,66 → 0,85 µs). Recherche linéaire
@@ -338,8 +343,9 @@ formules en ligne droite (`exemples/ligne_droite/formules.tcl`), du ressort de l
 non de la TIP 764 :
 * *Nommer à la fois une sous-structure et ses éléments* : `(r0:(a,b,c), r1:(d,e,f), r2) = $m`
   (syntaxe à concevoir ; `nom:(motif)` semble bien) : `r0` la ligne, `a b c` ses éléments.
-* *Affecter un résultat intermédiaire*, scalaire ou tuple, déstructuré de la même manière
-  (`det = …;`, `((A,B,C),…) = (…);`) : en ligne droite, une case de calcul, sans coût.
+* *Affecter un résultat intermédiaire* : reconnu en ligne droite pour les formes existantes
+  (`det = …;`, `(p,q) = (…, …);`), comme un renommage (TIP 764, fait le 4 décembre) ; la
+  syntaxe des tuples elle-même (motifs nommés, valeurs tuples calculées) reste à la TIP 772.
 * *Formules du livre en procédures*, développées dans le corps qui les appelle (`[cross $u $v]`,
   `dot`, `det2`) : l'équivalent des opérateurs utilisateur `\cross` de la TIP 759.
 Exemple visé, l'inverse 3×3 par les produits vectoriels des lignes (~41 opérations au lieu

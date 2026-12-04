@@ -17,3 +17,9 @@ sans argument : 0.0
   1 inputs 4 parts 4 ops 9
   {4.0 -1.0} {-7.0 2.0}
   singulière : 0 {Inf -Inf} {-Inf Inf}
+== renommages (affectations de confort)
+  inv2n : 1
+  echange : 1
+  entier : 0
+  param : 0
+  {4.0 -1.0} {-7.0 2.0} {11.0 3.0} {25.0 2.0} {4.0 1.0} {7.0 4.0} {6.0 1.0} {7.0 4.0}
