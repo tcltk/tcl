@@ -66,3 +66,4 @@ annot-conversions.patch
 collections-typees.patch
 expr-profil.patch
 procs-ligne-droite.patch
+for-compte-vectorise.patch

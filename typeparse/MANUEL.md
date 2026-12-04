@@ -1287,9 +1287,72 @@ instructions (0,1 µs). Jusqu'à cette version, la commande compilée ne tentait
 16 éléments : les seuils de 4 et 10 n'étaient atteints qu'en dehors d'une procédure. Elle coupe
 maintenant au plus petit seuil, et chaque voie applique le sien.
 
-Une limite : un corps très léger, comme `if {$x > 10} {incr c}`, va un peu moins vite vectorisé
-(environ 75 ns par élément) qu'en bytecode (60 ns), à toutes les tailles. L'évaluateur de la voie
-complexe parcourt un arbre ; il ne gagne que quand le corps fait assez de travail par élément.
+**La voie complexe sans arbre (v18m).** La voie complexe ne parcourt plus l'arbre de
+l'expression à chaque élément. Le corps est traduit une fois, et le meilleur de trois programmes
+sert à l'appel :
+
+* **par blocs** (`program blocks`) : le corps ne calcule qu'en flottants et toutes ses entrées
+  sont des doubles (colonnes en cases, éléments, valeurs fixes et de départ) ; ses sous-calculs
+  qui ne lisent aucune variable écrite par le corps (`$a(x)*$a(y)`,
+  `sqrt($a(x)*$a(x) + $a(y)*$a(y))`) se font par blocs de 256 éléments, comme `type map`, et le
+  reste passe d'un élément au suivant ; un reste de la forme `s = s + T` (ou `-`, `*`) se fait
+  d'un trait ;
+* **flottant** (`program float`) : même condition, sans sous-calcul à sortir (`s = $s + $a`) ;
+  le corps sur des doubles, élément par élément ;
+* **linéaire** (`program linear`) : le cas général (entiers, `if`, `incr`, comparaisons) ; une
+  suite d'opérations sur une pile de nombres, avec des sauts pour `?:`, `&&` et `||`, chaque
+  opération suivant exactement la règle de l'ancien évaluateur.
+
+Une liste de boucle en cases (`lmap … {expr …}` rend une liste en cases de doubles) ou un `lseq`
+d'entiers se lit comme une colonne, sans un objet par élément. `::tcl::unsupported::mapreport`
+dit le programme (`program blocks` …). `TCL_TYPE_NOLINEAR=1` revient à l'arbre, et
+`TCL_TYPE_NOBLOCK=1` aux programmes sans blocs (pour comparer). Instructions par élément (callgrind,
+1 000 éléments) :
+
+| corps | v18m avant | maintenant | boucle ordinaire |
+|---|---|---|---|
+| `set s [expr {$s + $a(x)*$a(y)}]`, cases | 524 | 92 (blocs) | 1 945 |
+| `lindex $P $i 0` … (indices affines), cases | 591 | 173 (blocs) | 14 695 |
+| deux cumuls, dont une `sqrt` | 1 359 | 366 (blocs) | 6 073 |
+| `if {$x > 500} {incr c}`, sur un `lseq` | 500 | 307 (linéaire) | 846 |
+| somme et maximum (`if {$x > $mx} {set mx $x}`) | 1 227 | 453 (linéaire) | 1 283 |
+
+Un corps très léger comme `if {$x > 500} {incr c}`, qui allait un peu moins vite vectorisé
+qu'en bytecode, va maintenant 2,8 fois plus vite.
+
+**La boucle `for` comptée (v18m).** Dans une procédure,
+
+    for {set i A} {$i OP B} {incr i ?K?} corps
+
+avec `OP` l'un de `<`, `<=`, `>`, `>=`, `B` un entier écrit, `$n` ou `[llength $L]`, `K` un entier
+écrit du signe qui fait avancer la boucle, et un corps vectorisable qui n'écrit ni `i` ni la
+borne, est d'abord essayée comme `foreach i [lseq A … K] corps` ; `i` vaut ensuite sa valeur
+de sortie (la première qui ne passe plus le test), comme après la boucle ordinaire. Toutes les
+voies servent (simple, complexe par blocs, flottante, linéaire, indices affines). Le départ est
+exécuté d'abord, `A` peut donc être n'importe quoi ; `i` et `B` doivent alors être des entiers
+(un départ `0.5`, une borne `100.5` : la boucle ordinaire, et son message). Une borne
+calculée (`$n-1`), un pas variable, un corps qui écrit `i` ou la borne : la boucle ordinaire.
+
+Avec la TIP 759, le départ et le pas s'écrivent aussi en expressions :
+
+    for {(i = 0)} {$i < [llength $L]} {(i = $i + 1)} {…}
+    for {(i = 299)} {$i >= 0} {(i = $i - 3)} {…}
+
+Le pas peut être `(i = $i + K)`, `(i = $i - K)` ou `(i = K + $i)`, K un entier écrit ; le départ
+`(i = A)` compte comme `set i A` pour connaître le nombre de tours à la compilation. Un pas
+`(i = $i * 2)` n'est pas une boucle comptée : la boucle ordinaire.
+
+Une limite de commandes ou de temps sur l'interpréteur (`interp limit`) rend la main à la
+boucle ordinaire, qui les compte et les vérifie à chaque tour (`for`, `foreach`, `lmap`, et les
+corps en ligne droite).
+
+Seuils, mesurés en comptant l'essai lui-même : 12 tours pour un corps flottant qui lit par
+indice, 28 sinon. Avec un départ et une borne écrits (`for {set i 0} {$i < 5} …`), le nombre
+de tours est connu à la compilation et une boucle trop courte ne fait aucun essai ; avec une
+borne en variable, une boucle trop courte paie l'essai (environ 2 000 instructions, 15 % d'une
+boucle de 4 tours). À 200 tours (instructions par appel) : lecture par indice 309 k → 46 k,
+`if {[lindex $L $i] > 3.0} {incr c}` 222 k → 110 k, `s + $i*$i` sur des entiers 206 k → 114 k.
+Demande un patch du noyau (`noyau/for-compte-vectorise.patch`, dans `TclCompileForCmd`).
 
 **Ce que le chemin sait de lui-même (v18m).** Le lecteur de chemins applique la même méthode.
 `::tcl::unsupported::pathprofile INDEX ?TYPE?` tire le profil de la compilation du chemin

@@ -2562,6 +2562,8 @@ TclCompileForCmd(
     JumpFixup jumpEvalCondFixup;
     int bodyCodeOffset, nextCodeOffset, jumpDist;
     int bodyRange, nextRange;
+    int vecJump = -1;		/* TIP 764 : la boucle comptée vectorisée */
+    Tcl_Obj *vecVar = NULL, *vecBound = NULL;
 
     if (parsePtr->numWords != 5) {
 	return TCL_ERROR;
@@ -2597,6 +2599,35 @@ TclCompileForCmd(
 
     BODY(startTokenPtr, 1);
     TclEmitOpcode(INST_POP, envPtr);
+
+    /*
+     * TIP 764 (v18m): a counted loop {$i < B} {incr i ?K?} whose body is
+     * vectorisable (see TclVecForCompilable, tclTypes.c) first tries
+     * ::tcl::unsupported::vecfor TEST NEXT BODY: 1 when the loop was done
+     * (the variable holds its exit value), 0 when nothing was done.
+     */
+
+    if (envPtr->procPtr != NULL && TclVecForCompilable(interp,
+	    startTokenPtr[1].start, startTokenPtr[1].size,
+	    testTokenPtr[1].start, testTokenPtr[1].size,
+	    nextTokenPtr[1].start, nextTokenPtr[1].size,
+	    bodyTokenPtr[1].start, bodyTokenPtr[1].size, &vecVar, &vecBound)) {
+	Tcl_Size vl, bl;
+	const char *vs = TclGetStringFromObj(vecVar, &vl);
+	const char *bs = TclGetStringFromObj(vecBound, &bl);
+
+	PushStringLiteral(envPtr, "::tcl::unsupported::vecfor");
+	PushLiteral(envPtr, testTokenPtr[1].start, testTokenPtr[1].size);
+	PushLiteral(envPtr, nextTokenPtr[1].start, nextTokenPtr[1].size);
+	PushLiteral(envPtr, bodyTokenPtr[1].start, bodyTokenPtr[1].size);
+	PushLiteral(envPtr, vs, vl);
+	PushLiteral(envPtr, bs, bl);
+	Tcl_DecrRefCount(vecVar);
+	Tcl_DecrRefCount(vecBound);
+	TclEmitInvoke(envPtr, INST_INVOKE_STK1, 6);
+	vecJump = CurrentOffset(envPtr);
+	TclEmitInstInt4(INST_JUMP_TRUE4, 0, envPtr);
+    }
 
     /*
      * Jump to the evaluation of the condition. This code uses the "loop
@@ -2669,6 +2700,11 @@ TclCompileForCmd(
     ExceptionRangeTarget(envPtr, nextRange, breakOffset);
     TclFinalizeLoopExceptionRange(envPtr, bodyRange);
     TclFinalizeLoopExceptionRange(envPtr, nextRange);
+
+    if (vecJump >= 0) {
+	TclStoreInt4AtPtr(CurrentOffset(envPtr) - vecJump,
+		envPtr->codeStart + vecJump + 1);
+    }
 
     /*
      * The for command's result is an empty string.
