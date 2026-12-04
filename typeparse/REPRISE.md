@@ -373,6 +373,29 @@ autres :
   seulement pour les diagnostics, depuis l'arbre gardé). Le gros corps 10×10 compile, lui,
   plus vite qu'avant (5–7 ms contre 15–22 ms : la recherche linéaire avait disparu). Reste
   surtout `CEParseTok` (un objet par nœud) et le découpage des listes de l'arbre.
+* *`type map` lu par l'arbre canonique* (4 décembre, fait ; « Commence par aligner type map
+  d'abord. Ensuite, ce qui m'intéresse le plus, c'est la vectorisation du graphe lui-même ») :
+  l'ancienne lecture au texte (`MSkip`, `MPrimary` … `MExpr`, `MAssign`, `MSeq`, `MBAD`, les
+  champs `p`, `badAt`, `stmts`) est retirée. `MParse(g, texte, stmts)` : `Tcl_ParseExpr`
+  (interprète NULL), `CEParseTok`, puis `MFromTree` noeud par noeud vers le même `MProg`
+  (feuilles `${x}` nom simple, nombre entier ou flottant, `"[( E )]"` relu comme E ; `{} op X`
+  unaire ou fonction de `mapFuncs`, arguments par la chaîne de « , » ; `?` / `:` ; `=` et `;`
+  avec stmts). Ses cinq usagers : le cache de `type map` (`MPGet`), les composantes d'un
+  tuple, le prédicat numérique d'un type (`PredNumOf`), `MapExprPure` (le profil d'expr), le
+  corps équivalent d'une boucle vectorisée. Le sous-ensemble est le même ; il s'y ajoute ce
+  que l'ancien lexique refusait à tort : `${x}`, `[( E )]`, `Inf`, et toute écriture qu'expr
+  lit (les priorités sont celles d'expr par construction). Le refus cite la partie fautive
+  sous forme canonique (`MProg.badText` ; `near "foo(${y})"` au lieu de `near "foo($y))"`).
+  `CEError` accepte un interprète NULL. t136 et t149 revus (t149 : les 74 écarts « connus »
+  entre le profil et type map, `${x}` et Inf, tombent à 0) ; t168 (nouveau). Fuzz local
+  `fzmap.tcl` (type map contre lmap/expr, blancs, parenthèses, raccourcis, opérateurs hors
+  sous-ensemble) : 3 × 3 000, 0 écart, ~66 % dans le sous-ensemble contre ~37 % avant.
+  **Écart ancien relevé, non corrigé** (aussi dans la version d'avant, mêmes comptes) : quand
+  le corps peut rendre un opérande tel quel (`$c ? $x : 0x1F`) et que cet opérande n'est pas
+  écrit canoniquement (`1e3` dans la liste, `0x1F` littéral), type map rend la valeur
+  canonique (`1000.0`, `31`) là où lmap rend le texte (`1e3`, `0x1F`) : même valeur, autre
+  écriture (0,5 à 1 % des expressions du fuzz). La voie des boucles vectorisées, elle,
+  vérifie l'écriture (`asIs`).
 * **Défaut de la TIP 759 corrigé** (trouvé et corrigé le 4 décembre, « Oui, corrige ce bug
   d'abord » ; antérieur, aussi dans la v18m du 3 décembre) : `ParseExpr` devinait le contexte
   de substitution `[( … )]` d'un mot (`ParseTokens`) d'après le texte : toute expression qui

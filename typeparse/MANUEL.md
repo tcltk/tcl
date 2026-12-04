@@ -1002,7 +1002,10 @@ de nombres, de variables, d'arithmétique, de comparaisons, de `&&`, `||`,
 `!`, `?:` et des fonctions mathématiques usuelles, elle est vectorisée :
 traduite une fois en un petit programme, puis évaluée en C, sans objets ; sinon (ou pour un élément qui
 déborderait, diviserait par zéro...) par `expr` : le résultat est toujours
-celui d'`expr`. Comme `lmap`, les variables gardent le dernier élément. Avec `-sum`,
+celui d'`expr`. L'expression est lue par l'analyseur d'`expr` lui-même (son arbre
+canonique, celui de `::tcl::expr::parse`) : mêmes priorités, mêmes écritures (`$x`, `${x}`,
+le raccourci `[( E )]`) ; un refus cite la partie hors du sous-ensemble sous forme canonique
+(`type map -report`). Comme `lmap`, les variables gardent le dernier élément. Avec `-sum`,
 la somme des résultats (comme `::tcl::mathop::+`) ; avec `-min`, `-max`, le plus
 petit, le plus grand (comme `::tcl::mathfunc::min`, `max`). Le
 résultat est une `list.double` ou une `list.int` en cases quand tous les

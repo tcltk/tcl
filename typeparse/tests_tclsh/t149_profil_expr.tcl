@@ -72,8 +72,9 @@ for {set i 0} {$i < 1500} {incr i} {
     incr n
     incr pure [dict get $d pure]
     if {[dict get $d pure] != [dict get $d mapexpr]} {
-	# connus : ${x} et Inf, qu'expr lit et que le lexique de type map
-	# ne connaît pas ; le profil, plus large, est juste
+	# connus jusqu'à v18n : ${x} et Inf, qu'expr lit et que l'ancien
+	# lexique de type map ne connaissait pas ; depuis, type map lit
+	# l'arbre d'expr même : il n'en reste aucun
 	if {[string match {*$\{*} $e] || [string match *Inf* $e]} {incr known; continue}
 	incr bad
 	if {$bad <= 5} {puts "ÉCART $e : profil [dict get $d pure], type map [dict get $d mapexpr]"}

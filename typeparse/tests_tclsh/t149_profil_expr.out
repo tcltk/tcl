@@ -29,4 +29,4 @@ $x in {1 2}                              0 {a string or list operator}
 s = $s +                                 ERREUR missing operand at _@_
 in expression "s = $s +_@_"
 == accord avec l'analyseur de type map, au hasard
-1500 expressions, 410 pures, 0 écarts (74 connus : ${x}, Inf)
+1500 expressions, 410 pures, 0 écarts (0 connus : ${x}, Inf)
