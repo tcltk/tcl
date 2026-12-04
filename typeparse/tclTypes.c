@@ -29426,7 +29426,10 @@ typedef struct SHNode {
     double k;
     Tcl_Obj *name;		/* SH_REF, SH_CALL, SH_PNAME */
     Tcl_Obj *path;		/* SH_REF : le chemin, ou NULL */
-    Tcl_Obj *text;		/* le texte (diagnostics, rapport) */
+    Tcl_Obj *text;		/* le texte (diagnostics, rapport), ou NULL :
+				 * alors la forme canonique de tree, faite au
+				 * besoin */
+    Tcl_Obj *tree;		/* le sous-arbre canonique, ou NULL */
 } SHNode;
 
 typedef struct SLShape {
@@ -29477,6 +29480,7 @@ SHRelease(SLShape *sh)
 	DecrIf(sh->node[k].name);
 	DecrIf(sh->node[k].path);
 	DecrIf(sh->node[k].text);
+	DecrIf(sh->node[k].tree);
     }
     for (k = 0; k < sh->nstmt; k++) {
 	DecrIf(sh->stmtText[k]);
@@ -29547,8 +29551,10 @@ SHNew(SLShape *sh, int op, int fn, int a, int b, double k, Tcl_Obj *name,
     }
     nd->name = name;
     nd->path = path;
-    nd->text = Tcl_NewStringObj(s, len);
-    Tcl_IncrRefCount(nd->text);
+    if (s != NULL) {
+	nd->text = Tcl_NewStringObj(s, len);
+	Tcl_IncrRefCount(nd->text);
+    }
     return sh->nnode++;
 }
 
@@ -29770,6 +29776,19 @@ SHFailTree(Tcl_Interp *interp, SLShape *sh, const char *why, Tcl_Obj *t)
 static int SHFromTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t,
 	int depth);
 
+/* le texte d'un nœud : le sien, ou la forme canonique de son sous-arbre
+ * (faite au besoin, gardée) */
+static Tcl_Obj *
+SHNodeText(Tcl_Interp *interp, SHNode *nd)
+{
+    if (nd->text == NULL) {
+	nd->text = (nd->tree != NULL) ? SHTreeText(interp, nd->tree, 0)
+		: Tcl_NewObj();
+	Tcl_IncrRefCount(nd->text);
+    }
+    return nd->text;
+}
+
 /* les éléments d'une chaîne de « , » (arguments, éléments d'un tuple) */
 static int
 SHFlatChain(Tcl_Obj *t, Tcl_Obj **out, int max, int *n)
@@ -29833,6 +29852,24 @@ SHShorthand(Tcl_Interp *interp, SLShape *sh, const char *s, Tcl_Size len)
  * (une table de hachage, la forme canonique pour clé ; une instruction
  * suivante peut renommer : $s n'y désigne plus la même valeur).
  */
+/* (un morceau de clé, sans Tcl_ObjPrintf : coûteux) */
+#define SH_KEYF(key, ...) \
+    do {								\
+	char kb_[64];							\
+	snprintf(kb_, sizeof(kb_), __VA_ARGS__);			\
+	Tcl_AppendToObj(key, kb_, -1);					\
+    } while (0)
+
+/* (une clé déjà vue : son nœud) */
+#define SH_FIND_OR(key) \
+    do {								\
+	Tcl_HashEntry *h2 = Tcl_FindHashEntry(&sh->keys, Tcl_GetString(key)); \
+	if (h2 != NULL) {						\
+	    Tcl_DecrRefCount(key);					\
+	    return PTR2INT(Tcl_GetHashValue(h2));			\
+	}								\
+    } while (0)
+
 static int
 SHFromTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t, int depth)
 {
@@ -29845,14 +29882,13 @@ SHFromTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t, int depth)
     if (depth > 200 || Tcl_ListObjGetElements(NULL, t, &n, &ev) != TCL_OK) {
 	return SHFailTree(interp, sh, SH_WHY_PART, t);
     }
-    key = Tcl_ObjPrintf("%d|", sh->scope);
-    Tcl_AppendObjToObj(key, t);
-    Tcl_IncrRefCount(key);
-    h = Tcl_FindHashEntry(&sh->keys, Tcl_GetString(key));
-    if (h != NULL) {
-	Tcl_DecrRefCount(key);
-	return PTR2INT(Tcl_GetHashValue(h));
+    {
+	char kb[24];
+
+	snprintf(kb, sizeof(kb), "%d|", sh->scope);
+	key = Tcl_NewStringObj(kb, -1);
     }
+    Tcl_IncrRefCount(key);
     if (n == 1) {
 	/* une feuille : son texte canonique */
 	tx = Tcl_GetStringFromObj(t, &tl);
@@ -29862,6 +29898,13 @@ SHFromTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t, int depth)
 	}
 	while (tl > 0 && isspace(UCHAR(tx[tl - 1]))) {
 	    tl--;
+	}
+	/* (la clé d'une feuille : son texte canonique) */
+	Tcl_AppendToObj(key, "L", 1);
+	Tcl_AppendToObj(key, tx, tl);
+	if ((h = Tcl_FindHashEntry(&sh->keys, Tcl_GetString(key))) != NULL) {
+	    Tcl_DecrRefCount(key);
+	    return PTR2INT(Tcl_GetHashValue(h));
 	}
 	if (tl > 3 && tx[0] == '$' && tx[1] == '{' && tx[tl - 1] == '}') {
 	    /* ${x}, ${x(chemin)} */
@@ -29923,7 +29966,7 @@ SHFromTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t, int depth)
     if (n == 3) {
 	Tcl_Size ol, ln;
 	const char *op = Tcl_GetStringFromObj(ev[1], &ol);
-	Tcl_Obj *args[16], *text;
+	Tcl_Obj *args[16];
 	int na = 0, kids[16], k, a, b;
 
 	if (Tcl_ListObjLength(NULL, ev[0], &ln) == TCL_OK && ln == 0) {
@@ -29932,30 +29975,28 @@ SHFromTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t, int depth)
 		if ((a = SHFromTree(interp, sh, ev[2], depth + 1)) < 0) {
 		    goto fail;
 		}
-		text = SHTreeText(interp, t, 0);
-		Tcl_IncrRefCount(text);
+		SH_KEYF(key, "U%c|%d", op[0], a);
+		SH_FIND_OR(key);
 		r = SHNew(sh, op[0] == '-' ? (int) MD_NEG : (int) SH_POS, 0,
-			a, -1, 0.0, NULL, NULL, NULL, 0, Tcl_GetString(text),
-			text->length);
-		Tcl_DecrRefCount(text);
-		goto done;
+			a, -1, 0.0, NULL, NULL, NULL, 0, NULL, 0);
+		goto made;
 	    }
 	    if (!SHFlatChain(ev[2], args, 16, &na)) {
 		goto bad;
 	    }
 	    if (ol == 2 && strcmp(op, "()") == 0) {
+		Tcl_AppendToObj(key, "T", 1);
 		for (k = 0; k < na; k++) {
 		    if ((kids[k] = SHFromTree(interp, sh, args[k], depth + 1))
 			    < 0) {
 			goto fail;
 		    }
+		    SH_KEYF(key, "|%d", kids[k]);
 		}
-		text = SHTreeText(interp, t, 0);
-		Tcl_IncrRefCount(text);
+		SH_FIND_OR(key);
 		r = SHNew(sh, SH_TUPLE, 0, -1, -1, 0.0, NULL, NULL, kids, na,
-			Tcl_GetString(text), text->length);
-		Tcl_DecrRefCount(text);
-		goto done;
+			NULL, 0);
+		goto made;
 	    } else {
 		int f, fn = -1;
 
@@ -29993,12 +30034,11 @@ SHFromTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t, int depth)
 		default:
 		    goto bad;
 		}
-		text = SHTreeText(interp, t, 0);
-		Tcl_IncrRefCount(text);
+		SH_KEYF(key, "F%d|%d|%d", fn, a, b);
+		SH_FIND_OR(key);
 		r = SHNew(sh, b < 0 ? MD_F1 : MD_F2, fn, a, b, 0.0, NULL,
-			NULL, NULL, 0, Tcl_GetString(text), text->length);
-		Tcl_DecrRefCount(text);
-		goto done;
+			NULL, NULL, 0, NULL, 0);
+		goto made;
 	    }
 	}
 	if ((ol == 1 && strchr("+-*/", op[0]) != NULL)
@@ -30010,12 +30050,10 @@ SHFromTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t, int depth)
 		    || (b = SHFromTree(interp, sh, ev[2], depth + 1)) < 0) {
 		goto fail;
 	    }
-	    text = SHTreeText(interp, t, 0);
-	    Tcl_IncrRefCount(text);
-	    r = SHNew(sh, mop, 0, a, b, 0.0, NULL, NULL, NULL, 0,
-		    Tcl_GetString(text), text->length);
-	    Tcl_DecrRefCount(text);
-	    goto done;
+	    SH_KEYF(key, "B%d|%d|%d", mop, a, b);
+	    SH_FIND_OR(key);
+	    r = SHNew(sh, mop, 0, a, b, 0.0, NULL, NULL, NULL, 0, NULL, 0);
+	    goto made;
 	}
     }
   bad:
@@ -30024,6 +30062,12 @@ SHFromTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t, int depth)
   fail:
     Tcl_DecrRefCount(key);
     return -1;
+  made:
+    if (r >= 0) {
+	/* (le sous-arbre, pour sa forme canonique au besoin) */
+	sh->node[r].tree = t;
+	Tcl_IncrRefCount(t);
+    }
   done:
     if (r >= 0) {
 	h = Tcl_CreateHashEntry(&sh->keys, Tcl_GetString(key), &isNew);
@@ -30069,11 +30113,11 @@ SHPatternTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t, int depth)
 		return -1;
 	    }
 	}
-	text = SHTreeText(interp, t, 1);
-	Tcl_IncrRefCount(text);
+	(void) text;
 	r = SHNew(sh, SH_TUPLE, 0, -1, -1, 0.0, NULL, NULL, kids, na,
-		Tcl_GetString(text), text->length);
-	Tcl_DecrRefCount(text);
+		NULL, 0);
+	sh->node[r].tree = t;		/* (sa forme, au besoin) */
+	Tcl_IncrRefCount(t);
 	return r;
     }
     (void) interp;
@@ -30163,8 +30207,9 @@ SHBuild(Tcl_Interp *interp, const char *script, Tcl_Size len)
 	}
 	sh->stmtPat[sh->nstmt] = pat;
 	sh->stmtVal[sh->nstmt] = val;
-	sh->stmtText[sh->nstmt] = SHTreeText(interp, parts[k], 0);
-	Tcl_IncrRefCount(sh->stmtText[sh->nstmt]);
+	sh->stmtText[sh->nstmt] = parts[k];	/* (l'arbre : sa forme, au
+						 * besoin) */
+	Tcl_IncrRefCount(parts[k]);
 	sh->nstmt++;
     }
     sh->scope = np - 1;
@@ -30697,7 +30742,7 @@ SHMatch(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, SLShape *sh,
 
 	if (r < 0 || typ != 1) {
 	    if (p->whyLeaf == NULL) {
-		p->whyLeaf = nd->text;
+		p->whyLeaf = SHNodeText(interp, nd);
 		Tcl_IncrRefCount(p->whyLeaf);
 	    }
 	    return 0;
@@ -30727,7 +30772,7 @@ SHMatch(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, SLShape *sh,
 	    Tcl_Free(v.nodes);
 	}
 	if (!ok && p->whyLeaf == NULL) {
-	    p->whyLeaf = nd->text;
+	    p->whyLeaf = SHNodeText(interp, nd);
 	    Tcl_IncrRefCount(p->whyLeaf);
 	}
 	return ok;
@@ -30818,7 +30863,7 @@ SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
 			sh->stmtVal[k])) {
 		p->why = SH_WHY_STMT;
 		DecrIf(p->whyLeaf);
-		p->whyLeaf = sh->stmtText[k];
+		p->whyLeaf = SHTreeText(interp, sh->stmtText[k], 0);
 		Tcl_IncrRefCount(p->whyLeaf);
 		SHRelease(sh);
 		return p;
