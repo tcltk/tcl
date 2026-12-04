@@ -28137,8 +28137,12 @@ typedef struct SLInput {
     Tcl_Size idx;		/* le rang dans la liste */
     size_t off;			/* le décalage dans la case */
     int size;			/* 8 ou 4 octets */
-    TclCompactLayout *lay;	/* la disposition attendue (du type) */
+    TclCompactLayout *lay;	/* la disposition attendue (du type), ou
+				 * NULL : seulement en objets */
     char *path;			/* (pour dédoublonner) */
+    int npix;			/* v18m : le même chemin en rangs (champs par
+				 * leur position), pour une valeur en objets */
+    Tcl_Size pix[16];
 } SLInput;
 
 typedef struct SLLeaf {
@@ -28164,6 +28168,11 @@ typedef struct SLProg {
 				 * de la signature et son chemin (i.j) */
     char *alName[64], *alPath[64];
     Tcl_Size alArg[64];
+    int cells;			/* v18m : 1 le résultat écrit en cases ; 0 en
+				 * listes, puis le retour typé ordinaire */
+    int nshape, capShape;	/* la forme du tuple rendu : -n un tuple de n
+				 * morceaux, k >= 0 la feuille k */
+    int *shape;
 } SLProg;
 
 static void
@@ -28179,6 +28188,9 @@ SLFree(SLProg *p)
     for (k = 0; k < p->nal; k++) {
 	Tcl_Free(p->alName[k]);
 	Tcl_Free(p->alPath[k]);
+    }
+    if (p->shape != NULL) {
+	Tcl_Free(p->shape);
     }
     for (k = 0; k < p->nin; k++) {
 	if (p->in[k].path != NULL) {
@@ -28305,6 +28317,33 @@ SLSplit(const char *s, const char *e, const char **ps, const char **pe,
 static int SLLeafAdd(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p,
 	const char *s, const char *e);
 
+static void
+SLShapePush(SLProg *p, int v)
+{
+    if (p->nshape == p->capShape) {
+	p->capShape = p->capShape ? 2 * p->capShape : 32;
+	p->shape = (int *) Tcl_Realloc(p->shape, p->capShape * sizeof(int));
+    }
+    p->shape[p->nshape++] = v;
+}
+
+/* le tuple rendu en listes de doubles, d'après la forme */
+static Tcl_Obj *
+SLBuild(const SLProg *p, const double *out, int *pos)
+{
+    int v = p->shape[(*pos)++], k;
+    Tcl_Obj *l;
+
+    if (v >= 0) {
+	return Tcl_NewDoubleObj(out[v]);
+    }
+    l = Tcl_NewListObj(0, NULL);
+    for (k = 0; k < -v; k++) {
+	Tcl_ListObjAppendElement(NULL, l, SLBuild(p, out, pos));
+    }
+    return l;
+}
+
 /* le morceau s..e, de type t : un tuple de la forme de t, ou une feuille */
 static int
 SLMatch(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
@@ -28319,6 +28358,7 @@ SLMatch(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
 	return 0;
     }
     if (t->kind == TCLT_DOUBLE) {
+	SLShapePush(p, p->nleaf);
 	return SLLeafAdd(interp, sig, p, s, e);
     }
     if (t->kind == TCLT_LIST && t->arity > 0) {
@@ -28341,6 +28381,7 @@ SLMatch(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, const char *s,
     if (m != n) {
 	return 0;
     }
+    SLShapePush(p, (int) -n);
     for (k = 0; k < n; k++) {
 	TclType *ct = (t->kind == TCLT_LIST) ? t->elem : t->fields[k].type;
 
@@ -28388,11 +28429,12 @@ SLInputOf(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, Tcl_Size arg,
 	char *q;
 
 	if (tp->kind != TCLT_LIST || tp->elem == NULL
-		|| !(tp->compactWanted || tp->elem->compactWanted)
-		|| (in.lay = TclCompactLayoutOf(tp->elem)) == NULL
 		|| plen == 0 || (size_t) plen >= sizeof(buf)) {
 	    return -1;
 	}
+	/* v18m : en cases si le type le permet ; sinon (ou si la valeur
+	 * n'y est pas) en objets, par le chemin en rangs */
+	in.lay = TclCompactLayoutOf(tp->elem);
 	memcpy(buf, path, (size_t) plen);
 	buf[plen] = '\0';
 	names[nn++] = buf;
@@ -28421,10 +28463,65 @@ SLInputOf(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, Tcl_Size arg,
 		return -1;
 	    }
 	}
-	if ((tp->arity > 0 && i >= tp->arity)
-		|| !TclCompactLeafOff(tp->elem, nn - 1, names + 1, &in.off,
-		&isFlt, &in.size) || !isFlt) {
+	if (tp->arity > 0 && i >= tp->arity) {
 	    return -1;
+	}
+	if (in.lay != NULL && !(TclCompactLeafOff(tp->elem, nn - 1, names + 1,
+		&in.off, &isFlt, &in.size) && isFlt)) {
+	    in.lay = NULL;
+	}
+	{
+	    /* le chemin en rangs, et la feuille : un flottant */
+	    TclType *t = tp->elem;
+
+	    in.npix = 0;
+	    in.pix[in.npix++] = i;
+	    for (k = 1; k < nn; k++) {
+		if (in.npix == 16) {
+		    return -1;
+		}
+		if (t->kind == TCLT_LIST) {
+		    const char *z = names[k];
+		    Tcl_Size j = 0;
+
+		    if (!isdigit(UCHAR(*z)) || (z[0] == '0' && z[1] != '\0')) {
+			return -1;
+		    }
+		    for (; *z; z++) {
+			if (!isdigit(UCHAR(*z)) || j > 100000000) {
+			    return -1;
+			}
+			j = j * 10 + (*z - '0');
+		    }
+		    if (t->arity > 0 && j >= t->arity) {
+			return -1;
+		    }
+		    in.pix[in.npix++] = j;
+		    t = t->elem;
+		} else if (t->kind == TCLT_PRODUCT) {
+		    Tcl_Size f;
+
+		    for (f = 0; f < t->nfields; f++) {
+			if (strcmp(Tcl_GetString(t->fields[f].name), names[k])
+				== 0) {
+			    break;
+			}
+		    }
+		    if (f == t->nfields) {
+			return -1;
+		    }
+		    in.pix[in.npix++] = f;
+		    t = t->fields[f].type;
+		} else {
+		    return -1;
+		}
+		if (t == NULL) {
+		    return -1;
+		}
+	    }
+	    if (t->kind != TCLT_DOUBLE) {
+		return -1;
+	    }
 	}
 	in.cell = 1;
 	in.idx = i;
@@ -28778,7 +28875,7 @@ SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
 	size_t gen)
 {
     SLProg *p = (SLProg *) Tcl_Alloc(sizeof(SLProg));
-    Tcl_Size len, per;
+    Tcl_Size len, per = 0;
     const char *s, *e;
     TclType *rt;
 
@@ -28796,11 +28893,16 @@ SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
 	p->why = "no plain typed return (or options, args, {*}T)";
 	return p;
     }
-    if (rt->kind != TCLT_LIST || rt->arity <= 0 || rt->elem == NULL
-	    || !(rt->compactWanted || rt->elem->compactWanted)
-	    || (per = TclCompactFloatLeaves(rt->elem)) <= 0) {
-	p->why = "the return type is not a fixed-length list in cells "
-		"of floats";
+    /* v18m : en cases (une liste de longueur fixe en cases de
+     * flottants), sinon toute collection typée de forme fixe (listes de
+     * longueur fixe, produits) faite de flottants : le résultat en listes,
+     * puis le retour typé ordinaire */
+    p->cells = (rt->kind == TCLT_LIST && rt->arity > 0 && rt->elem != NULL
+	    && (rt->compactWanted || rt->elem->compactWanted)
+	    && (per = TclCompactFloatLeaves(rt->elem)) > 0);
+    if (!p->cells && !((rt->kind == TCLT_LIST && rt->arity > 0)
+	    || (rt->kind == TCLT_PRODUCT && rt->nfields > 0))) {
+	p->why = "the return type is not a fixed-shape collection of floats";
 	return p;
     }
     if (s == e || *s != '(') {
@@ -28830,14 +28932,14 @@ SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
 	}
     }
     if (!SLMatch(interp, sig, p, s, e, rt, 0)
-	    || p->nleaf != rt->arity * per) {
+	    || (p->cells && p->nleaf != rt->arity * per)) {
 	p->why = (p->whyLeaf != NULL) ? "this part is not a float "
 		"computation on cells or {double} arguments"
 		: "the tuples do not have the shape of the return type";
 	return p;
     }
     p->retTp = rt;
-    p->nelem = rt->arity;
+    p->nelem = (rt->kind == TCLT_LIST) ? rt->arity : 1;
     p->ok = 1;
     return p;
 }
@@ -28898,6 +29000,49 @@ StraightObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
     }
     Tcl_SetObjResult(interp, r);
     return TCL_OK;
+}
+
+
+/* v18m : le nombre au chemin en rangs de ip dans le contenu v (une
+ * collection typée en objets ; un niveau en cases de scalaires lu dans sa
+ * case) ; 0 si ce n'est pas un double à cet endroit */
+static int
+SLReadObj(Tcl_Obj *v, const SLInput *ip, double *out)
+{
+    Tcl_Obj *cur = v, **ev;
+    Tcl_Size n;
+    int k;
+    MNum m;
+
+    for (k = 0; k < ip->npix; k++) {
+	const unsigned char *cd;
+	Tcl_Size cl;
+	size_t cs;
+	int ck, cz;
+
+	cur = TCL_ANNOT_CONTENT(cur);
+	if (k == ip->npix - 1
+		&& TclCompactScalarInfo(cur, &cl, &cd, &cs, &ck, &cz)) {
+	    if (ip->pix[k] >= cl
+		    || !VecCellNum(cd + (size_t) ip->pix[k] * cs, ck, cz, &m)
+		    || m.isD != 1) {
+		return 0;
+	    }
+	    *out = m.d;
+	    return 1;
+	}
+	if (!TclHasInternalRep(cur, &tclListType)
+		|| Tcl_ListObjGetElements(NULL, cur, &n, &ev) != TCL_OK
+		|| ip->pix[k] >= n) {
+	    return 0;
+	}
+	cur = ev[ip->pix[k]];
+    }
+    if (!MNumOf(TCL_ANNOT_CONTENT(cur), &m) || m.isD != 1) {
+	return 0;
+    }
+    *out = m.d;
+    return 1;
 }
 
 int
@@ -28966,9 +29111,20 @@ TclTypedProcStraight(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr)
 	    size_t stride;
 
 	    if (!TclIsAnnotated(o) || !TclAnnotIsSettled(o)
-		    || TclAnnotInfo(o, &v, &vt, NULL, NULL) != 1
-		    || !TclCompactCellsOf(v, ip->lay, &data, &n, &stride)
-		    || ip->idx >= n) {
+		    || TclAnnotInfo(o, &v, &vt, NULL, NULL) != 1) {
+		goto done;
+	    }
+	    if (ip->lay == NULL
+		    || !TclCompactCellsOf(v, ip->lay, &data, &n, &stride)) {
+		/* v18m : une collection typée en objets : le chemin en
+		 * rangs, niveau par niveau (une ligne en cases lue dans sa
+		 * case) */
+		if (!SLReadObj(v, ip, &in[k])) {
+		    goto done;
+		}
+		continue;
+	    }
+	    if (ip->idx >= n) {
 		goto done;
 	    }
 	    data += (size_t) ip->idx * stride + ip->off;
@@ -29003,10 +29159,24 @@ TclTypedProcStraight(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr)
 	    goto done;			/* non fini, division par zéro... */
 	}
     }
-    res = TclCompactNewDoubles(interp, p->retTp, out, p->nelem);
-    if (res != NULL) {
-	SetRet(interp, sig, res);
-	rc = TCL_OK;
+    if (p->cells) {
+	res = TclCompactNewDoubles(interp, p->retTp, out, p->nelem);
+	if (res != NULL) {
+	    SetRet(interp, sig, res);
+	    rc = TCL_OK;
+	}
+    } else {
+	/* en listes, puis le même retour typé que le corps ordinaire */
+	int pos = 0;
+	Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+
+	Tcl_SetObjResult(interp, SLBuild(p, out, &pos));
+	if (TclTypedProcReturn(interp, sig, TCL_OK) == TCL_OK) {
+	    Tcl_DiscardInterpState(st);
+	    rc = TCL_OK;
+	} else {
+	    Tcl_RestoreInterpState(interp, st);
+	}
     }
   done:
     if (in != inbuf) {

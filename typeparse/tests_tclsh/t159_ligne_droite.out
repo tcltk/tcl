@@ -31,3 +31,17 @@
   un nom qui est un paramètre : = 1 {matrix needs exactly 3 elements but got 1}
   une affectation scalaire : = 0 {{2.0 0.0 0.0} {0.0 0.0 0.0} {0.0 0.0 0.0}} matrix cells
   200 paires au hasard : 0 écarts
+== collections typées en objets
+  mo : 1 inputs 18 parts 9
+  mx : 1 inputs 18 parts 9
+  invo : 1 inputs 4 parts 4
+  milieu : 1 inputs 4 parts 2
+  lignes : 1 inputs 9 parts 9
+  objets × objets : = 0 {{10.0 2.0 5.0} {22.0 5.0 14.0} {34.0 8.0 23.0}} m3o list
+  cases × objets : = 0 {{10.0 2.0 5.0} {22.0 5.0 14.0} {34.0 8.0 23.0}} m3o list
+  produits en objets : = 0 {{3.0 4.0} {1.0 2.0}} sego list
+  un produit rendu : = 0 {2.0 3.0} pt list
+  liste de longueur libre : = 0 {{1.0 2.0 3.0} {8.0 5.0 6.0} {7.0 8.0 9.0}} m3o list
+  liste trop courte : = 1 {list index "2" out of range}
+  entiers dans une liste typée double : = 0 {{10.0 2.0 5.0} {22.0 5.0 14.0} {34.0 8.0 23.0}} m3o list
+  200 paires au hasard (objets) : 0 écarts

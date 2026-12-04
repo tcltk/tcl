@@ -132,3 +132,36 @@ for {set k 0} {$k < 200} {incr k} {
     if {[mmt $A $B] ne [matmul@ari $A $B]} {incr bad}
 }
 puts "  200 paires au hasard : $bad écarts"
+
+# v18m : toute collection typée de forme fixe, même en objets : les entrées
+# lues par leur chemin en rangs, le résultat en listes puis le même retour
+# typé que le corps ordinaire.
+puts "== collections typées en objets"
+type def m3o list(3).list(3).double
+type def mvar list.list(3).double
+type def sego list(2).pt
+proc {m3o}mo {{m3o}m; {m3o}M} [info body mmt]
+proc {m3o}mx {{matrix}m; {m3o}M} [info body mmt]
+proc {sego}invo {{sego}S} {( ((p,q),(r,s)) = $S; (($r, $s), ($p, $q)) )}
+proc {pt}milieu {{sego}S} {( ($S(0.x) + $S(1.x)) / 2.0, ($S(0.y) + $S(1.y)) / 2.0 )}
+proc {m3o}lignes {{mvar}V} {( ($V(0.0), $V(0.1), $V(0.2)), ($V(1.0)*2.0, $V(1.1), $V(1.2)), ($V(2.0), $V(2.1), $V(2.2)) )}
+foreach p {mo mx invo milieu lignes} {puts "  $p : [::tcl::unsupported::straight $p]"}
+set {m3o}Ao {1 2 3} {4 5 6} {7 8 9}
+set {m3o}Bo {1 0 2} {0 1 0} {3 0 1}
+set {matrix}A {1 2 3} {4 5 6} {7 8 9}
+essai "objets × objets" {mo $Ao $Bo}
+essai "cases × objets" {mx $A $Bo}
+essai "produits en objets" {invo [type cast sego {{1 2} {3 4}}]}
+essai "un produit rendu" {milieu [type cast sego {{1 2} {3 4}}]}
+essai "liste de longueur libre" {lignes [type cast mvar {{1 2 3} {4 5 6} {7 8 9} {1 1 1}}]}
+essai "liste trop courte" {lignes [type cast mvar {{1 2 3} {4 5 6}}]}
+essai "entiers dans une liste typée double" {mo $Ao [type cast m3o {{1 0 2} {0 1 0} {3 0 1}}]}
+set bad 0
+for {set k 0} {$k < 200} {incr k} {
+    set a [lmap i {0 1 2} {lmap j {0 1 2} {expr {(rand()-0.5)*10**int(rand()*8-3)}}}]
+    set b [lmap i {0 1 2} {lmap j {0 1 2} {expr {(rand()-0.5)*10**int(rand()*8-3)}}}]
+    set {m3o}X {*}$a
+    set {m3o}Y {*}$b
+    if {[lindex [deux_fois {mo $X $Y}] 0] ne "="} {incr bad}
+}
+puts "  200 paires au hasard (objets) : $bad écarts"

@@ -1693,5 +1693,13 @@ paramètre (listes de longueur fixe, produits), et ses noms ne doivent pas être
 Le produit 3×3 s'écrit ainsi en 245 caractères (hors blancs) au lieu de 457 avec `$M(i.j)`, et
 s'exécute en ligne droite à la même vitesse (1,55 µs contre 1,45 ; 7,0 µs sans la ligne
 droite). Pas d'affectation d'un scalaire (`x = $m(0.0)*2;`) : le corps s'exécute comme avant.
-Les paramètres doivent être typés en cases, la procédure typée : la ligne droite reste un
-avantage des types.
+La procédure doit être typée : la ligne droite reste un avantage des types.
+
+**Collections typées en objets (v18m).** Les paramètres et le retour n'ont pas besoin d'être en
+cases : toute collection typée de forme fixe faite de flottants convient (`list(3).list(3).double`,
+`list(2).point`, un produit `{point}` rendu, une liste de longueur libre `list.list(3).double`
+lue par rang). Une entrée en objets se lit par son chemin en rangs, niveau par niveau (une
+ligne en cases dans sa case) ; un résultat qui n'est pas en cases est fait en listes de
+doubles, puis passe par le même retour typé que le corps ordinaire (même texte, même type,
+même rangement). Le gain y est moindre, le retour typé repassant par le texte : produit 3×3
+en objets 5,1 → 3,2 µs ; en cases 6,4 → 1,6 µs.
