@@ -311,6 +311,18 @@ autres :
   foreach+string match 50 → 55 ; mémoire ~56 Ko → 8 Ko. Proposition : le défaut pour les
   types qui le permettent, `{-compact}` restant le contrat (normaliser, refuser) ; à décider
   après une comparaison des exemples et des bancs dans les deux modes (code orienté chaînes).
+* *Coût d'appel d'une procédure typée* (mesuré le 4 décembre, `exemples/ligne_droite/
+  formules.tcl`) : deux arguments `{cplx}` à vérifier coûtent ~0,36 µs (corps vide :
+  0,76 µs contre 0,40 non typé). Pour une petite formule (produit complexe : 6 opérations),
+  c'est tout le temps : ligne droite 1,32 µs contre 0,80 en Tcl ordinaire. Pistes : ne pas
+  revérifier un argument déjà du bon type (étiquette réglée), lier les entrées de la ligne
+  droite sans passer par les variables locales.
+* *Retour d'un produit* : le tuple rendu en liste de doubles repasse par
+  `ScalarProductQuick` (~0,25 µs de plus qu'un retour en cases, `{cplx}` contre `{-compact}
+  list(2).double`) : le construire directement, comme pour les cases.
+* *Procédures typées enchaînées hors ligne droite* : la chaîne F → E → S → von Mises sur
+  1 000 points coûte 17,4 ms typée sans ligne droite contre 7,9 ms en Tcl ordinaire (le
+  retour typé puis la relecture de chaque matrice) ; 6,2 ms en ligne droite.
 * *Mode de test « cases »* : c'est `TCL_TYPES_COMPACT=1` qui range automatiquement les listes
   typées en cases ; `=0` est le défaut (les passages notés « `TCL_TYPES_COMPACT=0` » plus haut
   testaient donc le défaut). Repassé le 3 décembre avec `=1` contre la v18m du matin : seuls

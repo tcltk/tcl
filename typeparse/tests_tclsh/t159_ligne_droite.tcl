@@ -165,3 +165,19 @@ for {set k 0} {$k < 200} {incr k} {
     if {[lindex [deux_fois {mo $X $Y}] 0] ne "="} {incr bad}
 }
 puts "  200 paires au hasard (objets) : $bad écarts"
+
+puts "== paramètres produits (champs nommés)"
+type def cplxL {{double}re; {double}im}
+type def ptL {{cplxL}a; {double}s}
+type def mixL {{int}n; {double}x}
+proc {cplxL}cmL {{cplxL}z; {cplxL}w} {( (a,b) = $z; (c,d) = $w; ($a*$c - $b*$d, $a*$d + $b*$c) )}
+proc {cplxL}cnL {{ptL}p} {( ($p(a.re)*$p(s), $p(a.im)*$p(s)) )}
+proc {cplxL}mxL {{mixL}m} {( ($m(x)*2.0, $m(x)) )}
+set {cplxL}Z 0.3 0.4; set {cplxL}W 0.5 -0.2
+puts "  [cmL $Z $W] : [lrange [::tcl::unsupported::straight cmL] 0 0]"
+set {ptL}P {0.5 1.5} 2.0
+puts "  [cnL $P] : [lrange [::tcl::unsupported::straight cnL] 0 0]"
+set {mixL}M 3 1.25
+puts "  [mxL $M] : [lrange [::tcl::unsupported::straight mxL] 0 0]"
+puts "  [cmL {1 2} {3 4}]"
+puts "  [catch {cmL {1 x} {3 4}} e] $e"

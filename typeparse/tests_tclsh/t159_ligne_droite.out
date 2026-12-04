@@ -45,3 +45,9 @@
   liste trop courte : = 1 {list index "2" out of range}
   entiers dans une liste typée double : = 0 {{10.0 2.0 5.0} {22.0 5.0 14.0} {34.0 8.0 23.0}} m3o list
   200 paires au hasard (objets) : 0 écarts
+== paramètres produits (champs nommés)
+  0.23 0.14 : 1
+  1.0 3.0 : 1
+  2.5 1.25 : 1
+  -5.0 10.0
+  1 argument "z": expected floating-point number but got "x"
