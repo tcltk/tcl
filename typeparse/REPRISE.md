@@ -345,6 +345,20 @@ autres :
   la commande `[( E )]` (`SHShorthandCmd`). Les trois sont relus par `SHShorthand`
   (`Tcl_ParseExpr` du texte `( E )`) ; un argument calculé passe par `SHWhole` (défaut :
   `SHScalar`). t165 (r1–r7), fuzz `fzshort`, `fzinl2` (locaux).
+* *`::tcl::expr::parse`, `format`, `literal`* (4 décembre, fait ; « tcl::expr ça me va
+  bien ») : en C dans tclTypes.c (`CEParseTok` sur les jetons de `Tcl_ParseExpr`, `CEFormat`,
+  `CELeafOk` : une feuille est une seule opérande protégée, vérifiée par `Tcl_ParseVarName`,
+  `Tcl_ParseBraces`, `Tcl_ParseQuotedString`, un nombre, ou un nom nu à gauche de `=` / à droite
+  de `is`). Feuille = son texte canonique (une liste d'un élément), comme dans le document.
+  D'abord les nombres étaient normalisés (`0x10` → `16`) : faux, le fuzz l'a montré (`eq`,
+  `ni`, une liste rendent le texte) ; un nombre garde son texte. Fuzz `fzce` (local) : 12 000
+  expressions, aller-retour exact, même valeur. t167.
+* **Défaut de la TIP 759 trouvé (antérieur, aussi dans la v18m du matin)** : `Tcl_ParseExpr`
+  prend toute expression qui commence par `[(` pour la mesure d'un raccourci dans un mot
+  (`ParseTokens`) : pas de jetons, et `expr {[( $a + 1 )] * 2}` vaut 6 au lieu de 12
+  (`expr {[(1)] + 5}` : 1 ; `expr {[(1)] + }` : pas d'erreur). Avec un blanc devant, juste.
+  `::tcl::expr::parse` contourne (relit entre parenthèses). À corriger dans la TIP 759 : la
+  mesure devrait passer par un drapeau ou une fonction à part, pas par l'entrée publique.
 * *Arbre canonique des expressions* (document de l'utilisateur, « Canonical expressions »,
   novembre 2026 ; décidé le 4 décembre) : `::tcl::expr::parse` et `::tcl::expr::format` en C,
   depuis l'arbre d'expr (les jetons de `Tcl_ParseExpr`, comme le graphe de forme), arbre de
