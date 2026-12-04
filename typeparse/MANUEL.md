@@ -1674,3 +1674,24 @@ défaire. Une constante entière dans une feuille (`1/2*$x`, `$x*$k` avec
 
 `TCL_TYPE_NOSTRAIGHT=1` l'éteint (pour comparer). Demande un patch du noyau
 (`noyau/procs-ligne-droite.patch` : l'appel dans `TclNRInterpProcCore`).
+
+Le corps peut commencer par des **affectations par tuples** des paramètres, séparées par `;`
+dans la même expression :
+
+    proc {matrix}mmt {{matrix}m; {matrix}M} {(
+      ((a,b,c),(d,e,f),(g,h,i)) = $m;
+      ((A,B,C),(D,E,F),(G,H,I)) = $M;
+      ((($a*$A+$b*$D+$c*$G), ($a*$B+$b*$E+$c*$H), ($a*$C+$b*$F+$c*$I)),
+       (($d*$A+$e*$D+$f*$G), ($d*$B+$e*$E+$f*$H), ($d*$C+$e*$F+$f*$I)),
+       (($g*$A+$h*$D+$i*$G), ($g*$B+$h*$E+$i*$H), ($g*$C+$h*$F+$i*$I)))
+    )}
+
+Chaque nom du motif nomme une case du paramètre (`a` = `m(0.0)`, `e` = `m(1.1)`, et pour un
+produit le nom du champ : `((p,q),(r,s)) = $S` donne `p` = `S(0.x)`) ; il n'est jamais affecté,
+seulement lu là où le tuple rendu le lit. Le motif doit avoir exactement la forme du type du
+paramètre (listes de longueur fixe, produits), et ses noms ne doivent pas être des paramètres.
+Le produit 3×3 s'écrit ainsi en 245 caractères (hors blancs) au lieu de 457 avec `$M(i.j)`, et
+s'exécute en ligne droite à la même vitesse (1,55 µs contre 1,45 ; 7,0 µs sans la ligne
+droite). Pas d'affectation d'un scalaire (`x = $m(0.0)*2;`) : le corps s'exécute comme avant.
+Les paramètres doivent être typés en cases, la procédure typée : la ligne droite reste un
+avantage des types.

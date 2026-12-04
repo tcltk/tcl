@@ -94,3 +94,41 @@ proc {v3}f {{v3}V} {($V(0)+1, $V(1)+1, $V(2)+1)}
 essai "f" {f [type cast v3 {1 2 3}]}
 proc {v3}f {{v3}V} {($V(0)*2, $V(1)*2, $V(2)*2)}
 essai "f redéfinie" {f [type cast v3 {1 2 3}]}
+
+# v18m : l'affectation par tuples. ( MOTIF = $m ; … ; TUPLE ) : chaque nom du
+# motif nomme une case du paramètre (a = m(0.0) …) ; il n'est jamais
+# affecté, seulement lu dans le tuple rendu.
+puts "== affectation par tuples"
+proc {matrix}mmt {{matrix}m; {matrix}M} {(
+  ((a,b,c),(d,e,f),(g,h,i)) = $m;
+  ((A,B,C),(D,E,F),(G,H,I)) = $M;
+  ((($a*$A+$b*$D+$c*$G), ($a*$B+$b*$E+$c*$H), ($a*$C+$b*$F+$c*$I)),
+   (($d*$A+$e*$D+$f*$G), ($d*$B+$e*$E+$f*$H), ($d*$C+$e*$F+$f*$I)),
+   (($g*$A+$h*$D+$i*$G), ($g*$B+$h*$E+$i*$H), ($g*$C+$h*$F+$i*$I)))
+)}
+proc {seg}inv2 {{seg}S} {( ((p,q),(r,s)) = $S; (($r, $s), ($p, $q)) )}
+proc {matrix}mixte {{matrix}m; {double}k} {( ((a,b,c),(d,e,f),(g,h,i)) = $m;
+  (($a*$k, $m(0.1), $c), ($d, $e*$k, $f), ($g, $h, $i*$k)) )}
+proc {matrix}faux1 {{matrix}m} {( ((a,b),(d,e,f),(g,h,i)) = $m; (($a,$b,0.0),($d,$e,$f),($g,$h,$i)) )}
+proc {matrix}faux2 {{matrix}m} {( ((m,b,c),(d,e,f),(g,h,i)) = $m; (($b,$b,$c),($d,$e,$f),($g,$h,$i)) )}
+proc {matrix}faux3 {{matrix}m} {( x = $m(0.0) * 2.0; (($x,0.0,0.0),(0.0,0.0,0.0),(0.0,0.0,0.0)) )}
+foreach p {mmt inv2 mixte faux1 faux2 faux3} {puts "  $p : [::tcl::unsupported::straight $p]"}
+set {matrix}A {1 2 3} {4 5 6} {7 8 9}
+set {matrix}B {1 0 2} {0 1 0} {3 0 1}
+essai "produit par tuples" {mmt $A $B}
+essai "le même que matmul@ari" {expr {[mmt $A $B] eq [matmul@ari $A $B]}}
+essai "produits (champs x, y)" {inv2 [type cast seg {{1 2} {3 4}}]}
+essai "noms et chemins mêlés" {mixte $A 0.5}
+essai "motif d'une autre forme" {faux1 $A}
+essai "un nom qui est un paramètre" {faux2 $A}
+essai "une affectation scalaire" {faux3 $A}
+set bad 0
+for {set k 0} {$k < 200} {incr k} {
+    set a [lmap i {0 1 2} {lmap j {0 1 2} {expr {(rand()-0.5)*10**int(rand()*8-3)}}}]
+    set b [lmap i {0 1 2} {lmap j {0 1 2} {expr {(rand()-0.5)*10**int(rand()*8-3)}}}]
+    set {matrix}A {*}$a
+    set {matrix}B {*}$b
+    if {[lindex [deux_fois {mmt $A $B}] 0] ne "="} {incr bad}
+    if {[mmt $A $B] ne [matmul@ari $A $B]} {incr bad}
+}
+puts "  200 paires au hasard : $bad écarts"
