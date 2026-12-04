@@ -260,7 +260,20 @@ unset ::env(TCL_TYPE_NOSTRAIGHT)
 set t1 [lindex [timerate {chaine $Fs $lambda $mu} 2000] 0]
 puts [format "\n  1 000 points, F → E → S → von Mises : %s max %.1f MPa\n  ordinaire %.0f µs, typé %.0f µs, ligne droite %.0f µs (×%.1f)" \
     [expr {$r1 eq $r2 ? "=" : "≠"}] $r1 $to $t0 $t1 [expr {$to / $t1}]]
+# la même, vectorisée : lmap sur une collection typée de matrices, dont le
+# corps appelle vonmises ; son graphe est calculé par blocs d'éléments, sans
+# appel par point
+type def mat3s list.mat3
+proc chaine2 {FT lambda mu} {
+    tcl::mathfunc::max {*}[lmap F $FT {vonmises $F $lambda $mu}]
+}
+set {mat3s}FT {*}$Fs
 set r3 [chaine1 $Fs $lambda $mu]
 set t2 [lindex [timerate {chaine1 $Fs $lambda $mu} 2000] 0]
 puts [format "  en une procédure (green, hooke, invariants développées : %s) : %s, %.0f µs (×%.1f)" \
     [lrange [::tcl::unsupported::straight vonmises] 7 end] [expr {$r3 eq $r2 ? "=" : "≠"}] $t2 [expr {$to / $t2}]]
+set r4 [chaine2 $FT $lambda $mu]
+set t3 [lindex [timerate {chaine2 $FT $lambda $mu} 2000] 0]
+set tc [lindex [timerate {set {mat3s}FT2 {*}$Fs} 2000] 0]
+puts [format "  vectorisée (lmap F \$FT {vonmises \$F …}) : %s, %.0f µs (×%.1f) ;\n    (la collection typée faite une fois : %.0f µs)" \
+    [expr {$r4 == $r2 ? "=" : "≠"}] $t3 [expr {$to / $t3}] $tc]

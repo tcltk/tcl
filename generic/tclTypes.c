@@ -17801,6 +17801,8 @@ TclVecRegister(const char *name, TclVecEachloopProc *proc, int priority)
 
 static TclVecEachloopProc VecTypeMap;
 static TclVecEachloopProc VecScriptLoop;	/* v18l */
+static TclVecEachloopProc VecProcLoop;		/* v18m */
+static int VecPCallForm(Tcl_Interp *interp, const char *body, Tcl_Size len);
 
 int
 TclVecEachloop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
@@ -17810,6 +17812,7 @@ TclVecEachloop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     static int init = 0;
 
     if (!init) {
+	TclVecRegister("procs", VecProcLoop, 2);	/* v18m, d'abord */
 	TclVecRegister("nest", VecNestLoop, 1);	/* v18m, avant typemap */
 	TclVecRegister("typemap", VecTypeMap, 0);
 	TclVecRegister("script", VecScriptLoop, -1);	/* après typemap */
@@ -19485,7 +19488,11 @@ typedef struct VecSlot {
 				 * le même) */
     int nestKnown;		/* v18m : la forme imbriquée lue ... */
     void *nest;			/* ... (VecNest), ou NULL */
+    int pcallKnown;		/* v18m : l'appel d'une procédure lu ... */
+    void *pcall;		/* ... (VecPCall), ou NULL */
 } VecSlot;
+
+static void VecPCallFree(void *pv);
 
 typedef struct VecCache {
     Tcl_HashTable text;
@@ -19514,6 +19521,7 @@ VecSlotReset(VecSlot *sl)
 	}
     }
     VecNestFreeAny(sl->nest);
+    VecPCallFree(sl->pcall);
     memset(sl, 0, sizeof(*sl));
 }
 
@@ -22337,6 +22345,10 @@ TclVecCompilable(Tcl_Interp *interp, int isLmap, const char *body,
     if (!ok && isLmap) {
 	/* v18m : un lmap dont le corps est un pli imbriqué */
 	ok = VecNestForm(interp, body, len);
+    }
+    if (!ok && isLmap) {
+	/* v18m : un lmap dont le corps appelle une procédure typée */
+	ok = VecPCallForm(interp, body, len);
     }
     if (!ok && !isLmap) {
 	/* v18l : un corps pur au sens du profil des commandes */
@@ -30560,6 +30572,7 @@ SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
     }
 }
 
+
 /*
  * v18m : straight -graph PROC : le graphe exécuté, lisible par un script :
  * inputs (les entrées : champ, ou champ(chemin)), nodes (dans l'ordre de
@@ -30764,6 +30777,99 @@ SLReadObj(Tcl_Obj *v, const SLInput *ip, double *out)
 
 static int SLRun(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
 	Tcl_Obj *const words[], Tcl_Size nwords, int *triedPtr);
+static int SLReadObj(Tcl_Obj *v, const SLInput *ip, double *out);
+static int SLFlatProduct(const SLProg *p, const TclTypedSig *sig);
+
+/* v18m : l'entrée ip, lue dans la valeur o de son champ ; 0 si elle n'y
+ * est pas (le corps s'exécute) */
+static int
+SLReadInput(const SLInput *ip, Tcl_Obj *o, double *x)
+{
+    if (ip->cell) {
+	const unsigned char *data;
+	Tcl_Size n;
+	size_t stride;
+	Tcl_Obj *v;
+	TclType *vt;
+
+	if (!TclIsAnnotated(o) || !TclAnnotIsSettled(o)
+		|| TclAnnotInfo(o, &v, &vt, NULL, NULL) != 1) {
+	    return 0;
+	}
+	if (ip->lay == NULL
+		|| !TclCompactCellsOf(v, ip->lay, &data, &n, &stride)) {
+	    /* v18m : une collection typée en objets : le chemin en rangs,
+	     * niveau par niveau (une ligne en cases lue dans sa case) */
+	    return SLReadObj(v, ip, x);
+	}
+	if (ip->idx >= n) {
+	    return 0;
+	}
+	data += (size_t) ip->idx * stride + ip->off;
+	if (ip->size == 4) {
+	    float f;
+
+	    memcpy(&f, data, 4);
+	    *x = (double) f;
+	} else {
+	    memcpy(x, data, 8);
+	}
+	return 1;
+    } else {
+	MNum m;
+
+	if (!MNumOf(TCL_ANNOT_CONTENT(o), &m) || m.isD != 1) {
+	    return 0;
+	}
+	*x = m.d;
+	return 1;
+    }
+}
+
+/* v18m : la valeur rendue, faite des feuilles out (une référence propre),
+ * ou NULL (le corps s'exécute) */
+static Tcl_Obj *
+SLResultObj(Tcl_Interp *interp, TclTypedSig *sig, const SLProg *p,
+	const double *out)
+{
+    Tcl_Obj *res = NULL;
+    int k;
+
+    if (p->cells) {
+	res = TclCompactNewDoubles(interp, p->retTp, out, p->nelem);
+    } else if (p->retTp->kind == TCLT_DOUBLE && sig->unfold == 0) {
+	/* un double simple : la valeur typée, comme la liaison d'un
+	 * {double} (le cas rapide de DeclareTypedTp) */
+	res = TclNewAnnotatedShared(interp, p->retTp, -1,
+		Tcl_NewDoubleObj(out[0]));
+    } else if (SLFlatProduct(p, sig)) {
+	/* un produit de flottants simples ({cplx}) : la valeur typée faite
+	 * directement (ce que ScalarProductQuick ferait de la liste) */
+	Tcl_Obj *ev[16];
+
+	for (k = 0; k < p->nleaf; k++) {
+	    ev[k] = Tcl_NewDoubleObj(out[k]);
+	}
+	res = TclNewAnnotatedOwn(Tcl_NewListObj(p->nleaf, ev),
+		TclTypeRefFor(interp, p->retTp, -1));
+    } else {
+	/* en listes, puis le même retour typé que le corps ordinaire */
+	int pos = 0;
+	Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+
+	Tcl_SetObjResult(interp, SLBuild(p, out, &pos));
+	if (TclTypedProcReturn(interp, sig, TCL_OK) == TCL_OK) {
+	    res = Tcl_GetObjResult(interp);
+	    Tcl_IncrRefCount(res);
+	}
+	Tcl_RestoreInterpState(interp, st);
+	return res;
+    }
+    if (res != NULL) {
+	Tcl_IncrRefCount(res);
+    }
+    return res;
+}
 
 /*
  * v18m : le programme en ligne droite du corps, à jour : compilé si le
@@ -30850,6 +30956,37 @@ TclTypedProcStraight(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr)
 static Tcl_Obj *SLWordOf(Tcl_Interp *interp, TclTypedSig *sig,
 	Tcl_Size arg, Tcl_Obj *const words[], Tcl_Size nwords, size_t gen);
 
+/* v18m : la valeur o entre-t-elle telle quelle dans le champ a (ce que la
+ * liaison accepterait sans rien changer) ? Une valeur typée réglée de ce
+ * type même, ou un nombre flottant nu pour un {double} simple (un entier
+ * passe par la liaison) */
+static int
+SLWordCheck(Tcl_Interp *interp, TypedArg *a, Tcl_Obj *o, size_t gen)
+{
+    TclType *vt = NULL;
+
+    if (a->ctp == NULL || a->ctpGen != gen) {
+	a->ctp = TclAnnotTypeOf(interp, a->typeText);
+	a->ctpGen = gen;
+    }
+    if (a->ctp == NULL) {
+	return 0;
+    }
+    if (TclIsAnnotated(o)) {
+	/* le raccourci de DeclareTypedTp : réglée, et de ce type même */
+	return TclAnnotIsSettled(o)
+		&& TclAnnotInfo(o, NULL, &vt, NULL, NULL) == 1
+		&& vt == a->ctp;
+    }
+    if (a->ctp->kind == TCLT_DOUBLE && !a->ctp->nominal
+	    && a->ctp->binLink == NULL && a->ctp->pred == NULL) {
+	MNum m;
+
+	return MNumOf(o, &m) && m.isD == 1;
+    }
+    return 0;
+}
+
 int
 TclTypedProcStraightArgs(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
 	Tcl_Size objc, Tcl_Obj *const objv[], int *triedPtr)
@@ -30901,31 +31038,8 @@ SLWordOf(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Size arg,
     if (o == NULL) {
 	return NULL;
     }
-    if (a->ctp == NULL || a->ctpGen != gen) {
-	a->ctp = TclAnnotTypeOf(interp, a->typeText);
-	a->ctpGen = gen;
-    }
-    if (a->ctp == NULL) {
-	return NULL;
-    }
-    if (TclIsAnnotated(o)) {
-	/* le raccourci de DeclareTypedTp : réglée, et de ce type même */
-	if (!TclAnnotIsSettled(o)
-		|| TclAnnotInfo(o, NULL, &vt, NULL, NULL) != 1
-		|| vt != a->ctp) {
-	    return NULL;
-	}
-	return o;
-    }
-    /* un nombre flottant nu pour un {double} simple (le cas rapide de la
-     * liaison ; un entier passe par la liaison) */
-    if (a->ctp->kind == TCLT_DOUBLE && !a->ctp->nominal
-	    && a->ctp->binLink == NULL && a->ctp->pred == NULL) {
-	MNum m;
-
-	return (MNumOf(o, &m) && m.isD == 1) ? o : NULL;
-    }
-    return NULL;
+    (void) vt;
+    return SLWordCheck(interp, a, o, gen) ? o : NULL;
 }
 
 static int
@@ -30969,8 +31083,7 @@ SLRun(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
     }
     for (k = 0; k < p->nin; k++) {
 	const SLInput *ip = &p->in[k];
-	Tcl_Obj *o, *v;
-	TclType *vt;
+	Tcl_Obj *o;
 
 	if (words != NULL) {
 	    /* (chaque mot déjà vérifié : TclTypedProcStraightArgs) */
@@ -30989,44 +31102,8 @@ SLRun(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
 		goto done;
 	    }
 	}
-	if (ip->cell) {
-	    const unsigned char *data;
-	    Tcl_Size n;
-	    size_t stride;
-
-	    if (!TclIsAnnotated(o) || !TclAnnotIsSettled(o)
-		    || TclAnnotInfo(o, &v, &vt, NULL, NULL) != 1) {
-		goto done;
-	    }
-	    if (ip->lay == NULL
-		    || !TclCompactCellsOf(v, ip->lay, &data, &n, &stride)) {
-		/* v18m : une collection typée en objets : le chemin en
-		 * rangs, niveau par niveau (une ligne en cases lue dans sa
-		 * case) */
-		if (!SLReadObj(v, ip, &in[k])) {
-		    goto done;
-		}
-		continue;
-	    }
-	    if (ip->idx >= n) {
-		goto done;
-	    }
-	    data += (size_t) ip->idx * stride + ip->off;
-	    if (ip->size == 4) {
-		float f;
-
-		memcpy(&f, data, 4);
-		in[k] = (double) f;
-	    } else {
-		memcpy(&in[k], data, 8);
-	    }
-	} else {
-	    MNum m;
-
-	    if (!MNumOf(TCL_ANNOT_CONTENT(o), &m) || m.isD != 1) {
-		goto done;
-	    }
-	    in[k] = m.d;
+	if (!SLReadInput(ip, o, &in[k])) {
+	    goto done;
 	}
     }
     if (triedPtr != NULL) {
@@ -31042,41 +31119,10 @@ SLRun(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
     for (k = 0; k < p->nleaf; k++) {
 	out[k] = val[p->leaf[k].root];
     }
-    if (p->cells) {
-	res = TclCompactNewDoubles(interp, p->retTp, out, p->nelem);
-	if (res != NULL) {
-	    SetRet(interp, sig, res);
-	    rc = TCL_OK;
-	}
-    } else if (p->retTp->kind == TCLT_DOUBLE && sig->unfold == 0) {
-	/* v18m : un double simple : la valeur typée, comme la liaison d'un
-	 * {double} (le cas rapide de DeclareTypedTp) */
-	SetRet(interp, sig, TclNewAnnotatedShared(interp, p->retTp, -1,
-		Tcl_NewDoubleObj(out[0])));
+    if ((res = SLResultObj(interp, sig, p, out)) != NULL) {
+	SetRet(interp, sig, res);
+	Tcl_DecrRefCount(res);
 	rc = TCL_OK;
-    } else if (SLFlatProduct(p, sig)) {
-	/* v18m : un produit de flottants simples ({cplx}) : la valeur typée
-	 * faite directement (ce que ScalarProductQuick ferait de la liste) */
-	Tcl_Obj *ev[16];
-
-	for (k = 0; k < p->nleaf; k++) {
-	    ev[k] = Tcl_NewDoubleObj(out[k]);
-	}
-	SetRet(interp, sig, TclNewAnnotatedOwn(Tcl_NewListObj(p->nleaf, ev),
-		TclTypeRefFor(interp, p->retTp, -1)));
-	rc = TCL_OK;
-    } else {
-	/* en listes, puis le même retour typé que le corps ordinaire */
-	int pos = 0;
-	Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
-
-	Tcl_SetObjResult(interp, SLBuild(p, out, &pos));
-	if (TclTypedProcReturn(interp, sig, TCL_OK) == TCL_OK) {
-	    Tcl_DiscardInterpState(st);
-	    rc = TCL_OK;
-	} else {
-	    Tcl_RestoreInterpState(interp, st);
-	}
     }
   done:
     if (in != inbuf) {
@@ -31087,6 +31133,509 @@ SLRun(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr,
     }
     if (val != valbuf) {
 	Tcl_Free(val);
+    }
+    return rc;
+}
+
+/*
+ * v18m : la vectorisation d'une procédure en ligne droite sur une
+ * collection : lmap x $L {f ARG ...}, f une procédure typée en ligne droite
+ * (avec ce qu'elle développe), x un de ses arguments, les autres des
+ * variables (lues une fois : le corps est pur) ou des nombres. Le graphe de
+ * f est calculé par blocs de VPC_LANES éléments, nœud par nœud sur tout le
+ * bloc ; chaque résultat est fait comme f le rendrait. Le sens de la boucle
+ * est gardé : chaque élément doit entrer tel quel dans son champ (comme la
+ * ligne droite avant la liaison), et au moindre écart (un élément d'un autre
+ * type, un calcul refusé, une trace) rien n'est fait, la boucle ordinaire
+ * s'exécute. À la fin, x vaut le dernier élément, comme après la boucle.
+ */
+
+#define VPC_LANES 32
+#define VPC_MIN 4
+
+typedef struct VecPCall {
+    Tcl_Obj *name;		/* la commande */
+    int nw;			/* ses arguments */
+    int kind[16];		/* 0 : $var ; 1 : un littéral */
+    Tcl_Obj *word[16];		/* le nom de la variable, ou le littéral */
+} VecPCall;
+
+static void
+VecPCallFree(void *pv)
+{
+    VecPCall *pc = (VecPCall *) pv;
+    int k;
+
+    if (pc == NULL) {
+	return;
+    }
+    Tcl_DecrRefCount(pc->name);
+    for (k = 0; k < pc->nw; k++) {
+	Tcl_DecrRefCount(pc->word[k]);
+    }
+    Tcl_Free(pc);
+}
+
+/* le corps : une seule commande, f $a 2.0 $b ... ; NULL sinon */
+static VecPCall *
+VecPCallParse(const char *body, Tcl_Size len)
+{
+    Tcl_Parse parse;
+    Tcl_Token *w;
+    VecPCall *pc;
+    const char *end;
+    int k;
+
+    if (Tcl_ParseCommand(NULL, body, len, 0, &parse) != TCL_OK) {
+	return NULL;
+    }
+    end = parse.commandStart + parse.commandSize;
+    if (parse.numWords < 2 || parse.numWords > 17
+	    || TclParseAllWhiteSpace(end, (body + len) - end)
+		!= (body + len) - end
+	    || parse.tokenPtr->type != TCL_TOKEN_SIMPLE_WORD) {
+	Tcl_FreeParse(&parse);
+	return NULL;
+    }
+    pc = (VecPCall *) Tcl_Alloc(sizeof(VecPCall));
+    memset(pc, 0, sizeof(VecPCall));
+    w = parse.tokenPtr;
+    pc->name = Tcl_NewStringObj(w[1].start, w[1].size);
+    Tcl_IncrRefCount(pc->name);
+    w += w->numComponents + 1;
+    for (k = 1; k < parse.numWords; k++) {
+	Tcl_Token *c = w + 1;
+
+	if (w->type == TCL_TOKEN_SIMPLE_WORD) {
+	    pc->kind[pc->nw] = 1;
+	    pc->word[pc->nw] = Tcl_NewStringObj(c->start, c->size);
+	} else if (w->type == TCL_TOKEN_WORD && w->numComponents == 2
+		&& c->type == TCL_TOKEN_VARIABLE && c->numComponents == 1
+		&& c[1].type == TCL_TOKEN_TEXT) {
+	    pc->kind[pc->nw] = 0;
+	    pc->word[pc->nw] = Tcl_NewStringObj(c[1].start, c[1].size);
+	} else {
+	    Tcl_FreeParse(&parse);
+	    VecPCallFree(pc);
+	    return NULL;
+	}
+	Tcl_IncrRefCount(pc->word[pc->nw]);
+	pc->nw++;
+	w += w->numComponents + 1;
+    }
+    Tcl_FreeParse(&parse);
+    return pc;
+}
+
+/* (pour la compilation : la forme, et f une procédure typée maintenant) */
+static int
+VecPCallForm(Tcl_Interp *interp, const char *body, Tcl_Size len)
+{
+    VecPCall *pc = VecPCallParse(body, len);
+    Tcl_Command cmd;
+    Proc *proc;
+    int ok;
+
+    if (pc == NULL) {
+	return 0;
+    }
+    cmd = Tcl_FindCommand(interp, Tcl_GetString(pc->name), NULL, 0);
+    ok = cmd != NULL && (proc = TclIsProc((Command *) cmd)) != NULL
+	    && proc->typedSig != NULL;
+    VecPCallFree(pc);
+    return ok;
+}
+
+/* le graphe sur nl éléments (in : nin × VPC_LANES, val : nnode ×
+ * VPC_LANES) ; 0 si un nœud refuse pour un élément */
+static int
+SLNodesRunN(const SLProg *p, const double *in, double *val, int nl)
+{
+    int i, l;
+
+    for (i = 0; i < p->nnode; i++) {
+	const SLNode *n = &p->node[i];
+	double *r = val + (size_t) i * VPC_LANES;
+	const double *x = (n->a >= 0) ? val + (size_t) n->a * VPC_LANES : NULL;
+	const double *y = (n->b >= 0) ? val + (size_t) n->b * VPC_LANES : NULL;
+
+	switch (n->op) {
+	case MD_VAR:
+	    memcpy(r, in + (size_t) n->a * VPC_LANES, nl * sizeof(double));
+	    continue;
+	case MD_CONST:
+	    for (l = 0; l < nl; l++) {
+		r[l] = n->k;
+	    }
+	    continue;
+	case MD_NEG:
+	    for (l = 0; l < nl; l++) {
+		r[l] = -x[l];
+	    }
+	    continue;
+	case MD_ADD:
+	    for (l = 0; l < nl; l++) {
+		r[l] = x[l] + y[l];
+	    }
+	    break;
+	case MD_SUB:
+	    for (l = 0; l < nl; l++) {
+		r[l] = x[l] - y[l];
+	    }
+	    break;
+	case MD_MUL:
+	    for (l = 0; l < nl; l++) {
+		r[l] = x[l] * y[l];
+	    }
+	    break;
+	case MD_DIV:
+	    for (l = 0; l < nl; l++) {
+		if (y[l] == 0.0) {
+		    return 0;
+		}
+		r[l] = x[l] / y[l];
+	    }
+	    break;
+	default: {
+	    /* les autres (puissance, fonctions) : un élément à la fois,
+	     * exactement comme SLNodesRun */
+	    SLProg one;
+	    SLNode nd[3];
+	    double v[3], in1[2];
+
+	    for (l = 0; l < nl; l++) {
+		memset(&one, 0, sizeof(one));
+		nd[0].op = MD_VAR; nd[0].a = 0; nd[0].b = -1; nd[0].fn = 0;
+		nd[1].op = MD_VAR; nd[1].a = 1; nd[1].b = -1; nd[1].fn = 0;
+		nd[2] = *n;
+		nd[2].a = 0;
+		nd[2].b = (n->b >= 0) ? 1 : -1;
+		in1[0] = x[l];
+		in1[1] = (y != NULL) ? y[l] : 0.0;
+		one.node = nd;
+		one.nnode = 3;
+		if (!SLNodesRun(&one, in1, v)) {
+		    return 0;
+		}
+		r[l] = v[2];
+	    }
+	    continue;
+	}
+	}
+	for (l = 0; l < nl; l++) {
+	    if (isnan(r[l]) || isinf(r[l])) {
+		return 0;
+	    }
+	}
+    }
+    return 1;
+}
+
+/* toutes les feuilles de la valeur o (une structure de type t en objets,
+ * un niveau de scalaires en cases) dans buf, dans l'ordre ; 0 si l'une
+ * n'est pas un double */
+static int
+SLFlatten(const TclType *t, Tcl_Obj *o, double *buf, int *pos, int depth)
+{
+    Tcl_Obj **ev;
+    Tcl_Size cl, k, n;
+    MNum m;
+
+    if (depth > 8) {
+	return 0;
+    }
+    o = TCL_ANNOT_CONTENT(o);
+    if (t->kind == TCLT_DOUBLE) {
+	if (!MNumOf(o, &m) || m.isD != 1) {
+	    return 0;
+	}
+	buf[(*pos)++] = m.d;
+	return 1;
+    }
+    n = SLCount(t);
+    if (t->kind == TCLT_LIST && t->elem->kind == TCLT_DOUBLE) {
+	const unsigned char *cd;
+	size_t cs;
+	int ck, cz;
+
+	if (TclCompactScalarInfo(o, &cl, &cd, &cs, &ck, &cz)) {
+	    if (cl != n) {
+		return 0;
+	    }
+	    for (k = 0; k < n; k++) {
+		if (!VecCellNum(cd + (size_t) k * cs, ck, cz, &m)
+			|| m.isD != 1) {
+		    return 0;
+		}
+		buf[(*pos)++] = m.d;
+	    }
+	    return 1;
+	}
+    }
+    if (Tcl_ListObjGetElements(NULL, o, &cl, &ev) != TCL_OK || cl != n) {
+	return 0;
+    }
+    for (k = 0; k < n; k++) {
+	const TclType *ct = SLChild(t, (int) k);
+	Tcl_Obj *e = ev[k];
+
+	if (ct->kind == TCLT_DOUBLE) {
+	    /* (une feuille : sans appel, le plus souvent un double) */
+	    e = TCL_ANNOT_CONTENT(e);
+	    if (e->typePtr == &tclDoubleType
+		    && !isnan(e->internalRep.doubleValue)) {
+		buf[(*pos)++] = e->internalRep.doubleValue;
+		continue;
+	    }
+	    if (!MNumOf(e, &m) || m.isD != 1) {
+		return 0;
+	    }
+	    buf[(*pos)++] = m.d;
+	    continue;
+	}
+	if (!SLFlatten(ct, e, buf, pos, depth + 1)) {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+static int
+VecProcLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Interp *iPtr = (Interp *) interp;
+    VecSlot *sl;
+    VecPCall *pc;
+    Tcl_Obj **vv, **ev, *inv[16], *res = NULL, *varName = NULL;
+    Tcl_Size nv, n, i, k;
+    Tcl_Command cmd;
+    Proc *cproc;
+    TclTypedSig *csig;
+    SLProg *p;
+    size_t uid, gen = 0;
+    int loopArg[16], rc = TCL_CONTINUE, l, nl, *flatOff = NULL;
+    int fsize[16];
+    TclType *ctp[16];
+    double *in = NULL, *val = NULL, out[64], *fbuf[16] = {NULL};
+
+    if (!isLmap || objc != 4 || TclTypeOpsMode() == TCL_TYPE_OPS_OFF
+	    || VecEnv(VEC_ENV_NOVECLOOP) || VecEnv(VEC_ENV_NOSTRAIGHT)
+	    || iPtr->tracePtr != NULL || iPtr->tracesForbiddingInline > 0) {
+	return TCL_CONTINUE;
+    }
+    if (Tcl_ListObjGetElements(NULL, objv[1], &nv, &vv) != TCL_OK
+	    || nv != 1) {
+	return TCL_CONTINUE;
+    }
+    /* le nom copié : la liste des noms (un littéral) change de forme quand
+     * le nom sert à chercher la variable, et libère ses éléments */
+    {
+	const char *vn = Tcl_GetString(vv[0]);
+
+	if (strpbrk(vn, "{}()") != NULL) {
+	    return TCL_CONTINUE;	/* typée, ou un élément de tableau */
+	}
+	varName = Tcl_NewStringObj(vn, -1);
+	Tcl_IncrRefCount(varName);
+    }
+    sl = VecSlotOf(interp, objv[3]);
+    if (sl == NULL) {
+	goto done;
+    }
+    if (sl->pcallKnown == 0) {
+	Tcl_Size bl;
+	const char *bs = Tcl_GetStringFromObj(objv[3], &bl);
+
+	sl->pcall = VecPCallParse(bs, bl);
+	sl->pcallKnown = 1;
+    }
+    pc = (VecPCall *) sl->pcall;
+    if (pc == NULL || Tcl_ListObjGetElements(NULL, objv[2], &n, &ev)
+	    != TCL_OK || n < VPC_MIN) {
+	goto done;
+    }
+    /* f : une procédure typée, appelée comme le ferait le corps */
+    cmd = Tcl_GetCommandFromObj(interp, pc->name);
+    if (cmd == NULL || TclGetOriginalCommand(cmd) != NULL
+	    || ((Command *) cmd)->tracePtr != NULL
+	    || (cproc = TclIsProc((Command *) cmd)) == NULL
+	    || (csig = (TclTypedSig *) cproc->typedSig) == NULL
+	    || csig->n <= 0 || csig->nopts > 0 || csig->vpos >= 0
+	    || csig->rest || csig->npos != csig->n || csig->unfold != 0
+	    || pc->nw != csig->npos || csig->retText == NULL) {
+	goto done;
+    }
+    for (k = 0; k < csig->n; k++) {
+	if (csig->a[k].isVar || csig->a[k].optKind != OPT_NONE) {
+	    goto done;
+	}
+    }
+    if (!VecPlainVar(interp, varName)) {
+	goto done;			/* une trace (posée à chaque tour), un
+					 * type, un contrat */
+    }
+    (void) TclTypesGeneration(interp, &uid, &gen);
+    SLProcCompiled(interp, cproc, Tcl_GetString(pc->name));
+    p = SLGet(interp, csig, cproc->bodyPtr,
+	    (Tcl_Namespace *) cproc->cmdPtr->nsPtr, gen, 0);
+    if (p == NULL || !p->ok || p->nleaf > 64) {
+	goto done;
+    }
+    for (k = 0; k < p->ndep; k++) {
+	if (p->dep[k].cmd != NULL && p->dep[k].cmd->tracePtr != NULL) {
+	    goto done;
+	}
+    }
+    /* les arguments : la variable de boucle, ou une valeur lue une fois */
+    memset(inv, 0, sizeof(inv));
+    for (k = 0; k < pc->nw; k++) {
+	TypedArg *a = &csig->a[csig->pos[k]];
+
+	loopArg[k] = (pc->kind[k] == 0 && strcmp(Tcl_GetString(pc->word[k]),
+		Tcl_GetString(varName)) == 0);
+	if (loopArg[k]) {
+	    continue;
+	}
+	if (pc->kind[k] == 1) {
+	    inv[k] = pc->word[k];
+	} else {
+	    /* lue une fois : sans trace (lue à chaque tour sinon) */
+	    Var *varPtr, *arrayPtr = NULL;
+
+	    varPtr = TclObjLookupVarEx(interp, pc->word[k], NULL, 0, NULL, 0,
+		    0, &arrayPtr);
+	    if (varPtr == NULL || TclIsVarArray(varPtr)
+		    || TclIsVarTraced(varPtr)
+		    || (arrayPtr != NULL && TclIsVarTraced(arrayPtr))) {
+		goto done;
+	    }
+	    inv[k] = Tcl_ObjGetVar2(interp, pc->word[k], NULL, 0);
+	}
+	if (inv[k] == NULL || !SLWordCheck(interp, a, inv[k], gen)) {
+	    Tcl_ResetResult(interp);
+	    goto done;
+	}
+    }
+    /* chaque élément, tel quel dans ses champs */
+    for (k = 0; k < pc->nw; k++) {
+	if (loopArg[k]) {
+	    TypedArg *a = &csig->a[csig->pos[k]];
+
+	    for (i = 0; i < n; i++) {
+		if (!SLWordCheck(interp, a, ev[i], gen)) {
+		    goto done;
+		}
+	    }
+	}
+    }
+    /* chaque entrée d'un argument de boucle : son rang parmi les feuilles
+     * de l'argument (une valeur en objets est lue d'un coup) */
+    memset(fbuf, 0, sizeof(fbuf));
+    flatOff = (int *) Tcl_Alloc(((size_t) p->nin + 1) * sizeof(int));
+    for (k = 0; k < pc->nw; k++) {
+	ctp[k] = loopArg[k] ? csig->a[csig->pos[k]].ctp : NULL;
+	fsize[k] = (ctp[k] != NULL && ctp[k]->kind != TCLT_DOUBLE)
+		? SLFlatSize(ctp[k], 0) : -1;
+	if (fsize[k] > 0) {
+	    fbuf[k] = (double *) Tcl_Alloc((size_t) fsize[k] * VPC_LANES
+		    * sizeof(double));
+	}
+    }
+    for (k = 0; k < p->nin; k++) {
+	const SLInput *ip = &p->in[k];
+	Tcl_Size j = SLPosOf(csig, ip->arg);
+	int off;
+
+	flatOff[k] = -1;
+	if (j >= 0 && loopArg[j] && fbuf[j] != NULL && ip->path != NULL
+		&& SLTypeAt(ctp[j], ip->path, (Tcl_Size) strlen(ip->path),
+		    &off) != NULL && off < fsize[j]) {
+	    flatOff[k] = off;
+	}
+    }
+    in = (double *) Tcl_Alloc(((size_t) p->nin + 1) * VPC_LANES
+	    * sizeof(double));
+    val = (double *) Tcl_Alloc(((size_t) p->nnode + 1) * VPC_LANES
+	    * sizeof(double));
+    res = Tcl_NewListObj(n, NULL);
+    Tcl_IncrRefCount(res);
+    for (i = 0; i < n; i += nl) {
+	int fok[16][VPC_LANES];
+
+	nl = (int) ((n - i < VPC_LANES) ? n - i : VPC_LANES);
+	/* les valeurs en objets, à plat */
+	for (k = 0; k < pc->nw; k++) {
+	    for (l = 0; l < nl; l++) {
+		int pos = 0;
+
+		fok[k][l] = fbuf[k] != NULL && SLFlatten(ctp[k], ev[i + l],
+			fbuf[k] + (size_t) l * fsize[k], &pos, 0);
+	    }
+	}
+	for (k = 0; k < p->nin; k++) {
+	    const SLInput *ip = &p->in[k];
+	    Tcl_Size j = SLPosOf(csig, ip->arg);
+
+	    if (j < 0) {
+		goto done;
+	    }
+	    for (l = 0; l < nl; l++) {
+		Tcl_Obj *o = loopArg[j] ? ev[i + l] : inv[j];
+
+		if (flatOff[k] >= 0 && fok[j][l]) {
+		    in[(size_t) k * VPC_LANES + l] =
+			    fbuf[j][(size_t) l * fsize[j] + flatOff[k]];
+		} else if (!SLReadInput(ip, o,
+			in + (size_t) k * VPC_LANES + l)) {
+		    goto done;
+		}
+	    }
+	}
+	if (!SLNodesRunN(p, in, val, nl)) {
+	    goto done;
+	}
+	for (l = 0; l < nl; l++) {
+	    Tcl_Obj *r;
+
+	    for (k = 0; k < p->nleaf; k++) {
+		out[k] = val[(size_t) p->leaf[k].root * VPC_LANES + l];
+	    }
+	    if ((r = SLResultObj(interp, csig, p, out)) == NULL) {
+		goto done;
+	    }
+	    Tcl_ListObjAppendElement(NULL, res, r);
+	    Tcl_DecrRefCount(r);
+	}
+    }
+    /* la variable de boucle : le dernier élément, comme après la boucle */
+    if (Tcl_ObjSetVar2(interp, varName, NULL, ev[n - 1], TCL_LEAVE_ERR_MSG)
+	    == NULL) {
+	rc = TCL_ERROR;
+	goto done;
+    }
+    Tcl_SetObjResult(interp, res);
+    rc = TCL_OK;
+  done:
+    if (varName != NULL) {
+	Tcl_DecrRefCount(varName);
+    }
+    if (res != NULL) {
+	Tcl_DecrRefCount(res);
+    }
+    if (in != NULL) {
+	Tcl_Free(in);
+    }
+    if (val != NULL) {
+	Tcl_Free(val);
+    }
+    if (flatOff != NULL) {
+	Tcl_Free(flatOff);
+    }
+    for (k = 0; k < 16; k++) {
+	if (fbuf[k] != NULL) {
+	    Tcl_Free(fbuf[k]);
+	}
     }
     return rc;
 }
