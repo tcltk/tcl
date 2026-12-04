@@ -364,6 +364,15 @@ autres :
   `=` et à gauche de `is` (ils étaient mis entre accolades). Diagnostics sous forme canonique
   (t159, t165 revus). Mêmes comptes de ligne droite sur les fuzzers aux mêmes graines ;
   10×10 (1 900 opérations) : compilé en 15 ms.
+  Coût mesuré ensuite (contre la version d'avant, au texte) : exécution identique au bruit
+  près ; compilation d'abord ×5 (474 µs contre 83 µs par procédure d'inverse 3×3), le
+  texte canonique refait à chaque nœud pour servir de clé. Ramenée à ×1,6–2,3 (140–200 µs
+  contre 75–87 µs ; callgrind : `SHBuild` 33 M instructions contre 13 M pour 50 procédures)
+  par des clés structurelles (`portée|B op|a|b`, `U`, `T|fils`, `F fn|a|b`, `L texte`, faites
+  sans `Tcl_ObjPrintf`) et des textes faits au besoin (nœuds, motifs-tuples, instructions :
+  seulement pour les diagnostics, depuis l'arbre gardé). Le gros corps 10×10 compile, lui,
+  plus vite qu'avant (5–7 ms contre 15–22 ms : la recherche linéaire avait disparu). Reste
+  surtout `CEParseTok` (un objet par nœud) et le découpage des listes de l'arbre.
 * **Défaut de la TIP 759 corrigé** (trouvé et corrigé le 4 décembre, « Oui, corrige ce bug
   d'abord » ; antérieur, aussi dans la v18m du 3 décembre) : `ParseExpr` devinait le contexte
   de substitution `[( … )]` d'un mot (`ParseTokens`) d'après le texte : toute expression qui
