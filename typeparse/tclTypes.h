@@ -661,6 +661,9 @@ Tcl_Size TclCompactFloatLeaves(TclType *et);
 Tcl_Obj *TclCompactNewDoubles(Tcl_Interp *interp, TclType *tp,
 	const double *leaves, Tcl_Size n);
 int TclTypedProcStraight(Tcl_Interp *interp, void *sigv, Tcl_Obj *bodyPtr);
+struct CompileEnv;
+void TclTypedProcShapeAux(Tcl_Interp *interp, const char *script,
+	Tcl_Size numBytes, struct CompileEnv *envPtr);
 int TclTypedProcStraightArgs(Tcl_Interp *interp, void *sigv,
 	Tcl_Obj *bodyPtr, Tcl_Size objc, Tcl_Obj *const objv[], int *triedPtr);
 void TclCompactPathKeep(Tcl_Obj *v, Tcl_Obj *key, Tcl_Size idx,

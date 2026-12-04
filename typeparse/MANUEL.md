@@ -1676,6 +1676,28 @@ défaire. Une constante entière dans une feuille (`1/2*$x`, `$x*$k` avec
 `TCL_TYPE_NOSTRAIGHT=1` l'éteint (pour comparer). Demande un patch du noyau
 (`noyau/procs-ligne-droite.patch` : l'appel dans `TclNRInterpProcCore`).
 
+**Le graphe vient de l'analyseur d'expr (v18m).** Quand le corps d'une procédure typée est
+compilé comme une expression, son **graphe de forme** est fait au même moment, de la lecture
+même du corps (`Tcl_ParseExpr`), et gardé avec le bytecode (AuxData) : les instructions
+(`MOTIF = VALEUR`), les calculs (partagés), les références (`$x`, `$x(chemin)`), les appels
+(`[f …]`), le tuple rendu — ou bien pourquoi il n'y en a pas, avec le morceau en cause
+(`part {$a < $b}`, `part {round($a)}`, `part {"x"}`). Il ne dépend pas des types : au premier
+appel, puis à chaque redéfinition d'un type ou d'une procédure développée, il est lié aux
+types des paramètres et du retour, et donne le programme exécuté. Pas de corps compilé comme
+une expression (des blancs après la parenthèse fermante : le corps lui-même échoue), pas de
+ligne droite. Demande le patch `noyau/procs-graphe-forme.patch` (l'appel dans la compilation
+du corps).
+
+`::tcl::unsupported::straight -graph PROC` rend le graphe exécuté, lisible par un script :
+
+    ::tcl::unsupported::straight -graph triple       ;# [dot $u [cross $v $w]]
+    # inputs {u(0) u(1) u(2) v(0) v(1) v(2) w(0) w(1) w(2)}
+    # nodes {{in 0} {in 1} … {* 4 8} {* 5 7} {- 9 10} … {+ 20 21}}
+    # leaves 22 inlined {cross dot}
+
+(`{in K}` l'entrée K, `{const X}`, `{neg A}`, `{+ A B}` `-` `*` `/` `**`, `{sqrt A}`,
+`{hypot A B}`… sur les nœuds précédents ; `leaves` les nœuds du tuple rendu.)
+
 Le corps peut commencer par des **affectations par tuples** des paramètres, séparées par `;`
 dans la même expression :
 
@@ -1731,6 +1753,43 @@ du livre telle quelle : l'inverse 3×3 par la comatrice, le déterminant répét
 éléments, fait 42 opérations au lieu d'environ 160 ; la déformation de Green, symétrique, ne
 calcule qu'une fois chaque terme. Les résultats sont ceux du corps, au bit près (mêmes
 opérations, même ordre ; l'associativité n'est pas touchée).
+
+**Procédures développées (v18m).** Un appel `[f ARG …]` dans le corps, où `f` est une
+procédure typée elle-même en ligne droite, est recopié dans la ligne droite de l'appelant :
+ses entrées deviennent les arguments, son résultat des calculs, sans appel à l'exécution. On
+écrit les formules du livre une fois, et on les compose :
+
+    type def {-compact}vec3 list(3).double
+    type def {-compact}mat3v list(3).vec3
+    proc {vec3}cross {{vec3}u; {vec3}v} {( (a,b,c) = $u; (d,e,f) = $v;
+        ($b*$f - $c*$e, $c*$d - $a*$f, $a*$e - $b*$d) )}
+    proc {double}dot {{vec3}u; {vec3}v} {( (a,b,c) = $u; (d,e,f) = $v; $a*$d + $b*$e + $c*$f )}
+    proc {mat3}inv3 {{mat3v}m} {( (r0, r1, r2) = $m;
+        ((A,B,C), (D,E,F), (G,H,I)) = ([cross $r1 $r2], [cross $r2 $r0], [cross $r0 $r1]);
+        det = [dot $r0 [cross $r1 $r2]];
+        (($A/$det, $D/$det, $G/$det), ($B/$det, $E/$det, $H/$det), ($C/$det, $F/$det, $I/$det)) )}
+
+`::tcl::unsupported::straight inv3` : `1 inputs 9 parts 9 ops 41 inlined 2` (le second
+`[cross $r1 $r2]` est partagé avec le premier). Un appel peut se trouver dans une expression
+(`2.0*[dot …]`, pour un résultat `{double}`), à une place du tuple rendu, ou à droite d'une
+affectation (`(A,B,C) = [cross …];`, `r = [cross …];` puis `$r(0)`). Les arguments : `$p`,
+`$p(chemin)`, un nom de motif (`r1` de `(r0, r1, r2) = $m`), un nom affecté, un flottant écrit
+(`2.5`), un autre appel développé.
+
+Le sens du corps est gardé :
+* `f` est résolue comme le corps la résoudrait (l'espace de noms de la procédure) ; si elle est
+  redéfinie, renommée, masquée, l'appelant est recompilé au prochain appel ; une trace
+  d'exécution sur `f` renvoie au corps (qui l'appelle) ;
+* chaque argument doit être accepté tel quel par la liaison de `f` : une valeur typée (`$p`,
+  `$p(chemin)`, un résultat d'appel) du type même du champ ; une partie de motif (une liste
+  nue) de la même forme, en doubles simples ; sinon le corps s'exécute (et y échoue s'il le
+  doit : `[cross [l3 $u] $v]`, `l3` rendant un autre type que `vec3`) ;
+* le résultat de `f` n'est pas arrondi (pas de `double(32)`) ; pas de récursion.
+
+Une procédure `{double}` (un double simple) s'exécute aussi en ligne droite, seule ou
+développée. Un nom de motif peut désigner une sous-structure (`(r0, r1, r2) = $m`), mais pas
+se lire par un chemin (`$r1(0)` : le corps ne le permet pas, `variable isn't array`) ; un nom
+affecté d'une valeur typée, si (`r = [cross …]; $r(0)`).
 
 Exemples : `exemples/ligne_droite/formules.tcl` — complexes, quaternions (produit de
 Hamilton, matrice de rotation), inverse 3×3 par la comatrice, et la déformation d'un solide

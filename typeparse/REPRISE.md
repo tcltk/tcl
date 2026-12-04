@@ -325,6 +325,34 @@ autres :
   valeurs prises avant les noms. Refusés : un paramètre, un alias de `MOTIF = $param`, une
   valeur entière (`n = 2`) — on pourrait accepter une constante entière comme double là où
   l'arithmétique resterait flottante. Fuzz `fzlet` (local).
+* *Procédures développées* (4 décembre, fait) : `[f ARG …]` recopiée dans le graphe de
+  l'appelant (`SLCall`, valeurs `SLVal`, `SLValRef`, `SLWordVal`, `SLLetBind`), noms de motif
+  sur des sous-structures (`alT`), retour `{double}` (direct, comme la liaison d'un
+  `{double}`). Dépendances (`SLDep` : nom, espace de noms et commande tenus, époque)
+  revérifiées à chaque appel par `SLGet`/`SLDepsOk` ; trace d'exécution sur `f` : le corps.
+  Règles de type établies sur le corps (essais B1…G7 de t164) : valeur typée = type même du
+  champ ; liste nue (partie de motif) = même forme en doubles simples ; place du tuple rendu
+  = même forme (liste et produit se valent). Fuzz `fzinl` (local). Restent : un motif plus
+  court que la valeur (`(A,B) = [cross …]` : le corps prend les premiers, ici refusé) ; les
+  nœuds non lus sont calculés (on ne peut pas les retirer : une racine d'un négatif non lue
+  fait échouer le corps) ; `SLDepsOk` cherche le nom à chaque appel quand l'espace de noms
+  n'est pas celui du cadre.
+* *Le graphe de forme vient de l'analyseur d'expr* (4 décembre, fait) : à la compilation
+  du corps (`TclSetByteCodeFromAny`, ou la branche TIP 759 de `TclCompileScript`), patch
+  `procs-graphe-forme.patch`, `TclTypedProcShapeAux` fait le graphe de forme (`SLShape` :
+  `SHBuild`, `SHExpr`, `SHCall`, `SHPattern`, sur les jetons de `Tcl_ParseExpr` et, pour les
+  mots d'un appel, de `Tcl_ParseCommand`) et le range en AuxData (`slShapeAuxType`). La
+  liaison typée (`SLCompile` : `SHAssign`, `SHLet`, `SHMatch`, `SHScalar`, `SHWhole`) le
+  parcourt. Le frontal textuel (`SLSplit`, `SLPattern`, `SLExprNode` et la substitution
+  `$slP`, `MExpr` pour la ligne droite…) est retiré, après comparaison des deux frontaux sur
+  la suite et les six fuzzers (mêmes rapports `straight`, au texte des morceaux près).
+  Corrigé au passage : un corps entouré de blancs (`\n    ( … )\n`), que le corps lui-même
+  refuse (`invalid command name "("`), était accepté par la lecture du texte. Une procédure
+  développée ou interrogée par `straight` est compilée au besoin (`SLProcCompiled`). Reste
+  possible : `type map` et la vectorisation sur ce même graphe (encore `MExpr`).
+* *Correction* (4 décembre) : la ligne droite avant la liaison (livrée le matin même) ne
+  vérifiait que les arguments lus par le calcul ; un argument non lu d'un autre type (ou
+  `x` pour un `{double}`) n'échouait pas. Chaque mot est maintenant vérifié (t164).
 * *Sous-expressions communes entre les feuilles* (4 décembre, fait) : un seul graphe de nœuds
   pour toutes les feuilles (`SLNodeGet`, `SLNodeOf`, `SLNodesRun`), `+` et `*` aux opérandes
   rangés ; l'inverse 3×3 passe de ~160 à 42 opérations (1,66 → 0,85 µs). Recherche linéaire

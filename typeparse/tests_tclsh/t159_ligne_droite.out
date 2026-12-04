@@ -20,8 +20,8 @@
   mmt : 1 inputs 18 parts 9 ops 45
   inv2 : 1 inputs 4 parts 4 ops 0
   mixte : 1 inputs 10 parts 9 ops 3
-  faux1 : 0 why {this statement is neither a tuple assignment PATTERN = $param nor a renaming NAME = float expression (or a tuple of them)} part { ((a,b),(d,e,f),(g,h,i)) = $m}
-  faux2 : 0 why {this statement is neither a tuple assignment PATTERN = $param nor a renaming NAME = float expression (or a tuple of them)} part { ((m,b,c),(d,e,f),(g,h,i)) = $m}
+  faux1 : 0 why {this statement is neither a tuple assignment PATTERN = $param nor a renaming NAME = float expression (or a tuple of them)} part {((a,b),(d,e,f),(g,h,i)) = $m}
+  faux2 : 0 why {this statement is neither a tuple assignment PATTERN = $param nor a renaming NAME = float expression (or a tuple of them)} part {((m,b,c),(d,e,f),(g,h,i)) = $m}
   faux3 : 1 inputs 1 parts 9 ops 1
   produit par tuples : = 0 {{10.0 2.0 5.0} {22.0 5.0 14.0} {34.0 8.0 23.0}} matrix cells
   le même que matmul@ari : = 0 1 {} other

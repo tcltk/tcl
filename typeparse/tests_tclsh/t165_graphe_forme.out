@@ -1,0 +1,19 @@
+== graphes
+  inv2 : inputs {m(0.0) m(1.1) m(0.1) m(1.0)} nodes {{in 0} {in 1} {* 0 1} {in 2} {in 3} {* 3 4} {- 2 5} {/ 1 6} {neg 3} {/ 8 6} {neg 4} {/ 10 6} {/ 0 6}} leaves {7 9 11 12} inlined {}
+  cross : inputs {u(1) v(2) u(2) v(1) v(0) u(0)} nodes {{in 0} {in 1} {* 0 1} {in 2} {in 3} {* 3 4} {- 2 5} {in 4} {* 3 7} {in 5} {* 1 9} {- 8 10} {* 4 9} {* 0 7} {- 12 13}} leaves {6 11 14} inlined {}
+  triple : inputs {u(0) u(1) u(2) v(0) v(1) v(2) w(0) w(1) w(2)} nodes {{in 0} {in 1} {in 2} {in 3} {in 4} {in 5} {in 6} {in 7} {in 8} {* 4 8} {* 5 7} {- 9 10} {* 5 6} {* 3 8} {- 12 13} {* 3 7} {* 4 6} {- 15 16} {* 0 11} {* 1 14} {+ 18 19} {* 2 17} {+ 20 21}} leaves 22 inlined {cross dot}
+  {4.0 -1.0} {-7.0 2.0} -2.5
+== corps entouré de blancs (comme le corps : une expression ou pas)
+  avant : 0 why {the body is not one parenthesized expression} 1 invalid command name "("
+  après une fin de ligne : 1 inputs 4 parts 4 ops 0 0 {4.0 1.0} {7.0 2.0}
+  blancs : 0 why {the body is not one parenthesized expression} 1 invalid command name "("
+== diagnostics de l'analyseur (le morceau en cause)
+  chaine : 0 why {this part is not a float computation on cells or {double} arguments} part {"x"}
+  compare : 0 why {this part is not a float computation on cells or {double} arguments} part {$a < $b}
+  cond : 0 why {this part is not a float computation on cells or {double} arguments} part {$a > 0 ? $a : $b}
+  fonction : 0 why {this part is not a float computation on cells or {double} arguments} part {round($a)}
+  cmd : 0 why {this part is not a float computation on cells or {double} arguments} part {[llength $m]}
+  instr : 0 why {the body is not one parenthesized expression}
+== -graph sur une procédure refusée : le rapport
+  0 why {this part is not a float computation on cells or {double} arguments} part {"x"}
+  1 wrong # args: should be "::tcl::unsupported::straight ?-graph? procName"

@@ -68,3 +68,4 @@ expr-profil.patch
 procs-ligne-droite.patch
 for-compte-vectorise.patch
 procs-avant-liaison.patch
+procs-graphe-forme.patch
