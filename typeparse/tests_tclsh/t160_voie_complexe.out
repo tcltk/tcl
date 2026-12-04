@@ -1,0 +1,17 @@
+== programmes
+  somme de produits (champs)         =  blocks / float / tree
+  deux cumuls, sqrt                  =  blocks / float / tree
+  cumul multiplicatif (simple)       =  simple / simple / simple
+  cumul multiplicatif et somme       =  blocks / float / tree
+  différence et somme                =  blocks / float / tree
+  temporaire puis cumul              =  blocks / float / tree
+  départ entier (set s 0)            =  linear / linear / tree
+  if et incr                         =  linear / linear / tree
+  maximum et somme                   =  linear / linear / tree
+  lseq d'entiers                     =  linear / linear / tree
+  lseq, flottants                    =  linear / linear / tree
+== refus et repli
+  division par zéro dans un bloc     =  an element errs (overflow, division by zero...) / an element errs (overflow, division by zero...) / an element errs (overflow, division by zero...)
+  dépassement du cumul               =  an element errs (overflow, division by zero...) / an element errs (overflow, division by zero...) / an element errs (overflow, division by zero...)
+  départ non canonique               =  a variable that is not a number (in canonical form) / a variable that is not a number (in canonical form) / a variable that is not a number (in canonical form)
+  liste courte (99)                  =  float / float / tree

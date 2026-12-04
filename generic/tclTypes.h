@@ -637,6 +637,10 @@ int		TclPathProfileObjCmd(void *cd, Tcl_Interp *interp,
 		    Tcl_Size objc, Tcl_Obj *const objv[]);
 int TclVecCompilable(Tcl_Interp *interp, int isLmap, const char *body,
 	Tcl_Size len);
+int TclVecForCompilable(Tcl_Interp *interp, const char *start, Tcl_Size sl,
+	const char *test, Tcl_Size tl,
+	const char *next, Tcl_Size nl, const char *body, Tcl_Size bl,
+	Tcl_Obj **varPtr, Tcl_Obj **boundPtr);
 int TclVecEachloop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	Tcl_Obj *const objv[]);
 int TclCompactScalarInfo(Tcl_Obj *v, Tcl_Size *nPtr,

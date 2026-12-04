@@ -1,0 +1,34 @@
+== formes
+  < $n                                 = blocks   0 {i 300 r {i 300} s -364.0}
+  <= $m, pas 3                         = float    0 {i 301 m 299 r {i 301 m 299} s -27.0}
+  < [llength $D], pas 2                = float    0 {i 300 r {i 300} s -38.0}
+  >= 0, pas -1                         = float    0 {i -1 r {i -1} s -55.91353199809187}
+  > 10, pas -7                         = linear   0 {c 22 i 5 r {c 22 i 5}}
+  borne écrite, 200                    = simple   0 {i 200 r {i 200} s 2646700}
+  champs d'un point                    = blocks   0 {i 300 r {i 300} s 2249975.0}
+  départ par variable                  = float    0 {a 17 i 300 r {a 17 i 300} s -113.5}
+  aucun tour                           = ordinaire 0 {i 400 r {i 400} s 0.0}
+  peu de tours (5)                     = ordinaire 0 {i 5 m 5 r {i 5 m 5} s -84.5}
+  boucle du haut (5 tours écrits)      = ordinaire 0 {i 5 r {i 5} s -84.5}
+== TIP 759 : départ et pas en expressions
+  (i = 0) … (i = $i + 1)               = float    0 {i 300 r {i 300} s -182.0}
+  (i = 299) … (i = $i - 3)             = float    0 {i -1 r {i -1} s -64.0}
+  ( i = 2 + $i ), espaces              = float    0 {i 300 r {i 300} s -38.0}
+  (i = 0), 5 tours écrits              = ordinaire 0 {i 5 r {i 5} s -84.5}
+  (i = 0.5) : départ flottant          = ordinaire 0 {i 200.5 r {i 200.5} s 20000.0}
+  départ vide (for {} …)               = float    0 {i 300 r {i 300} s -141.5}
+  départ d'une autre forme             = float    0 {i 300 r {i 300} s -141.5}
+  (i = $i * 2) : pas multiplicatif     = ordinaire 0 {i 512 r {i 512} s 511}
+== refusées ou rendues à la boucle ordinaire
+  le corps écrit i                     = ordinaire 0 {i 300 r {i 300} s 22350}
+  le corps écrit la borne              = ordinaire 0 {i 50 m 50 r {i 50 m 50} s 1225}
+  pas à rebours                        = ordinaire 0 {i -100 r {i -100} s 101}
+  départ flottant                      = ordinaire 1 {expected integer but got "0.5"}
+  borne flottante                      = ordinaire 0 {i 101 m 100.5 r {i 101 m 100.5} s 5050}
+  borne calculée ($n-1)                = ordinaire 0 {i 300 r {i 300} s -182.0}
+  près de la borne des entiers         = simple   0 {i 9223372036854775802 m 9223372036854775802 r {i 9223372036854775802
+  division par zéro dans le corps      = simple   0 {i 300 r {i 300} s Inf}
+  variable de borne absente            = ordinaire 1 {can't read "absente": no such variable}
+== limites de l'interpréteur (la boucle ordinaire, qui les compte)
+  for, limite de 1000 commandes : 1 command count limit exceeded
+  foreach, limite de 1000 commandes : 1 command count limit exceeded
