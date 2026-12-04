@@ -1,0 +1,61 @@
+== en ligne droite
+  inv3 : 1 inputs 9 parts 9 ops 41 inlined 2
+    = 0 {{0.48 0.04 -0.12} {-0.16 0.32 0.04} {0.04 -0.08 0.24}}
+  B1 : 1 inputs 9 parts 9 ops 0 inlined 1
+    = 0 {{2.0 0.0 1.0} {1.0 3.0 0.0} {0.0 1.0 4.0}}
+  C1 : 1 inputs 6 parts 4 ops 0 inlined 2
+    = 0 {{2.0 0.0} {1.0 3.0}}
+  C2 : 1 inputs 9 parts 9 ops 0
+    = 0 {{2.0 0.0 1.0} {1.0 3.0 0.0} {0.0 1.0 4.0}}
+  D2 : 1 inputs 6 parts 2 ops 9 inlined 1
+    = 0 {-3.0 6.0}
+  D3 : 1 inputs 3 parts 2 ops 0 inlined 1
+    = 0 {2.0 1.0}
+  F4 : 1 inputs 6 parts 3 ops 9 inlined 1
+    = 0 {12.0 -4.0 1.0}
+  F7 : 1 inputs 3 parts 2 ops 0
+    = 0 {1.0 0.0}
+  F8 : 1 inputs 1 parts 1 ops 0
+    = 0 0.0
+  G1 : 1 inputs 6 parts 3 ops 9 inlined 1
+    = 0 {12.0 -4.0 1.0}
+  G2 : 1 inputs 3 parts 2 ops 0 inlined 1
+    = 0 {1.0 3.0}
+  G5 : 1 inputs 3 parts 1 ops 0
+    = 0 1.0
+  G6 : 1 inputs 6 parts 1 ops 12 inlined 3
+    = 0 1.1666666666666667
+  seul : 1 inputs 6 parts 3 ops 9 inlined 1
+    = 0 {7.0 -0.5 -2.0}
+  di : 1 inputs 2 parts 2 ops 2 inlined 1
+    = 0 {Inf 0.5}
+  dot : 1 inputs 6 parts 1 ops 5
+    = 0 4.5
+== refusés
+  D1 : 0
+    = 0 {-3.0 1.0}
+  E1 : 0
+    = 1 {cannot use a list as right operand of "*"}
+  E3 : 0
+    = 1 {argument "u": type mismatch: expected vec3 but got lst3 (use an explicit cast)}
+  F9 : 0
+    = 1 {can't read "r1(2)": variable isn't array}
+  G4 : 0
+    = 0 {0.10000000149011612 0.20000000298023224 0.30000001192092896}
+  G7 : 0
+    = 1 {argument "p": two needs 2 values but got 3}
+  rec : 0
+== la procédure développée change
+  redéfinie : = 0 {1.0 3.0 0.0}
+  (trace cross)
+  (trace cross)
+  tracée : = 0 {1.0 3.0 0.0}
+  renommée : = 1 {invalid command name "cross"} 0
+  rendue : = 0 {1.0 3.0 0.0} 1
+  espace de noms : = 0 {1.0 2.0 3.0} = 0 {1.0 3.0 0.0}
+  masquage retiré : = 0 {1.0 3.0 0.0}
+== arguments non lus vérifiés avant la ligne droite
+  = 0 {0.0 2.0}
+  = 1 {argument "w": type mismatch: expected cplx but got vec3 (use an explicit cast)}
+  = 1 {argument "k": expected floating-point number but got "x"}
+  = 0 {0.0 2.0}

@@ -868,6 +868,15 @@ TclSetByteCodeFromAny(
      * The script begin with a '(' and finish with a ')' ?
      * compile it as expression ! */
     if (stringPtr[0] == '(' && stringPtr[length-1] == ')') {
+	if (compEnv.procPtr != NULL && compEnv.procPtr->typedSig != NULL) {
+	    /*
+	     * TIP 764 (v18m): the straight-line shape of a typed procedure
+	     * whose body is this expression (or why there is none), kept with
+	     * the bytecode as AuxData.
+	     */
+
+	    TclTypedProcShapeAux(interp, stringPtr, length, &compEnv);
+	}
 	TclCompileExpr(interp, &stringPtr[0], length, &compEnv, 0);
 	TclEmitOpcode(INST_DONE, &compEnv);
      } else {
@@ -2339,6 +2348,17 @@ TclCompileScript(
 		/* TIP 759 : Arithmetic Script : 
 		   if Token was of TCL_TOKEN_SUB_EXPR category.
 		   Compile it as expression. */  	    
+		if (envPtr->procPtr != NULL
+			&& envPtr->procPtr->typedSig != NULL) {
+		    /*
+		     * TIP 764 (v18m): when this expression is the whole body
+		     * of a typed procedure, its straight-line shape (or why
+		     * there is none) is kept with the bytecode, as AuxData.
+		     */
+
+		    TclTypedProcShapeAux(interp, parsePtr->tokenPtr[1].start,
+			    parsePtr->tokenPtr[1].size, envPtr);
+		}
 		TclCompileExpr(interp, parsePtr->tokenPtr[1].start,
 			   parsePtr->tokenPtr[1].size, envPtr, true);
 		

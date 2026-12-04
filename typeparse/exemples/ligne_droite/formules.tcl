@@ -83,6 +83,36 @@ proc inv3_tcl {m} {
 	 [list [expr {($d*$h - $e*$g) / $det}] [expr {($b*$g - $a*$h) / $det}] [expr {($a*$e - $b*$d) / $det}]]
 }
 
+# l'inverse par les produits vectoriels des lignes (adj(M) a pour colonnes
+# r1×r2, r2×r0, r0×r1 ; det = r0·(r1×r2)) : cross et dot sont des
+# procédures typées, développées dans la ligne droite de inv3x
+type def {-compact}mat3v list(3).vec3
+proc {vec3}cross {{vec3}u; {vec3}v} {( (a,b,c) = $u; (d,e,f) = $v;
+    ($b*$f - $c*$e, $c*$d - $a*$f, $a*$e - $b*$d) )}
+proc {double}dot {{vec3}u; {vec3}v} {( (a,b,c) = $u; (d,e,f) = $v; $a*$d + $b*$e + $c*$f )}
+proc {mat3}inv3x {{mat3v}m} {( (r0, r1, r2) = $m;
+    ((A,B,C), (D,E,F), (G,H,I)) = ([cross $r1 $r2], [cross $r2 $r0], [cross $r0 $r1]);
+    det = [dot $r0 [cross $r1 $r2]];
+    (($A/$det, $D/$det, $G/$det), ($B/$det, $E/$det, $H/$det), ($C/$det, $F/$det, $I/$det)) )}
+proc cross_tcl {u v} {
+    lassign $u a b c; lassign $v d e f
+    list [expr {$b*$f - $c*$e}] [expr {$c*$d - $a*$f}] [expr {$a*$e - $b*$d}]
+}
+proc dot_tcl {u v} {
+    lassign $u a b c; lassign $v d e f
+    expr {$a*$d + $b*$e + $c*$f}
+}
+proc inv3x_tcl {m} {
+    lassign $m r0 r1 r2
+    lassign [cross_tcl $r1 $r2] A B C
+    lassign [cross_tcl $r2 $r0] D E F
+    lassign [cross_tcl $r0 $r1] G H I
+    set det [dot_tcl $r0 [cross_tcl $r1 $r2]]
+    list [list [expr {$A/$det}] [expr {$D/$det}] [expr {$G/$det}]] \
+	 [list [expr {$B/$det}] [expr {$E/$det}] [expr {$H/$det}]] \
+	 [list [expr {$C/$det}] [expr {$F/$det}] [expr {$I/$det}]]
+}
+
 # --- 4. déformation d'un solide ----------------------------------------
 # F : le gradient de la transformation (un point du solide). La déformation
 # de Green-Lagrange E = (Fᵀ F - I) / 2.
@@ -173,6 +203,8 @@ compare "quaternions : produit"          {qmul $P $Q}  {qmul_tcl $p $q}
 compare "quaternion → matrice de rotation" {qrot $Q}    {qrot_tcl $q}
 compare "matrice 3×3 : inverse"          {inv3 $M}     {inv3_tcl $m}
 compare "matrice 3×3 : inverse, det nommé" {inv3n $M}  {inv3_tcl $m}
+set {mat3v}MV {*}$m
+compare "matrice 3×3 : inverse, cross, dot"  {inv3x $MV}  {inv3x_tcl $m}
 compare "solide : déformation de Green"  {green $F}    {green_tcl $f}
 set {mat3}E {*}[green_tcl $f]
 set e [green_tcl $f]
@@ -207,6 +239,19 @@ proc chaine {Fs lambda mu} {
     }
     set max
 }
+# la même chaîne en une seule procédure : green, hooke et invariants y sont
+# développées, une ligne droite par point
+proc {double}vonmises {{mat3}F; {double}lambda; {double}mu} {(
+    s = [invariants [hooke [green $F] $lambda $mu]]; $s(3) )}
+proc chaine1 {Fs lambda mu} {
+    set max 0.0
+    foreach F $Fs {
+	set {mat3}G {*}$F
+	set vm [vonmises $G $lambda $mu]
+	if {$vm > $max} {set max $vm}
+    }
+    set max
+}
 set r1 [chaine $Fs $lambda $mu]; set r2 [chaine_tcl $Fs $lambda $mu]
 set to [lindex [timerate {chaine_tcl $Fs $lambda $mu} 2000] 0]
 set ::env(TCL_TYPE_NOSTRAIGHT) 1
@@ -215,3 +260,7 @@ unset ::env(TCL_TYPE_NOSTRAIGHT)
 set t1 [lindex [timerate {chaine $Fs $lambda $mu} 2000] 0]
 puts [format "\n  1 000 points, F → E → S → von Mises : %s max %.1f MPa\n  ordinaire %.0f µs, typé %.0f µs, ligne droite %.0f µs (×%.1f)" \
     [expr {$r1 eq $r2 ? "=" : "≠"}] $r1 $to $t0 $t1 [expr {$to / $t1}]]
+set r3 [chaine1 $Fs $lambda $mu]
+set t2 [lindex [timerate {chaine1 $Fs $lambda $mu} 2000] 0]
+puts [format "  en une procédure (green, hooke, invariants développées : %s) : %s, %.0f µs (×%.1f)" \
+    [lrange [::tcl::unsupported::straight vonmises] 7 end] [expr {$r3 eq $r2 ? "=" : "≠"}] $t2 [expr {$to / $t2}]]
