@@ -6,19 +6,23 @@ affectation par tuples), et la même chose en Tcl ordinaire (`lassign`, `expr`, 
 Les résultats doivent être égaux au bit près (`=`), puis on compare les temps : Tcl ordinaire,
 procédure typée sans ligne droite (`TCL_TYPE_NOSTRAIGHT=1`), procédure typée en ligne droite.
 
-Mesuré le 4 décembre 2026 (v18m, Linux, -O2), après la ligne droite avant la liaison :
+Mesuré le 4 décembre 2026 (v18m, Linux, -O2), ligne droite avant la liaison et sous-expressions
+partagées entre les feuilles (`ops` : les opérations calculées, `::tcl::unsupported::straight`) :
 
-| formule                            | ordinaire | typé    | ligne droite | gain |
-|------------------------------------|----------:|--------:|-------------:|-----:|
-| complexes : produit                | 0,80 µs   | 1,53 µs | 0,73 µs      | ×1,1 |
-| complexes : quotient               | 1,06 µs   | 1,79 µs | 0,76 µs      | ×1,4 |
-| quaternions : produit de Hamilton  | 1,68 µs   | 2,90 µs | 0,93 µs      | ×1,8 |
-| quaternion → matrice de rotation   | 2,17 µs   | 3,35 µs | 0,83 µs      | ×2,6 |
-| matrice 3×3 : inverse (comatrice)  | 2,73 µs   | 8,46 µs | 1,66 µs      | ×1,6 |
-| solide : déformation de Green      | 2,96 µs   | 4,93 µs | 1,12 µs      | ×2,6 |
-| solide : loi de Hooke              | 2,08 µs   | 4,98 µs | 1,13 µs      | ×1,8 |
-| solide : invariants, von Mises     | 2,44 µs   | 4,24 µs | 1,00 µs      | ×2,4 |
-| 1 000 points F → E → S → von Mises | 7,40 ms   | 17,2 ms | 5,15 ms      | ×1,4 |
+| formule                            | ordinaire | typé    | ligne droite | gain | ops |
+|------------------------------------|----------:|--------:|-------------:|-----:|----:|
+| complexes : produit                | 0,80 µs   | 1,49 µs | 0,68 µs      | ×1,2 |   6 |
+| complexes : quotient               | 1,08 µs   | 1,78 µs | 0,71 µs      | ×1,5 |  11 |
+| quaternions : produit de Hamilton  | 1,69 µs   | 2,91 µs | 0,82 µs      | ×2,1 |  28 |
+| quaternion → matrice de rotation   | 2,22 µs   | 3,29 µs | 0,63 µs      | ×3,5 |  30 |
+| matrice 3×3 : inverse (comatrice)  | 2,73 µs   | 8,62 µs | 0,85 µs      | ×3,2 |  42 |
+| solide : déformation de Green      | 2,97 µs   | 4,99 µs | 0,85 µs      | ×3,5 |  39 |
+| solide : loi de Hooke              | 2,09 µs   | 5,01 µs | 0,93 µs      | ×2,2 |  16 |
+| solide : invariants, von Mises     | 2,42 µs   | 4,29 µs | 0,84 µs      | ×2,9 |  42 |
+| 1 000 points F → E → S → von Mises | 7,74 ms   | 18,2 ms | 4,60 ms      | ×1,7 |     |
+
+L'inverse est écrit comme dans le livre, le déterminant répété dans les 9 éléments : il n'est
+calculé qu'une fois (42 opérations au lieu d'environ 160).
 
 Quand les arguments sont déjà typés (ici `set {cplx}Z …`, ou le retour d'une autre procédure
 typée), la ligne droite les lit dans les mots de l'appel, sans créer de locale ; un retour
