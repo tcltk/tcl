@@ -353,6 +353,17 @@ autres :
   D'abord les nombres étaient normalisés (`0x10` → `16`) : faux, le fuzz l'a montré (`eq`,
   `ni`, une liste rendent le texte) ; un nombre garde son texte. Fuzz `fzce` (local) : 12 000
   expressions, aller-retour exact, même valeur. t167.
+* *Le graphe de forme depuis l'arbre canonique* (4 décembre, fait) : `SHBuild` fait l'arbre
+  canonique du corps (`CEParseTok`), puis `SHFromTree` (feuilles : `${x}`, `${x(chemin)}`,
+  nombres, `"[f …]"`, `"[( E )]"`), `SHPatternTree`, `SHFlatSemi`, `SHFlatChain` ; les mots
+  d'un appel passent aussi par l'arbre (`SHWord`). Partage : une table de hachage par la forme
+  canonique (clé « instruction | sous-arbre » : un renommage suivant change le sens de `$s`) ;
+  le graphe lié (`SLNodeGet`) a aussi sa table (clé de six entiers : opération, fonction,
+  opérandes, constante), au lieu de la recherche linéaire. Les jetons ne servent plus qu'à
+  faire l'arbre (`SHExpr`, `SHPattern` retirés). `CEParseTok` : noms nus dans un motif de
+  `=` et à gauche de `is` (ils étaient mis entre accolades). Diagnostics sous forme canonique
+  (t159, t165 revus). Mêmes comptes de ligne droite sur les fuzzers aux mêmes graines ;
+  10×10 (1 900 opérations) : compilé en 15 ms.
 * **Défaut de la TIP 759 corrigé** (trouvé et corrigé le 4 décembre, « Oui, corrige ce bug
   d'abord » ; antérieur, aussi dans la v18m du 3 décembre) : `ParseExpr` devinait le contexte
   de substitution `[( … )]` d'un mot (`ParseTokens`) d'après le texte : toute expression qui

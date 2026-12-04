@@ -8,20 +8,20 @@
   après une fin de ligne : 1 inputs 4 parts 4 ops 0 0 {4.0 1.0} {7.0 2.0}
   blancs : 0 why {the body is not one parenthesized expression} 1 invalid command name "("
 == diagnostics de l'analyseur (le morceau en cause)
-  chaine : 0 why {this part is not a float computation on cells or {double} arguments} part {"x"}
-  compare : 0 why {this part is not a float computation on cells or {double} arguments} part {$a < $b}
-  cond : 0 why {this part is not a float computation on cells or {double} arguments} part {$a > 0 ? $a : $b}
-  fonction : 0 why {this part is not a float computation on cells or {double} arguments} part {round($a)}
+  chaine : 0 why {this part is not a float computation on cells or {double} arguments} part {{x}}
+  compare : 0 why {this part is not a float computation on cells or {double} arguments} part {(${a} < ${b})}
+  cond : 0 why {this part is not a float computation on cells or {double} arguments} part {((${a} > 0) ? ${a} : ${b})}
+  fonction : 0 why {this part is not a float computation on cells or {double} arguments} part {round(${a})}
   cmd : 0 why {this part is not a float computation on cells or {double} arguments} part {[llength $m]}
   instr : 0 why {the body is not one parenthesized expression}
 == -graph sur une procédure refusée : le rapport
-  0 why {this part is not a float computation on cells or {double} arguments} part {"x"}
+  0 why {this part is not a float computation on cells or {double} arguments} part {{x}}
   1 wrong # args: should be "::tcl::unsupported::straight ?-graph? procName"
 == le raccourci imbriqué [( E )] (TIP 759)
   r1 : = 0 {{6.0 1.0} {7.0 4.0}} : 1 inputs 4 parts 4 ops 2
   r2 : = 0 {{6.0 1.0} {7.0 4.0}} : 1 inputs 4 parts 4 ops 2 inlined 1
   r3 : = 0 {{8.0 1.0} {7.0 4.0}} : 1 inputs 4 parts 4 ops 1
   r4 : = 0 {{2.0 1.0} {7.0 4.0}} : 1 inputs 4 parts 4 ops 0
-  r5 : = 0 {{1.0 1.0} {7.0 4.0}} : 0 why {this part is not a float computation on cells or {double} arguments} part {$a > 0.0}
+  r5 : = 0 {{1.0 1.0} {7.0 4.0}} : 0 why {this part is not a float computation on cells or {double} arguments} part {(${a} > 0.0)}
   r6 : = 0 {{6.0 1.0} {7.0 4.0}} : 0 why {this part is not a float computation on cells or {double} arguments} part {[dbl [( 1 + 2 )]]}
   r7 : = 1 {invalid command name "("} : 0 why {this part is not a float computation on cells or {double} arguments} part {[ ( $a + 1.0 ) ]}

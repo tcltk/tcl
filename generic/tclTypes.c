@@ -28235,6 +28235,9 @@ typedef struct SLProg {
     Tcl_Namespace *cns;		/* (compilation : l'espace de noms de la
 				 * procédure, la profondeur de développement) */
     int cdepth;
+    Tcl_HashTable nodeHash;	/* (compilation : un nœud, par son opération
+				 * et ses opérandes) */
+    int nodeHashInit;
 } SLProg;
 
 /* une valeur à la compilation : un flottant (n == 1, t NULL ou double) ou
@@ -28310,6 +28313,9 @@ SLFree(SLProg *p)
     for (k = 0; k < p->nlet; k++) {
 	Tcl_Free(p->letName[k]);
 	SLValFree(p->letVal[k]);
+    }
+    if (p->nodeHashInit) {
+	Tcl_DeleteHashTable(&p->nodeHash);
     }
     for (k = 0; k < p->ndep; k++) {
 	Tcl_DecrRefCount(p->dep[k].name);
@@ -28658,14 +28664,30 @@ SLNodeGet(SLProg *p, int op, int fn, int a, int b, double k)
 	a = b;
 	b = t;
     }
-    for (i = 0; i < p->nnode; i++) {
-	const SLNode *n = &p->node[i];
+    {
+	/* le nœud identique, par une table de hachage (clé : six entiers,
+	 * l'opération, la fonction, les opérandes, la constante) */
+	int key[6], isNew;
+	Tcl_HashEntry *h;
 
-	if (n->op == op && n->fn == fn && n->a == a && n->b == b
-		&& memcmp(&n->k, &k, sizeof(double)) == 0) {
-	    return i;
+	memset(key, 0, sizeof(key));
+	key[0] = op;
+	key[1] = fn;
+	key[2] = a;
+	key[3] = b;
+	memcpy(key + 4, &k, sizeof(double));
+	if (!p->nodeHashInit) {
+	    Tcl_InitHashTable(&p->nodeHash, 6);
+	    p->nodeHashInit = 1;
 	}
+	h = Tcl_CreateHashEntry(&p->nodeHash, (char *) key, &isNew);
+	if (!isNew) {
+	    return PTR2INT(Tcl_GetHashValue(h));
+	}
+	Tcl_SetHashValue(h, INT2PTR(p->nnode));
+	i = p->nnode;
     }
+    (void) i;
     if (p->nnode == p->capNode) {
 	p->capNode = p->capNode ? 2 * p->capNode : 64;
 	p->node = (SLNode *) Tcl_Realloc(p->node,
@@ -29420,9 +29442,22 @@ typedef struct SLShape {
     int stmtPat[16], stmtVal[16];
     Tcl_Obj *stmtText[16];
     int result;
-    int scope;			/* (construction : le premier nœud de
+    int scope;			/* (construction : le numéro de
 				 * l'instruction courante) */
+    Tcl_HashTable keys;		/* (construction : un sous-arbre canonique,
+				 * dans son instruction -> son nœud) */
+    int keysInit;
 } SLShape;
+
+static Tcl_Obj *CEParseTok(Tcl_Interp *interp, Tcl_Token *t, int bare,
+	int depth);
+static int CEFormat(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out, int bare,
+	int depth);
+static Tcl_Obj *CENumber(const char *s, Tcl_Size len);
+static int SHFromTree(Tcl_Interp *interp, struct SLShape *sh, Tcl_Obj *t,
+	int depth);
+static int SHShorthand(Tcl_Interp *interp, struct SLShape *sh,
+	const char *s, Tcl_Size len);
 
 #define SH_WHY_STMT "this statement is neither a tuple assignment " \
 	"PATTERN = $param nor a renaming NAME = float expression (or a " \
@@ -29447,6 +29482,9 @@ SHRelease(SLShape *sh)
 	DecrIf(sh->stmtText[k]);
     }
     DecrIf(sh->whyPart);
+    if (sh->keysInit) {
+	Tcl_DeleteHashTable(&sh->keys);
+    }
     if (sh->node != NULL) {
 	Tcl_Free(sh->node);
     }
@@ -29467,14 +29505,6 @@ SHFail(SLShape *sh, const char *why, const char *s, Tcl_Size len)
     return -1;
 }
 
-static int
-SHObjEq(Tcl_Obj *a, Tcl_Obj *b)
-{
-    if (a == NULL || b == NULL) {
-	return a == b;
-    }
-    return strcmp(Tcl_GetString(a), Tcl_GetString(b)) == 0;
-}
 
 /* un nœud (partagé avec un nœud identique de la même instruction) ; kids :
  * les enfants de SH_CALL, SH_TUPLE */
@@ -29482,7 +29512,7 @@ static int
 SHNew(SLShape *sh, int op, int fn, int a, int b, double k, Tcl_Obj *name,
 	Tcl_Obj *path, const int *kids, int n, const char *s, Tcl_Size len)
 {
-    int i, j;
+    int j;
     SHNode *nd;
 
     /* (name, path : une référence propre, peut-être la seule) */
@@ -29491,28 +29521,6 @@ SHNew(SLShape *sh, int op, int fn, int a, int b, double k, Tcl_Obj *name,
     }
     if (path != NULL) {
 	Tcl_IncrRefCount(path);
-    }
-    if (op != SH_TUPLE && op != SH_PNAME) {
-	for (i = sh->scope; i < sh->nnode; i++) {
-	    nd = &sh->node[i];
-	    if (nd->op != op || nd->fn != fn || nd->n != n
-		    || memcmp(&nd->k, &k, sizeof(double)) != 0
-		    || !SHObjEq(nd->name, name) || !SHObjEq(nd->path, path)) {
-		continue;
-	    }
-	    if (op == SH_CALL) {
-		for (j = 0; j < n && sh->kid[nd->a + j] == kids[j]; j++) {
-		}
-		if (j < n) {
-		    continue;
-		}
-	    } else if (nd->a != a || nd->b != b) {
-		continue;
-	    }
-	    DecrIf(name);
-	    DecrIf(path);
-	    return i;
-	}
     }
     if (sh->nnode == sh->capNode) {
 	sh->capNode = sh->capNode ? 2 * sh->capNode : 32;
@@ -29561,27 +29569,7 @@ SHOperands(Tcl_Token *op, Tcl_Token *end, Tcl_Token **ops, int max)
     return n;
 }
 
-static int SHExpr(Tcl_Interp *interp, SLShape *sh, Tcl_Token *t);
 
-/* v18m : le raccourci de la TIP 759 imbriqué, [( E )] : sa valeur est
- * celle de E (le corps l'évalue par expr) ; s..len, le texte ( E ) */
-static int
-SHShorthand(Tcl_Interp *interp, SLShape *sh, const char *s, Tcl_Size len)
-{
-    Tcl_Parse parse;
-    int r;
-    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
-
-    if (len < 2 || s[0] != '(' || s[len - 1] != ')'
-	    || Tcl_ParseExpr(interp, s, len, &parse) != TCL_OK) {
-	Tcl_RestoreInterpState(interp, st);
-	return SHFail(sh, SH_WHY_PART, s, len);
-    }
-    Tcl_RestoreInterpState(interp, st);
-    r = SHExpr(interp, sh, parse.tokenPtr);
-    Tcl_FreeParse(&parse);
-    return r;
-}
 
 /* [ ( E ) ] : une commande qui n'est que le raccourci ; le texte ( E ), ou
  * NULL */
@@ -29671,7 +29659,21 @@ SHWord(Tcl_Interp *interp, SLShape *sh, Tcl_Token *w)
 	    for (k = 0; k < nc; k++) {
 		buf[k + 1] = c[k];
 	    }
-	    return SHExpr(interp, sh, buf);
+	    {
+		/* son arbre canonique, puis son nœud */
+		Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+		Tcl_Obj *t = CEParseTok(interp, buf, 0, 0);
+		int r;
+
+		Tcl_RestoreInterpState(interp, st);
+		if (t == NULL) {
+		    return SHFail(sh, SH_WHY_PART, w->start, w->size);
+		}
+		Tcl_IncrRefCount(t);
+		r = SHFromTree(interp, sh, t, 0);
+		Tcl_DecrRefCount(t);
+		return r;
+	    }
 	}
     }
     return SHFail(sh, SH_WHY_PART, w->start, w->size);
@@ -29736,276 +29738,441 @@ SHCall(Tcl_Interp *interp, SLShape *sh, const char *s, Tcl_Size len)
     return r;
 }
 
-/* le jeton SUB_EXPR t : son nœud, ou -1 (sh->why) */
-static int
-SHExpr(Tcl_Interp *interp, SLShape *sh, Tcl_Token *t)
+
+
+
+/* la forme canonique d'un sous-arbre (diagnostics), ou son texte */
+static Tcl_Obj *
+SHTreeText(Tcl_Interp *interp, Tcl_Obj *t, int bare)
 {
-    Tcl_Token *c = t + 1, *end = t + 1 + t->numComponents, *ops[16];
-    int n, k, kids[16];
+    Tcl_Obj *out = Tcl_NewObj();
+    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
 
-    if (t->type != TCL_TOKEN_SUB_EXPR || t->numComponents < 1) {
-	return SHFail(sh, SH_WHY_PART, t->start, t->size);
+    if (CEFormat(interp, t, out, bare, 0) != TCL_OK) {
+	Tcl_SetObjLength(out, 0);
+	Tcl_AppendObjToObj(out, t);
     }
-    switch (c->type) {
-    case TCL_TOKEN_TEXT: {
-	/* un littéral : un nombre (pas une chaîne ni un mot) */
-	Tcl_Obj *o;
-	void *ptr;
-	int type, r = -1;
-
-	if (t->numComponents != 1 || t->size == 0 || t->start[0] == '"'
-		|| t->start[0] == '{') {
-	    return SHFail(sh, SH_WHY_PART, t->start, t->size);
-	}
-	o = Tcl_NewStringObj(c->start, c->size);
-	Tcl_IncrRefCount(o);
-	if (Tcl_GetNumberFromObj(NULL, o, &ptr, &type) == TCL_OK) {
-	    if (type == TCL_NUMBER_DOUBLE && !isnan(*(double *) ptr)) {
-		r = SHNew(sh, MD_CONST, 0, -1, -1, *(double *) ptr, NULL,
-			NULL, NULL, 0, t->start, t->size);
-	    } else if (type == TCL_NUMBER_INT
-		    && *(Tcl_WideInt *) ptr <= M_EXACT
-		    && *(Tcl_WideInt *) ptr >= -M_EXACT) {
-		r = SHNew(sh, SH_INT, 0, -1, -1,
-			(double) *(Tcl_WideInt *) ptr, NULL, NULL, NULL, 0,
-			t->start, t->size);
-	    }
-	}
-	Tcl_DecrRefCount(o);
-	return (r >= 0) ? r : SHFail(sh, SH_WHY_PART, t->start, t->size);
-    }
-    case TCL_TOKEN_VARIABLE: {
-	/* $x, ou $x(chemin) au chemin littéral */
-	Tcl_Obj *name, *path = NULL;
-	int r;
-
-	if (c->numComponents < 1 || c->numComponents > 2
-		|| c[1].type != TCL_TOKEN_TEXT
-		|| (c->numComponents == 2 && c[2].type != TCL_TOKEN_TEXT)
-		|| (int) t->numComponents != (int) c->numComponents + 1) {
-	    return SHFail(sh, SH_WHY_PART, t->start, t->size);
-	}
-	name = Tcl_NewStringObj(c[1].start, c[1].size);
-	if (c->numComponents == 2) {
-	    path = Tcl_NewStringObj(c[2].start, c[2].size);
-	}
-	r = SHNew(sh, SH_REF, 0, -1, -1, 0.0, name, path, NULL, 0, t->start,
-		t->size);
-	return r;
-    }
-    case TCL_TOKEN_COMMAND: {
-	const char *e;
-	Tcl_Size el;
-
-	if (t->numComponents != 1) {
-	    return SHFail(sh, SH_WHY_PART, t->start, t->size);
-	}
-	if ((e = SHShorthandCmd(interp, c->start, c->size, &el)) != NULL) {
-	    return SHShorthand(interp, sh, e, el);	/* [( E )] */
-	}
-	return SHCall(interp, sh, c->start, c->size);
-    }
-    case TCL_TOKEN_OPERATOR:
-	break;
-    case TCL_TOKEN_SUB_EXPR:
-	/* v18m : [( E )] dans une expression (un jeton SUB_EXPR sans
-	 * composant, le texte avec ses crochets : la TIP 759) */
-	if (c->numComponents == 0 && t->numComponents == 1 && c->size >= 4
-		&& c->start[0] == '[' && c->start[1] == '('
-		&& c->start[c->size - 1] == ']') {
-	    return SHShorthand(interp, sh, c->start + 1, c->size - 2);
-	}
-	return SHFail(sh, SH_WHY_PART, t->start, t->size);
-    default:
-	return SHFail(sh, SH_WHY_PART, t->start, t->size);
-    }
-    n = SHOperands(c, end, ops, 16);
-    if (n < 0) {
-	return SHFail(sh, SH_WHY_PART, t->start, t->size);
-    }
-    if (c->size == 1 && c->start[0] == '(') {
-	/* un tuple */
-	for (k = 0; k < n; k++) {
-	    if ((kids[k] = SHExpr(interp, sh, ops[k])) < 0) {
-		return -1;
-	    }
-	}
-	return SHNew(sh, SH_TUPLE, 0, -1, -1, 0.0, NULL, NULL, kids, n,
-		t->start, t->size);
-    }
-    if (n == 1 && c->size == 1 && (c->start[0] == '-' || c->start[0] == '+')) {
-	int a = SHExpr(interp, sh, ops[0]);
-
-	if (a < 0) {
-	    return -1;
-	}
-	return SHNew(sh, c->start[0] == '-' ? (int) MD_NEG : (int) SH_POS, 0,
-		a, -1, 0.0, NULL, NULL, NULL, 0, t->start, t->size);
-    }
-    if (n == 2 && ((c->size == 1 && strchr("+-*/", c->start[0]) != NULL)
-	    || (c->size == 2 && c->start[0] == '*' && c->start[1] == '*'))) {
-	int a = SHExpr(interp, sh, ops[0]), b, op;
-
-	if (a < 0 || (b = SHExpr(interp, sh, ops[1])) < 0) {
-	    return -1;
-	}
-	op = (c->size == 2) ? MD_POW : c->start[0] == '+' ? MD_ADD
-		: c->start[0] == '-' ? MD_SUB : c->start[0] == '*' ? MD_MUL
-		: MD_DIV;
-	return SHNew(sh, op, 0, a, b, 0.0, NULL, NULL, NULL, 0, t->start,
-		t->size);
-    }
-    if (isalpha(UCHAR(c->start[0]))) {
-	/* une fonction, du sous-ensemble flottant */
-	int f, fn = -1, a, b = -1;
-
-	for (f = 0; mapFuncs[f].name; f++) {
-	    if ((Tcl_Size) strlen(mapFuncs[f].name) == c->size
-		    && strncmp(mapFuncs[f].name, c->start, c->size) == 0) {
-		fn = mapFuncs[f].fn;
-		break;
-	    }
-	}
-	switch (fn) {
-	case MF_SQRT: case MF_SIN: case MF_COS: case MF_TAN: case MF_ASIN:
-	case MF_ACOS: case MF_ATAN: case MF_SINH: case MF_COSH:
-	case MF_TANH: case MF_EXP: case MF_LOG: case MF_LOG10:
-	case MF_FLOOR: case MF_CEIL: case MF_DOUBLE: case MF_ABS:
-	    if (n != 1 || (a = SHExpr(interp, sh, ops[0])) < 0) {
-		return (n != 1) ? SHFail(sh, SH_WHY_PART, t->start, t->size)
-			: -1;
-	    }
-	    return SHNew(sh, MD_F1, fn, a, -1, 0.0, NULL, NULL, NULL, 0,
-		    t->start, t->size);
-	case MF_POWF: case MF_ATAN2: case MF_FMOD: case MF_HYPOT:
-	    if (n != 2) {
-		return SHFail(sh, SH_WHY_PART, t->start, t->size);
-	    }
-	    if ((a = SHExpr(interp, sh, ops[0])) < 0
-		    || (b = SHExpr(interp, sh, ops[1])) < 0) {
-		return -1;
-	    }
-	    return SHNew(sh, MD_F2, fn, a, b, 0.0, NULL, NULL, NULL, 0,
-		    t->start, t->size);
-	default:
-	    break;
-	}
-    }
-    return SHFail(sh, SH_WHY_PART, t->start, t->size);
+    Tcl_RestoreInterpState(interp, st);
+    return out;
 }
 
-/* un motif : un nom, ou un tuple de motifs */
 static int
-SHPattern(SLShape *sh, Tcl_Token *t, int depth)
+SHFailTree(Tcl_Interp *interp, SLShape *sh, const char *why, Tcl_Obj *t)
 {
-    Tcl_Token *c = t + 1, *ops[64];
-    int n, k, kids[64];
-
-    if (t->type != TCL_TOKEN_SUB_EXPR || depth > 8) {
-	return -1;
-    }
-    if (c->type == TCL_TOKEN_TEXT && t->numComponents == 1) {
-	Tcl_Obj *name;
-
-	for (k = 0; k < c->size; k++) {
-	    if (!(isalnum(UCHAR(c->start[k])) || c->start[k] == '_')
-		    || (k == 0 && isdigit(UCHAR(c->start[0])))) {
-		return -1;
-	    }
-	}
-	if (c->size == 0 || t->start[0] == '"' || t->start[0] == '{') {
-	    return -1;
-	}
-	name = Tcl_NewStringObj(c->start, c->size);
-	return SHNew(sh, SH_PNAME, 0, -1, -1, 0.0, name, NULL, NULL, 0,
-		t->start, t->size);
-    }
-    if (c->type == TCL_TOKEN_OPERATOR && c->size == 1 && c->start[0] == '('
-	    && (n = SHOperands(c, t + 1 + t->numComponents, ops, 64)) >= 2) {
-	for (k = 0; k < n; k++) {
-	    if ((kids[k] = SHPattern(sh, ops[k], depth + 1)) < 0) {
-		return -1;
-	    }
-	}
-	return SHNew(sh, SH_TUPLE, 0, -1, -1, 0.0, NULL, NULL, kids, n,
-		t->start, t->size);
+    if (sh->why == NULL) {
+	sh->why = why;
+	sh->whyPart = SHTreeText(interp, t, 0);
+	Tcl_IncrRefCount(sh->whyPart);
     }
     return -1;
 }
 
-/* le graphe de forme d'un corps ( … ) */
+static int SHFromTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t,
+	int depth);
+
+/* les éléments d'une chaîne de « , » (arguments, éléments d'un tuple) */
+static int
+SHFlatChain(Tcl_Obj *t, Tcl_Obj **out, int max, int *n)
+{
+    Tcl_Obj **ev;
+    Tcl_Size len;
+
+    if (Tcl_ListObjGetElements(NULL, t, &len, &ev) != TCL_OK) {
+	return 0;
+    }
+    if (len == 0) {
+	return 1;			/* rien : f() */
+    }
+    if (len == 3 && strcmp(Tcl_GetString(ev[1]), ",") == 0) {
+	if (!SHFlatChain(ev[0], out, max, n)) {
+	    return 0;
+	}
+	if (*n == max) {
+	    return 0;
+	}
+	out[(*n)++] = ev[2];
+	return 1;
+    }
+    if (*n == max) {
+	return 0;
+    }
+    out[(*n)++] = t;
+    return 1;
+}
+
+/* le texte ( E ) : son arbre canonique, puis son nœud */
+static int
+SHShorthand(Tcl_Interp *interp, SLShape *sh, const char *s, Tcl_Size len)
+{
+    Tcl_Parse parse;
+    Tcl_Obj *t;
+    int r;
+    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+
+    if (len < 2 || s[0] != '(' || s[len - 1] != ')'
+	    || Tcl_ParseExpr(interp, s, len, &parse) != TCL_OK) {
+	Tcl_RestoreInterpState(interp, st);
+	return SHFail(sh, SH_WHY_PART, s, len);
+    }
+    t = (parse.numTokens > 0) ? CEParseTok(interp, parse.tokenPtr, 0, 0)
+	    : NULL;
+    Tcl_FreeParse(&parse);
+    Tcl_RestoreInterpState(interp, st);
+    if (t == NULL) {
+	return SHFail(sh, SH_WHY_PART, s, len);
+    }
+    Tcl_IncrRefCount(t);
+    r = SHFromTree(interp, sh, t, 0);
+    Tcl_DecrRefCount(t);
+    return r;
+}
+
+/*
+ * Un sous-arbre canonique : son nœud du graphe de forme. Deux sous-arbres
+ * de même forme canonique, dans la même instruction, sont le même nœud
+ * (une table de hachage, la forme canonique pour clé ; une instruction
+ * suivante peut renommer : $s n'y désigne plus la même valeur).
+ */
+static int
+SHFromTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t, int depth)
+{
+    Tcl_Obj **ev, *key;
+    Tcl_Size n, tl;
+    Tcl_HashEntry *h;
+    const char *tx;
+    int isNew, r = -1;
+
+    if (depth > 200 || Tcl_ListObjGetElements(NULL, t, &n, &ev) != TCL_OK) {
+	return SHFailTree(interp, sh, SH_WHY_PART, t);
+    }
+    key = Tcl_ObjPrintf("%d|", sh->scope);
+    Tcl_AppendObjToObj(key, t);
+    Tcl_IncrRefCount(key);
+    h = Tcl_FindHashEntry(&sh->keys, Tcl_GetString(key));
+    if (h != NULL) {
+	Tcl_DecrRefCount(key);
+	return PTR2INT(Tcl_GetHashValue(h));
+    }
+    if (n == 1) {
+	/* une feuille : son texte canonique */
+	tx = Tcl_GetStringFromObj(t, &tl);
+	while (tl > 0 && isspace(UCHAR(*tx))) {
+	    tx++;
+	    tl--;
+	}
+	while (tl > 0 && isspace(UCHAR(tx[tl - 1]))) {
+	    tl--;
+	}
+	if (tl > 3 && tx[0] == '$' && tx[1] == '{' && tx[tl - 1] == '}') {
+	    /* ${x}, ${x(chemin)} */
+	    const char *nm = tx + 2, *e = tx + tl - 1, *par;
+	    Tcl_Obj *path = NULL;
+
+	    par = (const char *) memchr(nm, '(', (size_t) (e - nm));
+	    if (par != NULL) {
+		if (e[-1] != ')') {
+		    goto bad;
+		}
+		path = Tcl_NewStringObj(par + 1, (e - 1) - (par + 1));
+		e = par;
+	    }
+	    r = SHNew(sh, SH_REF, 0, -1, -1, 0.0, Tcl_NewStringObj(nm, e - nm),
+		    path, NULL, 0, tx, tl);
+	} else if (tl > 4 && tx[0] == '"' && tx[1] == '[' && tx[tl - 1] == '"'
+		&& tx[tl - 2] == ']') {
+	    /* "[f ...]" : un appel ; "[( E )]" : le raccourci */
+	    const char *e;
+	    Tcl_Size el;
+
+	    if (tx[2] == '(' && tx[tl - 3] == ')') {
+		/* [( E )] : comme l'analyseur d'expr, le crochet suivi de la
+		 * parenthèse (sans blanc) */
+		r = SHShorthand(interp, sh, tx + 2, tl - 4);
+	    } else if ((e = SHShorthandCmd(interp, tx + 1, tl - 2, &el))
+		    != NULL) {
+		r = SHShorthand(interp, sh, e, el);
+	    } else {
+		r = SHCall(interp, sh, tx + 1, tl - 2);
+	    }
+	} else if (tl > 0 && tx[0] != '{' && tx[0] != '"') {
+	    /* un nombre : double, ou entier exact */
+	    Tcl_Obj *o = Tcl_NewStringObj(tx, tl);
+	    void *ptr;
+	    int type;
+
+	    Tcl_IncrRefCount(o);
+	    if (Tcl_GetNumberFromObj(NULL, o, &ptr, &type) == TCL_OK) {
+		if (type == TCL_NUMBER_DOUBLE && !isnan(*(double *) ptr)) {
+		    r = SHNew(sh, MD_CONST, 0, -1, -1, *(double *) ptr, NULL,
+			    NULL, NULL, 0, tx, tl);
+		} else if (type == TCL_NUMBER_INT
+			&& *(Tcl_WideInt *) ptr <= M_EXACT
+			&& *(Tcl_WideInt *) ptr >= -M_EXACT) {
+		    r = SHNew(sh, SH_INT, 0, -1, -1,
+			    (double) *(Tcl_WideInt *) ptr, NULL, NULL, NULL, 0,
+			    tx, tl);
+		}
+	    }
+	    Tcl_DecrRefCount(o);
+	}
+	if (r < 0) {
+	    goto bad;
+	}
+	goto done;
+    }
+    if (n == 3) {
+	Tcl_Size ol, ln;
+	const char *op = Tcl_GetStringFromObj(ev[1], &ol);
+	Tcl_Obj *args[16], *text;
+	int na = 0, kids[16], k, a, b;
+
+	if (Tcl_ListObjLength(NULL, ev[0], &ln) == TCL_OK && ln == 0) {
+	    /* unaire, liste, fonction */
+	    if (ol == 1 && (op[0] == '-' || op[0] == '+')) {
+		if ((a = SHFromTree(interp, sh, ev[2], depth + 1)) < 0) {
+		    goto fail;
+		}
+		text = SHTreeText(interp, t, 0);
+		Tcl_IncrRefCount(text);
+		r = SHNew(sh, op[0] == '-' ? (int) MD_NEG : (int) SH_POS, 0,
+			a, -1, 0.0, NULL, NULL, NULL, 0, Tcl_GetString(text),
+			text->length);
+		Tcl_DecrRefCount(text);
+		goto done;
+	    }
+	    if (!SHFlatChain(ev[2], args, 16, &na)) {
+		goto bad;
+	    }
+	    if (ol == 2 && strcmp(op, "()") == 0) {
+		for (k = 0; k < na; k++) {
+		    if ((kids[k] = SHFromTree(interp, sh, args[k], depth + 1))
+			    < 0) {
+			goto fail;
+		    }
+		}
+		text = SHTreeText(interp, t, 0);
+		Tcl_IncrRefCount(text);
+		r = SHNew(sh, SH_TUPLE, 0, -1, -1, 0.0, NULL, NULL, kids, na,
+			Tcl_GetString(text), text->length);
+		Tcl_DecrRefCount(text);
+		goto done;
+	    } else {
+		int f, fn = -1;
+
+		for (f = 0; mapFuncs[f].name; f++) {
+		    if ((Tcl_Size) strlen(mapFuncs[f].name) == ol
+			    && strcmp(mapFuncs[f].name, op) == 0) {
+			fn = mapFuncs[f].fn;
+			break;
+		    }
+		}
+		switch (fn) {
+		case MF_SQRT: case MF_SIN: case MF_COS: case MF_TAN:
+		case MF_ASIN: case MF_ACOS: case MF_ATAN: case MF_SINH:
+		case MF_COSH: case MF_TANH: case MF_EXP: case MF_LOG:
+		case MF_LOG10: case MF_FLOOR: case MF_CEIL: case MF_DOUBLE:
+		case MF_ABS:
+		    if (na != 1) {
+			goto bad;
+		    }
+		    if ((a = SHFromTree(interp, sh, args[0], depth + 1)) < 0) {
+			goto fail;
+		    }
+		    b = -1;
+		    break;
+		case MF_POWF: case MF_ATAN2: case MF_FMOD: case MF_HYPOT:
+		    if (na != 2) {
+			goto bad;
+		    }
+		    if ((a = SHFromTree(interp, sh, args[0], depth + 1)) < 0
+			    || (b = SHFromTree(interp, sh, args[1], depth + 1))
+			    < 0) {
+			goto fail;
+		    }
+		    break;
+		default:
+		    goto bad;
+		}
+		text = SHTreeText(interp, t, 0);
+		Tcl_IncrRefCount(text);
+		r = SHNew(sh, b < 0 ? MD_F1 : MD_F2, fn, a, b, 0.0, NULL,
+			NULL, NULL, 0, Tcl_GetString(text), text->length);
+		Tcl_DecrRefCount(text);
+		goto done;
+	    }
+	}
+	if ((ol == 1 && strchr("+-*/", op[0]) != NULL)
+		|| (ol == 2 && op[0] == '*' && op[1] == '*')) {
+	    int mop = (ol == 2) ? MD_POW : op[0] == '+' ? MD_ADD
+		    : op[0] == '-' ? MD_SUB : op[0] == '*' ? MD_MUL : MD_DIV;
+
+	    if ((a = SHFromTree(interp, sh, ev[0], depth + 1)) < 0
+		    || (b = SHFromTree(interp, sh, ev[2], depth + 1)) < 0) {
+		goto fail;
+	    }
+	    text = SHTreeText(interp, t, 0);
+	    Tcl_IncrRefCount(text);
+	    r = SHNew(sh, mop, 0, a, b, 0.0, NULL, NULL, NULL, 0,
+		    Tcl_GetString(text), text->length);
+	    Tcl_DecrRefCount(text);
+	    goto done;
+	}
+    }
+  bad:
+    Tcl_DecrRefCount(key);
+    return SHFailTree(interp, sh, SH_WHY_PART, t);
+  fail:
+    Tcl_DecrRefCount(key);
+    return -1;
+  done:
+    if (r >= 0) {
+	h = Tcl_CreateHashEntry(&sh->keys, Tcl_GetString(key), &isNew);
+	Tcl_SetHashValue(h, INT2PTR(r));
+    }
+    Tcl_DecrRefCount(key);
+    return r;
+}
+
+/* un motif de l'arbre : un nom nu, ou un tuple de motifs */
+static int
+SHPatternTree(Tcl_Interp *interp, SLShape *sh, Tcl_Obj *t, int depth)
+{
+    Tcl_Obj **ev, *args[64];
+    Tcl_Size n, ln, tl;
+    const char *tx;
+    int na = 0, k, kids[64];
+
+    if (depth > 8 || Tcl_ListObjGetElements(NULL, t, &n, &ev) != TCL_OK) {
+	return -1;
+    }
+    if (n == 1) {
+	tx = Tcl_GetStringFromObj(ev[0], &tl);
+	if (tl == 0 || isdigit(UCHAR(tx[0]))) {
+	    return -1;
+	}
+	for (k = 0; k < tl; k++) {
+	    if (!(isalnum(UCHAR(tx[k])) || tx[k] == '_')) {
+		return -1;
+	    }
+	}
+	return SHNew(sh, SH_PNAME, 0, -1, -1, 0.0, Tcl_NewStringObj(tx, tl),
+		NULL, NULL, 0, tx, tl);
+    }
+    if (n == 3 && Tcl_ListObjLength(NULL, ev[0], &ln) == TCL_OK && ln == 0
+	    && strcmp(Tcl_GetString(ev[1]), "()") == 0
+	    && SHFlatChain(ev[2], args, 64, &na) && na >= 2) {
+	Tcl_Obj *text;
+	int r;
+
+	for (k = 0; k < na; k++) {
+	    if ((kids[k] = SHPatternTree(interp, sh, args[k], depth + 1)) < 0) {
+		return -1;
+	    }
+	}
+	text = SHTreeText(interp, t, 1);
+	Tcl_IncrRefCount(text);
+	r = SHNew(sh, SH_TUPLE, 0, -1, -1, 0.0, NULL, NULL, kids, na,
+		Tcl_GetString(text), text->length);
+	Tcl_DecrRefCount(text);
+	return r;
+    }
+    (void) interp;
+    return -1;
+}
+
+/* les instructions d'une chaîne de « ; » (de gauche à droite) */
+static int
+SHFlatSemi(Tcl_Obj *t, Tcl_Obj **out, int max, int *n)
+{
+    Tcl_Obj **ev;
+    Tcl_Size len;
+
+    if (Tcl_ListObjGetElements(NULL, t, &len, &ev) != TCL_OK) {
+	return 0;
+    }
+    if (len == 3 && strcmp(Tcl_GetString(ev[1]), ";") == 0) {
+	if (!SHFlatSemi(ev[0], out, max, n) || *n == max) {
+	    return 0;
+	}
+	out[(*n)++] = ev[2];
+	return 1;
+    }
+    if (*n == max) {
+	return 0;
+    }
+    out[(*n)++] = t;
+    return 1;
+}
+
+/* le graphe de forme d'un corps ( … ), depuis son arbre canonique */
 static SLShape *
 SHBuild(Tcl_Interp *interp, const char *script, Tcl_Size len)
 {
     SLShape *sh = (SLShape *) Tcl_Alloc(sizeof(SLShape));
     Tcl_Parse parse;
-    Tcl_Token *parts[17], *t;
+    Tcl_Obj *tree = NULL, *parts[17];
     int np = 0, k;
     Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
 
     memset(sh, 0, sizeof(SLShape));
     sh->refCount = 1;
     sh->result = -1;
+    Tcl_InitHashTable(&sh->keys, TCL_STRING_KEYS);
+    sh->keysInit = 1;
     if (Tcl_ParseExpr(interp, script, len, &parse) != TCL_OK) {
 	Tcl_RestoreInterpState(interp, st);
 	sh->why = "the body is not one parenthesized expression";
 	return sh;
     }
-    Tcl_RestoreInterpState(interp, st);
-    /* les instructions séparées par ; (de gauche à droite : ((a;b);c)) */
-    t = parse.tokenPtr;
-    while (1) {
-	Tcl_Token *c = t + 1, *ops[2];
-
-	if (t->type == TCL_TOKEN_SUB_EXPR && c->type == TCL_TOKEN_OPERATOR
-		&& c->size == 1 && c->start[0] == ';'
-		&& SHOperands(c, t + 1 + t->numComponents, ops, 2) == 2) {
-	    if (np == 17) {
-		sh->why = "too many statements";
-		goto done;
-	    }
-	    parts[np++] = ops[1];
-	    t = ops[0];
-	    continue;
-	}
-	if (np == 17) {
-	    sh->why = "too many statements";
-	    goto done;
-	}
-	parts[np++] = t;
-	break;
+    if (parse.numTokens > 0) {
+	tree = CEParseTok(interp, parse.tokenPtr, 0, 0);
     }
-    /* (dans l'ordre : parts est à l'envers) */
-    for (k = np - 1; k >= 1; k--) {
-	Tcl_Token *s = parts[k], *c = s + 1, *ops[2];
+    if (tree == NULL) {
+	/* hors de la forme canonique : le morceau, dans le message */
+	sh->why = SH_WHY_PART;
+	sh->whyPart = Tcl_GetObjResult(interp);
+	Tcl_IncrRefCount(sh->whyPart);
+	Tcl_FreeParse(&parse);
+	Tcl_RestoreInterpState(interp, st);
+	return sh;
+    }
+    Tcl_FreeParse(&parse);
+    Tcl_RestoreInterpState(interp, st);
+    Tcl_IncrRefCount(tree);
+    if (!SHFlatSemi(tree, parts, 17, &np)) {
+	sh->why = "too many statements";
+	goto done;
+    }
+    for (k = 0; k < np - 1; k++) {
+	Tcl_Obj **ev;
+	Tcl_Size n;
 	int pat, val;
 
-	sh->scope = sh->nnode;
-	if (!(c->type == TCL_TOKEN_OPERATOR && c->size == 1
-		&& c->start[0] == '='
-		&& SHOperands(c, s + 1 + s->numComponents, ops, 2) == 2)
-		|| (pat = SHPattern(sh, ops[0], 0)) < 0) {
-	    SHFail(sh, SH_WHY_STMT, s->start, s->size);
+	sh->scope = k;
+	if (Tcl_ListObjGetElements(NULL, parts[k], &n, &ev) != TCL_OK
+		|| n != 3 || strcmp(Tcl_GetString(ev[1]), "=") != 0
+		|| (pat = SHPatternTree(interp, sh, ev[0], 0)) < 0) {
+	    SHFailTree(interp, sh, SH_WHY_STMT, parts[k]);
 	    goto done;
 	}
-	if ((val = SHExpr(interp, sh, ops[1])) < 0) {
+	if ((val = SHFromTree(interp, sh, ev[2], 0)) < 0) {
 	    if (sh->why == NULL) {
-		SHFail(sh, SH_WHY_STMT, s->start, s->size);
+		SHFailTree(interp, sh, SH_WHY_STMT, parts[k]);
 	    }
 	    goto done;
 	}
 	sh->stmtPat[sh->nstmt] = pat;
 	sh->stmtVal[sh->nstmt] = val;
-	sh->stmtText[sh->nstmt] = Tcl_NewStringObj(s->start, s->size);
+	sh->stmtText[sh->nstmt] = SHTreeText(interp, parts[k], 0);
 	Tcl_IncrRefCount(sh->stmtText[sh->nstmt]);
 	sh->nstmt++;
     }
-    sh->scope = sh->nnode;
-    if ((sh->result = SHExpr(interp, sh, parts[0])) >= 0) {
+    sh->scope = np - 1;
+    if ((sh->result = SHFromTree(interp, sh, parts[np - 1], 0)) >= 0) {
 	sh->ok = 1;
     }
   done:
-    Tcl_FreeParse(&parse);
+    Tcl_DecrRefCount(tree);
     return sh;
 }
 
@@ -30824,11 +30991,11 @@ CENode(Tcl_Obj *l, const char *op, Tcl_Size oplen, Tcl_Obj *r)
 static Tcl_Obj *CEParseTok(Tcl_Interp *interp, Tcl_Token *t, int bare,
 	int depth);
 static int CEFormatArgs(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out,
-	int depth);
+	int bare, int depth);
 
 /* la chaîne de « , » de n opérandes ({} s'il n'y en a pas) */
 static Tcl_Obj *
-CEChain(Tcl_Interp *interp, Tcl_Token **ops, int n, int depth)
+CEChain(Tcl_Interp *interp, Tcl_Token **ops, int n, int bare, int depth)
 {
     Tcl_Obj *acc;
     int k;
@@ -30836,11 +31003,11 @@ CEChain(Tcl_Interp *interp, Tcl_Token **ops, int n, int depth)
     if (n == 0) {
 	return Tcl_NewObj();
     }
-    if ((acc = CEParseTok(interp, ops[0], 0, depth + 1)) == NULL) {
+    if ((acc = CEParseTok(interp, ops[0], bare, depth + 1)) == NULL) {
 	return NULL;
     }
     for (k = 1; k < n; k++) {
-	Tcl_Obj *r = CEParseTok(interp, ops[k], 0, depth + 1);
+	Tcl_Obj *r = CEParseTok(interp, ops[k], bare, depth + 1);
 
 	if (r == NULL) {
 	    Tcl_DecrRefCount(Tcl_NewListObj(1, &acc));
@@ -30951,7 +31118,8 @@ CEParseTok(Tcl_Interp *interp, Tcl_Token *t, int bare, int depth)
 	return CEError(interp, "unexpected tokens", t->start, t->size);
     }
     if (c->size == 1 && c->start[0] == '(') {
-	Tcl_Obj *el = CEChain(interp, ops, n, depth);
+	/* (un motif d'affectation : ses noms nus) */
+	Tcl_Obj *el = CEChain(interp, ops, n, bare, depth);
 
 	return (el == NULL) ? NULL : CENode(Tcl_NewObj(), "()", 2, el);
     }
@@ -30980,7 +31148,8 @@ CEParseTok(Tcl_Interp *interp, Tcl_Token *t, int bare, int depth)
 	int isAssign = (c->size == 1 && c->start[0] == '=');
 	int isIs = (c->size == 2 && memcmp(c->start, "is", 2) == 0);
 
-	if ((l = CEParseTok(interp, ops[0], isAssign, depth + 1)) == NULL) {
+	if ((l = CEParseTok(interp, ops[0], isAssign || isIs, depth + 1))
+		== NULL) {
 	    return NULL;
 	}
 	Tcl_IncrRefCount(l);
@@ -31000,7 +31169,7 @@ CEParseTok(Tcl_Interp *interp, Tcl_Token *t, int bare, int depth)
     }
     if (CEIsName(c->start, c->size, 0)) {
 	/* une fonction (le nom de l'opérateur), ses arguments */
-	Tcl_Obj *args = CEChain(interp, ops, n, depth);
+	Tcl_Obj *args = CEChain(interp, ops, n, 0, depth);
 
 	return (args == NULL) ? NULL
 		: CENode(Tcl_NewObj(), c->start, c->size, args);
@@ -31138,7 +31307,7 @@ CEFormat(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out, int bare, int depth)
 	/* unaire, appel, liste */
 	if (ol == 2 && strcmp(op, "()") == 0) {
 	    Tcl_AppendToObj(out, "(", 1);
-	    if (CEFormatArgs(interp, ev[2], out, depth) != TCL_OK) {
+	    if (CEFormatArgs(interp, ev[2], out, bare, depth) != TCL_OK) {
 		return TCL_ERROR;
 	    }
 	    Tcl_AppendToObj(out, ")", 1);
@@ -31154,7 +31323,7 @@ CEFormat(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out, int bare, int depth)
 	}
 	if (CEIsName(op, ol, 0)) {
 	    Tcl_AppendPrintfToObj(out, "%s(", op);
-	    if (CEFormatArgs(interp, ev[2], out, depth) != TCL_OK) {
+	    if (CEFormatArgs(interp, ev[2], out, 0, depth) != TCL_OK) {
 		return TCL_ERROR;
 	    }
 	    Tcl_AppendToObj(out, ")", 1);
@@ -31188,8 +31357,8 @@ CEFormat(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out, int bare, int depth)
     } else if (CEIsBinOp(op, ol) && strcmp(op, ",") != 0
 	    && strcmp(op, ":") != 0) {
 	Tcl_AppendToObj(out, "(", 1);
-	if (CEFormat(interp, ev[0], out, strcmp(op, "=") == 0, depth + 1)
-		!= TCL_OK) {
+	if (CEFormat(interp, ev[0], out, strcmp(op, "=") == 0
+		|| strcmp(op, "is") == 0, depth + 1) != TCL_OK) {
 	    return TCL_ERROR;
 	}
 	Tcl_AppendPrintfToObj(out, " %s ", op);
@@ -31207,7 +31376,8 @@ CEFormat(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out, int bare, int depth)
 
 /* les arguments (ou éléments) : la chaîne de « , », séparés par ", " */
 static int
-CEFormatArgs(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out, int depth)
+CEFormatArgs(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out, int bare,
+	int depth)
 {
     Tcl_Obj **ev;
     Tcl_Size n;
@@ -31216,13 +31386,13 @@ CEFormatArgs(Tcl_Interp *interp, Tcl_Obj *t, Tcl_Obj *out, int depth)
 	return TCL_ERROR;
     }
     if (n == 3 && strcmp(Tcl_GetString(ev[1]), ",") == 0) {
-	if (CEFormatArgs(interp, ev[0], out, depth + 1) != TCL_OK) {
+	if (CEFormatArgs(interp, ev[0], out, bare, depth + 1) != TCL_OK) {
 	    return TCL_ERROR;
 	}
 	Tcl_AppendToObj(out, ", ", 2);
-	return CEFormat(interp, ev[2], out, 0, depth + 1);
+	return CEFormat(interp, ev[2], out, bare, depth + 1);
     }
-    return CEFormat(interp, t, out, 0, depth + 1);
+    return CEFormat(interp, t, out, bare, depth + 1);
 }
 
 /* ::tcl::expr::literal VALEUR : la feuille d'une valeur, protégée
