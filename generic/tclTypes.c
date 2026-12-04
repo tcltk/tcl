@@ -28428,6 +28428,74 @@ SLInputOf(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, Tcl_Size arg,
 	Tcl_Size i = 0;
 	char *q;
 
+	if (tp->kind == TCLT_PRODUCT && plen > 0
+		&& (size_t) plen < sizeof(buf)) {
+	    /* v18m : un produit ({cplx}z : z(re)) : en objets, ses champs
+	     * par leur position, niveau par niveau */
+	    TclType *t = tp;
+
+	    memcpy(buf, path, (size_t) plen);
+	    buf[plen] = '\0';
+	    names[nn++] = buf;
+	    for (q = buf; *q; q++) {
+		if (*q == '.') {
+		    if (nn == 16) {
+			return -1;
+		    }
+		    *q = '\0';
+		    names[nn++] = q + 1;
+		}
+	    }
+	    in.lay = NULL;
+	    in.npix = 0;
+	    for (k = 0; k < nn; k++) {
+		Tcl_Size j = 0;
+
+		if (t->kind == TCLT_PRODUCT) {
+		    for (j = 0; j < t->nfields; j++) {
+			if (strcmp(Tcl_GetString(t->fields[j].name), names[k])
+				== 0) {
+			    break;
+			}
+		    }
+		    if (j == t->nfields) {
+			return -1;
+		    }
+		    in.pix[in.npix++] = j;
+		    t = t->fields[j].type;
+		} else if (t->kind == TCLT_LIST) {
+		    const char *z = names[k];
+
+		    if (!isdigit(UCHAR(*z)) || (z[0] == '0' && z[1] != '\0')) {
+			return -1;
+		    }
+		    for (; *z; z++) {
+			if (!isdigit(UCHAR(*z)) || j > 100000000) {
+			    return -1;
+			}
+			j = j * 10 + (*z - '0');
+		    }
+		    if (t->arity > 0 && j >= t->arity) {
+			return -1;
+		    }
+		    in.pix[in.npix++] = j;
+		    t = t->elem;
+		} else {
+		    return -1;
+		}
+		if (t == NULL) {
+		    return -1;
+		}
+	    }
+	    if (t->kind != TCLT_DOUBLE) {
+		return -1;
+	    }
+	    in.cell = 1;
+	    in.path = (char *) Tcl_Alloc((size_t) plen + 1);
+	    memcpy(in.path, path, (size_t) plen);
+	    in.path[plen] = '\0';
+	    goto add;
+	}
 	if (tp->kind != TCLT_LIST || tp->elem == NULL
 		|| plen == 0 || (size_t) plen >= sizeof(buf)) {
 	    return -1;
@@ -28529,6 +28597,7 @@ SLInputOf(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, Tcl_Size arg,
 	memcpy(in.path, path, (size_t) plen);
 	in.path[plen] = '\0';
     }
+  add:
     if (p->nin == p->capIn) {
 	p->capIn = p->capIn ? 2 * p->capIn : 16;
 	p->in = (SLInput *) Tcl_Realloc(p->in, p->capIn * sizeof(SLInput));

@@ -1703,3 +1703,11 @@ ligne en cases dans sa case) ; un résultat qui n'est pas en cases est fait en l
 doubles, puis passe par le même retour typé que le corps ordinaire (même texte, même type,
 même rangement). Le gain y est moindre, le retour typé repassant par le texte : produit 3×3
 en objets 5,1 → 3,2 µs ; en cases 6,4 → 1,6 µs.
+Un paramètre peut aussi être un **produit** de flottants (`{cplx}z` avec
+`type def cplx {{double}re; {double}im}`), lu par ses champs : `(a,b) = $z`, ou `$p(a.re)`
+pour un produit de produits.
+
+Exemples : `exemples/ligne_droite/formules.tcl` — complexes, quaternions (produit de
+Hamilton, matrice de rotation), inverse 3×3 par la comatrice, et la déformation d'un solide
+(Green-Lagrange, loi de Hooke, invariants et von Mises), chacun comparé à la même formule en
+Tcl ordinaire (`lassign`, `expr`, `list`), au bit près.
