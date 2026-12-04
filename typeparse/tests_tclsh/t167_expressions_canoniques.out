@@ -69,6 +69,10 @@ literal {} -> {} -> 1 / 1
 {{a b}} eq x : 1 leaf "x" is not a canonical operand
 {${a}}junk + 1 : 1 list element in braces followed by "junk" instead of space
 1 + {"[exit]"} : 0 (1 + "[exit]")
-== défaut de la TIP 759 (antérieur) : une expression qui commence par [( 
-  expr {[( $a + 1 )] * 2} = 6 (attendu 12 ; avec un blanc devant : 12)
-  sa forme canonique : ("[( $a + 1 )]" * 2) = 12
+== une expression qui commence par [( (défaut de la TIP 759 corrigé : noyau/expr-raccourci-en-tete.patch)
+  expr {[( $a + 1 )] * 2} = 12 ; forme canonique ("[( $a + 1 )]" * 2) = 12
+  expr {[(1)] + 5} = 6 ; forme canonique ("[(1)]" + 5) = 6
+  expr {[( 2 )] ** [( 3 )]} = 8 ; forme canonique ("[( 2 )]" ** "[( 3 )]") = 8
+  expr {[( $a )]} = 5 ; forme canonique "[( $a )]" = 5
+  1 missing operand at _@_
+  x6y v=10 3

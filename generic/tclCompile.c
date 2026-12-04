@@ -2740,7 +2740,13 @@ TclCompileTokens(
 		Tcl_DStringFree(&textBuffer);
 	    }
 	    envPtr->line += adjust;
-	    TclCompileExpr(interp,  tokenPtr->start, tokenPtr->size, envPtr, 0);
+	    /*
+	     * The token is [( ... )]: the expression is ( ... ), between the
+	     * brackets (as TclSubstTokens evaluates it). ParseExpr no longer
+	     * guesses the inline context from a leading [( (TIP 764 fix).
+	     */
+	    TclCompileExpr(interp, tokenPtr->start + 1, tokenPtr->size - 2,
+		    envPtr, 0);
 	    envPtr->line -= adjust;
 	    numObjsToConcat++;
 	    break;

@@ -353,12 +353,17 @@ autres :
   D'abord les nombres étaient normalisés (`0x10` → `16`) : faux, le fuzz l'a montré (`eq`,
   `ni`, une liste rendent le texte) ; un nombre garde son texte. Fuzz `fzce` (local) : 12 000
   expressions, aller-retour exact, même valeur. t167.
-* **Défaut de la TIP 759 trouvé (antérieur, aussi dans la v18m du matin)** : `Tcl_ParseExpr`
-  prend toute expression qui commence par `[(` pour la mesure d'un raccourci dans un mot
-  (`ParseTokens`) : pas de jetons, et `expr {[( $a + 1 )] * 2}` vaut 6 au lieu de 12
-  (`expr {[(1)] + 5}` : 1 ; `expr {[(1)] + }` : pas d'erreur). Avec un blanc devant, juste.
-  `::tcl::expr::parse` contourne (relit entre parenthèses). À corriger dans la TIP 759 : la
-  mesure devrait passer par un drapeau ou une fonction à part, pas par l'entrée publique.
+* **Défaut de la TIP 759 corrigé** (trouvé et corrigé le 4 décembre, « Oui, corrige ce bug
+  d'abord » ; antérieur, aussi dans la v18m du 3 décembre) : `ParseExpr` devinait le contexte
+  de substitution `[( … )]` d'un mot (`ParseTokens`) d'après le texte : toute expression qui
+  commençait par `[(` était lue comme cette mesure. `expr {[( $a + 1 )] * 2}` valait 6 au lieu
+  de 12, `expr {[(1)] + 5}` 1, `expr {[(1)] + }` sans erreur ; `Tcl_ParseExpr` ne rendait pas
+  de jetons. Patch `noyau/expr-raccourci-en-tete.patch` : le contexte est demandé
+  (`PARSE_EXPR_INLINE`, bit de `parseOnly`) par une entrée interne, `TclParseExprInline`
+  (tclInt.h), qu'appelle `ParseTokens` ; `Tcl_ParseExpr` et la compilation ne le devinent
+  plus ; `TclCompileTokens` compile le jeton `[( … )]` entre ses crochets (comme
+  `TclSubstTokens`), sans quoi il se recompilait lui-même sans fin. Tests du noyau complets :
+  51 095, seuls les tests réseau de httpProxy échouent (environnement). t167 montre les cas.
 * *Arbre canonique des expressions* (document de l'utilisateur, « Canonical expressions »,
   novembre 2026 ; décidé le 4 décembre) : `::tcl::expr::parse` et `::tcl::expr::format` en C,
   depuis l'arbre d'expr (les jetons de `Tcl_ParseExpr`, comme le graphe de forme), arbre de

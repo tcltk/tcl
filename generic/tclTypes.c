@@ -31023,38 +31023,16 @@ ExprParseObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
 	return TCL_ERROR;
     }
     s = Tcl_GetStringFromObj(objv[1], &len);
-    {
-	/* une expression qui commence par [( : Tcl_ParseExpr la prend pour
-	 * la mesure d'un raccourci de la TIP 759 (dans un mot) et ne rend
-	 * pas de jetons ; entre parenthèses, la même expression */
-	const char *p = s;
-	Tcl_DString ds;
-
-	Tcl_DStringInit(&ds);
-	while (p < s + len && isspace(UCHAR(*p))) {
-	    p++;
-	}
-	if (s + len - p >= 2 && p[0] == '[' && p[1] == '(') {
-	    Tcl_DStringAppend(&ds, "(", 1);
-	    Tcl_DStringAppend(&ds, s, len);
-	    Tcl_DStringAppend(&ds, ")", 1);
-	}
-	if (Tcl_ParseExpr(interp, Tcl_DStringLength(&ds) ? Tcl_DStringValue(&ds)
-		: s, Tcl_DStringLength(&ds) ? Tcl_DStringLength(&ds) : len,
-		&parse) != TCL_OK) {
-	    Tcl_DStringFree(&ds);
-	    return TCL_ERROR;
-	}
-	if (parse.numTokens == 0) {
-	    Tcl_FreeParse(&parse);
-	    Tcl_DStringFree(&ds);
-	    (void) CEError(interp, "empty expression", s, len);
-	    return TCL_ERROR;
-	}
-	r = CEParseTok(interp, parse.tokenPtr, 0, 0);
-	Tcl_FreeParse(&parse);
-	Tcl_DStringFree(&ds);
+    if (Tcl_ParseExpr(interp, s, len, &parse) != TCL_OK) {
+	return TCL_ERROR;
     }
+    if (parse.numTokens == 0) {
+	Tcl_FreeParse(&parse);
+	(void) CEError(interp, "empty expression", s, len);
+	return TCL_ERROR;
+    }
+    r = CEParseTok(interp, parse.tokenPtr, 0, 0);
+    Tcl_FreeParse(&parse);
     if (r == NULL) {
 	return TCL_ERROR;
     }

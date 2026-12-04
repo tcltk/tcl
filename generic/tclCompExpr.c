@@ -582,6 +582,9 @@ static void		ConvertTreeToTokens(const char *start, Tcl_Size numBytes,
 			    Tcl_Parse *parsePtr);
 static int		ExecConstantExprTree(Tcl_Interp *interp, OpNode *nodes,
 			    int index, Tcl_Obj * const **litObjvPtr);
+/* ParseExpr's parseOnly: bit 0, parse only; PARSE_EXPR_INLINE, the inline
+ * substitution context [( ... )] of a word (TIP 759). */
+#define PARSE_EXPR_INLINE 2
 static int		ParseExpr(Tcl_Interp *interp, const char *start,
 			    Tcl_Size numBytes, OpNode **opTreePtr,
 			    Tcl_Obj *litList, Tcl_Obj *funcList,
@@ -978,7 +981,15 @@ ParseExpr(
     const char *tupleEnd = NULL; /* matching ')' of a destructuring assignment target */
     Tcl_Size originalLength=numBytes;
     
-    if(start[0] == '[' && start[1] == '(' ) {
+    /*
+     * TIP 759: the inline substitution context [( ... )] is asked for by
+     * the caller (PARSE_EXPR_INLINE, TclParseExprInline from ParseTokens),
+     * never guessed from the text: an expression may itself begin with
+     * [( ... )], as in [( $a + 1 )] * 2.
+     */
+
+    if ((parseOnly & PARSE_EXPR_INLINE)
+	    && numBytes > 1 && start[0] == '[' && start[1] == '(') {
 	// TIP759 ARITHMETIC Expression inline SUBSTITUTION context
 	substExpressionContext=1;
 	start++; //skip the open bracket '[', keep the parenthese
@@ -1500,7 +1511,7 @@ ParseExpr(
 	    tokenPtr = parsePtr->tokenPtr + wordIndex;
 	    tokenPtr->size = scanned;
 	    tokenPtr->numComponents = parsePtr->numTokens - wordIndex - 1;
-	    if (!parseOnly && ((lexeme == QUOTED) || (lexeme == BRACED))) {
+	    if (!(parseOnly & 1) && ((lexeme == QUOTED) || (lexeme == BRACED))) {
 		/*
 		 * When this expression is destined to be compiled, and a
 		 * braced or quoted word within an expression is known at
@@ -2473,19 +2484,62 @@ Tcl_ParseExpr(
 
     TclParseInit(interp, start, numBytes, parsePtr);
     if (code == TCL_OK) {
-	if(numBytes> 1 && start[0] == '[' && start[1] == '(' ) {
-	    /* TIP759 : Inlined ARITHMETIC SUBSTITUTION Context : 
-	     * transfert the command size to parseToken. */
-	    parsePtr->commandSize = exprParsePtr->commandSize;
-	} else {
-	    ConvertTreeToTokens(start, numBytes,
-		   opTree, exprParsePtr->tokenPtr, parsePtr);
-	}
+	ConvertTreeToTokens(start, numBytes,
+		opTree, exprParsePtr->tokenPtr, parsePtr);
     } else {
 	parsePtr->term = exprParsePtr->term;
 	parsePtr->errorType = exprParsePtr->errorType;
     }
 
+    Tcl_FreeParse(exprParsePtr);
+    TclStackFree(interp, exprParsePtr);
+    Tcl_Free(opTree);
+    return code;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * TclParseExprInline --
+ *
+ *	TIP 759: measures the inline expression substitution [( ... )] that
+ *	starts at start (the open bracket), for ParseTokens: on success,
+ *	parsePtr->commandSize is the size of ( ... ), the brackets excluded.
+ *	No tokens are returned. Tcl_ParseExpr no longer guesses this context
+ *	from the text, so that an expression may begin with [( ... )].
+ *
+ *----------------------------------------------------------------------
+ */
+
+int
+TclParseExprInline(
+    Tcl_Interp *interp,
+    const char *start,
+    Tcl_Size numBytes,
+    Tcl_Parse *parsePtr)
+{
+    int code;
+    OpNode *opTree = NULL;
+    Tcl_Obj *litList, *funcList;
+    Tcl_Parse *exprParsePtr = (Tcl_Parse *)TclStackAlloc(interp, sizeof(Tcl_Parse));
+
+    TclNewObj(litList);
+    TclNewObj(funcList);
+    if (numBytes < 0) {
+	numBytes = (start ? strlen(start) : 0);
+    }
+    code = ParseExpr(interp, start, numBytes, &opTree, litList, funcList,
+	    exprParsePtr, 1 | PARSE_EXPR_INLINE);
+    Tcl_DecrRefCount(funcList);
+    Tcl_DecrRefCount(litList);
+    TclParseInit(interp, start, numBytes, parsePtr);
+    if (code == TCL_OK) {
+	parsePtr->commandSize = exprParsePtr->commandSize;
+    } else {
+	parsePtr->term = exprParsePtr->term;
+	parsePtr->errorType = exprParsePtr->errorType;
+	parsePtr->incomplete = exprParsePtr->incomplete;
+    }
     Tcl_FreeParse(exprParsePtr);
     TclStackFree(interp, exprParsePtr);
     Tcl_Free(opTree);

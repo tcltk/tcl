@@ -37,6 +37,10 @@ foreach bad {
   {{[exit]} + 1} {{exit} + 1} {{${a}} +} {{${a}} bogus 1} {{} max} {{1 ? 2}} {{} - {[exit]}} {{{${a}} ? {1 , 2}}}
   {{{a b}} eq x} {{${a}}junk + 1} {1 + {"[exit]"}}
 } {puts "$bad : [catch {::tcl::expr::format $bad} e] $e"}
-puts "== défaut de la TIP 759 (antérieur) : une expression qui commence par \[( "
-puts "  expr {\[( \$a + 1 )\] * 2} = [expr {[( $a + 1 )] * 2}] (attendu 12 ; avec un blanc devant : [expr { [( $a + 1 )] * 2}])"
-puts "  sa forme canonique : [::tcl::expr::format [::tcl::expr::parse {[( $a + 1 )] * 2}]] = [expr [::tcl::expr::format [::tcl::expr::parse {[( $a + 1 )] * 2}]]]"
+puts "== une expression qui commence par \[( (défaut de la TIP 759 corrigé : noyau/expr-raccourci-en-tete.patch)"
+set a 5
+foreach e {{[( $a + 1 )] * 2} {[(1)] + 5} {[( 2 )] ** [( 3 )]} {[( $a )]}} {
+    puts "  expr {$e} = [expr $e] ; forme canonique [::tcl::expr::format [::tcl::expr::parse $e]] = [expr [::tcl::expr::format [::tcl::expr::parse $e]]]"
+}
+puts "  [catch {expr {[(1)] + }} e] [lindex [split $e \n] 0]"
+puts "  [list "x[( $a + 1 )]y" [subst {v=[( $a*2 )]}] [string length [( $a + 100 )]]]"

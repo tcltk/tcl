@@ -1238,7 +1238,7 @@ ParseTokens(
 	    Tcl_Parse *exprParsePtr;
 	    
 	    exprParsePtr =(Tcl_Parse *)TclStackAlloc(parsePtr->interp, sizeof(Tcl_Parse));
-	    if (Tcl_ParseExpr(parsePtr->interp, src, numBytes, exprParsePtr) != TCL_OK) {
+	    if (TclParseExprInline(parsePtr->interp, src, numBytes, exprParsePtr) != TCL_OK) {
 		parsePtr->errorType = exprParsePtr->errorType;
 		parsePtr->term = exprParsePtr->term;
 		parsePtr->incomplete = exprParsePtr->incomplete;
