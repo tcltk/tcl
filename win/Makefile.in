@@ -390,6 +390,10 @@ GENERIC_OBJS = \
 	tclTypeVectorize.$(OBJEXT) \
 	tclTypeStraight.$(OBJEXT) \
 	tclTypeExprTree.$(OBJEXT) \
+	tclTypeAlgebraic.$(OBJEXT) \
+	tclTypeFamily.$(OBJEXT) \
+	tclTypeCmd.$(OBJEXT) \
+	tclTypeCompile.$(OBJEXT) \
 	tclTypedVar.$(OBJEXT) \
 	tclTypePath.$(OBJEXT) \
 	tclVarRef.$(OBJEXT) \

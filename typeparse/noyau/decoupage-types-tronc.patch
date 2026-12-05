@@ -1,0 +1,31 @@
+diff -ru a/unix/Makefile.in b/unix/Makefile.in
+--- a/unix/Makefile.in	2026-12-05 21:38:13.451162272 +0100
++++ b/unix/Makefile.in	2026-12-05 21:38:13.453022677 +0100
+@@ -318,7 +318,7 @@
+ 	tclStrToD.o tclThread.o \
+ 	tclThreadAlloc.o tclThreadJoin.o tclThreadStorage.o tclStubInit.o \
+ 	tclTimer.o tclTrace.o tclUtf.o tclUtil.o tclVar.o tclZlib.o \
+-	tclTypes.o tclTypeParse.o tclTypeGeneric.o tclAnnotObj.o tclAnnotNotes.o tclTypeCompact.o tclTypeCollections.o tclTypeRegisterOps.o tclTypeBinary.o tclTypeProc.o tclTypeMap.o tclTypeVectorize.o tclTypeStraight.o tclTypeExprTree.o tclTypedVar.o \
++	tclTypes.o tclTypeParse.o tclTypeGeneric.o tclAnnotObj.o tclAnnotNotes.o tclTypeCompact.o tclTypeCollections.o tclTypeRegisterOps.o tclTypeBinary.o tclTypeProc.o tclTypeMap.o tclTypeVectorize.o tclTypeStraight.o tclTypeExprTree.o tclTypeAlgebraic.o tclTypeFamily.o tclTypeCmd.o tclTypeCompile.o tclTypedVar.o \
+ 	tclTypePath.o tclVarRef.o \
+ 	tclTomMathInterface.o tclZipfs.o
+ 
+@@ -1594,6 +1594,18 @@
+ tclTypeExprTree.o: $(GENERIC_DIR)/tclTypeExprTree.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclTypesLocal.h
+ 	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeExprTree.c
+ 
++tclTypeAlgebraic.o: $(GENERIC_DIR)/tclTypeAlgebraic.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclTypesLocal.h
++	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeAlgebraic.c
++
++tclTypeFamily.o: $(GENERIC_DIR)/tclTypeFamily.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclTypesLocal.h
++	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeFamily.c
++
++tclTypeCmd.o: $(GENERIC_DIR)/tclTypeCmd.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclTypesLocal.h
++	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeCmd.c
++
++tclTypeCompile.o: $(GENERIC_DIR)/tclTypeCompile.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclTypesLocal.h
++	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeCompile.c
++
+ tclTypeParse.o: $(GENERIC_DIR)/tclTypeParse.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h
+ 	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeParse.c
+ 

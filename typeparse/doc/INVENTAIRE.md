@@ -288,6 +288,17 @@ valgrind sur douze tests, tests du cœur (proc*, for, foreach, lmap, compile, ex
 oo : 3 096, 0 échec) ; instructions sur huit tests des optimisations : de +0,01 % à
 +0,14 %. Reste dans `tclTypePath.c` : le pas sur les bits (pour `tclTypeBinary.c`).
 
+Fait (5 décembre, soir) : le reste de `tclTypes.c` par notion, fonction par fonction :
+`tclTypeAlgebraic.c` (1 565 lignes : sommes et produits ensemble — l'utilisateur, « mettre
+ensemble somme et produit », et le nom), `tclTypeFamily.c` (1 454 : cast, conversions,
+familles, entrée des bibliothèques externes), `tclTypeCmd.c` (2 333 : la commande `type`),
+`tclTypeCompile.c` (660 : `is`, `declare`, déclarations compilées, tuples). `tclTypes.c`
+garde 2 708 lignes : registre, espaces de noms, interning, constructeurs anonymes,
+inclusion et validation génériques, résolution, initialisation. 25 statiques de plus
+renommés. Vérifié : 152 tests, cinq fuzzers, valgrind sur douze tests, tests du cœur
+(3 451, 0 échec) ; instructions : +0,07 % sur les tests des sommes et des produits (un
+coût fixe au démarrage, ~25 000 instructions).
+
 
 1. Valider cet inventaire (§ 7 validé le 5 décembre à midi).
 2. TIP 1 : `tclAnnotNotes.c`, puis `tclAnnotObj.c` réduit : `tclTypeCompact.c`,
@@ -296,9 +307,11 @@ oo : 3 096, 0 échec) ; instructions sur huit tests des optimisations : de +0,01
 4. TIP 4 : `tclTypeProc.c` (fait).
 5. Optimisations : `tclTypeMap.c`, `tclTypeVectorize.c`, `tclTypeStraight.c` (faits) ;
    `tclTypeExprTree.c` (fait, en attente du patch 9).
-6. TIP 2 : le reste de `tclTypes.c` par notion (`tclTypeCmd.c`, `tclTypeFamily.c`,
-   `tclTypeCollections.c`, `tclTypeCompile.c`, `tclTypeRegisterOps.c`, puis sommes et
-   produits).
+6. TIP 2 (fait) : le reste de `tclTypes.c` par notion : `tclTypeCmd.c`, `tclTypeFamily.c`,
+   `tclTypeCompile.c`, `tclTypeAlgebraic.c` (sommes et produits) ; `tclTypeCollections.c`
+   et `tclTypeRegisterOps.c` (depuis `tclAnnotObj.c`). L'entrée des bibliothèques
+   externes (`TclTypesRegisterOps`, `Ext*`) est restée dans `tclTypeFamily.c` : à
+   rapprocher de `tclTypeRegisterOps.c`.
 7. À chaque étape : construction sans avertissement, les tests, les fuzzers, valgrind ;
    aucun changement de comportement.
 8. Étape à part : les deux enveloppes (§ 7), les accesseurs (annotation, type, contenu) et

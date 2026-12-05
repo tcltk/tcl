@@ -79,3 +79,5 @@ decoupage-collections.patch
 decoupage-collections-win.patch
 decoupage-types.patch
 decoupage-types-win.patch
+decoupage-types-tronc.patch
+decoupage-types-tronc-win.patch

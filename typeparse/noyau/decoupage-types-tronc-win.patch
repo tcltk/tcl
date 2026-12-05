@@ -1,0 +1,14 @@
+diff -ru a/win/Makefile.in b/win/Makefile.in
+--- a/win/Makefile.in	2026-12-05 21:38:13.455578557 +0100
++++ b/win/Makefile.in	2026-12-05 21:38:13.457416275 +0100
+@@ -390,6 +390,10 @@
+ 	tclTypeVectorize.$(OBJEXT) \
+ 	tclTypeStraight.$(OBJEXT) \
+ 	tclTypeExprTree.$(OBJEXT) \
++	tclTypeAlgebraic.$(OBJEXT) \
++	tclTypeFamily.$(OBJEXT) \
++	tclTypeCmd.$(OBJEXT) \
++	tclTypeCompile.$(OBJEXT) \
+ 	tclTypedVar.$(OBJEXT) \
+ 	tclTypePath.$(OBJEXT) \
+ 	tclVarRef.$(OBJEXT) \

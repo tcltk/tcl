@@ -339,6 +339,10 @@ COREOBJS = \
 	$(TMP_DIR)\tclTypeVectorize.obj \
 	$(TMP_DIR)\tclTypeStraight.obj \
 	$(TMP_DIR)\tclTypeExprTree.obj \
+	$(TMP_DIR)\tclTypeAlgebraic.obj \
+	$(TMP_DIR)\tclTypeFamily.obj \
+	$(TMP_DIR)\tclTypeCmd.obj \
+	$(TMP_DIR)\tclTypeCompile.obj \
 	$(TMP_DIR)\tclTypedVar.obj \
 	$(TMP_DIR)\tclTypePath.obj \
 	$(TMP_DIR)\tclVarRef.obj \

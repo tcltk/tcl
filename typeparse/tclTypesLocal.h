@@ -358,10 +358,24 @@ typedef struct TclTypedSig {
 
 MODULE_SCOPE TypeData *
 TclTypeGetData(Tcl_Interp *interp);
+MODULE_SCOPE char *
+TclTypeDupStr(const char *s, Tcl_Size len);
+MODULE_SCOPE TclType *
+TclTypeNewType(TypeData *d, TclTypeKind kind, const char *name);
 MODULE_SCOPE void
 TclTypeLambdasFlush(TypeData *d);
 MODULE_SCOPE const char *
 TclTypeMemberName(const TclType *tp, Tcl_Size i);
+MODULE_SCOPE int
+TclTypeLiteralFits(Tcl_Obj *literal, const TclType *tp);
+MODULE_SCOPE int
+TclTypeVariantIncludesType(const TclTypeField *fa, const TclType *b, int depth);
+MODULE_SCOPE int
+TclTypeIncludesD(const TclType *a, const TclType *b, int depth);
+MODULE_SCOPE int
+TclTypeVariantIncludes(const TclTypeField *fa, const TclTypeField *fb);
+MODULE_SCOPE int
+TclTypeIsIntegerValue(Tcl_Obj *v);
 MODULE_SCOPE int
 TclTypePopcountCmd(
     TCL_UNUSED(void *),
@@ -374,12 +388,36 @@ TclTypeBitlenCmd(
     Tcl_Interp *interp,
     Tcl_Size objc,
     Tcl_Obj *const objv[]);
+MODULE_SCOPE int
+TclTypeVariantAccepts(const TclTypeField *f, Tcl_Obj *v, const ValGuard *up);
+MODULE_SCOPE void
+TclTypeSumFormError(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *value);
+MODULE_SCOPE int
+TclTypeValidateG(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *value,
+	int variantHint, int *variantOut, const ValGuard *up);
+MODULE_SCOPE int
+TclTypeInhabited(const TclType *tp, const TclType **stack, int depth);
+MODULE_SCOPE int
+TclTypeDuplicateName(const TclTypeField *fields, Tcl_Size n);
+MODULE_SCOPE void
+TclTypeSortVariants(TclTypeField *f, Tcl_Size n);
 MODULE_SCOPE Tcl_Obj *
 TclTypeFindRule(TypeData *d, const char *from, const char *to);
+MODULE_SCOPE const TclTypesOpsApi tclTypeTypesOpsApi;
+MODULE_SCOPE int
+TclTypesTypeIncludes(const TclType *u, const TclType *t, int depth);
+MODULE_SCOPE TclType *
+TclTypeParseTypeOrVariant(Tcl_Interp *interp, const char *tt, Tcl_Size tl);
+MODULE_SCOPE int
+TclTypeParsesQuietly(Tcl_Interp *interp, const char *tt, Tcl_Size tl);
 MODULE_SCOPE Tcl_Size
 TclTypeSumLiteralIndex(const TclType *tp, Tcl_Obj *name);
 MODULE_SCOPE int
+TclTypeHasVariantRule(Tcl_Interp *interp, TclType *sum, int from, int to);
+MODULE_SCOPE int
 TclTypeCCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]);
+MODULE_SCOPE void
+TclTypeCopyInto(TclType *into, const TclType *res);
 MODULE_SCOPE int
 TclTypeLinkRepr(
     Tcl_Interp *interp,
@@ -411,6 +449,10 @@ MODULE_SCOPE int
 TclTypeBinaryCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]);
 MODULE_SCOPE Tcl_Size
 TclTypeLocalWords(Tcl_Obj *word, Tcl_Obj **words, Tcl_Obj **subject, TclObjVec *keep);
+MODULE_SCOPE int
+TclTypeMayOverlap(const TclType *a, const TclType *b, int depth);
+MODULE_SCOPE int
+TclTypeCanonDisjoint(const TclType *a, const TclType *b);
 MODULE_SCOPE void
 TclTypeDefText(const TclType *tp, int top, Tcl_DString *ds);
 MODULE_SCOPE const MapFuncDesc tclTypeMapFuncs[];
@@ -511,6 +553,15 @@ TclTypeVecLoopObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
 MODULE_SCOPE int
 TclTypeObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_Obj *const objv[]);
+MODULE_SCOPE int
+TclTypeIsValueTest(Tcl_Interp *interp, Tcl_Obj *typeObj, Tcl_Obj *valueObj,
+	int *resultPtr);
+MODULE_SCOPE int
+TclTypeIsValueObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[]);
+MODULE_SCOPE int
+TclTypeIsOpObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[]);
 MODULE_SCOPE Tcl_Obj *
 TclTypeScalarProductPlain(TclType *tp, Tcl_Obj *valueObj);
 MODULE_SCOPE Tcl_Obj *
@@ -521,10 +572,16 @@ TclTypeDeclareTyped(Tcl_Interp *interp, Tcl_Obj *typeObj, Tcl_Obj *valueObj,
 MODULE_SCOPE int
 TclTypeDeclareTypedTp(Tcl_Interp *interp, TclType *tp, Tcl_Obj *typeObj,
 	Tcl_Obj *valueObj, int mayOwn, Tcl_Obj **typedPtr);
+MODULE_SCOPE int
+TclTypeDeclareObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[]);
 MODULE_SCOPE Tcl_Obj *
 TclTypeDeepContent(Tcl_Obj *obj);
 MODULE_SCOPE int
 TclTypeAbiObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[]);
+MODULE_SCOPE int
+TclTypeContentObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_Obj *const objv[]);
 MODULE_SCOPE int
 TclTypeMetaCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]);

@@ -3064,3 +3064,15 @@ ajouter à la main dans `win/makefile.vc`, sous la ligne `$(TMP_DIR)\tclTypeRegi
 	$(TMP_DIR)\tclTypeVectorize.obj \
 	$(TMP_DIR)\tclTypeStraight.obj \
 	$(TMP_DIR)\tclTypeExprTree.obj \
+
+Cinquième étape (5 décembre, soir) : le reste de `tclTypes.c` se répartit par notion :
+`tclTypeAlgebraic.c` (sommes et produits), `tclTypeFamily.c` (cast, conversions, règles de
+famille), `tclTypeCmd.c` (la commande `type`), `tclTypeCompile.c` (`is`, `declare`,
+déclarations compilées, tuples). `decoupage-types-tronc.patch` et
+`decoupage-types-tronc-win.patch` (dans `ORDRE.txt`). Pour MSVC, sous la ligne
+`$(TMP_DIR)\tclTypeExprTree.obj \` :
+
+	$(TMP_DIR)\tclTypeAlgebraic.obj \
+	$(TMP_DIR)\tclTypeFamily.obj \
+	$(TMP_DIR)\tclTypeCmd.obj \
+	$(TMP_DIR)\tclTypeCompile.obj \
