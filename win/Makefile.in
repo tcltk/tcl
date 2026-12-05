@@ -384,6 +384,12 @@ GENERIC_OBJS = \
 	tclTypeCompact.$(OBJEXT) \
 	tclTypeCollections.$(OBJEXT) \
 	tclTypeRegisterOps.$(OBJEXT) \
+	tclTypeBinary.$(OBJEXT) \
+	tclTypeProc.$(OBJEXT) \
+	tclTypeMap.$(OBJEXT) \
+	tclTypeVectorize.$(OBJEXT) \
+	tclTypeStraight.$(OBJEXT) \
+	tclTypeExprTree.$(OBJEXT) \
 	tclTypedVar.$(OBJEXT) \
 	tclTypePath.$(OBJEXT) \
 	tclVarRef.$(OBJEXT) \

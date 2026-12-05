@@ -330,6 +330,15 @@ COREOBJS = \
 	$(TMP_DIR)\tclTypeGeneric.obj \
 	$(TMP_DIR)\tclAnnotObj.obj \
 	$(TMP_DIR)\tclAnnotNotes.obj \
+	$(TMP_DIR)\tclTypeCompact.obj \
+	$(TMP_DIR)\tclTypeCollections.obj \
+	$(TMP_DIR)\tclTypeRegisterOps.obj \
+	$(TMP_DIR)\tclTypeBinary.obj \
+	$(TMP_DIR)\tclTypeProc.obj \
+	$(TMP_DIR)\tclTypeMap.obj \
+	$(TMP_DIR)\tclTypeVectorize.obj \
+	$(TMP_DIR)\tclTypeStraight.obj \
+	$(TMP_DIR)\tclTypeExprTree.obj \
 	$(TMP_DIR)\tclTypedVar.obj \
 	$(TMP_DIR)\tclTypePath.obj \
 	$(TMP_DIR)\tclVarRef.obj \

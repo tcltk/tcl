@@ -1,0 +1,3977 @@
+/*
+ * tclTypeProc.c --
+ *
+ *	Les procédures typées : signatures (arguments produits, options,
+ *	variadiques, défauts calculés), dépliage, liaison des arguments,
+ *	retour typé, « type proc » et « type call ». TIP « Procédures typées ».
+ *
+ * See the file "license.terms" for information on usage and redistribution of
+ * this file, and for a DISCLAIMER OF ALL WARRANTIES.
+ */
+
+#include "tclTypesInt.h"
+#include "tclCompile.h"
+#include "tclTomMath.h"
+#include <ctype.h>
+#include <stddef.h>
+#include <math.h>
+#include "tclTypesLocal.h"
+
+static Tcl_Obj *TypeTextObj(const TclType *tp, int top);
+static Tcl_Obj *SigRecord(Tcl_Interp *interp, Proc *procPtr, int call,
+			    Tcl_Obj *pairs);
+/* --------------------------------------------------------------------
+ * v16p : procédures typées.
+ *
+ *   proc {pt}decale {{pt}p; {double}dx ?= 0; {double}dy ?= 0} {...}
+ *
+ * La liste d'arguments est un type produit : chaque champ devient une
+ * variable locale qui porte son contrat ; un défaut (?= v, ?= [cmd]) rend le
+ * champ facultatif ; à l'appel, des arguments positionnels puis des
+ * étiquettes ({dy:}3) ; un dernier champ {list.T}args reçoit le reste ; un
+ * champ {var.T}n lie n à la variable de l'appelant (upvar automatique), dont
+ * la valeur courante est vérifiée. L'annotation du nom donne le type de
+ * retour : le résultat est casté au retour normal ; une étiquette ({/v})
+ * choisit la variante d'une somme ; {T}$x sur un return n'est qu'une note
+ * locale, qui expire avec la procédure.
+ *
+ * v16q : options et drapeaux. Un champ dont le nom commence par « - » est
+ * une option, donnée au début de l'appel (jusqu'au premier mot qui n'est pas
+ * une option, ou « -- ») ; la variable locale perd le « - » ; un préfixe
+ * unique suffit (-dec pour -decreasing).
+ *   {flag}-decreasing           drapeau : la locale vaut 1 ou 0
+ *   {int}-index ?= -1           option à valeur : -index 2
+ *   {"ascii", "dictionary", {string}command}-mode ?= ascii
+ *                               options exclusives (une somme) : -ascii,
+ *                               -dictionary, -command cmd (ou -mode ascii) ;
+ *                               la locale mode reçoit le nom de la variante,
+ *                               la locale command sa valeur ; une variante
+ *                               produit {{string}cmd; {int}-depth ?= 1}command
+ *                               prend ses champs sans « - » à la suite de
+ *                               l'option, et ses champs « -x » sont des
+ *                               options qui dépendent d'elle
+ *   {triopts}-o                 un groupe : les champs du produit triopts
+ *                               sont les options (-decreasing, -index...),
+ *                               la locale o est une valeur de triopts
+ * -------------------------------------------------------------------- */
+
+static Tcl_Obj *
+TypeTextObj(const TclType *tp, int top)
+{
+    Tcl_DString ds;
+    Tcl_Obj *o;
+
+    Tcl_DStringInit(&ds);
+    TclTypeDefText(tp, top, &ds);
+    o = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
+    Tcl_DStringFree(&ds);
+    Tcl_IncrRefCount(o);
+    return o;
+}
+
+/*
+ * v17c : type canonic ?-notes? VALEUR, type parse TEXTE.
+ *
+ * La forme canonique d'une valeur typée : {T}contenu, ou {T@n1,n2}contenu
+ * avec ses notes (un ensemble : triées, sans doublon, séparées par des
+ * virgules ; dans une note, tout caractère ASCII hors lettres, chiffres, _
+ * et . s'écrit %XX). T est le texte du type (son nom s'il est nommé, sans
+ * la variante : une somme étiquetée la porte dans son contenu, une union la
+ * lit dans le sien). Le contenu est le texte canonique, reconstruit selon
+ * le type (listes, dicts, produits, sommes) et mis en forme d'un élément de
+ * liste. Une valeur seulement notée s'écrit {@notes}contenu. Avec -notes :
+ * T@notes, sans le contenu. type parse relit {…}contenu.
+ */
+
+/*
+ * v17e : type meta VALEUR. La variante du méta-type (une énumération
+ * "bare", "typed", "noted", "typednoted" : type variant la lit), notée de
+ * ce qu'on sait du type : le type résolu d'une valeur typée ; pour une
+ * valeur nue, sa représentation (le nom de son Tcl_ObjType, tel qu'il est :
+ * int, list, dict, bytearray, cmdName...), aucune pour une chaîne pure.
+ * La représentation est celle du moment, dans ce Tcl.
+ */
+int
+TclTypeMetaCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char metaDef[] =
+	    "\"bare\", \"typed\", \"noted\", \"typednoted\"";
+    TclType *mt, *vt = NULL;
+    TclMeta m;
+    Tcl_Obj *v, *res, *note = NULL;
+    int variant;
+
+    if (objc != 3) {
+	Tcl_WrongNumArgs(interp, 2, objv, "value");
+	return TCL_ERROR;
+    }
+    v = objv[2];
+    m = TclAnnotMeta(v);
+    mt = TclTypeParse(interp, metaDef, (Tcl_Size) strlen(metaDef));
+    if (mt == NULL) {
+	return TCL_ERROR;
+    }
+    variant = (m == TCL_META_BARE) ? 0 : (m == TCL_META_TYPED) ? 1
+	    : (m == TCL_META_NOTED) ? 2 : 3;
+    {
+	Tcl_Obj *mn = Tcl_NewStringObj(TclMetaName(m), TCL_AUTO_LENGTH);
+
+	Tcl_IncrRefCount(mn);		/* (TclNewAnnotated la copie) */
+	res = TclNewAnnotated(interp, mt, variant, mn);
+	Tcl_DecrRefCount(mn);
+    }
+    if (res == NULL) {
+	return TCL_ERROR;
+    }
+    if (TclAnnotInfo(v, NULL, &vt, NULL, NULL) == 1 && vt != NULL) {
+	note = TypeTextObj(vt, 0);	/* compte 1 */
+    } else if (m == TCL_META_BARE && v->typePtr != NULL) {
+	note = Tcl_NewStringObj(v->typePtr->name, TCL_AUTO_LENGTH);
+	Tcl_IncrRefCount(note);
+    }
+    if (note != NULL) {
+	Tcl_Obj *w = TclAnnotAddNote(res, note);
+
+	Tcl_DecrRefCount(note);
+	TclDiscard(res);
+	res = w;
+    }
+    Tcl_SetObjResult(interp, res);
+    return TCL_OK;
+}
+
+/* Le texte canonique du contenu v selon tp (compte 0, ou v lui-même).
+ * flags : TCL_CANON_* (v18k : DEEP, les éléments écrivent leurs notes et,
+ * sous any, leur type ; TYPE, les étiquettes des variantes). */
+static Tcl_Obj *CanonElem(const TclType *et, Tcl_Obj *e, int depth,
+	int flags);
+
+static Tcl_Obj *
+CanonContent(const TclType *tp, int variant, Tcl_Obj *v, int depth,
+	int flags)
+{
+    Tcl_Size n, i;
+    Tcl_Obj **ev, *res, *e;
+    int ev0Variant = -1, ownVariant = 0;
+
+    if (TclIsAnnotated(v)) {
+	TclType *et = NULL;
+
+	if (TclAnnotInfo(v, NULL, &et, &ev0Variant, NULL) != 1 || et == NULL
+		|| tp == NULL || TclTypeSumRoot(et) != TclTypeSumRoot(tp)) {
+	    ev0Variant = -1;		/* (v18e : S/v compte comme S) */
+	}
+	v = TCL_ANNOT_CONTENT(v);
+    }
+    if (tp == NULL || depth > 64 || TclTypeIsAny(tp)) {
+	return v;
+    }
+    switch (tp->kind) {
+    case TCLT_LIST:
+    case TCLT_DICT:
+	if (tp->binDyn != NULL || TclIsCompact(v)
+		|| Tcl_ListObjGetElements(NULL, v, &n, &ev) != TCL_OK) {
+	    return v;			/* les cases s'écrivent déjà canoniques */
+	}
+	res = Tcl_NewListObj(n, NULL);
+	for (i = 0; i < n; i++) {
+	    if (tp->kind == TCLT_DICT && (i % 2) == 0) {
+		e = ev[i];
+		if (TclIsAnnotated(e)) {
+		    e = TCL_ANNOT_CONTENT(e);
+		}
+	    } else {
+		e = CanonElem(tp->elem, ev[i], depth + 1, flags);
+	    }
+	    Tcl_ListObjAppendElement(NULL, res, e);
+	}
+	return res;
+    case TCLT_PRODUCT:
+	if (TclIsCompact(v)
+		|| Tcl_ListObjGetElements(NULL, v, &n, &ev) != TCL_OK
+		|| n != tp->nfields) {
+	    return v;
+	}
+	res = Tcl_NewListObj(n, NULL);
+	for (i = 0; i < n; i++) {
+	    e = CanonElem(tp->fields[i].type, ev[i], depth + 1, flags);
+	    Tcl_ListObjAppendElement(NULL, res, e);
+	}
+	return res;
+    case TCLT_SUM:
+	if (tp->binTag != NULL) {
+	    return v;
+	}
+	if (TclSumTagged(tp)) {
+	    Tcl_Obj *payload = NULL, *pair[2];
+
+	    variant = TclSumDecode(tp, v, &payload);
+	    if (variant < 0 || variant >= (int) tp->nfields
+		    || tp->fields[variant].type == NULL || payload == NULL
+		    || Tcl_ListObjGetElements(NULL, v, &n, &ev) != TCL_OK
+		    || n != 2) {
+		return v;		/* un littéral : lui-même */
+	    }
+	    e = CanonContent(tp->fields[variant].type, -1, payload, depth + 1,
+		    flags);
+	    pair[0] = ev[0];
+	    pair[1] = e;
+	    return Tcl_NewListObj(2, pair);
+	}
+	ownVariant = (ev0Variant >= 0);
+	if (variant < 0 && ev0Variant >= 0) {
+	    variant = ev0Variant;	/* l'élément garde sa variante */
+	}
+	if (variant < 0) {
+	    TclTypeValidate(NULL, tp, v, -1, &variant);
+	}
+	if (variant >= 0 && variant < (int) tp->nfields
+		&& tp->fields[variant].type == NULL && ownVariant && depth > 1
+		&& tp->fields[variant].literal != NULL
+		&& (flags & TCL_CANON_TYPE)) {
+	    /* v18e : un littéral dans une charge, sa variante gardée :
+	     * {/none}none (la chaîne d'étiquettes du niveau au-dessus le
+	     * reprend : {/m/none}none) ; un littéral qui n'est pas un nom
+	     * reste sa valeur */
+	    const char *lt = Tcl_GetString(tp->fields[variant].literal), *q;
+
+	    for (q = lt; *q != '\0' && TclTypeIsNameChar(*q); q++) {
+	    }
+	    if (*q == '\0' && q > lt) {
+		Tcl_Obj *one = Tcl_NewListObj(1, &v), *lab;
+
+		Tcl_IncrRefCount(one);
+		lab = Tcl_ObjPrintf("{/%s}%s", lt, Tcl_GetString(one));
+		Tcl_DecrRefCount(one);
+		return lab;
+	    }
+	}
+	if (variant < 0 || variant >= (int) tp->nfields
+		|| tp->fields[variant].type == NULL) {
+	    return v;
+	}
+	e = CanonContent(tp->fields[variant].type, -1, v, depth + 1, flags);
+	if (depth > 0 && tp->fields[variant].name != NULL
+		&& (flags & TCL_CANON_TYPE)) {
+	    /* v17z : dans une structure, l'étiquette quand la chaîne ne dit
+	     * pas la variante : {s:}5 */
+	    int dv = -1;
+
+	    TclType *pt = NULL;
+	    int nested = (TclAnnotInfo(v, NULL, &pt, NULL, NULL) == 1
+		    && pt != NULL && pt->kind == TCLT_SUM)
+		    || (ownVariant && depth > 1);	/* dans une charge */
+
+	    Tcl_IncrRefCount(e);
+	    /* v18e : une charge qui est elle-même une valeur d'une somme
+	     * (sa variante gardée) s'écrit toujours avec sa chaîne
+	     * d'étiquettes ; une étiquette dans e aussi */
+	    if (nested || (Tcl_GetString(e)[0] == '{'
+		    && Tcl_GetString(e)[1] == '/')
+		    || TclTypeValidate(NULL, tp, e, -1, &dv) != TCL_OK
+		    || dv != variant) {
+		Tcl_Obj *one = Tcl_NewListObj(1, &e), *lab;
+		const char *et = Tcl_GetString(e), *cl;
+
+		Tcl_IncrRefCount(one);
+		if (et[0] == '{' && et[1] == '/' && (cl = strchr(et, '}'))
+			!= NULL && memchr(et + 1, '{', cl - et - 1) == NULL) {
+		    /* v18e : la charge, elle-même étiquetée ({/celsius}1.0) :
+		     * une chaîne d'étiquettes, {/some/celsius}1.0 */
+		    lab = Tcl_ObjPrintf("{/%s%.*s",
+			    Tcl_GetString(tp->fields[variant].name),
+			    (int) (cl - et - 1), et + 1);
+		    Tcl_AppendToObj(lab, cl, -1);
+		} else
+		lab = Tcl_ObjPrintf("{/%s}%s",
+			Tcl_GetString(tp->fields[variant].name),
+			Tcl_GetString(one));
+		Tcl_DecrRefCount(one);
+		Tcl_DecrRefCount(e);
+		return lab;
+	    }
+	    e->refCount--;		/* (rendu sans référence) */
+	}
+	return e;
+    case TCLT_INT:
+    case TCLT_DOUBLE:
+	e = TclTypeNormalizeContent((TclType *) tp, v);
+	return (e != NULL) ? e : v;	/* un élément seulement noté */
+    default:
+	return v;
+    }
+}
+
+static void
+CanonNote(const char *s, Tcl_DString *ds)
+{
+    const unsigned char *p;
+    char buf[4];
+
+    for (p = (const unsigned char *) s; *p; p++) {
+	if (isalnum(*p) || *p == '_' || *p == '.' || *p >= 0x80) {
+	    Tcl_DStringAppend(ds, (const char *) p, 1);
+	} else {
+	    snprintf(buf, sizeof(buf), "%%%02X", *p);
+	    Tcl_DStringAppend(ds, buf, 3);
+	}
+    }
+}
+
+static int
+CanonNoteCmp(const void *a, const void *b)
+{
+    return strcmp(Tcl_GetString(*(Tcl_Obj *const *) a),
+	    Tcl_GetString(*(Tcl_Obj *const *) b));
+}
+
+/*
+ * v18k : les notes de val en texte canonique (triées, sans doublon, codées
+ * %XX), ajoutées à ds ; rend leur nombre.
+ */
+static Tcl_Size
+AppendCanonNotes(Tcl_Interp *interp, Tcl_Obj *val, Tcl_DString *ds)
+{
+    Tcl_Obj *notes = TclAnnotNoteList(interp, val), **nv, **sorted;
+    Tcl_Size nn = 0, i, k = 0;
+
+    Tcl_IncrRefCount(notes);
+    Tcl_ListObjGetElements(NULL, notes, &nn, &nv);
+    if (nn > 0) {
+	sorted = (Tcl_Obj **) Tcl_Alloc(nn * sizeof(Tcl_Obj *));
+	memcpy(sorted, nv, nn * sizeof(Tcl_Obj *));
+	qsort(sorted, nn, sizeof(Tcl_Obj *), CanonNoteCmp);
+	for (i = 0; i < nn; i++) {
+	    if (i > 0 && strcmp(Tcl_GetString(sorted[i]),
+		    Tcl_GetString(sorted[i - 1])) == 0) {
+		continue;		/* un ensemble */
+	    }
+	    if (k++ > 0) {
+		Tcl_DStringAppend(ds, ",", 1);
+	    }
+	    CanonNote(Tcl_GetString(sorted[i]), ds);
+	}
+	Tcl_Free(sorted);
+    }
+    Tcl_DecrRefCount(notes);
+    return k;
+}
+
+/*
+ * v18k : un texte de la forme d'un préfixe d'élément : {P}reste, P sans
+ * accolade, reste collé (ni vide ni blanc). Une liste valide n'a jamais
+ * cette forme (une accolade fermante y est suivie d'un blanc) ; un
+ * scalaire, si : il est écrit {}texte (échappé). *closePtr : la '}'.
+ */
+static int
+CanonPrefixForm(const char *t, const char **closePtr)
+{
+    const char *c;
+
+    if (t[0] != '{') {
+	return 0;
+    }
+    for (c = t + 1; *c != '\0' && *c != '}'; c++) {
+	if (*c == '{' || *c == '\\') {
+	    return 0;
+	}
+    }
+    if (*c != '}' || c[1] == '\0' || isspace((unsigned char) c[1])) {
+	return 0;
+    }
+    if (closePtr != NULL) {
+	*closePtr = c;
+    }
+    return 1;
+}
+
+/* v18k : ajoute à ds le texte t comme UN élément de liste. */
+static void
+AppendListWord(Tcl_DString *ds, const char *t)
+{
+    Tcl_Obj *one = Tcl_NewStringObj(t, TCL_AUTO_LENGTH);
+    Tcl_Obj *l = Tcl_NewListObj(1, &one);
+
+    Tcl_IncrRefCount(l);
+    Tcl_DStringAppend(ds, Tcl_GetString(l), TCL_AUTO_LENGTH);
+    Tcl_DecrRefCount(l);
+}
+
+/*
+ * v18k : le texte canonique de l'élément e d'une structure dont les
+ * éléments sont de type et. Sans DEEP : son contenu (comme avant). Avec
+ * DEEP : ce que la structure ne dit pas, en préfixe : ses notes ({@n}5),
+ * son propre type sous any ({mm}3, {mm@n}3), les notes d'une variante
+ * étiquetée ({/celsius@n}1.0) ; un scalaire qui aurait la forme d'un
+ * préfixe s'écrit {}texte. Compte 0, ou e lui-même.
+ */
+static Tcl_Obj *
+CanonElem(const TclType *et, Tcl_Obj *e, int depth, int flags)
+{
+    TclType *own = NULL, *eff;
+    int ownVar = -1, isLabel;
+    Tcl_Obj *s, *res;
+    Tcl_DString nd, ds;
+    Tcl_Size nn = 0;
+    const char *st;
+
+    if (!(flags & TCL_CANON_DEEP)) {
+	return CanonContent(et, -1, e, depth, flags);
+    }
+    Tcl_DStringInit(&nd);
+    if (TclIsAnnotated(e)) {
+	TclType *t = NULL;
+	int k = TclAnnotInfo(e, NULL, &t, &ownVar, NULL);
+
+	if ((flags & TCL_CANON_TYPE) && k == 1 && t != NULL
+		&& (et == NULL || TclTypeIsAny(et)) && !TclTypeIsAny(t)) {
+	    own = t;
+	}
+	if (flags & TCL_CANON_NOTES) {
+	    nn = AppendCanonNotes(NULL, e, &nd);
+	}
+    }
+    eff = (own != NULL) ? own : (TclType *) et;
+    s = CanonContent(eff, (own != NULL) ? ownVar : -1, e, depth, flags);
+    Tcl_IncrRefCount(s);
+    st = Tcl_GetString(s);
+    isLabel = (eff != NULL && eff->kind == TCLT_SUM && st[0] == '{'
+	    && st[1] == '/' && CanonPrefixForm(st, NULL));
+    Tcl_DStringInit(&ds);
+    if (!isLabel && CanonPrefixForm(st, NULL)) {
+	/* un scalaire qui se lirait comme un préfixe : {}texte */
+	Tcl_DStringAppend(&ds, "{}", 2);
+	AppendListWord(&ds, st);
+	Tcl_DecrRefCount(s);
+	s = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
+	Tcl_IncrRefCount(s);
+	Tcl_DStringSetLength(&ds, 0);
+	st = Tcl_GetString(s);
+    }
+    if (own == NULL && nn == 0) {
+	Tcl_DStringFree(&ds);
+	Tcl_DStringFree(&nd);
+	s->refCount--;			/* (rendu sans référence) */
+	return s;
+    }
+    if (isLabel && own == NULL) {
+	/* {/celsius}1.0 noté : {/celsius@n}1.0 */
+	const char *c = strchr(st, '}');
+
+	Tcl_DStringAppend(&ds, st, c - st);
+	Tcl_DStringAppend(&ds, "@", 1);
+	Tcl_DStringAppend(&ds, Tcl_DStringValue(&nd), Tcl_DStringLength(&nd));
+	Tcl_DStringAppend(&ds, c, TCL_AUTO_LENGTH);
+    } else {
+	Tcl_DStringAppend(&ds, "{", 1);
+	if (own != NULL) {
+	    Tcl_Obj *tt = TypeTextObj(own, 0);
+
+	    Tcl_DStringAppend(&ds, Tcl_GetString(tt), TCL_AUTO_LENGTH);
+	    Tcl_DecrRefCount(tt);
+	}
+	if (nn > 0) {
+	    Tcl_DStringAppend(&ds, "@", 1);
+	    Tcl_DStringAppend(&ds, Tcl_DStringValue(&nd),
+		    Tcl_DStringLength(&nd));
+	}
+	Tcl_DStringAppend(&ds, "}", 1);
+	AppendListWord(&ds, st);
+    }
+    res = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
+    Tcl_DStringFree(&ds);
+    Tcl_DStringFree(&nd);
+    Tcl_DecrRefCount(s);
+    return res;
+}
+
+/*
+ * v18k (API) : le texte canonique de v selon flags (TCL_CANON_*). VALUE
+ * seul : la chaîne ordinaire ; sans VALUE : le préfixe seul (TYPE : le
+ * type, NOTES : les notes, les deux : T@N) ; avec VALUE et TYPE ou NOTES :
+ * {T@N}contenu, DEEP : aussi les éléments. Compte 0 ; NULL : erreur.
+ */
+static Tcl_Obj *CanonList(Tcl_Interp *interp, Tcl_Obj *val, int flags);
+
+Tcl_Obj *
+TclTypeCanonicObj(Tcl_Interp *interp, Tcl_Obj *val, int flags)
+{
+    int variant = -1, kind;
+    Tcl_Obj *content = NULL, *tt, *c, *res;
+    TclType *tp = NULL;
+    Tcl_Size nn;
+    Tcl_DString ds, nd;
+    int wantT = (flags & TCL_CANON_TYPE) != 0;
+    int wantN = (flags & TCL_CANON_NOTES) != 0;
+    int wantV = (flags & TCL_CANON_VALUE) != 0;
+
+    if (flags & TCL_CANON_LIST) {
+	return CanonList(interp, val, flags);
+    }
+    if (TclIsAnnotated(val)) {
+	/* le mot reçu est réglé d'abord : type canonic {int@a}$x (v17f) */
+	Tcl_Obj *sv = NULL;
+
+	if (TclAnnotSettle(interp, val, NULL, TCLA_SETTLE_CAST, &sv)
+		!= TCL_OK) {
+	    return NULL;
+	}
+	val = sv;
+    }
+    Tcl_IncrRefCount(val);
+    if (wantV && !wantT && !wantN) {
+	/* la valeur seule : la chaîne ordinaire, à toute profondeur */
+	res = Tcl_NewStringObj(Tcl_GetString(val), TCL_AUTO_LENGTH);
+	Tcl_DecrRefCount(val);
+	return res;
+    }
+    kind = TclAnnotInfo(val, &content, &tp, &variant, NULL);
+    if ((kind != 1 || tp == NULL) && (flags & TCL_CANON_DEEP)) {
+	/* v18k : une liste sans type dont des éléments sont annotés (list
+	 * {@a}1 2) s'écrit {list} : sinon ses éléments perdraient leurs
+	 * notes (une valeur nue est sa chaîne) */
+	Tcl_Obj *c0 = TclIsAnnotated(val) ? TCL_ANNOT_CONTENT(val) : val, **ev;
+	Tcl_Size n0, i0;
+
+	if (!TclIsCompact(c0) && TclHasInternalRep(c0, &tclListType)
+		&& TclListObjGetElements(NULL, c0, &n0, &ev) == TCL_OK) {
+	    for (i0 = 0; i0 < n0 && !TclIsAnnotated(ev[i0]); i0++) {
+	    }
+	    if (i0 < n0) {
+		tp = TclTypeParse(interp, "list", 4);
+		kind = 1;
+		content = c0;
+		variant = -1;
+	    }
+	}
+    }
+    Tcl_DStringInit(&nd);
+    nn = wantN ? AppendCanonNotes(interp, val, &nd) : 0;
+    if ((kind != 1 || tp == NULL) && nn == 0) {
+	/* v17e : une valeur nue, {bare}texte (type parse la relit nue) */
+	Tcl_DStringFree(&nd);
+	content = TclIsAnnotated(val) ? TCL_ANNOT_CONTENT(val) : val;
+	if (!wantV) {
+	    res = wantT ? Tcl_NewStringObj("bare", 4) : Tcl_NewObj();
+	} else {
+	    Tcl_DStringInit(&ds);
+	    Tcl_DStringAppend(&ds, wantT ? "{bare}" : "{}", TCL_AUTO_LENGTH);
+	    AppendListWord(&ds, Tcl_GetString(content));
+	    res = Tcl_NewStringObj(Tcl_DStringValue(&ds),
+		    Tcl_DStringLength(&ds));
+	    Tcl_DStringFree(&ds);
+	}
+	Tcl_DecrRefCount(val);
+	return res;
+    }
+    if (kind != 1 || tp == NULL) {
+	tp = NULL;
+	content = TclIsAnnotated(val) ? TCL_ANNOT_CONTENT(val) : val;
+    }
+    Tcl_DStringInit(&ds);
+    if (wantV) {
+	Tcl_DStringAppend(&ds, "{", 1);
+    }
+    if (tp != NULL && !wantT && wantV && (flags & TCL_CANON_DEEP)
+	    && (tp->kind == TCLT_LIST || tp->kind == TCLT_DICT
+	    || tp->kind == TCLT_PRODUCT)) {
+	/* v18k : sans les types, une structure s'écrit {list} ou {dict}
+	 * (connus de tous) : ses éléments préfixés restent lisibles */
+	Tcl_DStringAppend(&ds, tp->kind == TCLT_DICT ? "dict" : "list", 4);
+    }
+    if (tp != NULL && wantT) {
+	Tcl_Obj *chain = Tcl_NewObj();
+
+	tt = TypeTextObj(tp, 0);
+	Tcl_DStringAppend(&ds, Tcl_GetString(tt), TCL_AUTO_LENGTH);
+	Tcl_DecrRefCount(tt);
+	Tcl_IncrRefCount(chain);
+	if (tp->kind == TCLT_SUM && variant >= 0 && variant < tp->nfields) {
+	    /* v18b : la charge garde sa variante (mesure/some/celsius) : la
+	     * chaîne ne la dit pas, le texte du type l'écrit */
+	    TclAppendPayloadChain(chain, tp, variant, content);
+	}
+	if (Tcl_GetCharLength(chain) > 0) {
+	    if (tp->variantOf == NULL) {
+		Tcl_DStringAppend(&ds, "/", 1);
+		TclTypeAppendMemberName(&ds, TclTypeMemberName(tp, variant));
+	    }
+	    Tcl_DStringAppend(&ds, Tcl_GetString(chain), TCL_AUTO_LENGTH);
+	} else if (tp->kind == TCLT_SUM && !TclSumTagged(tp)
+		&& tp->binTag == NULL
+		&& tp->variantOf == NULL
+		&& variant >= 0 && variant < tp->nfields
+		&& tp->fields[variant].name != NULL
+		&& tp->fields[variant].type != NULL) {
+	    /* v17z : la variante, quand la chaîne ne la dit pas : {S/s}5 */
+	    int dv = -1;
+	    Tcl_Obj *cc = CanonContent(tp, variant, content, 0, flags);
+
+	    Tcl_IncrRefCount(cc);
+	    if (TclTypeValidate(NULL, tp, cc, -1, &dv) != TCL_OK
+		    || dv != variant) {
+		Tcl_DStringAppend(&ds, "/", 1);
+		Tcl_DStringAppend(&ds, Tcl_GetString(
+			tp->fields[variant].name), TCL_AUTO_LENGTH);
+	    }
+	    Tcl_DecrRefCount(cc);
+	}
+	Tcl_DecrRefCount(chain);
+    }
+    if (nn > 0) {
+	if (wantT || wantV) {
+	    Tcl_DStringAppend(&ds, "@", 1);
+	}
+	Tcl_DStringAppend(&ds, Tcl_DStringValue(&nd), Tcl_DStringLength(&nd));
+    }
+    Tcl_DStringFree(&nd);
+    if (wantV) {
+	Tcl_DStringAppend(&ds, "}", 1);
+	/* (sans TYPE : les étiquettes et les types des éléments sont
+	 * omis, leurs notes restent) */
+	c = CanonContent(tp, variant, content, 0, flags);
+	Tcl_IncrRefCount(c);
+	AppendListWord(&ds, Tcl_GetString(c));
+	Tcl_DecrRefCount(c);
+    }
+    res = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
+    Tcl_DStringFree(&ds);
+    Tcl_DecrRefCount(val);
+    return res;
+}
+
+static int TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj,
+	TclType *ctx, int flags, int depth0);
+
+/*
+ * v18k : le texte canonique {P}mot coupé : *prefix (P), *word (le mot, sa
+ * citation de liste retirée). 0 : pas de cette forme.
+ */
+static int
+CanonSplitTop(const char *text, Tcl_Size len, Tcl_Obj **prefixPtr,
+	Tcl_Obj **wordPtr)
+{
+    Tcl_Size i, close = -1, nc;
+    int depth = 0;
+    Tcl_Obj *rest, **cv;
+
+    if (len < 2 || text[0] != '{') {
+	return 0;
+    }
+    for (i = 0; i < len; i++) {
+	if (text[i] == '\\' && i + 1 < len) {
+	    i++;
+	} else if (text[i] == '{') {
+	    depth++;
+	} else if (text[i] == '}' && --depth == 0) {
+	    close = i;
+	    break;
+	}
+    }
+    if (close < 0) {
+	return 0;
+    }
+    rest = Tcl_NewStringObj(text + close + 1, len - close - 1);
+    Tcl_IncrRefCount(rest);
+    if (Tcl_ListObjGetElements(NULL, rest, &nc, &cv) != TCL_OK || nc != 1) {
+	Tcl_DecrRefCount(rest);
+	return 0;
+    }
+    *wordPtr = Tcl_DuplicateObj(cv[0]);
+    Tcl_DecrRefCount(rest);
+    *prefixPtr = Tcl_NewStringObj(text + 1, close - 1);
+    return 1;
+}
+
+/* v18k : la liste des parties demandées, dans l'ordre type notes valeur. */
+static Tcl_Obj *
+PartsList(int flags, Tcl_Obj *t, Tcl_Obj *n, Tcl_Obj *v)
+{
+    Tcl_Obj *res = Tcl_NewListObj(0, NULL);
+
+    if (!(flags & (TCL_CANON_TYPE | TCL_CANON_NOTES | TCL_CANON_VALUE))) {
+	flags |= TCL_CANON_TYPE | TCL_CANON_NOTES | TCL_CANON_VALUE;
+    }
+    Tcl_IncrRefCount(t);
+    Tcl_IncrRefCount(n);
+    Tcl_IncrRefCount(v);
+    if (flags & TCL_CANON_TYPE) {
+	Tcl_ListObjAppendElement(NULL, res, t);
+    }
+    if (flags & TCL_CANON_NOTES) {
+	Tcl_ListObjAppendElement(NULL, res, n);
+    }
+    if (flags & TCL_CANON_VALUE) {
+	Tcl_ListObjAppendElement(NULL, res, v);
+    }
+    Tcl_DecrRefCount(t);
+    Tcl_DecrRefCount(n);
+    Tcl_DecrRefCount(v);
+    return res;
+}
+
+/*
+ * v18k : type canonic -list : {type notes valeur}. Le type : son texte
+ * (vide pour une valeur nue) ; les notes : la forme de note get ; la
+ * valeur : la chaîne ordinaire (avec DEEP : le contenu canonique, les
+ * éléments préfixés).
+ */
+static Tcl_Obj *
+CanonList(Tcl_Interp *interp, Tcl_Obj *val, int flags)
+{
+    Tcl_Obj *t, *n, *v, *full, *pre = NULL, *word = NULL, *res;
+    const char *ts;
+    TclType *tp = NULL;
+
+    if (TclIsAnnotated(val)) {
+	Tcl_Obj *sv = NULL;
+
+	if (TclAnnotSettle(interp, val, NULL, TCLA_SETTLE_CAST, &sv)
+		!= TCL_OK) {
+	    return NULL;
+	}
+	val = sv;
+    }
+    Tcl_IncrRefCount(val);
+    t = TclTypeCanonicObj(interp, val, TCL_CANON_TYPE);
+    if (t == NULL) {
+	Tcl_DecrRefCount(val);
+	return NULL;
+    }
+    ts = Tcl_GetString(t);
+    if (strcmp(ts, "bare") == 0 && (TclAnnotInfo(val, NULL, &tp, NULL,
+	    NULL) != 1 || tp == NULL)) {
+	Tcl_BounceRefCount(t);
+	t = Tcl_NewObj();
+    }
+    n = TclAnnotNotesText(val);
+    if (flags & TCL_CANON_DEEP) {
+	full = TclTypeCanonicObj(interp, val, TCL_CANON_ALL);
+	if (full == NULL) {
+	    Tcl_BounceRefCount(t);
+	    Tcl_BounceRefCount(n);
+	    Tcl_DecrRefCount(val);
+	    return NULL;
+	}
+	Tcl_IncrRefCount(full);
+	if (CanonSplitTop(Tcl_GetString(full), full->length, &pre, &word)) {
+	    Tcl_BounceRefCount(pre);
+	    v = word;
+	} else {
+	    v = Tcl_NewStringObj(Tcl_GetString(val), TCL_AUTO_LENGTH);
+	}
+	Tcl_DecrRefCount(full);
+    } else {
+	v = Tcl_NewStringObj(Tcl_GetString(val), TCL_AUTO_LENGTH);
+    }
+    res = PartsList(flags, t, n, v);
+    Tcl_DecrRefCount(val);
+    return res;
+}
+
+/*
+ * v18k : type parse -list : un texte canonique coupé en {type notes
+ * valeur}, par la syntaxe seule (le type peut être inconnu). Le type : le
+ * texte écrit (vide pour {bare} ou {}) ; les notes : la forme de note get ;
+ * la valeur : la chaîne ordinaire (avec DEEP : le contenu tel qu'écrit).
+ */
+static int
+ParseList(Tcl_Interp *interp, Tcl_Obj *text, int flags, Tcl_Obj **resPtr)
+{
+    Tcl_Size len;
+    const char *s = Tcl_GetStringFromObj(text, &len), *ps, *at;
+    Tcl_Obj *pre, *word, *t, *n, *v, *probe, *nv;
+    Tcl_DString ds;
+
+    if (!CanonSplitTop(s, len, &pre, &word)) {
+	ERR(interp, "PARSE", "type parse: \"%s\" is not {TYPE}content, "
+		"{TYPE@notes}content or {@notes}content", s);
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(pre);
+    Tcl_IncrRefCount(word);
+    ps = Tcl_GetString(pre);
+    at = strrchr(ps, '@');
+    t = Tcl_NewStringObj(ps, at != NULL ? at - ps : TCL_AUTO_LENGTH);
+    if (strcmp(Tcl_GetString(t), "bare") == 0) {
+	Tcl_BounceRefCount(t);
+	t = Tcl_NewObj();
+    }
+    if (at != NULL) {
+	/* les notes, décodées par le lecteur commun : {@notes}{} */
+	Tcl_DStringInit(&ds);
+	Tcl_DStringAppend(&ds, "{", 1);
+	Tcl_DStringAppend(&ds, at, TCL_AUTO_LENGTH);
+	Tcl_DStringAppend(&ds, "}{}", 3);
+	probe = Tcl_NewStringObj(Tcl_DStringValue(&ds),
+		Tcl_DStringLength(&ds));
+	Tcl_DStringFree(&ds);
+	Tcl_IncrRefCount(probe);
+	if (TypeParseCore(interp, probe, NULL, TCL_CANON_NOTES
+		| TCL_CANON_VALUE, 0) != TCL_OK) {
+	    Tcl_DecrRefCount(probe);
+	    Tcl_BounceRefCount(t);
+	    Tcl_DecrRefCount(pre);
+	    Tcl_DecrRefCount(word);
+	    return TCL_ERROR;
+	}
+	Tcl_DecrRefCount(probe);
+	nv = Tcl_GetObjResult(interp);
+	Tcl_IncrRefCount(nv);
+	Tcl_ResetResult(interp);
+	n = TclAnnotNotesText(nv);
+	Tcl_DecrRefCount(nv);
+    } else {
+	n = Tcl_NewObj();
+    }
+    if (flags & TCL_CANON_DEEP) {
+	v = word;
+	Tcl_IncrRefCount(v);
+    } else if (TclTypeParseCanonic(interp, text, 0, &v) == TCL_OK) {
+	Tcl_IncrRefCount(v);		/* la chaîne ordinaire (sans types :
+					 * jamais d'erreur de type) */
+    } else {
+	Tcl_ResetResult(interp);
+	v = word;
+	Tcl_IncrRefCount(v);
+    }
+    *resPtr = PartsList(flags, t, n, v);
+    Tcl_DecrRefCount(v);
+    Tcl_DecrRefCount(pre);
+    Tcl_DecrRefCount(word);
+    return TCL_OK;
+}
+
+/* v18k : -type -notes -value -deep ; rien : tout, en profondeur. */
+static int
+CanonFlagsFrom(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
+	const char *cmd, int *flagsPtr)
+{
+    static const char *const opts[] = {
+	"-deep", "-list", "-notes", "-type", "-value", NULL
+    };
+    static const int bits[] = {
+	TCL_CANON_DEEP, TCL_CANON_LIST, TCL_CANON_NOTES, TCL_CANON_TYPE,
+	TCL_CANON_VALUE
+    };
+    Tcl_Size i;
+    int flags = 0, idx;
+
+    for (i = 2; i < objc - 1; i++) {
+	if (Tcl_GetIndexFromObj(interp, objv[i], opts, "option", 0, &idx)
+		!= TCL_OK) {
+	    return TCL_ERROR;
+	}
+	flags |= bits[idx];
+    }
+    if (objc < 3) {
+	Tcl_WrongNumArgs(interp, 2, objv, cmd);
+	return TCL_ERROR;
+    }
+    /* -list seul : les trois parties, sans DEEP (la valeur ordinaire) */
+    *flagsPtr = (flags == TCL_CANON_LIST) ? (flags | TCL_CANON_TYPE
+	    | TCL_CANON_NOTES | TCL_CANON_VALUE)
+	    : (flags == 0) ? TCL_CANON_ALL : flags;
+    return TCL_OK;
+}
+
+int
+TclTypeCanonicCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    int flags;
+    Tcl_Obj *res;
+
+    if (CanonFlagsFrom(interp, objc, objv,
+	    "?-type? ?-notes? ?-value? ?-deep? ?-list? value", &flags) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    res = TclTypeCanonicObj(interp, objv[objc - 1], flags);
+    if (res == NULL) {
+	return TCL_ERROR;
+    }
+    Tcl_SetObjResult(interp, res);
+    return TCL_OK;
+}
+
+static int
+HexVal(int c)
+{
+    return (c >= '0' && c <= '9') ? c - '0' : (c >= 'A' && c <= 'F')
+	    ? c - 'A' + 10 : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : -1;
+}
+
+/*
+ * v17z : type parse relit les étiquettes que type canonic écrit dans une
+ * structure ({s:}5, élément d'une list.S) : l'élément devient une valeur
+ * annotée de sa variante. Rend un objet neuf, ou NULL si rien ne change.
+ */
+static Tcl_Obj *ParseElem(Tcl_Interp *interp, TclType *et, Tcl_Obj *ev,
+	int depth, int *errPtr, int flags);
+
+static Tcl_Obj *
+ParseLabels(Tcl_Interp *interp, TclType *tp, Tcl_Obj *v, int depth,
+	int *errPtr, int flags)
+{
+    Tcl_Size n, i;
+    Tcl_Obj **ev, *res = NULL, *e;
+
+    if (tp == NULL || depth > 64 || *errPtr) {
+	return NULL;
+    }
+    switch (tp->kind) {
+    case TCLT_LIST:
+    case TCLT_DICT:
+    case TCLT_PRODUCT:
+	if (tp->binDyn != NULL
+		|| Tcl_ListObjGetElements(NULL, v, &n, &ev) != TCL_OK
+		|| (tp->kind == TCLT_PRODUCT && n != tp->nfields)) {
+	    return NULL;
+	}
+	for (i = 0; i < n; i++) {
+	    TclType *et = (tp->kind == TCLT_PRODUCT) ? tp->fields[i].type
+		    : (tp->kind == TCLT_DICT && (i % 2) == 0) ? NULL : tp->elem;
+
+	    e = (tp->kind == TCLT_DICT && (i % 2) == 0)
+		    ? NULL		/* une clé reste son texte */
+		    : ParseElem(interp, et, ev[i], depth + 1, errPtr, flags);
+	    if (*errPtr) {
+		if (res != NULL) {
+		    TclDiscard(res);
+		}
+		return NULL;
+	    }
+	    if (e != NULL && res == NULL) {
+		res = Tcl_NewListObj(n, ev);
+	    }
+	    if (e != NULL) {
+		Tcl_ListObjReplace(NULL, res, i, 1, 1, &e);
+	    }
+	}
+	return res;
+    case TCLT_SUM: {
+	const char *t = Tcl_GetString(v), *c;
+	Tcl_Size idx;
+	Tcl_Obj *pl, **pv, *inner;
+	Tcl_Size np;
+
+	if (tp->binTag != NULL || t[0] != '{' || t[1] != '/'
+		|| (c = strchr(t, '}')) == NULL
+		|| (strchr(t + 1, '{') != NULL && strchr(t + 1, '{') < c)) {
+	    return NULL;
+	}
+	{
+	    /* {/v}charge (v18a) ; {/v/w}charge (v18e) : la suite de la chaîne
+	     * étiquette la charge, relue dans le type de la variante */
+	    const char *sl = (const char *) memchr(t + 2, '/', c - t - 2);
+	    Tcl_Obj *nm = Tcl_NewStringObj(t + 2, (sl != NULL ? sl : c) - t
+		    - 2);
+
+	    Tcl_IncrRefCount(nm);
+	    idx = TclTypeFieldIndex(tp, Tcl_GetString(nm));
+	    if (idx < 0) {
+		idx = TclTypeSumLiteralIndex(tp, nm);
+	    }
+	    Tcl_DecrRefCount(nm);
+	    if (sl != NULL && idx >= 0 && tp->fields[idx].type != NULL) {
+		Tcl_Obj *one, *rest;
+
+		pl = Tcl_NewStringObj(c + 1, TCL_AUTO_LENGTH);
+		Tcl_IncrRefCount(pl);
+		if (Tcl_ListObjGetElements(NULL, pl, &np, &pv) != TCL_OK
+			|| np != 1) {
+		    Tcl_DecrRefCount(pl);
+		    return NULL;
+		}
+		one = Tcl_NewListObj(1, pv);
+		Tcl_IncrRefCount(one);
+		rest = Tcl_ObjPrintf("{%.*s}%s", (int) (c - sl), sl,
+			Tcl_GetString(one));
+		Tcl_DecrRefCount(one);
+		Tcl_DecrRefCount(pl);
+		Tcl_IncrRefCount(rest);
+		e = ParseLabels(interp, tp->fields[idx].type, rest, depth + 1,
+			errPtr, flags);
+		Tcl_DecrRefCount(rest);
+		if (e == NULL || *errPtr) {
+		    if (e != NULL) {
+			Tcl_BounceRefCount(e);
+		    }
+		    if (!*errPtr) {
+			ERR(interp, "PARSE", "type parse: bad label chain in "
+				"\"%s\"", t);
+			*errPtr = 1;
+		    }
+		    return NULL;
+		}
+		inner = e;
+		Tcl_IncrRefCount(inner);
+		goto haveInner;
+	    }
+	}
+	if (idx < 0) {
+	    return NULL;
+	}
+	pl = Tcl_NewStringObj(c + 1, TCL_AUTO_LENGTH);
+	Tcl_IncrRefCount(pl);
+	if (Tcl_ListObjGetElements(NULL, pl, &np, &pv) != TCL_OK
+		|| np != 1) {
+	    Tcl_DecrRefCount(pl);
+	    return NULL;
+	}
+	inner = Tcl_DuplicateObj(pv[0]);
+	Tcl_DecrRefCount(pl);
+	Tcl_IncrRefCount(inner);
+	if (tp->fields[idx].type != NULL) {
+	    e = ParseLabels(interp, tp->fields[idx].type, inner, depth + 1,
+		    errPtr, flags);
+	    if (e != NULL) {
+		Tcl_DecrRefCount(inner);
+		inner = e;
+		Tcl_IncrRefCount(inner);
+	    }
+	}
+      haveInner:
+	if (*errPtr || TclTypeComplete(interp, tp, inner, (int) idx, NULL)
+		!= TCL_OK) {
+	    *errPtr = 1;
+	    Tcl_DecrRefCount(inner);
+	    return NULL;
+	}
+	res = TclNewAnnotated(interp, tp, (int) idx, inner);
+	Tcl_DecrRefCount(inner);
+	return res;
+    }
+    default:
+	return NULL;
+    }
+}
+
+static int TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj,
+	TclType *ctx, int flags, int depth0);
+
+/*
+ * v18k : un élément d'une structure, écrit par CanonElem : {T@n}x, {@n}x,
+ * {/v@n}x, {}texte (un scalaire échappé), ou sans préfixe. Rend un objet
+ * neuf (compte 0), ou NULL si l'élément reste tel quel.
+ */
+static Tcl_Obj *
+ParseElem(Tcl_Interp *interp, TclType *et, Tcl_Obj *ev, int depth,
+	int *errPtr, int flags)
+{
+    const char *t = Tcl_GetString(ev), *c, *at;
+    Tcl_Obj *txt, *res;
+
+    if (*errPtr) {
+	return NULL;
+    }
+    if (!(flags & TCL_CANON_DEEP) || !CanonPrefixForm(t, &c)) {
+	return ParseLabels(interp, et, ev, depth, errPtr, flags);
+    }
+    if (c == t + 1) {
+	/* {}texte : un scalaire, tel quel */
+	Tcl_Obj *rest = Tcl_NewStringObj(c + 1, TCL_AUTO_LENGTH), **pv;
+	Tcl_Size np;
+
+	Tcl_IncrRefCount(rest);
+	if (Tcl_ListObjGetElements(NULL, rest, &np, &pv) != TCL_OK
+		|| np != 1) {
+	    Tcl_DecrRefCount(rest);
+	    return NULL;
+	}
+	res = Tcl_DuplicateObj(pv[0]);
+	Tcl_DecrRefCount(rest);
+	return res;
+    }
+    if (t[1] == '/') {
+	Tcl_DString ds, in;
+
+	at = (const char *) memchr(t, '@', c - t);
+	if (at == NULL) {
+	    return ParseLabels(interp, et, ev, depth, errPtr, flags);
+	}
+	/* {/v@n}x : les notes {@n} d'une valeur {/v}x */
+	Tcl_DStringInit(&ds);
+	Tcl_DStringInit(&in);
+	Tcl_DStringAppend(&ds, "{", 1);
+	Tcl_DStringAppend(&ds, at, c - at);
+	Tcl_DStringAppend(&ds, "}", 1);
+	Tcl_DStringAppend(&in, t, at - t);
+	Tcl_DStringAppend(&in, c, TCL_AUTO_LENGTH);
+	AppendListWord(&ds, Tcl_DStringValue(&in));
+	txt = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
+	Tcl_DStringFree(&ds);
+	Tcl_DStringFree(&in);
+    } else {
+	txt = ev;
+    }
+    Tcl_IncrRefCount(txt);
+    if (TypeParseCore(interp, txt, et, flags, depth) != TCL_OK) {
+	Tcl_DecrRefCount(txt);
+	*errPtr = 1;
+	return NULL;
+    }
+    Tcl_DecrRefCount(txt);
+    res = Tcl_GetObjResult(interp);
+    Tcl_IncrRefCount(res);
+    Tcl_ResetResult(interp);
+    res->refCount--;			/* (rendu sans référence) */
+    return res;
+}
+
+/*
+ * v18k : v sans ses types (keepT 0) ou sans ses notes (keepN 0), à toute
+ * profondeur (les éléments d'une liste relue). Objet neuf, ou v.
+ */
+static Tcl_Obj *
+StripDeep(Tcl_Interp *interp, Tcl_Obj *v, int keepT, int keepN, int depth)
+{
+    Tcl_Obj *content = TclIsAnnotated(v) ? TCL_ANNOT_CONTENT(v) : v;
+    Tcl_Obj *c2 = content, **ev, *nl = NULL, *res;
+    Tcl_Size n, i;
+    TclType *tp = NULL;
+    int variant = -1;
+
+    if (depth < 64 && !TclIsCompact(content)
+	    && TclHasInternalRep(content, &tclListType)
+	    && TclListObjGetElements(NULL, content, &n, &ev) == TCL_OK) {
+	for (i = 0; i < n; i++) {
+	    Tcl_Obj *e = StripDeep(interp, ev[i], keepT, keepN, depth + 1);
+
+	    if (e != ev[i]) {
+		if (nl == NULL) {
+		    nl = Tcl_NewListObj(n, ev);
+		}
+		Tcl_ListObjReplace(NULL, nl, i, 1, 1, &e);
+	    }
+	}
+	if (nl != NULL) {
+	    c2 = nl;
+	}
+    }
+    if (!TclIsAnnotated(v)) {
+	return c2;
+    }
+    if (keepT && TclAnnotInfo(v, NULL, &tp, &variant, NULL) == 1
+	    && tp != NULL) {
+	if (c2 == content && keepN) {
+	    return v;
+	}
+	Tcl_IncrRefCount(c2);
+	res = TclNewAnnotated(interp, tp, variant, c2);
+	Tcl_DecrRefCount(c2);
+	if (res == NULL) {
+	    Tcl_ResetResult(interp);
+	    return v;
+	}
+	return keepN ? TclAnnotCarryNotes(v, res) : res;
+    }
+    return keepN ? TclAnnotCarryNotes(v, c2) : c2;
+}
+
+/*
+ * v18k (API) : relit un texte canonique. flags : ce que la valeur rendue
+ * garde (TCL_CANON_TYPE, TCL_CANON_NOTES ; ni l'un ni l'autre : la chaîne
+ * ordinaire). Sans TYPE, un type inconnu n'est pas une erreur. Les notes
+ * lues sont des données (v18h). *resPtr : compte 0.
+ */
+int
+TclTypeParseCanonic(Tcl_Interp *interp, Tcl_Obj *text, int flags,
+	Tcl_Obj **resPtr)
+{
+    Tcl_Obj *res, *r;
+    int keepT = (flags & TCL_CANON_TYPE) != 0;
+    int keepN = (flags & TCL_CANON_NOTES) != 0;
+
+    if (flags & TCL_CANON_LIST) {
+	return ParseList(interp, text, flags, resPtr);
+    }
+    flags |= TCL_CANON_DEEP | TCL_CANON_VALUE;
+    if (TypeParseCore(interp, text, NULL, flags, 0) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    res = Tcl_GetObjResult(interp);
+    Tcl_IncrRefCount(res);
+    Tcl_ResetResult(interp);
+    if (TclAnnotHasFresh(res)) {
+	/* v18h : les notes lues dans un texte sont des données */
+	TclAnnotExpire(interp, res);
+    }
+    if (!keepT && !keepN) {
+	r = Tcl_NewStringObj(Tcl_GetString(res), TCL_AUTO_LENGTH);
+    } else if (keepT && keepN) {
+	r = res;
+    } else {
+	r = StripDeep(interp, res, keepT, keepN, 0);
+    }
+    Tcl_IncrRefCount(r);
+    Tcl_DecrRefCount(res);
+    r->refCount--;
+    *resPtr = r;
+    return TCL_OK;
+}
+
+int
+TclTypeParseCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    int flags;
+    Tcl_Obj *res;
+
+    if (CanonFlagsFrom(interp, objc, objv,
+	    "?-type? ?-notes? ?-value? ?-deep? ?-list? text", &flags) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    if (TclTypeParseCanonic(interp, objv[objc - 1], flags, &res)
+	    != TCL_OK) {
+	return TCL_ERROR;
+    }
+    Tcl_SetObjResult(interp, res);
+    return TCL_OK;
+}
+
+/*
+ * Le texte {T@notes}contenu (ou {@notes}, {}) : résultat dans interp.
+ * v18k : ctx, le type des éléments de la structure qui le contient (un
+ * élément {@n}5 d'une list.mm : son contenu relu en mm, sans type posé) ;
+ * flags : sans TCL_CANON_TYPE, un type inconnu n'est pas une erreur (le
+ * contenu est relu nu).
+ */
+static int
+TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
+	int depth0)
+{
+    Tcl_Size len, i, close = -1, at = -1, nc;
+    const char *text;
+    int depth = 0, rc;
+    Tcl_Obj *rest, **cv, *val, *pushed, *res = NULL, *hold = NULL;
+    Tcl_Obj *noteTexts = NULL;
+
+    text = Tcl_GetStringFromObj(textObj, &len);
+    if (len < 2 || text[0] != '{') {
+	goto bad;
+    }
+    for (i = 0; i < len; i++) {
+	if (text[i] == '\\' && i + 1 < len) {
+	    i++;
+	} else if (text[i] == '{') {
+	    depth++;
+	} else if (text[i] == '}' && --depth == 0) {
+	    close = i;
+	    break;
+	} else if (text[i] == '@' && depth == 1) {
+	    at = i;			/* le dernier @ du premier niveau */
+	}
+    }
+    if (close < 0) {
+	goto bad;
+    }
+    rest = Tcl_NewStringObj(text + close + 1, len - close - 1);
+    Tcl_IncrRefCount(rest);
+    if (Tcl_ListObjGetElements(NULL, rest, &nc, &cv) != TCL_OK || nc != 1) {
+	Tcl_DecrRefCount(rest);
+	goto bad;
+    }
+    val = Tcl_DuplicateObj(cv[0]);	/* le contenu, sans le type */
+    Tcl_DecrRefCount(rest);
+    pushed = val;
+    if ((at < 0 ? close : at) > 1) {
+	/* le type d'abord : il doit exister, et le contenu y entrer */
+	Tcl_Size tl = (at < 0 ? close : at) - 1;
+	Tcl_Obj *typed = NULL, *lv;
+	TclType *ptp = NULL;
+	int perr = 0, pvar = -1;
+
+	{
+	    /* v17z : {S/v}charge, la variante d'une somme (v18b : un type de
+	     * variante) */
+	    Tcl_InterpState ist = Tcl_SaveInterpState(interp, TCL_OK);
+	    TclType *st = TclTypeParse(interp, text + 1, tl);
+
+	    Tcl_RestoreInterpState(interp, ist);
+	    if (st != NULL && st->variantOf != NULL) {
+		ptp = st;
+		pvar = (int) st->variantIdx;
+	    }
+	}
+	if (ptp == NULL && !(flags & TCL_CANON_TYPE)) {
+	    /* v18k : sans les types, un type inconnu laisse le contenu nu */
+	    Tcl_InterpState ist = Tcl_SaveInterpState(interp, TCL_OK);
+
+	    ptp = TclTypeParse(interp, text + 1, tl);
+	    Tcl_RestoreInterpState(interp, ist);
+	    if (ptp == NULL) {
+		goto untyped;
+	    }
+	}
+	if (ptp == NULL && (ptp = TclTypeParse(interp, text + 1, tl)) == NULL) {
+	    Tcl_BounceRefCount(val);
+	    return TCL_ERROR;
+	}
+	if (pvar >= 0 && ptp->fields[pvar].type != NULL) {
+	    lv = ParseLabels(interp, ptp->fields[pvar].type, val, 1, &perr,
+		    flags);
+	    if (perr) {
+		Tcl_BounceRefCount(val);
+		return TCL_ERROR;
+	    }
+	    if (lv != NULL) {
+		Tcl_BounceRefCount(val);
+		val = lv;
+	    }
+	    Tcl_IncrRefCount(val);
+	    if (TclTypeComplete(interp, ptp, val, pvar, NULL) != TCL_OK) {
+		Tcl_DecrRefCount(val);
+		return TCL_ERROR;
+	    }
+	    typed = TclNewAnnotated(interp, ptp, pvar, val);
+	    Tcl_DecrRefCount(val);
+	    Tcl_IncrRefCount(typed);
+	    pushed = typed;
+	    if (at < 0) {
+		Tcl_SetObjResult(interp, typed);
+		Tcl_DecrRefCount(typed);
+		return TCL_OK;
+	    }
+	    hold = typed;
+	    goto notes;
+	}
+	lv = ParseLabels(interp, ptp, val, depth0, &perr, flags);	/* v17z */
+	if (perr) {
+	    Tcl_BounceRefCount(val);
+	    return TCL_ERROR;
+	}
+	if (lv != NULL) {
+	    Tcl_BounceRefCount(val);
+	    val = lv;
+	}
+	Tcl_IncrRefCount(val);
+	{
+	    Tcl_Obj *tx = Tcl_NewStringObj(text + 1, tl);
+
+	    Tcl_IncrRefCount(tx);
+	    pushed = TclAnnotPush(val, tx);
+	    Tcl_IncrRefCount(pushed);
+	    Tcl_DecrRefCount(tx);
+	}
+	rc = TclAnnotSettle(interp, pushed, NULL, TCLA_SETTLE_CAST, &typed);
+	if (rc == TCL_OK) {
+	    Tcl_IncrRefCount(typed);
+	}
+	Tcl_DecrRefCount(pushed);
+	Tcl_DecrRefCount(val);
+	if (rc != TCL_OK) {
+	    return rc;
+	}
+	pushed = typed;
+	if (at < 0) {
+	    Tcl_SetObjResult(interp, typed);
+	    Tcl_DecrRefCount(typed);
+	    return TCL_OK;
+	}
+	hold = typed;			/* les notes s'empilent dessus */
+    } else if (depth0 > 0 && (flags & TCL_CANON_DEEP)) {
+	/* v18k : {@n}contenu dans une structure : relu dans le type des
+	 * éléments (ses propres éléments préfixés ; {}texte, un scalaire
+	 * échappé), le type n'est pas posé */
+	int perr = 0;
+	Tcl_Obj *lv = ParseElem(interp, ctx, val, depth0, &perr, flags);
+
+	if (perr) {
+	    Tcl_BounceRefCount(val);
+	    return TCL_ERROR;
+	}
+	if (lv != NULL) {
+	    Tcl_BounceRefCount(val);
+	    val = lv;
+	}
+	pushed = val;
+    }
+    if (0) {
+      untyped:
+	pushed = val;
+    }
+  notes:
+    if (at >= 0) {
+	/* les notes, décodées, empilées dans l'ordre */
+	Tcl_DString nd;
+	const char *p = text + at + 1, *end = text + close;
+
+	Tcl_DStringInit(&nd);
+	Tcl_IncrRefCount(pushed);	/* (une référence à nous, v17z) */
+	noteTexts = Tcl_NewListObj(0, NULL);
+	Tcl_IncrRefCount(noteTexts);
+	int ndepth = 0, quoted = 0, tree = 0;
+
+	while (p <= end) {
+	    if (p < end && *p == '"') {
+		quoted = !quoted;
+		tree = 1;
+	    } else if (p < end && !quoted && *p == '(') {
+		ndepth++;
+		tree = 1;
+	    } else if (p < end && !quoted && *p == ')' && ndepth > 0) {
+		ndepth--;
+	    }
+	    if (p == end || (*p == ',' && ndepth == 0 && !quoted)) {
+		Tcl_Obj *nt, *np, *pair[2];
+
+		if (Tcl_DStringLength(&nd) == 0) {
+		    Tcl_DStringFree(&nd);
+		    Tcl_DecrRefCount(noteTexts);
+		    Tcl_DecrRefCount(pushed);
+		    if (hold != NULL) {
+			Tcl_DecrRefCount(hold);
+		    }
+		    goto bad;
+		}
+		nt = Tcl_NewStringObj(Tcl_DStringValue(&nd),
+			Tcl_DStringLength(&nd));
+		/* v18k : un morceau écrit avec des groupes ou des guillemets
+		 * est relu en syntaxe de notes (a.(b,c)) ; une virgule n'y
+		 * coupe qu'au niveau 0 */
+		pair[0] = Tcl_NewBooleanObj(tree);
+		pair[1] = nt;
+		Tcl_ListObjAppendElement(NULL, noteTexts,
+			Tcl_NewListObj(2, pair));
+		tree = 0;
+		(void) np;
+		Tcl_DStringSetLength(&nd, 0);
+	    } else if (*p == '%') {
+		int h1 = (p + 2 < end) ? HexVal(p[1]) : -1;
+		int h2 = (h1 >= 0) ? HexVal(p[2]) : -1;
+		char ch;
+
+		if (h2 < 0) {
+		    Tcl_DStringFree(&nd);
+		    Tcl_DecrRefCount(noteTexts);
+		    Tcl_DecrRefCount(pushed);
+		    if (hold != NULL) {
+			Tcl_DecrRefCount(hold);
+		    }
+		    goto bad;
+		}
+		ch = (char) (h1 * 16 + h2);
+		Tcl_DStringAppend(&nd, &ch, 1);
+		p += 2;
+	    } else {
+		Tcl_DStringAppend(&nd, p, 1);
+	    }
+	    p++;
+	}
+	Tcl_DStringFree(&nd);
+	/* v18k : les notes du texte sont des données (src=capteur n'est pas
+	 * un type à résoudre) : posées comme note add, jamais en attente */
+	res = TclAnnotAddNotes(interp, pushed, noteTexts);
+	Tcl_DecrRefCount(noteTexts);
+	Tcl_SetObjResult(interp, res);
+	Tcl_DecrRefCount(pushed);
+	if (hold != NULL) {
+	    Tcl_DecrRefCount(hold);
+	}
+	return TCL_OK;
+    } else {
+	Tcl_IncrRefCount(pushed);
+    }
+    rc = TclAnnotSettle(interp, pushed, NULL, TCLA_SETTLE_CAST, &res);
+    if (rc == TCL_OK) {
+	/* v18h : les notes lues dans le texte sont des données : expirées,
+	 * jamais une annotation fraîche pour le constructeur suivant */
+	if (res != pushed && res->refCount == 0) {
+	    TclAnnotExpire(interp, res);
+	}
+	Tcl_SetObjResult(interp, res);
+    }
+    Tcl_DecrRefCount(pushed);
+    if (hold != NULL) {
+	Tcl_DecrRefCount(hold);
+    }
+    return rc;
+
+  bad:
+    ERR(interp, "PARSE", "type parse: \"%s\" is not {TYPE}content, "
+	    "{TYPE@notes}content or {@notes}content", text);
+    return TCL_ERROR;
+}
+
+void
+TclTypedSigRetain(void *sigv)
+{
+    if (sigv != NULL) {
+	((TclTypedSig *) sigv)->refCount++;
+    }
+}
+
+void
+TclTypeDecrIf(Tcl_Obj *o)
+{
+    if (o != NULL) {
+	Tcl_DecrRefCount(o);
+    }
+}
+
+void
+TclTypedSigRelease(void *sigv)
+{
+    TclTypedSig *sig = (TclTypedSig *) sigv;
+    Tcl_Size i;
+
+    if (sig == NULL || --sig->refCount > 0) {
+	return;
+    }
+    for (i = 0; i < sig->n; i++) {
+	TypedArg *a = &sig->a[i];
+
+	TclTypeDecrIf(a->name);
+	TclTypeDecrIf(a->local);
+	TclTypeDecrIf(a->typeText);
+	TclTypeDecrIf(a->defval);
+	TclTypeDecrIf(a->defcmd);
+	TclTypeDecrIf(a->varElem);
+	TclTypeDecrIf(a->cache[0]);
+	TclTypeDecrIf(a->cache[1]);
+	TclTypeDecrIf(a->lname);
+    }
+    for (i = 0; i < sig->nopts; i++) {
+	TclTypeDecrIf(sig->opts[i].opt);
+    }
+    if (sig->opts != NULL) {
+	Tcl_Free(sig->opts);
+    }
+    if (sig->locals != NULL) {
+	Tcl_Free(sig->locals);
+    }
+    if (sig->pos != NULL) {
+	Tcl_Free(sig->pos);
+    }
+    if (sig->a != NULL) {
+	Tcl_Free(sig->a);
+    }
+    TclTypeDecrIf(sig->optList);
+    TclTypeDecrIf(sig->argsText);
+    TclTypeDecrIf(sig->retText);
+    TclTypeDecrIf(sig->usage);
+    TclTypeSLFreeAny(sig->slp);
+    Tcl_Free(sig);
+}
+
+/* Le type de retour : un type, ou une somme (les étiquettes {/v}). */
+static int
+RetTypeCheck(Tcl_Interp *interp, Tcl_Obj *text)
+{
+    Tcl_Size l;
+    const char *t = Tcl_GetStringFromObj(text, &l);
+    TclType *tp = TclTypeParse(interp, t, l);
+
+    if (tp == NULL) {
+	const char *dot = strrchr(t, '/');
+	TclType *sum = (dot != NULL && dot > t)
+		? TclTypeParse(interp, t, dot - t) : NULL;
+
+	if (sum != NULL && sum->kind == TCLT_SUM
+		&& TclTypeFieldIndex(sum, dot + 1) >= 0) {
+	    Tcl_ResetResult(interp);
+	    return TCL_OK;		/* {S/v}f : toujours la variante v */
+	}
+	(void) TclTypeParse(interp, t, l);	/* le message */
+	return TCL_ERROR;
+    }
+    return TCL_OK;
+}
+
+/* Une liste invalide qui a un {T}nom (une accolade fermante collée à un
+ * nom) : une signature typée ; sinon l'erreur classique de la liste. */
+static int
+LooksTyped(const char *t, Tcl_Size len)
+{
+    Tcl_Size i;
+
+    for (i = 0; i + 1 < len; i++) {
+	if (t[i] == '}' && !TclIsSpaceProc(t[i + 1]) && t[i + 1] != '}'
+		&& t[i + 1] != '{' && t[i + 1] != ';') {
+	    return 1;
+	}
+    }
+    return 0;
+}
+
+/* v16q : le type de kind sous un nominal, ou NULL. */
+static const TclType *
+UnderKind(const TclType *tp, TclTypeKind kind)
+{
+    while (tp != NULL && tp->kind != kind && tp->under != NULL) {
+	tp = tp->under;
+    }
+    return (tp != NULL && tp->kind == kind) ? tp : NULL;
+}
+
+static int
+IsFlagType(const TclType *tp)
+{
+    return tp != NULL && tp->reserved && strcmp(tp->name, "flag") == 0;
+}
+
+/* Le nom d'une variante : son nom, ou le texte d'une variante littérale. */
+static Tcl_Obj *
+VariantName(const TclTypeField *f)
+{
+    return f->name != NULL ? f->name : f->literal;
+}
+
+/* Le nom sans son « - » éventuel. */
+static Tcl_Obj *
+OptLocalName(Tcl_Obj *name)
+{
+    Tcl_Size l;
+    const char *t = Tcl_GetStringFromObj(name, &l);
+
+    if (l > 1 && t[0] == '-') {
+	return Tcl_NewStringObj(t + 1, l - 1);
+    }
+    if (l > 3 && memcmp(t + l - 3, "...", 3) == 0) {
+	return Tcl_NewStringObj(t, l - 3);	/* v16y : args... */
+    }
+    return name;
+}
+
+static int
+AddOpt(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Size *capPtr,
+	Tcl_Obj *name, Tcl_Size arg, Tcl_Size variant, Tcl_Size gfield,
+	Tcl_Size dep, int nvals, int byName, int isFlag)
+{
+    Tcl_Size l, i;
+    const char *t = Tcl_GetStringFromObj(name, &l);
+    OptEntry *e;
+    Tcl_Obj *opt;
+
+    opt = (l > 0 && t[0] == '-') ? name
+	    : Tcl_ObjPrintf("-%s", t);	/* les variantes : sans « - » */
+    Tcl_IncrRefCount(opt);
+    for (i = 0; i < sig->nopts; i++) {
+	if (strcmp(Tcl_GetString(sig->opts[i].opt), Tcl_GetString(opt)) == 0) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("option \"%s\" is defined "
+		    "twice", Tcl_GetString(opt)));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "PROCARGS", (char *) NULL);
+	    Tcl_DecrRefCount(opt);
+	    return TCL_ERROR;
+	}
+    }
+    if (sig->nopts == *capPtr) {
+	*capPtr = (*capPtr == 0) ? 8 : 2 * *capPtr;
+	sig->opts = (OptEntry *) Tcl_Realloc(sig->opts,
+		sizeof(OptEntry) * *capPtr);
+    }
+    e = &sig->opts[sig->nopts++];
+    e->opt = opt;
+    e->arg = arg;
+    e->variant = variant;
+    e->gfield = gfield;
+    e->dep = dep;
+    e->nvals = nvals;
+    e->byName = byName;
+    e->isFlag = isFlag;
+    return TCL_OK;
+}
+
+/* Les options d'une somme (options exclusives) : une par variante ; une
+ * variante produit prend ses champs sans « - » à la suite, ses champs
+ * « -x » sont des options dépendantes. gfield >= 0 : dans un groupe. */
+static int
+AddSumOpts(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Size *capPtr,
+	const TclType *sum, Tcl_Size arg, Tcl_Size gfield)
+{
+    Tcl_Size v, d;
+
+    for (v = 0; v < sum->nfields; v++) {
+	const TclTypeField *f = &sum->fields[v];
+	const TclType *vp;
+	Tcl_Obj *vn = VariantName(f);
+
+	if (vn == NULL) {
+	    continue;
+	}
+	if (f->type == NULL || IsFlagType(f->type)) {
+	    if (AddOpt(interp, sig, capPtr, vn, arg, v, gfield, -1, 0, 0, 1)
+		    != TCL_OK) {
+		return TCL_ERROR;
+	    }
+	} else if (gfield < 0 && (vp = UnderKind(f->type, TCLT_PRODUCT))
+		!= NULL) {
+	    int nv = 0;
+
+	    for (d = 0; d < vp->nfields; d++) {
+		if (vp->fields[d].name != NULL
+			&& Tcl_GetString(vp->fields[d].name)[0] != '-') {
+		    nv++;
+		}
+	    }
+	    if (AddOpt(interp, sig, capPtr, vn, arg, v, -1, -1, nv, 0, 0)
+		    != TCL_OK) {
+		return TCL_ERROR;
+	    }
+	    for (d = 0; d < vp->nfields; d++) {
+		const TclTypeField *df = &vp->fields[d];
+
+		if (df->name != NULL && Tcl_GetString(df->name)[0] == '-') {
+		    int fl = IsFlagType(df->type);
+
+		    if (AddOpt(interp, sig, capPtr, df->name, arg, v, -1, d,
+			    fl ? 0 : 1, 0, fl) != TCL_OK) {
+			return TCL_ERROR;
+		    }
+		}
+	    }
+	} else if (AddOpt(interp, sig, capPtr, vn, arg, v, gfield, -1, 1, 0, 0)
+		!= TCL_OK) {
+	    return TCL_ERROR;
+	}
+    }
+    return TCL_OK;
+}
+
+static Tcl_Size
+SumVariantByName(const TclType *sum, const char *name)
+{
+    Tcl_Size v;
+
+    for (v = 0; v < sum->nfields; v++) {
+	Tcl_Obj *vn = VariantName(&sum->fields[v]);
+
+	if (vn != NULL && strcmp(Tcl_GetString(vn), name) == 0) {
+	    return v;
+	}
+    }
+    return -1;
+}
+
+static void
+AppendSumUsage(Tcl_Obj *u, const TclType *sum)
+{
+    Tcl_Size v, d;
+
+    Tcl_AppendToObj(u, "?", 1);
+    for (v = 0; v < sum->nfields; v++) {
+	const TclTypeField *f = &sum->fields[v];
+	const TclType *vp;
+	Tcl_Obj *vn = VariantName(f);
+
+	if (vn == NULL) {
+	    continue;
+	}
+	Tcl_AppendStringsToObj(u, v > 0 ? "|-" : "-", Tcl_GetString(vn),
+		(char *) NULL);
+	if (f->type == NULL || IsFlagType(f->type)) {
+	    continue;
+	}
+	if ((vp = UnderKind(f->type, TCLT_PRODUCT)) != NULL) {
+	    for (d = 0; d < vp->nfields; d++) {
+		const char *dn = vp->fields[d].name
+			? Tcl_GetString(vp->fields[d].name) : "?";
+
+		if (dn[0] != '-') {
+		    Tcl_AppendStringsToObj(u, " ", dn, (char *) NULL);
+		}
+	    }
+	    for (d = 0; d < vp->nfields; d++) {
+		const char *dn = vp->fields[d].name
+			? Tcl_GetString(vp->fields[d].name) : "?";
+
+		if (dn[0] == '-') {
+		    Tcl_AppendStringsToObj(u, " ?", dn,
+			    IsFlagType(vp->fields[d].type) ? "?" : " value?",
+			    (char *) NULL);
+		}
+	    }
+	} else {
+	    Tcl_AppendToObj(u, " value", -1);
+	}
+    }
+    Tcl_AppendToObj(u, "?", 1);
+}
+
+static int
+CompareObjStr(const void *a, const void *b)
+{
+    return strcmp(Tcl_GetString(*(Tcl_Obj *const *) a),
+	    Tcl_GetString(*(Tcl_Obj *const *) b));
+}
+
+/*
+ * v16r : {*}T, {**}T en tête d'une annotation de livraison (type de retour
+ * d'une procédure, type {…}mot) : la valeur est vérifiée comme un T, puis
+ * rendue DÉPLIÉE, en données Tcl ordinaires : {*} une liste (les valeurs,
+ * comme $P(*)), {**} un dict (les noms et les valeurs), en profondeur. Rend
+ * 0, 1 ou 2 ; *textPtr perd le préfixe (nouvel objet, référence gardée).
+ */
+static int
+UnfoldPrefix(Tcl_Obj **textPtr)
+{
+    Tcl_Size l;
+    const char *t = Tcl_GetStringFromObj(*textPtr, &l);
+    int mode = 0, skip = 0;
+
+    if (l >= 4 && strncmp(t, "{**}", 4) == 0) {
+	mode = 2;
+	skip = 4;
+    } else if (l >= 3 && strncmp(t, "{*}", 3) == 0) {
+	mode = 1;
+	skip = 3;
+    }
+    if (mode != 0) {
+	Tcl_Obj *rest = Tcl_NewStringObj(t + skip, l - skip);
+
+	Tcl_IncrRefCount(rest);
+	Tcl_DecrRefCount(*textPtr);
+	*textPtr = rest;
+    }
+    return mode;
+}
+
+/* {**} : la valeur en dicts (produits : nom -> valeur ; somme : nom de la
+ * variante -> valeur ; listes et dicts : leurs éléments), en profondeur.
+ * Objet neuf ou partagé, sans référence propre. */
+static Tcl_Obj *
+DictUnfold(Tcl_Obj *obj, const TclType *tp)
+{
+    Tcl_Obj *content = NULL, **elv, *res;
+    TclType *own = NULL;
+    int variant = -1;
+    Tcl_Size n, i;
+
+    if (TclAnnotInfo(obj, &content, &own, &variant, NULL) == 1
+	    && content != NULL && own != NULL) {
+	tp = own;
+	obj = content;
+    } else {
+	variant = -1;
+	obj = TCL_ANNOT_CONTENT(obj);
+    }
+    while (tp != NULL && tp->under != NULL && tp->kind != TCLT_PRODUCT
+	    && tp->kind != TCLT_LIST && tp->kind != TCLT_DICT
+	    && tp->kind != TCLT_SUM) {
+	tp = tp->under;
+    }
+    if (tp == NULL || (tp->kind != TCLT_PRODUCT && tp->kind != TCLT_LIST
+	    && tp->kind != TCLT_DICT && tp->kind != TCLT_SUM)) {
+	return TclTypeDeepContent(obj);
+    }
+    if (TclIsCompact(obj)) {
+	/* en cases : la liste des éléments gardée à côté des cases */
+	Tcl_Obj *c = TclCompactCache(obj);
+
+	if (c == NULL) {
+	    return TclTypeDeepContent(obj);
+	}
+	obj = c;
+    }
+    switch (tp->kind) {
+    case TCLT_PRODUCT:
+	res = Tcl_NewDictObj();
+	if (Tcl_ListObjGetElements(NULL, obj, &n, &elv) == TCL_OK) {
+	    for (i = 0; i < n && i < tp->nfields; i++) {
+		const TclTypeField *f = &tp->fields[i];
+
+		Tcl_DictObjPut(NULL, res, f->name != NULL ? f->name
+			: Tcl_NewWideIntObj(i), DictUnfold(elv[i], f->type));
+	    }
+	}
+	break;
+    case TCLT_LIST:
+	res = Tcl_NewListObj(0, NULL);
+	if (Tcl_ListObjGetElements(NULL, obj, &n, &elv) == TCL_OK) {
+	    for (i = 0; i < n; i++) {
+		Tcl_ListObjAppendElement(NULL, res, DictUnfold(elv[i],
+			tp->elem));
+	    }
+	}
+	break;
+    case TCLT_DICT: {
+	Tcl_DictSearch search;
+	Tcl_Obj *k, *v;
+	int done;
+
+	res = Tcl_NewDictObj();
+	if (Tcl_DictObjFirst(NULL, obj, &search, &k, &v, &done) == TCL_OK) {
+	    for (; !done; Tcl_DictObjNext(&search, &k, &v, &done)) {
+		Tcl_DictObjPut(NULL, res, TclTypeDeepContent(k),
+			DictUnfold(v, tp->elem));
+	    }
+	    Tcl_DictObjDone(&search);
+	}
+	break;
+    }
+    default: {				/* TCLT_SUM */
+	const TclTypeField *f;
+
+	if (TclSumTagged(tp)) {		/* v16w : "v charge" */
+	    Tcl_Obj *pl = NULL;
+
+	    variant = TclSumDecode(tp, obj, &pl);
+	    if (pl != NULL) {
+		obj = pl;
+	    }
+	}
+	if (variant < 0) {
+	    variant = TclTypeSumCurrent(tp, obj);
+	}
+	if (variant < 0 || variant >= tp->nfields) {
+	    res = TclTypeDeepContent(obj);
+	    break;
+	}
+	f = &tp->fields[variant];
+	if (f->type == NULL) {
+	    res = obj;			/* une variante littérale : elle-même */
+	} else if (f->name != NULL) {
+	    res = Tcl_NewDictObj();
+	    Tcl_DictObjPut(NULL, res, f->name, DictUnfold(obj, f->type));
+	} else {
+	    res = DictUnfold(obj, f->type);
+	}
+	break;
+    }
+    }
+    return res;
+}
+
+static Tcl_Obj *
+Unfold(Tcl_Obj *value, int mode)
+{
+    return (mode == 2) ? DictUnfold(value, NULL) : TclTypeDeepContent(value);
+}
+
+/* type {{*}T}mot, type {{**}T}mot : le cast explicite, puis le dépliage,
+ * rangé dans le résultat de l'interpréteur. TCL_CONTINUE : pas de préfixe
+ * (le cas ordinaire). */
+int
+TclTypeCastWordUnfold(Tcl_Interp *interp, Tcl_Obj *word)
+{
+    Tcl_Obj *top = NULL, *popped, *text, *pushed, *res = NULL;
+    int mode, rc;
+
+    if (!TclIsAnnotated(word)) {
+	return TCL_CONTINUE;
+    }
+    popped = TclAnnotPopTop(word, &top);
+    if (popped == NULL || top == NULL) {
+	if (popped != NULL) {
+	    TclDiscard(popped);
+	}
+	return TCL_CONTINUE;
+    }
+    text = Tcl_DuplicateObj(top);
+    Tcl_IncrRefCount(text);
+    mode = UnfoldPrefix(&text);
+    if (mode == 0) {
+	Tcl_DecrRefCount(text);
+	TclDiscard(popped);
+	return TCL_CONTINUE;
+    }
+    Tcl_IncrRefCount(popped);
+    pushed = TclAnnotPush(popped, text);
+    Tcl_IncrRefCount(pushed);
+    rc = TclAnnotCastWord(interp, pushed, &res);
+    if (rc == TCL_OK) {
+	Tcl_IncrRefCount(res);
+	Tcl_SetObjResult(interp, Unfold(res, mode));
+	Tcl_DecrRefCount(res);
+    } else if (rc == TCL_CONTINUE) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("type {%s}: nothing to cast",
+		Tcl_GetString(top)));
+	rc = TCL_ERROR;
+    }
+    Tcl_DecrRefCount(pushed);
+    Tcl_DecrRefCount(popped);
+    Tcl_DecrRefCount(text);
+    return rc;
+}
+
+/*
+ * À la définition (proc NOM ARGS CORPS) : *sigPtr reçoit la signature, ou
+ * NULL pour une procédure classique (ni liste typée, ni type de retour).
+ * *typedArgsPtr : la liste d'arguments est un produit (la procédure est
+ * alors créée avec la liste « args », la signature lie les champs).
+ */
+static int TypedProcSig(Tcl_Interp *interp, Tcl_Obj *nameObj,
+	Tcl_Obj *argsObj, void **sigPtr, int *typedArgsPtr);
+
+/*
+ * v16u : les types d'une signature se lisent dans l'espace de noms de la
+ * procédure (proc {point}::geom::mk {...} : ::geom::point), comme son corps.
+ */
+int
+TclTypedProcSig(Tcl_Interp *interp, Tcl_Obj *nameObj, Tcl_Obj *argsObj,
+	void **sigPtr, int *typedArgsPtr)
+{
+    return TclTypedProcSigNs(interp, NULL, nameObj, argsObj, sigPtr,
+	    typedArgsPtr);
+}
+
+/* v17k : l'espace des types donné par l'appelant (une méthode TclOO : celui
+ * de sa classe), ou, si NULL, celui du nom (proc, apply). */
+int
+TclTypedProcSigNs(Tcl_Interp *interp, Tcl_Namespace *typeNsPtr,
+	Tcl_Obj *nameObj, Tcl_Obj *argsObj, void **sigPtr, int *typedArgsPtr)
+{
+    TypeData *d = TclTypeGetData(interp);
+    Namespace *nsPtr = (Namespace *) typeNsPtr, *altNsPtr, *cxtNsPtr, *save;
+    const char *simple;
+    int rc;
+
+    if (d == NULL) {
+	return TypedProcSig(interp, nameObj, argsObj, sigPtr, typedArgsPtr);
+    }
+    if (nsPtr == NULL) {
+	TclGetNamespaceForQualName(interp, TclGetString(nameObj), NULL, 0,
+		&nsPtr, &altNsPtr, &cxtNsPtr, &simple);
+    }
+    save = d->ctxNs;
+    if (nsPtr != NULL) {
+	d->ctxNs = nsPtr;
+    }
+    rc = TypedProcSig(interp, nameObj, argsObj, sigPtr, typedArgsPtr);
+    d->ctxNs = save;
+    return rc;
+}
+
+/* Le type de retour porté par l'annotation d'un nom (proc {T}nom) ou d'une
+ * lambda (apply {T}{args corps}) : *retPtr (compté) ou NULL. */
+static int
+RetFromName(Tcl_Interp *interp, Tcl_Obj *nameObj, Tcl_Obj **retPtr,
+	int *unfoldPtr)
+{
+    Tcl_Obj *ret, *top = NULL, *popped;
+    TclType *tp = NULL;
+
+    *retPtr = NULL;
+    *unfoldPtr = 0;
+    if (!TclIsAnnotated(nameObj)) {
+	return TCL_OK;
+    }
+    popped = TclAnnotPopTop(nameObj, &top);
+    if (popped != NULL) {
+	ret = Tcl_DuplicateObj(top);
+	TclDiscard(popped);
+    } else if (TclAnnotInfo(nameObj, NULL, &tp, NULL, NULL) == 1
+	    && tp != NULL) {
+	ret = Tcl_NewStringObj(tp->name, -1);	/* déjà résolue */
+    } else {
+	return TCL_OK;
+    }
+    Tcl_IncrRefCount(ret);
+    *unfoldPtr = UnfoldPrefix(&ret);
+    if (Tcl_GetCharLength(ret) == 0 || Tcl_GetString(ret)[0] == '@') {
+	Tcl_DecrRefCount(ret);		/* proc {}f, une note @ : rien */
+	*unfoldPtr = 0;
+	return TCL_OK;
+    }
+    if (RetTypeCheck(interp, ret) != TCL_OK) {
+	Tcl_Obj *msg = Tcl_ObjPrintf("bad return type {%s}: ",
+		Tcl_GetString(ret));
+
+	Tcl_AppendObjToObj(msg, Tcl_GetObjResult(interp));
+	Tcl_SetObjResult(interp, msg);
+	Tcl_DecrRefCount(ret);
+	return TCL_ERROR;
+    }
+    *retPtr = ret;
+    return TCL_OK;
+}
+
+/*
+ * v16z : apply {T}{args corps ?ns?} -- une lambda est une procédure sans nom,
+ * son type de retour est l'annotation du mot lambda.
+ *
+ * TclTypedLambdaFor : l'objet lambda à convertir. Le littéral {T}{...} est
+ * refait à chaque exécution (::tcl::annotraw copie le contenu) : sans cache,
+ * la Proc serait reconstruite à chaque appel. La table d'interpréteur garde
+ * une lambda par texte "{T}contenu" ; au-delà de LAMBDAS_MAX entrées, elle
+ * est vidée. Une valeur qui porte aussi des notes n'est pas mise en cache.
+ * Rend un objet non possédé.
+ *
+ * TclTypedLambdaRet : pose le type de retour sur la signature d'une Proc
+ * neuve (créée au besoin).
+ */
+#define LAMBDAS_MAX 512
+
+Tcl_Obj *
+TclTypedLambdaFor(Tcl_Interp *interp, Tcl_Obj *lambdaObj)
+{
+    TypeData *d = TclTypeGetData(interp);
+    Tcl_Obj *content = TCL_ANNOT_CONTENT(lambdaObj), *raw;
+    Tcl_HashEntry *hPtr;
+    Tcl_DString key;
+    Tcl_Size len;
+    const char *t;
+    int isNew;
+
+    raw = TclAnnotRawText(lambdaObj);
+    if (d == NULL || raw == NULL) {
+	return content;
+    }
+    Tcl_DStringInit(&key);
+    Tcl_DStringAppend(&key, "{", 1);
+    t = Tcl_GetStringFromObj(raw, &len);
+    Tcl_DStringAppend(&key, t, len);
+    Tcl_DStringAppend(&key, "}", 1);
+    t = Tcl_GetStringFromObj(content, &len);
+    Tcl_DStringAppend(&key, t, len);
+    hPtr = Tcl_FindHashEntry(&d->lambdas, Tcl_DStringValue(&key));
+    if (hPtr == NULL) {
+	if (d->lambdas.numEntries >= LAMBDAS_MAX) {
+	    TclTypeLambdasFlush(d);
+	}
+	hPtr = Tcl_CreateHashEntry(&d->lambdas, Tcl_DStringValue(&key),
+		&isNew);
+	Tcl_IncrRefCount(content);
+	Tcl_SetHashValue(hPtr, content);
+    }
+    Tcl_DStringFree(&key);
+    return (Tcl_Obj *) Tcl_GetHashValue(hPtr);
+}
+
+int
+TclTypedLambdaRet(Tcl_Interp *interp, Tcl_Obj *lambdaObj,
+	Tcl_Namespace *nsPtr, void **sigPtr)
+{
+    TclTypedSig *sig = (TclTypedSig *) *sigPtr;
+    TypeData *d = TclTypeGetData(interp);
+    Namespace *save = NULL;
+    Tcl_Obj *ret = NULL;
+    int unfold = 0, rc;
+
+    if (d != NULL) {
+	save = d->ctxNs;	/* les types de l'espace de noms de la lambda */
+	d->ctxNs = (Namespace *) nsPtr;
+    }
+    rc = RetFromName(interp, lambdaObj, &ret, &unfold);
+    if (d != NULL) {
+	d->ctxNs = save;
+    }
+    if (rc != TCL_OK) {
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "PROCARGS", (char *) NULL);
+	return TCL_ERROR;
+    }
+    if (ret == NULL) {
+	return TCL_OK;
+    }
+    if (sig == NULL) {
+	sig = (TclTypedSig *) Tcl_Alloc(sizeof(TclTypedSig));
+	memset(sig, 0, sizeof(TclTypedSig));
+	sig->refCount = 1;
+	sig->n = -1;
+	sig->vpos = -1;
+	*sigPtr = sig;
+    }
+    TclTypeDecrIf(sig->retText);
+    sig->retText = ret;
+    sig->unfold = unfold;
+    sig->retTp = NULL;
+    return TCL_OK;
+}
+
+static int
+TypedProcSig(Tcl_Interp *interp, Tcl_Obj *nameObj, Tcl_Obj *argsObj,
+	void **sigPtr, int *typedArgsPtr)
+{
+    Tcl_Obj *ret = NULL, *uopt = NULL, *upos = NULL;
+    Tcl_Size len, n, i, cap = 0;
+    int unfold = 0;
+    const char *text = Tcl_GetStringFromObj(argsObj, &len);
+    TclType *prod = NULL;
+    TclTypedSig *sig;
+
+    *sigPtr = NULL;
+    *typedArgsPtr = 0;
+    if (RetFromName(interp, nameObj, &ret, &unfold) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    if (Tcl_ListObjLength(NULL, argsObj, &n) == TCL_OK) {
+	/* une liste valide reste classique ({a b}, {a {b 2}}) ; avec des
+	 * « ; », elle est typée si elle se lit comme un produit */
+	if (memchr(text, ';', len) != NULL) {
+	    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+
+	    prod = TclTypeParse(interp, text, len);
+	    if (prod == NULL || prod->kind != TCLT_PRODUCT) {
+		prod = NULL;
+	    }
+	    Tcl_RestoreInterpState(interp, st);
+	}
+    } else if (LooksTyped(text, len)) {
+	prod = TclTypeParse(interp, text, len);
+	if (prod == NULL || prod->kind != TCLT_PRODUCT) {
+	    if (prod != NULL) {
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf("a typed argument list "
+			"is a product: {{T}a; {T}b ?= v}, not %s", prod->name));
+		Tcl_SetErrorCode(interp, "TCL", "TYPE", "PROCARGS",
+			(char *) NULL);
+	    }
+	    if (ret != NULL) {
+		Tcl_DecrRefCount(ret);
+	    }
+	    return TCL_ERROR;
+	}
+    }
+    if (prod == NULL && ret == NULL) {
+	return TCL_OK;			/* procédure classique */
+    }
+    sig = (TclTypedSig *) Tcl_Alloc(sizeof(TclTypedSig));
+    memset(sig, 0, sizeof(TclTypedSig));
+    sig->refCount = 1;
+    sig->n = -1;
+    sig->vpos = -1;
+    sig->retText = ret;
+    sig->unfold = (ret != NULL) ? unfold : 0;
+    if (prod != NULL) {
+	uopt = Tcl_NewObj();
+	upos = Tcl_NewObj();
+	Tcl_IncrRefCount(uopt);
+	Tcl_IncrRefCount(upos);
+	sig->n = prod->nfields;
+	sig->a = (TypedArg *) Tcl_Alloc(sizeof(TypedArg) * (prod->nfields + 1));
+	memset(sig->a, 0, sizeof(TypedArg) * (prod->nfields + 1));
+	sig->pos = (Tcl_Size *) Tcl_Alloc(sizeof(Tcl_Size)
+		* (prod->nfields + 1));
+	for (i = 0; i < prod->nfields; i++) {
+	    TclTypeField *f = &prod->fields[i];
+	    TypedArg *a = &sig->a[i];
+	    const char *nm;
+	    const TclType *st;
+	    Tcl_Obj *u;
+
+	    if (f->name == NULL || f->type == NULL) {
+		Tcl_SetObjResult(interp, Tcl_NewStringObj("every field of a "
+			"typed argument list needs a type and a name", -1));
+		goto sigError;
+	    }
+	    nm = Tcl_GetString(f->name);
+	    a->name = f->name;
+	    Tcl_IncrRefCount(a->name);
+	    a->local = OptLocalName(f->name);
+	    Tcl_IncrRefCount(a->local);
+	    a->typeText = TypeTextObj(f->type, 2);
+	    if (f->defval) {
+		a->defval = f->defval;
+		Tcl_IncrRefCount(a->defval);
+	    }
+	    if (f->defcmd) {
+		a->defcmd = f->defcmd;
+		Tcl_IncrRefCount(a->defcmd);
+	    }
+	    a->tp = f->type;
+	    a->lidx = -1;
+	    if (f->type->kind == TCLT_VAR) {
+		/* {var.T}n, {var.T}-o : un lien vers la variable de l'appelant
+		 * (v16y : aussi pour une option) */
+		a->isVar = 1;
+		if (f->type->elem != NULL
+			&& !TclTypeIsPlainString(f->type->elem)) {
+		    a->varElem = TypeTextObj(f->type->elem, 2);
+		}
+	    }
+	    if (nm[0] == '-') {
+		/* v16q : une option */
+		if (Tcl_GetCharLength(uopt) > 0) {
+		    Tcl_AppendToObj(uopt, " ", 1);
+		}
+		if (IsFlagType(f->type)) {
+		    a->optKind = OPT_SCALAR;
+		    a->isFlag = 1;
+		    if (AddOpt(interp, sig, &cap, f->name, i, -1, -1, -1, 0, 0,
+			    1) != TCL_OK) {
+			goto sigError;
+		    }
+		    Tcl_AppendStringsToObj(uopt, "?", nm, "?", (char *) NULL);
+		} else if ((st = UnderKind(f->type, TCLT_SUM)) != NULL) {
+		    a->optKind = OPT_EXCL;
+		    a->sub = (TclType *) st;
+		    if (AddOpt(interp, sig, &cap, f->name, i, -1, -1, -1, 1, 1,
+			    0) != TCL_OK
+			    || AddSumOpts(interp, sig, &cap, st, i, -1)
+			    != TCL_OK) {
+			goto sigError;
+		    }
+		    if (a->defcmd != NULL || (a->defval != NULL
+			    && SumVariantByName(st, Tcl_GetString(a->defval))
+			    < 0)) {
+			Tcl_SetObjResult(interp, Tcl_ObjPrintf("the default of "
+				"option \"%s\" must name one of its variants",
+				nm));
+			goto sigError;
+		    }
+		    AppendSumUsage(uopt, st);
+		} else if ((st = UnderKind(f->type, TCLT_PRODUCT)) != NULL) {
+		    Tcl_Size g;
+
+		    a->optKind = OPT_GROUP;
+		    a->sub = (TclType *) st;
+		    for (g = 0; g < st->nfields; g++) {
+			const TclTypeField *gf = &st->fields[g];
+			const TclType *gs;
+
+			if (gf->name == NULL || gf->type == NULL) {
+			    continue;
+			}
+			if (g > 0) {
+			    Tcl_AppendToObj(uopt, " ", 1);
+			}
+			if (IsFlagType(gf->type)) {
+			    if (AddOpt(interp, sig, &cap, gf->name, i, -1, g, -1,
+				    0, 0, 1) != TCL_OK) {
+				goto sigError;
+			    }
+			    Tcl_AppendStringsToObj(uopt, "?-",
+				    Tcl_GetString(gf->name), "?", (char *) NULL);
+			} else if ((gs = UnderKind(gf->type, TCLT_SUM)) != NULL) {
+			    if (AddOpt(interp, sig, &cap, gf->name, i, -1, g, -1,
+				    1, 1, 0) != TCL_OK
+				    || AddSumOpts(interp, sig, &cap, gs, i, g)
+				    != TCL_OK) {
+				goto sigError;
+			    }
+			    AppendSumUsage(uopt, gs);
+			} else {
+			    if (AddOpt(interp, sig, &cap, gf->name, i, -1, g, -1,
+				    1, 0, 0) != TCL_OK) {
+				goto sigError;
+			    }
+			    Tcl_AppendStringsToObj(uopt, "?-",
+				    Tcl_GetString(gf->name), " value?",
+				    (char *) NULL);
+			}
+		    }
+		} else {
+		    a->optKind = OPT_SCALAR;
+		    if (AddOpt(interp, sig, &cap, f->name, i, -1, -1, -1, 1, 0,
+			    0) != TCL_OK) {
+			goto sigError;
+		    }
+		    Tcl_AppendStringsToObj(uopt, "?", nm,
+			    a->isVar ? " varName?" : " value?", (char *) NULL);
+		}
+		continue;
+	    }
+	    if (!a->defval && !a->defcmd) {
+		const TclType *pt = UnderKind(f->type, TCLT_PRODUCT);
+		Tcl_Size j;
+
+		if (pt != NULL && pt->nfields > 0) {
+		    a->allDefault = 1;
+		    for (j = 0; j < pt->nfields; j++) {
+			if (!pt->fields[j].defval && !pt->fields[j].defcmd) {
+			    a->allDefault = 0;
+			}
+		    }
+		}
+	    }
+	    u = upos;
+	    if (Tcl_GetCharLength(u) > 0) {
+		Tcl_AppendToObj(u, " ", 1);
+	    }
+	    if (strlen(nm) > 3 && strcmp(nm + strlen(nm) - 3, "...") == 0) {
+		/* v16y : {T}nom... : variadique, n'importe où ; sans défaut,
+		 * au moins une fois ; un produit s'étale sur ses champs */
+		const TclType *pt = UnderKind(f->type, TCLT_PRODUCT);
+		Tcl_Obj *words, *et;
+		const char *ett;
+		Tcl_Size k;
+
+		if (sig->vpos >= 0) {
+		    Tcl_SetObjResult(interp, Tcl_NewStringObj("a typed "
+			    "argument list has at most one variadic field", -1));
+		    goto sigError;
+		}
+		if (a->isVar) {
+		    Tcl_SetObjResult(interp, Tcl_ObjPrintf("variadic field "
+			    "\"%s\" cannot be a var.T", nm));
+		    goto sigError;
+		}
+		a->group = (pt != NULL && pt->nfields > 0) ? pt->nfields : 1;
+		a->vmin = !(a->defval || a->defcmd);
+		a->allDefault = 0;
+		/* la locale est une liste de T */
+		et = a->typeText;
+		ett = Tcl_GetString(et);
+		a->typeText = (strpbrk(ett, " ;,|") != NULL)
+			? Tcl_ObjPrintf("list.{%s}", ett)
+			: Tcl_ObjPrintf("list.%s", ett);
+		Tcl_IncrRefCount(a->typeText);
+		Tcl_DecrRefCount(et);
+		words = Tcl_NewObj();
+		for (k = 0; k < a->group; k++) {
+		    Tcl_AppendStringsToObj(words, k ? " " : "",
+			    Tcl_GetString(pt != NULL && pt->nfields > 0
+				? pt->fields[k].name : a->local), (char *) NULL);
+		}
+		Tcl_IncrRefCount(words);
+		if (a->vmin) {
+		    Tcl_AppendPrintfToObj(u, "%s ?%s ...?", Tcl_GetString(words),
+			    Tcl_GetString(words));
+		} else {
+		    Tcl_AppendPrintfToObj(u, "?%s ...?", Tcl_GetString(words));
+		}
+		Tcl_DecrRefCount(words);
+		sig->vpos = sig->npos;
+		sig->pos[sig->npos++] = i;
+		continue;
+	    }
+	    if (sig->vpos >= 0 && (a->defval || a->defcmd || a->allDefault)) {
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf("argument \"%s\" after "
+			"a variadic field cannot have a default", nm));
+		goto sigError;
+	    }
+	    if (i == prod->nfields - 1 && strcmp(nm, "args") == 0
+		    && sig->vpos < 0
+		    && f->type->kind == TCLT_LIST && f->type->arity < 0
+		    && !a->defval && !a->defcmd) {
+		sig->rest = 1;
+		Tcl_AppendToObj(u, "?arg ...?", -1);
+		continue;
+	    }
+	    sig->pos[sig->npos++] = i;
+	    if (a->defval || a->defcmd || a->allDefault) {
+		Tcl_AppendStringsToObj(u, "?", nm, "?", (char *) NULL);
+	    } else {
+		Tcl_AppendToObj(u, nm, -1);
+	    }
+	}
+	if (Tcl_GetCharLength(uopt) > 0) {
+	    Tcl_AppendToObj(uopt, " ?--?", -1);	/* la fin des options */
+	}
+	if (Tcl_GetCharLength(uopt) > 0 && Tcl_GetCharLength(upos) > 0) {
+	    Tcl_AppendToObj(uopt, " ", 1);
+	}
+	Tcl_AppendObjToObj(uopt, upos);
+	sig->usage = uopt;
+	Tcl_DecrRefCount(upos);
+	if (sig->nopts > 0) {
+	    Tcl_Obj **names = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *)
+		    * sig->nopts);
+
+	    for (i = 0; i < sig->nopts; i++) {
+		names[i] = sig->opts[i].opt;
+	    }
+	    qsort(names, sig->nopts, sizeof(Tcl_Obj *), CompareObjStr);
+	    sig->optList = Tcl_NewObj();
+	    Tcl_IncrRefCount(sig->optList);
+	    for (i = 0; i < sig->nopts; i++) {
+		Tcl_AppendStringsToObj(sig->optList, i == 0 ? "" : ", ",
+			Tcl_GetString(names[i]), (char *) NULL);
+	    }
+	    /* -- termine les options : rappelé comme dans regexp */
+	    Tcl_AppendToObj(sig->optList, " or --", -1);
+	    Tcl_Free(names);
+	}
+	sig->argsText = TypeTextObj(prod, 1);
+	*typedArgsPtr = 1;
+    }
+    *sigPtr = sig;
+    return TCL_OK;
+
+  sigError:
+    Tcl_SetErrorCode(interp, "TCL", "TYPE", "PROCARGS", (char *) NULL);
+    TclTypeDecrIf(uopt);
+    TclTypeDecrIf(upos);
+    TclTypedSigRelease(sig);
+    return TCL_ERROR;
+}
+
+static int
+TypedArgsWrong(Tcl_Interp *interp, TclTypedSig *sig, CallFrame *framePtr,
+	Tcl_Size skip)
+{
+    Tcl_Obj *msg = Tcl_NewStringObj("wrong # args: should be \"", -1);
+    Tcl_Size i;
+
+    for (i = 0; i < skip; i++) {
+	Tcl_AppendObjToObj(msg, framePtr->objv[i]);
+	Tcl_AppendToObj(msg, " ", 1);
+    }
+    Tcl_AppendObjToObj(msg, sig->usage);
+    Tcl_AppendToObj(msg, "\"", 1);
+    Tcl_SetObjResult(interp, msg);
+    Tcl_SetErrorCode(interp, "TCL", "WRONGARGS", (char *) NULL);
+    return TCL_ERROR;
+}
+
+static int
+TypedArgError(Tcl_Interp *interp, TypedArg *a)
+{
+    Tcl_Obj *msg = Tcl_ObjPrintf("%s \"%s\": ", a->optKind ? "option"
+	    : "argument", Tcl_GetString(a->name));
+
+    Tcl_AppendObjToObj(msg, Tcl_GetObjResult(interp));
+    Tcl_SetObjResult(interp, msg);
+    if (a->tp != NULL && !a->tp->nominal && a->tp->variantOf == NULL
+	    && (a->tp->kind == TCLT_PRODUCT || a->tp->kind == TCLT_SUM)) {
+	/* un produit écrit dans la signature : son texte, pas prod<…> (v18b :
+	 * pas un type de variante, qui a un nom lisible) */
+	Tcl_Obj *txt = Tcl_ObjPrintf("{%s}", Tcl_GetString(a->typeText));
+
+	Tcl_IncrRefCount(txt);
+	TclTypeResultRename(interp, a->tp->name, Tcl_GetString(txt));
+	Tcl_DecrRefCount(txt);
+    }
+    return TCL_ERROR;
+}
+
+/* Le champ (un champ positionnel ou le reste) attend-il une somme (dont une
+ * étiquette {/v} nomme la variante) ? -1 : aucun champ. */
+static int
+LabelForSum(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Size field)
+{
+    TclType *tp;
+
+    if (field < 0) {
+	return 0;
+    }
+    tp = TclAnnotTypeOf(interp, sig->a[field].typeText);
+    if (tp != NULL && field == sig->n - 1 && sig->rest) {
+	tp = tp->elem;
+    }
+    return UnderKind(tp, TCLT_SUM) != NULL;
+}
+
+/* Déclare la locale nameObj, de type typeText, valeur v. */
+static int
+DeclareLocalTyped(Tcl_Interp *interp, Tcl_Obj *nameObj, Tcl_Obj *typeText,
+	Tcl_Obj *v)
+{
+    Tcl_Obj *typed = NULL;
+
+    if (TclTypeDeclareTyped(interp, typeText, v, 0, &typed) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(typed);
+    if (TclTypedVarDeclare(interp, nameObj, typed) == NULL) {
+	Tcl_DecrRefCount(typed);
+	return TCL_ERROR;
+    }
+    Tcl_DecrRefCount(typed);
+    return TCL_OK;
+}
+
+/* v16s : la locale compilée d'un champ (AddTypedLocals, tclProc.c), par
+ * son indice, vérifié par son nom ; NULL si le champ n'en a pas. */
+Var *
+TclTypeFieldVar(Tcl_Interp *interp, TypedArg *a)
+{
+    CallFrame *framePtr = ((Interp *) interp)->varFramePtr;
+    Tcl_Size i, n = framePtr->numCompiledLocals, ll;
+    const char *ln = Tcl_GetStringFromObj(a->local, &ll);
+
+    if (framePtr->localCachePtr == NULL) {
+	return NULL;
+    }
+    if (a->lidx >= 0 && a->lidx < n
+	    && localName(framePtr, a->lidx) == a->lname) {
+	return &framePtr->compiledLocals[a->lidx];
+    }
+    for (i = 0; i < n; i++) {
+	Tcl_Obj *nm = localName(framePtr, i);
+	Tcl_Size l;
+
+	if (nm != NULL && strcmp(Tcl_GetStringFromObj(nm, &l), ln) == 0
+		&& l == ll) {
+	    a->lidx = i;
+	    Tcl_IncrRefCount(nm);	/* tenu : son adresse reste la sienne */
+	    TclTypeDecrIf(a->lname);
+	    a->lname = nm;
+	    return &framePtr->compiledLocals[i];
+	}
+    }
+    return NULL;
+}
+
+/* v16s : déclare la locale du champ a (type résolu une fois par génération
+ * des types, locale compilée trouvée par son indice). */
+static int
+DeclareField(Tcl_Interp *interp, TypedArg *a, Tcl_Obj *v)
+{
+    Tcl_Obj *typed = NULL, *res;
+    size_t uid, gen = 0;		/* (initialisé : -Wmaybe-uninitialized sous MinGW) */
+    Var *varPtr;
+
+    (void) TclTypesGeneration(interp, &uid, &gen);
+    if (a->ctp == NULL || a->ctpGen != gen) {
+	a->ctp = TclAnnotTypeOf(interp, a->typeText);
+	a->ctpGen = gen;
+    }
+    if (TclTypeDeclareTypedTp(interp, a->ctp, a->typeText, v, 0, &typed)
+	    != TCL_OK) {
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(typed);
+    varPtr = TclTypeFieldVar(interp, a);
+    res = (varPtr != NULL)
+	    ? TclTypedVarDeclareVar(interp, varPtr, NULL, a->local, typed)
+	    : TclTypedVarDeclare(interp, a->local, typed);
+    Tcl_DecrRefCount(typed);
+    return (res != NULL) ? TCL_OK : TCL_ERROR;
+}
+
+/* La valeur absente d'une option ou d'un champ : son défaut (ou 0 pour un
+ * drapeau), NULL si aucun (la locale reste indéfinie). Référence propre. */
+static int
+OptDefault(Tcl_Interp *interp, const TclTypeField *f, int isFlag,
+	Tcl_Obj **vPtr)
+{
+    *vPtr = NULL;
+    if (f->defval != NULL) {
+	*vPtr = f->defval;
+    } else if (f->defcmd != NULL) {
+	if (Tcl_EvalObjEx(interp, f->defcmd, 0) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	*vPtr = Tcl_GetObjResult(interp);
+    } else if (isFlag) {
+	*vPtr = Tcl_NewWideIntObj(0);
+    }
+    if (*vPtr != NULL) {
+	Tcl_IncrRefCount(*vPtr);
+    }
+    return TCL_OK;
+}
+
+/* Cherche un mot d'option : le nom exact, ou un préfixe unique. -1 : aucun
+ * (*ambigPtr : plusieurs). */
+static Tcl_Size
+FindOpt(TclTypedSig *sig, const char *w, Tcl_Size wl, int *ambigPtr)
+{
+    Tcl_Size i, found = -1, nf = 0;
+
+    *ambigPtr = 0;
+    for (i = 0; i < sig->nopts; i++) {
+	Tcl_Size ol;
+	const char *o = Tcl_GetStringFromObj(sig->opts[i].opt, &ol);
+
+	if (ol == wl && memcmp(o, w, wl) == 0) {
+	    return i;
+	}
+	if (ol > wl && memcmp(o, w, wl) == 0) {
+	    found = i;
+	    nf++;
+	}
+    }
+    if (nf > 1) {
+	*ambigPtr = 1;
+	return -1;
+    }
+    return found;
+}
+
+static int
+OptErr(Tcl_Interp *interp, const char *code, Tcl_Obj *msg)
+{
+    Tcl_SetObjResult(interp, msg);
+    Tcl_SetErrorCode(interp, "TCL", "WRONGARGS", code, (char *) NULL);
+    return TCL_ERROR;
+}
+
+/*
+ * Les options d'un champ : ov[e] est la valeur donnée à l'option e (NULL :
+ * absente ; un objet « 1 » pour un drapeau ; le mot, ou la liste des mots
+ * pour une variante produit).
+ */
+/*
+ * {var.T}n (argument ou option) : n est liée à la variable de l'appelant
+ * nommée par v ; sa valeur courante, si elle existe, doit être un T.
+ */
+static int
+BindVarArg(Tcl_Interp *interp, TypedArg *a, Tcl_Obj *v)
+{
+    Tcl_Obj *cur, *typed = NULL;
+
+    if (Tcl_UpVar2(interp, "1", Tcl_GetString(TCL_ANNOT_CONTENT(v)),
+	    NULL, Tcl_GetString(a->local != NULL ? a->local : a->name), 0)
+	    != TCL_OK) {
+	return TypedArgError(interp, a);
+    }
+    if (a->varElem != NULL) {
+	cur = Tcl_ObjGetVar2(interp, a->local != NULL ? a->local : a->name,
+		NULL, 0);
+	if (cur != NULL) {
+	    Tcl_IncrRefCount(cur);
+	    if (TclTypeDeclareTyped(interp, a->varElem, cur, 0, &typed) != TCL_OK) {
+		Tcl_DecrRefCount(cur);
+		return TypedArgError(interp, a);
+	    }
+	    TclDiscard(typed);
+	    Tcl_DecrRefCount(cur);
+	}
+    }
+    return TCL_OK;
+}
+
+/*
+ * v16y : une option absente dont le défaut est calculé ([cmd], $var) est
+ * liée après les arguments positionnels : son défaut peut les lire.
+ */
+static int
+OptDeferred(TclTypedSig *sig, Tcl_Size ai, Tcl_Obj **ov)
+{
+    TypedArg *a = &sig->a[ai];
+    Tcl_Size e;
+
+    if (a->optKind != OPT_SCALAR || a->isFlag || a->defcmd == NULL) {
+	return 0;
+    }
+    for (e = 0; e < sig->nopts; e++) {
+	if (sig->opts[e].arg == ai && ov[e] != NULL) {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+static int
+BindOption(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Size ai, Tcl_Obj **ov)
+{
+    TypedArg *a = &sig->a[ai];
+    Tcl_Size e, chosen = -1, ce = -1;
+
+    if (a->optKind == OPT_SCALAR) {
+	Tcl_Obj *v = NULL;
+	TclTypeField fake;
+	int slot = 0;
+	size_t uid, gen = 0;		/* (initialisé : -Wmaybe-uninitialized sous MinGW) */
+
+	for (e = 0; e < sig->nopts; e++) {
+	    if (sig->opts[e].arg == ai && ov[e] != NULL) {
+		v = ov[e];
+		Tcl_IncrRefCount(v);
+	    }
+	}
+	if (a->isVar) {
+	    /* v16y : {var.T}-o NOM : o est la variable NOM de l'appelant */
+	    int rc;
+
+	    if (v == NULL) {
+		memset(&fake, 0, sizeof(fake));
+		fake.defval = a->defval;
+		fake.defcmd = a->defcmd;
+		if (OptDefault(interp, &fake, 0, &v) != TCL_OK) {
+		    return TypedArgError(interp, a);
+		}
+		if (v == NULL) {
+		    return TCL_OK;	/* absente, sans défaut : indéfinie */
+		}
+	    }
+	    rc = BindVarArg(interp, a, v);
+	    Tcl_DecrRefCount(v);
+	    return rc;
+	}
+	if ((v == NULL && a->defcmd == NULL) || a->isFlag) {
+	    /* le défaut, ou un drapeau : une valeur typée, faite une fois */
+	    if (v != NULL) {
+		slot = 1;
+		Tcl_DecrRefCount(v);
+		v = NULL;
+	    }
+	    (void) TclTypesGeneration(interp, &uid, &gen);
+	    if (a->cacheGen != gen) {
+		TclTypeDecrIf(a->cache[0]);
+		TclTypeDecrIf(a->cache[1]);
+		a->cache[0] = a->cache[1] = NULL;
+		a->cacheGen = gen;
+	    }
+	    if (a->cache[slot] == NULL) {
+		Tcl_Obj *raw = NULL, *typed = NULL;
+
+		if (slot == 1) {
+		    raw = Tcl_NewWideIntObj(1);
+		    Tcl_IncrRefCount(raw);
+		} else {
+		    memset(&fake, 0, sizeof(fake));
+		    fake.defval = a->defval;
+		    if (OptDefault(interp, &fake, a->isFlag, &raw) != TCL_OK) {
+			return TypedArgError(interp, a);
+		    }
+		    if (raw == NULL) {
+			return TCL_OK;	/* absente, sans défaut : indéfinie */
+		    }
+		}
+		if (TclTypeDeclareTyped(interp, a->typeText, raw, 0, &typed)
+			!= TCL_OK) {
+		    Tcl_DecrRefCount(raw);
+		    return TypedArgError(interp, a);
+		}
+		Tcl_IncrRefCount(typed);
+		Tcl_DecrRefCount(raw);
+		a->cache[slot] = typed;
+	    }
+	    {
+		Var *fv = TclTypeFieldVar(interp, a);
+
+		if ((fv != NULL ? TclTypedVarDeclareVar(interp, fv, NULL,
+			a->local, a->cache[slot])
+			: TclTypedVarDeclare(interp, a->local, a->cache[slot]))
+			== NULL) {
+		    return TypedArgError(interp, a);
+		}
+	    }
+	    return TCL_OK;
+	}
+	if (v == NULL) {
+	    memset(&fake, 0, sizeof(fake));
+	    fake.defval = a->defval;
+	    fake.defcmd = a->defcmd;
+	    if (OptDefault(interp, &fake, a->isFlag, &v) != TCL_OK) {
+		return TypedArgError(interp, a);
+	    }
+	    if (v == NULL) {
+		return TCL_OK;		/* absente, sans défaut : indéfinie */
+	    }
+	}
+	if (DeclareField(interp, a, v) != TCL_OK) {
+	    Tcl_DecrRefCount(v);
+	    return TypedArgError(interp, a);
+	}
+	Tcl_DecrRefCount(v);
+	return TCL_OK;
+    }
+
+    if (a->optKind == OPT_EXCL) {
+	const TclType *sum = a->sub;
+	const TclTypeField *vf;
+	const TclType *vp;
+	Tcl_Obj *vn;
+
+	for (e = 0; e < sig->nopts; e++) {
+	    OptEntry *oe = &sig->opts[e];
+	    Tcl_Size v;
+
+	    if (oe->arg != ai || oe->dep >= 0 || ov[e] == NULL) {
+		continue;
+	    }
+	    if (oe->byName) {
+		/* -mode ascii : le nom d'une variante sans valeur */
+		v = SumVariantByName(sum, Tcl_GetString(ov[e]));
+		if (v < 0 || (sum->fields[v].type != NULL
+			&& !IsFlagType(sum->fields[v].type))) {
+		    Tcl_Obj *msg = Tcl_ObjPrintf("bad value \"%s\" for option "
+			    "\"%s\": must be ", Tcl_GetString(ov[e]),
+			    Tcl_GetString(a->name));
+		    Tcl_Size k, m = 0, tot = 0;
+
+		    for (k = 0; k < sum->nfields; k++) {
+			if (sum->fields[k].type == NULL
+				|| IsFlagType(sum->fields[k].type)) {
+			    tot++;
+			}
+		    }
+		    for (k = 0; k < sum->nfields; k++) {
+			if (sum->fields[k].type == NULL
+				|| IsFlagType(sum->fields[k].type)) {
+			    m++;
+			    Tcl_AppendStringsToObj(msg, m == 1 ? "" : m == tot
+				    ? " or " : ", ",
+				    Tcl_GetString(VariantName(&sum->fields[k])),
+				    (char *) NULL);
+			}
+		    }
+		    return OptErr(interp, "VALUE", msg);
+		}
+	    } else {
+		v = oe->variant;
+	    }
+	    if (chosen >= 0 && chosen != v) {
+		return OptErr(interp, "EXCLUSIVE", Tcl_ObjPrintf(
+			"options -%s and -%s are exclusive",
+			Tcl_GetString(VariantName(&sum->fields[chosen])),
+			Tcl_GetString(VariantName(&sum->fields[v]))));
+	    }
+	    chosen = v;
+	    ce = oe->byName ? -1 : e;
+	}
+	for (e = 0; e < sig->nopts; e++) {
+	    OptEntry *oe = &sig->opts[e];
+
+	    if (oe->arg == ai && oe->dep >= 0 && ov[e] != NULL
+		    && oe->variant != chosen) {
+		return OptErr(interp, "DEPENDENT", Tcl_ObjPrintf(
+			"option \"%s\" requires -%s", Tcl_GetString(oe->opt),
+			Tcl_GetString(VariantName(&sum->fields[oe->variant]))));
+	    }
+	}
+	if (chosen < 0) {
+	    if (a->defval == NULL) {
+		return TCL_OK;		/* aucune : indéfinie */
+	    }
+	    chosen = SumVariantByName(sum, Tcl_GetString(a->defval));
+	}
+	vf = &sum->fields[chosen];
+	vn = VariantName(vf);
+	if (Tcl_ObjSetVar2(interp, a->local, NULL, vn, TCL_LEAVE_ERR_MSG)
+		== NULL) {
+	    return TypedArgError(interp, a);
+	}
+	if (vf->type == NULL || IsFlagType(vf->type)) {
+	    return TCL_OK;
+	}
+	if ((vp = UnderKind(vf->type, TCLT_PRODUCT)) != NULL) {
+	    /* -command cmd -depth 2 : les champs de la variante, en locales */
+	    Tcl_Obj **words = NULL;
+	    Tcl_Size nw = 0, k, d;
+
+	    if (ce >= 0) {
+		if (sig->opts[ce].nvals == 1) {
+		    words = &ov[ce];
+		    nw = 1;
+		} else {
+		    Tcl_ListObjGetElements(NULL, ov[ce], &nw, &words);
+		}
+	    }
+	    for (d = 0, k = 0; d < vp->nfields; d++) {
+		const TclTypeField *df = &vp->fields[d];
+		Tcl_Obj *v = NULL, *tt, *ln;
+		int fl = IsFlagType(df->type), rc;
+
+		if (df->name == NULL) {
+		    continue;
+		}
+		if (Tcl_GetString(df->name)[0] != '-') {
+		    if (k < nw) {
+			v = words[k];
+			Tcl_IncrRefCount(v);
+		    }
+		    k++;
+		} else {
+		    for (e = 0; e < sig->nopts; e++) {
+			if (sig->opts[e].arg == ai && sig->opts[e].dep == d
+				&& sig->opts[e].variant == chosen
+				&& ov[e] != NULL) {
+			    v = ov[e];
+			    Tcl_IncrRefCount(v);
+			}
+		    }
+		}
+		if (v == NULL) {
+		    if (OptDefault(interp, df, fl, &v) != TCL_OK) {
+			return TypedArgError(interp, a);
+		    }
+		    if (v == NULL) {
+			if (Tcl_GetString(df->name)[0] != '-') {
+			    return OptErr(interp, "VALUE", Tcl_ObjPrintf(
+				    "option \"-%s\" needs a value for \"%s\"",
+				    Tcl_GetString(vn),
+				    Tcl_GetString(df->name)));
+			}
+			continue;
+		    }
+		}
+		tt = TypeTextObj(df->type, 2);
+		ln = OptLocalName(df->name);
+		Tcl_IncrRefCount(ln);
+		rc = DeclareLocalTyped(interp, ln, tt, v);
+		Tcl_DecrRefCount(ln);
+		Tcl_DecrRefCount(tt);
+		Tcl_DecrRefCount(v);
+		if (rc != TCL_OK) {
+		    return TypedArgError(interp, a);
+		}
+	    }
+	    return TCL_OK;
+	}
+	if (ce >= 0) {
+	    /* -command cmd : la locale command */
+	    Tcl_Obj *tt = TypeTextObj(vf->type, 2);
+	    int rc = DeclareLocalTyped(interp, vn, tt, ov[ce]);
+
+	    Tcl_DecrRefCount(tt);
+	    if (rc != TCL_OK) {
+		return TypedArgError(interp, a);
+	    }
+	}
+	return TCL_OK;
+    }
+
+    /* OPT_GROUP : la valeur du produit, à partir des options données */
+    {
+	const TclType *gp = a->sub;
+	Tcl_Obj **pairs, *content = NULL, *typed;
+	Tcl_Size np = 0, g, k;
+	int rc = TCL_ERROR;
+
+	pairs = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * 2
+		* (gp->nfields + 1));
+	for (g = 0; g < gp->nfields; g++) {
+	    const TclTypeField *gf = &gp->fields[g];
+	    const TclType *gs = UnderKind(gf->type, TCLT_SUM);
+	    Tcl_Obj *v = NULL;
+	    Tcl_Size gchosen = -1;
+
+	    if (gf->name == NULL) {
+		continue;
+	    }
+	    for (e = 0; e < sig->nopts; e++) {
+		OptEntry *oe = &sig->opts[e];
+		Tcl_Size vv = -1;
+
+		if (oe->arg != ai || oe->gfield != g || ov[e] == NULL) {
+		    continue;
+		}
+		if (gs != NULL) {
+		    vv = oe->byName ? SumVariantByName(gs,
+			    Tcl_GetString(ov[e])) : oe->variant;
+		    if (gchosen >= 0 && vv >= 0 && vv != gchosen) {
+			OptErr(interp, "EXCLUSIVE", Tcl_ObjPrintf(
+				"options -%s and -%s are exclusive",
+				Tcl_GetString(VariantName(&gs->fields[gchosen])),
+				Tcl_GetString(VariantName(&gs->fields[vv]))));
+			if (v != NULL) {
+			    Tcl_DecrRefCount(v);
+			}
+			goto groupDone;
+		    }
+		    if (vv >= 0) {
+			gchosen = vv;
+		    }
+		}
+		if (v != NULL) {
+		    Tcl_DecrRefCount(v);
+		}
+		if (gs != NULL && !oe->byName) {
+		    const TclTypeField *vf = &gs->fields[oe->variant];
+
+		    if (vf->type == NULL) {
+			v = vf->literal;	/* -ascii : le littéral */
+		    } else {
+			/* -command cmd : la valeur, sa variante nommée */
+			Tcl_Obj *lab = Tcl_ObjPrintf("/%s",
+				Tcl_GetString(VariantName(vf)));
+
+			Tcl_IncrRefCount(lab);
+			v = TclAnnotPush(ov[e], lab);
+			Tcl_DecrRefCount(lab);
+		    }
+		} else {
+		    v = ov[e];
+		}
+		Tcl_IncrRefCount(v);
+	    }
+	    if (v == NULL && IsFlagType(gf->type) && gf->defval == NULL
+		    && gf->defcmd == NULL) {
+		v = Tcl_NewWideIntObj(0);
+		Tcl_IncrRefCount(v);
+	    }
+	    if (v != NULL) {
+		pairs[np] = gf->name;
+		Tcl_IncrRefCount(pairs[np]);
+		pairs[np + 1] = v;
+		np += 2;
+	    }
+	}
+	if (TclBuildProductNamed(interp, (TclType *) gp, np, pairs, &content)
+		!= TCL_OK) {
+	    TypedArgError(interp, a);
+	    goto groupDone;
+	}
+	Tcl_IncrRefCount(content);
+	typed = TclNewAnnotated(interp, a->tp, -1, content);
+	Tcl_DecrRefCount(content);
+	Tcl_IncrRefCount(typed);
+	if (TclTypedVarDeclare(interp, a->local, typed) == NULL) {
+	    Tcl_DecrRefCount(typed);
+	    TypedArgError(interp, a);
+	    goto groupDone;
+	}
+	Tcl_DecrRefCount(typed);
+	rc = TCL_OK;
+
+      groupDone:
+	for (k = 0; k < np; k++) {
+	    Tcl_DecrRefCount(pairs[k]);
+	}
+	Tcl_Free(pairs);
+	return rc;
+    }
+}
+
+/*
+ * À l'appel (InitArgsAndLocals, le cadre de la procédure poussé, ses locales
+ * prêtes) : la liste d'arguments a été rangée dans « args » (la seule
+ * locale formelle) ; les options, puis les champs, sont liés.
+ */
+int
+TclTypedProcBind(Tcl_Interp *interp, void *sigv, Tcl_Size skip)
+{
+    Interp *iPtr = (Interp *) interp;
+    CallFrame *framePtr = iPtr->varFramePtr;
+    TclTypedSig *sig = (TclTypedSig *) sigv;
+    Tcl_Size objc = framePtr->objc - skip, i = 0, k = 0, j;
+    Tcl_Size nf = sig->npos;
+    Tcl_Obj *const *objv = framePtr->objv + skip;
+    Tcl_Obj **vals, **ov = NULL, *restList = NULL;
+    Tcl_Obj *valsBuf[8], *ovBuf[16];
+    int seenLabel = 0, rc = TCL_ERROR;
+    Tcl_Size restField = sig->rest ? sig->n - 1 : -1;
+
+    if (sig->n < 0) {
+	return TCL_OK;			/* seulement un type de retour */
+    }
+    /* la locale « args » qui a reçu les mots : défaite */
+    if (framePtr->numCompiledLocals > 0) {
+	Var *av = framePtr->compiledLocals;
+
+	if (av->value.objPtr != NULL && !TclIsVarLink(av)) {
+	    Tcl_DecrRefCount(av->value.objPtr);
+	}
+	av->value.objPtr = NULL;
+	av->flags = 0;
+    }
+    vals = (nf + 1 <= 8) ? valsBuf
+	    : (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * (nf + 1));
+    memset(vals, 0, sizeof(Tcl_Obj *) * (nf + 1));
+    if (sig->rest) {
+	restList = Tcl_NewListObj(0, NULL);
+	Tcl_IncrRefCount(restList);
+    }
+
+    /* v16q : les options, au début */
+    if (sig->nopts > 0) {
+	ov = (sig->nopts <= 16) ? ovBuf
+		: (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * sig->nopts);
+	memset(ov, 0, sizeof(Tcl_Obj *) * sig->nopts);
+	while (i < objc) {
+	    Tcl_Size wl, e;
+	    const char *w = Tcl_GetStringFromObj(objv[i], &wl);
+	    int ambig;
+	    OptEntry *oe;
+	    Tcl_Obj *v;
+
+	    if (wl < 2 || w[0] != '-') {
+		break;
+	    }
+	    if (wl == 2 && w[1] == '-') {
+		i++;			/* -- : fin des options */
+		break;
+	    }
+	    e = FindOpt(sig, w, wl, &ambig);
+	    if (e < 0) {
+		double d;
+
+		if (!ambig && Tcl_GetDoubleFromObj(NULL, objv[i], &d)
+			== TCL_OK) {
+		    break;		/* -5 : un argument */
+		}
+		OptErr(interp, ambig ? "AMBIGUOUS" : "OPTION", Tcl_ObjPrintf(
+			"%s option \"%s\": must be %s", ambig ? "ambiguous"
+			: "bad", w, Tcl_GetString(sig->optList)));
+		goto done;
+	    }
+	    oe = &sig->opts[e];
+	    if (objc - i - 1 < oe->nvals) {
+		OptErr(interp, "VALUE", oe->nvals == 1
+			? Tcl_ObjPrintf("option \"%s\" needs a value",
+			    Tcl_GetString(oe->opt))
+			: Tcl_ObjPrintf("option \"%s\" needs %d values",
+			    Tcl_GetString(oe->opt), oe->nvals));
+		goto done;
+	    }
+	    if (oe->nvals == 0) {
+		v = Tcl_NewWideIntObj(1);
+	    } else if (oe->nvals == 1) {
+		v = objv[i + 1];
+	    } else {
+		v = Tcl_NewListObj(oe->nvals, objv + i + 1);
+	    }
+	    Tcl_IncrRefCount(v);
+	    if (ov[e] != NULL) {
+		Tcl_DecrRefCount(ov[e]);	/* la dernière l'emporte */
+	    }
+	    ov[e] = v;
+	    i += 1 + oe->nvals;
+	}
+    }
+
+    if (sig->vpos >= 0) {
+	/*
+	 * v16y : un champ variadique {T}nom... . Les champs d'avant se
+	 * remplissent de gauche à droite (un défaut ne prend un mot que s'il
+	 * en reste assez), ceux d'après depuis la fin (TIP 288) ; le milieu
+	 * va au champ variadique, par groupes de « group » mots.
+	 */
+	Tcl_Size n = objc - i, vp = sig->vpos, na = nf - vp - 1;
+	Tcl_Size avail = n - na, reqLeft = 0, used = 0, vw, g;
+	TypedArg *va = &sig->a[sig->pos[vp]];
+	Tcl_Obj *lst;
+
+	for (j = 0; j < vp; j++) {
+	    TypedArg *b = &sig->a[sig->pos[j]];
+
+	    if (!(b->defval || b->defcmd || b->allDefault)) {
+		reqLeft++;
+	    }
+	}
+	if (avail < reqLeft + va->vmin * va->group) {
+	    TypedArgsWrong(interp, sig, framePtr, skip);
+	    goto done;
+	}
+	for (j = 0; j < vp; j++) {
+	    TypedArg *b = &sig->a[sig->pos[j]];
+
+	    if (!(b->defval || b->defcmd || b->allDefault)) {
+		reqLeft--;
+	    } else if (avail - used - reqLeft - va->vmin * va->group < 1) {
+		continue;			/* son défaut */
+	    }
+	    vals[j] = objv[i + used++];
+	    Tcl_IncrRefCount(vals[j]);
+	}
+	vw = avail - used;
+	if (vw % va->group != 0) {
+	    TypedArgsWrong(interp, sig, framePtr, skip);
+	    goto done;
+	}
+	for (j = 0; j < na; j++) {
+	    vals[vp + 1 + j] = objv[i + avail + j];
+	    Tcl_IncrRefCount(vals[vp + 1 + j]);
+	}
+	if (vw > 0 || va->vmin) {
+	    lst = Tcl_NewListObj(0, NULL);
+	    for (g = 0; g < vw; g += va->group) {
+		Tcl_ListObjAppendElement(NULL, lst, va->group == 1
+			? objv[i + used + g]
+			: Tcl_NewListObj(va->group, objv + i + used + g));
+	    }
+	    vals[vp] = lst;
+	    Tcl_IncrRefCount(lst);
+	}				/* sinon : son défaut */
+	i = objc;
+    }
+
+    for (; i < objc; i++) {
+	Tcl_Obj *arg = objv[i], *lab = NULL, *val = arg;
+	Tcl_Size fi = -1;
+
+	if (TclIsAnnotated(arg)) {
+	    lab = TclAnnotLabelOf(arg);
+	}
+	if (lab != NULL) {
+	    Tcl_Size ll;
+	    const char *lt = Tcl_GetStringFromObj(lab, &ll);
+
+	    for (j = 0; j < nf; j++) {
+		Tcl_Size nl;
+		const char *nt = Tcl_GetStringFromObj(
+			sig->a[sig->pos[j]].name, &nl);
+
+		if (nl == ll - 1 && memcmp(nt, lt + 1, nl) == 0) {
+		    fi = j;
+		    break;
+		}
+	    }
+	    if (fi >= 0) {
+		Tcl_Obj *top = NULL, *popped = TclAnnotPopTop(arg, &top);
+
+		if (popped != NULL && top != NULL
+			&& strcmp(Tcl_GetString(top), lt) == 0) {
+		    val = popped;
+		} else if (popped != NULL) {
+		    TclDiscard(popped);
+		}
+	    }
+	    if (fi < 0 && !seenLabel && LabelForSum(interp, sig,
+		    (k < nf) ? sig->pos[k] : restField) == 0) {
+		/* ni un champ, ni la variante d'une somme */
+		Tcl_Obj *msg = Tcl_ObjPrintf("unknown argument label {%s}: "
+			"must be ", lt);
+
+		for (j = 0; j < nf; j++) {
+		    Tcl_AppendStringsToObj(msg, j == 0 ? "" : j == nf - 1
+			    ? " or " : ", ",
+			    Tcl_GetString(sig->a[sig->pos[j]].name),
+			    ":", (char *) NULL);
+		}
+		Tcl_SetObjResult(interp, msg);
+		Tcl_SetErrorCode(interp, "TCL", "WRONGARGS", (char *) NULL);
+		Tcl_DecrRefCount(lab);
+		goto done;
+	    }
+	    Tcl_DecrRefCount(lab);
+	}
+	if (fi >= 0) {
+	    if (vals[fi] != NULL) {
+		if (val != arg) {
+		    TclDiscard(val);
+		}
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"argument \"%s\" given twice",
+			Tcl_GetString(sig->a[sig->pos[fi]].name)));
+		Tcl_SetErrorCode(interp, "TCL", "WRONGARGS", (char *) NULL);
+		goto done;
+	    }
+	    vals[fi] = val;
+	    Tcl_IncrRefCount(val);
+	    seenLabel = 1;
+	} else if (seenLabel) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "positional argument \"%s\" after labelled arguments",
+		    Tcl_GetString(arg)));
+	    Tcl_SetErrorCode(interp, "TCL", "WRONGARGS", (char *) NULL);
+	    goto done;
+	} else if (k < nf) {
+	    vals[k++] = arg;
+	    Tcl_IncrRefCount(arg);
+	} else if (restList != NULL) {
+	    Tcl_ListObjAppendElement(NULL, restList, arg);
+	} else {
+	    TypedArgsWrong(interp, sig, framePtr, skip);
+	    goto done;
+	}
+    }
+
+    /*
+     * Les options d'abord : un défaut [cmd] d'un argument peut les lire.
+     * v16y : une option absente à défaut calculé vient après les arguments
+     * (son défaut peut les lire, -fin ?= [llength $l]).
+     */
+    for (j = 0; j < sig->n; j++) {
+	if (sig->a[j].optKind != OPT_NONE && !OptDeferred(sig, j, ov)
+		&& BindOption(interp, sig, j, ov) != TCL_OK) {
+	    goto done;
+	}
+    }
+    for (j = 0; j < nf; j++) {
+	TypedArg *a = &sig->a[sig->pos[j]];
+	Tcl_Obj *v = vals[j];
+
+	if (v == NULL) {
+	    if (a->defval != NULL) {
+		v = a->defval;
+	    } else if (a->defcmd != NULL) {
+		if (Tcl_EvalObjEx(interp, a->defcmd, 0) != TCL_OK) {
+		    TypedArgError(interp, a);
+		    goto done;
+		}
+		v = Tcl_GetObjResult(interp);
+	    } else if (a->allDefault) {
+		/* {{T}x ?= 0; {T}y ?= 0}dp absent : la valeur des défauts */
+		Tcl_Obj *content = NULL;
+
+		if (TclBuildProductNamed(interp,
+			(TclType *) UnderKind(a->tp, TCLT_PRODUCT), 0, NULL,
+			&content) != TCL_OK) {
+		    TypedArgError(interp, a);
+		    goto done;
+		}
+		Tcl_IncrRefCount(content);
+		v = TclNewAnnotated(interp, a->tp, -1, content);
+		Tcl_DecrRefCount(content);
+	    } else if (!seenLabel) {
+		TypedArgsWrong(interp, sig, framePtr, skip);
+		goto done;
+	    } else {
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"missing argument \"%s\"", Tcl_GetString(a->name)));
+		Tcl_SetErrorCode(interp, "TCL", "WRONGARGS", (char *) NULL);
+		goto done;
+	    }
+	    vals[j] = v;
+	    Tcl_IncrRefCount(v);
+	}
+	if (a->isVar) {
+	    /* {var.T}n : n est la variable de l'appelant */
+	    if (BindVarArg(interp, a, v) != TCL_OK) {
+		goto done;
+	    }
+	    continue;
+	}
+	if (DeclareField(interp, a, v) != TCL_OK) {
+	    TypedArgError(interp, a);
+	    goto done;
+	}
+    }
+    if (restList != NULL) {
+	TypedArg *a = &sig->a[restField];
+
+	if (DeclareField(interp, a, restList) != TCL_OK) {
+	    TypedArgError(interp, a);
+	    goto done;
+	}
+    }
+    for (j = 0; j < sig->n; j++) {
+	if (sig->a[j].optKind != OPT_NONE && OptDeferred(sig, j, ov)
+		&& BindOption(interp, sig, j, ov) != TCL_OK) {
+	    goto done;
+	}
+    }
+    Tcl_ResetResult(interp);
+    rc = TCL_OK;
+
+  done:
+    for (j = 0; j < nf; j++) {
+	if (vals[j] != NULL) {
+	    Tcl_DecrRefCount(vals[j]);
+	}
+    }
+    if (ov != NULL) {
+	for (j = 0; j < sig->nopts; j++) {
+	    if (ov[j] != NULL) {
+		Tcl_DecrRefCount(ov[j]);
+	    }
+	}
+	if (ov != ovBuf) {
+	    Tcl_Free(ov);
+	}
+    }
+    if (vals != valsBuf) {
+	Tcl_Free(vals);
+    }
+    if (restList != NULL) {
+	Tcl_DecrRefCount(restList);
+    }
+    return rc;
+}
+
+/* Le résultat casté, rendu tel quel, ou déplié ({*}T, {**}T). */
+void
+TclTypeSetRet(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *out)
+{
+    if (sig->unfold == 0) {
+	Tcl_SetObjResult(interp, out);
+	return;
+    }
+    Tcl_IncrRefCount(out);
+    Tcl_SetObjResult(interp, Unfold(out, sig->unfold));
+    Tcl_DecrRefCount(out);
+}
+
+/* Un « return » réussi devient une erreur : ses options sont oubliées. */
+static void
+ResetReturn(Tcl_Interp *interp, int result)
+{
+    if (result == TCL_RETURN) {
+	Tcl_Obj *opts = Tcl_NewObj();
+
+	Tcl_IncrRefCount(opts);
+	(void) Tcl_SetReturnOptions(interp, opts);
+	Tcl_DecrRefCount(opts);
+    }
+}
+
+/*
+ * À la sortie du corps (TEBC, avant l'expiration des annotations du corps) :
+ * le résultat d'un retour normal est casté au type de retour. Les notes du
+ * résultat expirent d'abord ({T}$x reste local) ; une étiquette {/v} en
+ * attente choisit la variante d'une somme.
+ */
+int
+TclTypedProcReturn(Tcl_Interp *interp, void *sigv, int result)
+{
+    Interp *iPtr = (Interp *) interp;
+    TclTypedSig *sig = (TclTypedSig *) sigv;
+    Tcl_Obj *res, *lab = NULL, *base, *pushed, *out = NULL;
+    int rc;
+
+    if (sig == NULL || sig->retText == NULL
+	    || iPtr->varFramePtr->tailcallPtr != NULL) {
+	return result;			/* tailcall : le résultat viendra après */
+    }
+    if (!(result == TCL_OK || (result == TCL_RETURN
+	    && iPtr->returnLevel == 1 && iPtr->returnCode == TCL_OK))) {
+	return result;
+    }
+    res = Tcl_GetObjResult(interp);
+    if (!TclIsAnnotated(res)) {
+	/* v16s : un produit de scalaires rendu en liste nue ( $x, $y ) :
+	 * ses champs vérifiés un à un ; {*}T le rend tel quel */
+	size_t uid, gen = 0;		/* (initialisé : -Wmaybe-uninitialized sous MinGW) */
+	TclType *rt;
+	Tcl_Obj *q;
+
+	(void) TclTypesGeneration(interp, &uid, &gen);
+	if (sig->retTp == NULL || sig->retGen != gen) {
+	    sig->retTp = TclAnnotTypeOf(interp, sig->retText);
+	    sig->retGen = gen;
+	}
+	rt = sig->retTp;
+	if (rt != NULL && rt->kind == TCLT_PRODUCT) {
+	    if (sig->unfold == 1) {
+		Tcl_Obj *plain = TclTypeScalarProductPlain(rt, res);
+
+		if (plain != NULL) {
+		    if (plain != res) {
+			Tcl_SetObjResult(interp, plain);
+		    }
+		    return result;	/* la forme dépliée */
+		}
+	    } else if ((q = TclTypeScalarProductQuick(interp, rt, res)) != NULL) {
+		TclTypeSetRet(interp, sig, q);
+		return result;
+	    }
+	}
+    }
+    if (TclIsAnnotated(res) && TclAnnotIsSettled(res)) {
+	/* déjà du type de retour (return $p, p typée) : rien à faire */
+	TclType *rt = TclAnnotTypeOf(interp, sig->retText), *vt = NULL;
+
+	if (rt != NULL && TclAnnotInfo(res, NULL, &vt, NULL, NULL) == 1
+		&& vt == rt) {
+	    TclTypeSetRet(interp, sig, res);
+	    return result;
+	}
+    }
+    Tcl_IncrRefCount(res);
+    if (TclIsAnnotated(res)) {
+	if (TclAnnotCheckOldLabel(interp, res) != TCL_OK) {
+	    Tcl_Obj *msg = Tcl_GetObjResult(interp);
+
+	    Tcl_IncrRefCount(msg);
+	    ResetReturn(interp, result);
+	    Tcl_SetObjResult(interp, msg);
+	    Tcl_DecrRefCount(msg);
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "OLDLABEL", (char *) NULL);
+	    Tcl_DecrRefCount(res);
+	    return TCL_ERROR;
+	}
+	lab = TclAnnotLabelOf(res);
+	TclAnnotExpire(interp, res);
+    }
+    if (lab == NULL) {
+	/* le cas courant : une valeur sans étiquette (cast direct) */
+	if (TclAnnotCastText(interp, sig->retText, res, &out) == TCL_OK) {
+	    TclTypeSetRet(interp, sig, out);
+	    Tcl_DecrRefCount(res);
+	    return result;
+	}
+	pushed = NULL;
+	base = NULL;
+	goto failed;
+    }
+    {
+	/* {/v} : v doit être une variante du type de retour, une somme */
+	TclType *rt = TclAnnotTypeOf(interp, sig->retText);
+	Tcl_Size ll;
+	const char *lt = Tcl_GetStringFromObj(lab, &ll);
+	char *vn = (char *) Tcl_Alloc(ll);
+
+	memcpy(vn, lt + 1, ll - 1);	/* {/v} : le nom suit la barre */
+	vn[ll - 1] = '\0';
+	if (strchr(vn, '/') != NULL) {
+	    *strchr(vn, '/') = '\0';	/* v18b : {/v/w}, la variante v */
+	}
+	while (rt != NULL && rt->kind != TCLT_SUM && rt->under != NULL) {
+	    rt = rt->under;
+	}
+	if (rt == NULL || rt->kind != TCLT_SUM) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("label {%s} on a return "
+		    "value: the return type %s is not a sum", lt,
+		    Tcl_GetString(sig->retText)));
+	} else if (TclTypeFieldIndex(rt, vn) < 0) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("label {%s} on a return "
+		    "value: %s has no variant \"%s\"", lt,
+		    Tcl_GetString(sig->retText), vn));
+	} else {
+	    rt = NULL;			/* bonne étiquette */
+	}
+	Tcl_Free(vn);
+	if (rt != NULL) {
+	    Tcl_Obj *msg = Tcl_GetObjResult(interp);
+
+	    Tcl_IncrRefCount(msg);
+	    ResetReturn(interp, result);
+	    Tcl_SetObjResult(interp, msg);
+	    Tcl_DecrRefCount(msg);
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "LABEL", (char *) NULL);
+	    pushed = NULL;
+	    base = NULL;
+	    result = TCL_ERROR;
+	    goto cleanup;
+	}
+    }
+    base = TclAnnotPush(res, lab);
+    Tcl_IncrRefCount(base);
+    pushed = TclAnnotPush(base, sig->retText);
+    Tcl_IncrRefCount(pushed);
+    rc = TclAnnotSettle(interp, pushed, NULL, 0, &out);
+    if (rc == TCL_OK) {
+	TclTypeSetRet(interp, sig, out);
+    } else {
+	Tcl_Obj *msg;
+
+      failed:
+	msg = Tcl_ObjPrintf("return value {%s}: ",
+		Tcl_GetString(sig->retText));
+
+	Tcl_AppendObjToObj(msg, Tcl_GetObjResult(interp));
+	Tcl_IncrRefCount(msg);
+	{
+	    Tcl_Obj *code = Tcl_GetReturnOptions(interp, TCL_ERROR), *ec = NULL,
+		    *k = Tcl_NewStringObj("-errorcode", -1);
+
+	    Tcl_IncrRefCount(code);
+	    Tcl_IncrRefCount(k);
+	    Tcl_DictObjGet(NULL, code, k, &ec);
+	    if (ec != NULL) {
+		Tcl_IncrRefCount(ec);
+	    }
+	    ResetReturn(interp, result);
+	    Tcl_SetObjResult(interp, msg);
+	    if (ec != NULL) {
+		Tcl_SetObjErrorCode(interp, ec);
+		Tcl_DecrRefCount(ec);
+	    }
+	    Tcl_DecrRefCount(k);
+	    Tcl_DecrRefCount(code);
+	}
+	Tcl_DecrRefCount(msg);
+	result = TCL_ERROR;
+    }
+  cleanup:
+    if (pushed != NULL) {
+	Tcl_DecrRefCount(pushed);
+    }
+    if (base != NULL) {
+	Tcl_DecrRefCount(base);
+    }
+    if (lab != NULL) {
+	Tcl_DecrRefCount(lab);
+    }
+    Tcl_DecrRefCount(res);
+    return result;
+}
+
+/* type proc NOM : la signature (dict : args, return). */
+int
+TclTypeProcCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Proc *procPtr;
+    TclTypedSig *sig;
+    Tcl_Obj *d;
+
+    if (objc != 3) {
+	Tcl_WrongNumArgs(interp, 2, objv, "procName");
+	return TCL_ERROR;
+    }
+    procPtr = TclFindProc((Interp *) interp, Tcl_GetString(objv[2]));
+    if (procPtr == NULL) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("\"%s\" isn't a procedure",
+		Tcl_GetString(objv[2])));
+	Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "PROCEDURE",
+		Tcl_GetString(objv[2]), (char *) NULL);
+	return TCL_ERROR;
+    }
+    sig = (TclTypedSig *) procPtr->typedSig;
+    d = Tcl_NewDictObj();
+    Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("args", 4),
+	    (sig != NULL && sig->argsText != NULL) ? sig->argsText
+	    : Tcl_NewObj());
+    Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("return", 6),
+	    (sig != NULL && sig->retText != NULL) ? Tcl_ObjPrintf("%s%s",
+	    sig->unfold == 2 ? "{**}" : sig->unfold == 1 ? "{*}" : "",
+	    Tcl_GetString(sig->retText)) : Tcl_NewObj());
+    /* v16z : le produit des valeurs d'un appel (type call) */
+    Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("record", 6),
+	    SigRecord(interp, procPtr, 0, NULL));
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
+/*
+ * v16z : type call ?TYPE? -- l'appel courant, comme une valeur (l'appel
+ * réifié). Une signature est un produit : les arguments liés d'un appel en
+ * sont une valeur.
+ *
+ *  - Sans TYPE : le produit « enregistrement » de la signature. Chaque champ
+ *    y est sous le nom de sa locale (-mode : mode), avec son type ; un champ
+ *    variadique {T}nom... y est un list.T, un lien {var.T}n la valeur de la
+ *    variable (T). Un champ sans valeur à cet appel (option absente sans
+ *    défaut, lien vers une variable qui n'existe pas) n'y est pas. Pour une
+ *    procédure classique : {any}a pour chaque argument, {list}args.
+ *  - Avec TYPE (un produit) : chaque champ de TYPE prend la variable locale
+ *    de même nom ; un champ sans variable prend le défaut de TYPE.
+ *
+ * SigRecord rend le texte du produit (les champs dans l'ordre de la
+ * signature) et, si frame != NULL, les paires nom/valeur de l'appel.
+ */
+
+/* La valeur d'une option exclusive : la variante choisie (un littéral), ou
+ * « variante charge ». NULL : aucune. */
+static Tcl_Obj *
+ExclValue(Tcl_Interp *interp, TypedArg *a)
+{
+    const TclType *sum = a->sub, *vp;
+    Tcl_Obj *vn = Tcl_ObjGetVar2(interp, a->local, NULL, 0), *l, *pay;
+    Tcl_Size v, d, np = 0;
+
+    if (vn == NULL || sum == NULL) {
+	return NULL;
+    }
+    v = SumVariantByName(sum, Tcl_GetString(vn));
+    if (v < 0) {
+	return NULL;
+    }
+    if (sum->fields[v].type == NULL || IsFlagType(sum->fields[v].type)) {
+	return vn;
+    }
+    if ((vp = UnderKind(sum->fields[v].type, TCLT_PRODUCT)) != NULL) {
+	/* une variante produit : ses champs sont des locales */
+	Tcl_Obj **pairs = (Tcl_Obj **) Tcl_Alloc(
+		(2 * vp->nfields + 1) * sizeof(Tcl_Obj *));
+	Tcl_Obj *content = NULL;
+
+	for (d = 0; d < vp->nfields; d++) {
+	    Tcl_Obj *fv, *ln;
+
+	    if (vp->fields[d].name == NULL) {
+		continue;
+	    }
+	    ln = OptLocalName(vp->fields[d].name);
+	    Tcl_IncrRefCount(ln);
+	    fv = Tcl_ObjGetVar2(interp, ln, NULL, 0);
+	    Tcl_DecrRefCount(ln);
+	    if (fv != NULL) {
+		pairs[np++] = vp->fields[d].name;
+		pairs[np++] = fv;
+	    }
+	}
+	if (TclBuildProductNamed(interp, (TclType *) vp, np, pairs, &content)
+		!= TCL_OK) {
+	    Tcl_Free(pairs);
+	    Tcl_ResetResult(interp);
+	    return NULL;
+	}
+	Tcl_Free(pairs);
+	pay = content;
+    } else {
+	pay = Tcl_ObjGetVar2(interp, VariantName(&sum->fields[v]), NULL, 0);
+	if (pay == NULL) {
+	    return NULL;
+	}
+    }
+    l = Tcl_NewListObj(0, NULL);
+    Tcl_ListObjAppendElement(NULL, l, vn);
+    Tcl_ListObjAppendElement(NULL, l, pay);
+    return l;
+}
+
+static Tcl_Obj *
+SigRecord(Tcl_Interp *interp, Proc *procPtr, int call, Tcl_Obj *pairs)
+{
+    TclTypedSig *sig = (TclTypedSig *) procPtr->typedSig;
+    Tcl_Obj *rec = Tcl_NewObj();
+    Tcl_Size i;
+    int first = 1;
+
+#define REC_FIELD(T, N) do {						\
+	Tcl_AppendPrintfToObj(rec, "%s{%s}%s", first ? "" : "; ", (T),	\
+		Tcl_GetString(N));					\
+	first = 0;							\
+    } while (0)
+
+    if (sig == NULL || sig->n < 0) {
+	CompiledLocal *lp = procPtr->firstLocalPtr;
+	Tcl_Size k;
+
+	for (k = 0; lp != NULL && k < procPtr->numArgs;
+		k++, lp = lp->nextPtr) {
+	    Tcl_Obj *nm = Tcl_NewStringObj(lp->name, lp->nameLength), *v;
+	    int rest = (k == procPtr->numArgs - 1 && lp->flags & VAR_IS_ARGS);
+
+	    Tcl_IncrRefCount(nm);
+	    v = call ? Tcl_ObjGetVar2(interp, nm, NULL, 0) : NULL;
+	    if (!call || v != NULL) {
+		REC_FIELD(rest ? "list" : "any", nm);
+		if (v != NULL) {
+		    Tcl_ListObjAppendElement(NULL, pairs, nm);
+		    Tcl_ListObjAppendElement(NULL, pairs, v);
+		}
+	    }
+	    Tcl_DecrRefCount(nm);
+	}
+	return rec;
+    }
+    for (i = 0; i < sig->n; i++) {
+	TypedArg *a = &sig->a[i];
+	Tcl_Obj *v = NULL;
+	char *tt;
+
+	if (a->isVar) {
+	    tt = a->varElem != NULL ? Tcl_GetString(a->varElem) : (char *) "any";
+	} else {
+	    tt = Tcl_GetString(a->typeText);
+	}
+	if (call) {
+	    v = (a->optKind == OPT_EXCL) ? ExclValue(interp, a)
+		    : Tcl_ObjGetVar2(interp, a->local, NULL, 0);
+	    if (v == NULL) {
+		continue;		/* sans valeur à cet appel */
+	    }
+	}
+	REC_FIELD(tt, a->local);	/* {T}args... : typeText est list.T */
+	if (v != NULL) {
+	    Tcl_ListObjAppendElement(NULL, pairs, a->local);
+	    Tcl_ListObjAppendElement(NULL, pairs, v);
+	}
+    }
+#undef REC_FIELD
+    return rec;
+}
+
+int
+TclTypeCallCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Interp *iPtr = (Interp *) interp;
+    CallFrame *framePtr = iPtr->varFramePtr;
+    Tcl_Obj *pairs, *rec = NULL, *content = NULL, *res, **pv;
+    TclType *tp;
+    Tcl_Size np, i;
+    int rc = TCL_ERROR;
+
+    if (objc > 3) {
+	Tcl_WrongNumArgs(interp, 2, objv, "?type?");
+	return TCL_ERROR;
+    }
+    if (framePtr == NULL || !(framePtr->isProcCallFrame & FRAME_IS_PROC)
+	    || framePtr->procPtr == NULL) {
+	ERR(interp, "CALL", "type call: not called from a procedure");
+	return TCL_ERROR;
+    }
+    pairs = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(pairs);
+    if (objc == 3) {
+	/* les champs de TYPE, pris dans les locales de même nom */
+	Tcl_Size tl;
+	const char *tt = Tcl_GetStringFromObj(objv[2], &tl);
+
+	tp = TclTypeParse(interp, tt, tl);
+	if (tp == NULL) {
+	    goto done;
+	}
+	if (UnderKind(tp, TCLT_PRODUCT) == NULL) {
+	    ERR(interp, "CALL", "type call: %s is not a product", tp->name);
+	    goto done;
+	}
+	{
+	    const TclType *pp = UnderKind(tp, TCLT_PRODUCT);
+
+	    for (i = 0; i < pp->nfields; i++) {
+		Tcl_Obj *v;
+
+		if (pp->fields[i].name == NULL) {
+		    continue;
+		}
+		v = Tcl_ObjGetVar2(interp, pp->fields[i].name, NULL, 0);
+		if (v != NULL) {
+		    Tcl_ListObjAppendElement(NULL, pairs, pp->fields[i].name);
+		    Tcl_ListObjAppendElement(NULL, pairs, v);
+		}
+	    }
+	}
+    } else {
+	rec = SigRecord(interp, framePtr->procPtr, 1, pairs);
+	Tcl_IncrRefCount(rec);
+	if (Tcl_GetCharLength(rec) == 0) {
+	    /* aucun argument : un produit vide n'existe pas */
+	    Tcl_SetObjResult(interp, Tcl_NewObj());
+	    rc = TCL_OK;
+	    goto done;
+	}
+	{
+	    Tcl_Size rl;
+	    const char *rt = Tcl_GetStringFromObj(rec, &rl);
+
+	    tp = TclTypeParse(interp, rt, rl);
+	}
+	if (tp == NULL) {
+	    goto done;
+	}
+    }
+    Tcl_ListObjGetElements(NULL, pairs, &np, &pv);
+    if (TclBuildProductNamed(interp, tp, np, pv, &content) != TCL_OK) {
+	goto done;
+    }
+    Tcl_IncrRefCount(content);
+    res = TclNewAnnotated(interp, tp, -1, content);
+    Tcl_DecrRefCount(content);
+    Tcl_SetObjResult(interp, res);
+    rc = TCL_OK;
+
+  done:
+    Tcl_DecrRefCount(pairs);
+    if (rec != NULL) {
+	Tcl_DecrRefCount(rec);
+    }
+    return rc;
+}
+
+/* info args / info default d'une procédure typée : les champs. NULL, -1 :
+ * liste d'arguments classique. */
+Tcl_Obj *
+TclTypedSigArgNames(void *sigv)
+{
+    TclTypedSig *sig = (TclTypedSig *) sigv;
+    Tcl_Obj *l;
+    Tcl_Size i;
+
+    if (sig == NULL || sig->n < 0) {
+	return NULL;
+    }
+    l = Tcl_NewListObj(0, NULL);
+    for (i = 0; i < sig->n; i++) {
+	Tcl_ListObjAppendElement(NULL, l, sig->a[i].name);
+    }
+    return l;
+}
+
+/* 1 : le champ a un défaut (*defPtr, ou le texte [cmd]) ; 0 : non ; -1 : pas
+ * un champ ; -2 : liste classique. */
+int
+TclTypedSigDefault(void *sigv, const char *name, Tcl_Obj **defPtr)
+{
+    TclTypedSig *sig = (TclTypedSig *) sigv;
+    Tcl_Size i;
+
+    if (sig == NULL || sig->n < 0) {
+	return -2;
+    }
+    for (i = 0; i < sig->n; i++) {
+	if (strcmp(Tcl_GetString(sig->a[i].name), name) == 0) {
+	    if (sig->a[i].defval != NULL) {
+		*defPtr = sig->a[i].defval;
+		return 1;
+	    }
+	    if (sig->a[i].defcmd != NULL) {
+		*defPtr = Tcl_ObjPrintf("[%s]",
+			Tcl_GetString(sig->a[i].defcmd));
+		return 1;
+	    }
+	    if (sig->a[i].isFlag) {
+		*defPtr = Tcl_NewWideIntObj(0);	/* un drapeau absent : 0 */
+		return 1;
+	    }
+	    return 0;
+	}
+    }
+    return -1;
+}
+
+/* v16s : les noms des variables locales des champs (pour qu'elles soient
+ * des locales compilées : tclProc.c, AddTypedLocals). */
+Tcl_Size
+TclTypedSigLocals(void *sigv, Tcl_Obj ***namesPtr)
+{
+    TclTypedSig *sig = (TclTypedSig *) sigv;
+    Tcl_Size i;
+
+    if (sig == NULL || sig->n <= 0) {
+	*namesPtr = NULL;
+	return 0;
+    }
+    if (sig->locals == NULL) {
+	sig->locals = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * sig->n);
+	for (i = 0; i < sig->n; i++) {
+	    sig->locals[i] = sig->a[i].local;
+	}
+    }
+    *namesPtr = sig->locals;
+    return sig->n;
+}
+
+/* v16s : la signature lie elle-même les mots (liste typée) : InitArgsAndLocals
+ * n'a pas à faire la liste « args ». */
+int
+TclTypedSigTakesWords(void *sigv)
+{
+    return sigv != NULL && ((TclTypedSig *) sigv)->n >= 0;
+}

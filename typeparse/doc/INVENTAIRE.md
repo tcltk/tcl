@@ -276,13 +276,26 @@ Fait (5 décembre, soir) : `tclTypeCollections.c` (1 912 lignes) et `tclTypeRegi
 d'instructions sur un `foreach` de liste de produits typés ; mesuré ensuite : +0,05 %).
 Vérifié : 152 tests, fuzzers, valgrind ; mesures avant/après dans le bruit.
 
+Fait (5 décembre, soir) : `tclTypes.c` (34 953 lignes) se découpe en `tclTypeBinary.c`
+(3 911 : bitarray, `type c export`, tailles et codec C, `type binary`, abi),
+`tclTypeProc.c` (3 977), `tclTypeMap.c` (6 614), `tclTypeVectorize.c` (5 171),
+`tclTypeStraight.c` (5 469) et `tclTypeExprTree.c` (825 : le bloc `CETree` et
+`::tcl::expr::parse/format/literal`, à part pour passer ensuite dans le patch 9) ;
+`tclTypes.c` garde 8 665 lignes (TIP 2). `tclTypesLocal.h` : 42 types et macros, 114
+fonctions et données ; 89 statiques renommés `TclType…` ; le tableau anonyme des fonctions
+de `type map` reçoit un nom de type (`MapFuncDesc`). Vérifié : 152 tests, cinq fuzzers,
+valgrind sur douze tests, tests du cœur (proc*, for, foreach, lmap, compile, expr, apply,
+oo : 3 096, 0 échec) ; instructions sur huit tests des optimisations : de +0,01 % à
++0,14 %. Reste dans `tclTypePath.c` : le pas sur les bits (pour `tclTypeBinary.c`).
+
 
 1. Valider cet inventaire (§ 7 validé le 5 décembre à midi).
 2. TIP 1 : `tclAnnotNotes.c`, puis `tclAnnotObj.c` réduit : `tclTypeCompact.c`,
    `tclTypeCollections.c`, `tclTypeRegisterOps.c` (faits).
-3. TIP 3 : `tclTypeBinary.c` (`tclTypeCompact.c` fait).
-4. TIP 4 : `tclTypeProc.c`.
-5. Optimisations : `tclTypeMap.c`, `tclTypeVectorize.c`, `tclTypeStraight.c`.
+3. TIP 3 : `tclTypeBinary.c`, `tclTypeCompact.c` (faits) ; le pas sur les bits de `tclTypePath.c`.
+4. TIP 4 : `tclTypeProc.c` (fait).
+5. Optimisations : `tclTypeMap.c`, `tclTypeVectorize.c`, `tclTypeStraight.c` (faits) ;
+   `tclTypeExprTree.c` (fait, en attente du patch 9).
 6. TIP 2 : le reste de `tclTypes.c` par notion (`tclTypeCmd.c`, `tclTypeFamily.c`,
    `tclTypeCollections.c`, `tclTypeCompile.c`, `tclTypeRegisterOps.c`, puis sommes et
    produits).

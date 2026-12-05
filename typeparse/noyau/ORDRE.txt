@@ -77,3 +77,5 @@ decoupage-cases-win.patch
 renommage-tclTypeCompact.patch
 decoupage-collections.patch
 decoupage-collections-win.patch
+decoupage-types.patch
+decoupage-types-win.patch

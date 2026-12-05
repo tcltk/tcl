@@ -3051,3 +3051,16 @@ typées, les étiquettes) et `tclTypeRegisterOps.c` (les spécialisations intég
 
 	$(TMP_DIR)\tclTypeCollections.obj \
 	$(TMP_DIR)\tclTypeRegisterOps.obj \
+
+Quatrième étape (5 décembre, soir) : `tclTypes.c` se découpe en `tclTypeBinary.c`,
+`tclTypeProc.c`, `tclTypeMap.c`, `tclTypeVectorize.c`, `tclTypeStraight.c`,
+`tclTypeExprTree.c` ; `tclTypesLocal.h` (interne) déclare ce qui les traverse.
+`decoupage-types.patch` et `decoupage-types-win.patch` (dans `ORDRE.txt`). Pour MSVC,
+ajouter à la main dans `win/makefile.vc`, sous la ligne `$(TMP_DIR)\tclTypeRegisterOps.obj \` :
+
+	$(TMP_DIR)\tclTypeBinary.obj \
+	$(TMP_DIR)\tclTypeProc.obj \
+	$(TMP_DIR)\tclTypeMap.obj \
+	$(TMP_DIR)\tclTypeVectorize.obj \
+	$(TMP_DIR)\tclTypeStraight.obj \
+	$(TMP_DIR)\tclTypeExprTree.obj \
