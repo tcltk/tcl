@@ -976,17 +976,11 @@ enum TclInstruction {
     INST_FOREACH_INDEX,
 
     /*
-     * TIP 756 - grapheme operations. To save opcodes, define only
-     * two opcodes, rather than one per operation. The first operand
+     * TIP 756 - grapheme operations. To save opcodes, define a single
+     * opcode, rather than one per operation. The first operand
      * will specify the operation.
-     * INST_GRAPHEME - for commands that do not have a var argument
-     * holding a cursor into the string.
-     * INST_GRAPHEME_ITER - for iterator commands (next, prev) that do.
-     * Having a single opcode would waste bytes in the bytecode
-     * stream and also show dummy unused arguments in disassembly
      */
     INST_GRAPHEME,
-    INST_GRAPHEME_ITER,
 
     /* The last opcode */
     LAST_INST_OPCODE
