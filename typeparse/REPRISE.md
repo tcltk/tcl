@@ -448,8 +448,23 @@ autres :
   formules.tcl : `chaine3`, `chaine4`. Fuzz local `fzgraph.tcl` (corps au hasard : appels,
   arithmétique, raccourcis, valeurs fixes, listes ordinaires, entiers, procédure non typée ;
   résultat, types des éléments, variables après) : 4 × 400, 0 écart, environ la moitié par
-  le graphe. Pas encore : les instructions (écrire les variables affectées après la boucle),
-  un résultat tuple `( a, b )` (une liste nue), foreach avec cumul, les boucles imbriquées
+  le graphe. **Instructions** (même jour, « commence par l'affectation après la boucle ») :
+  `VecGraphParse` admet `x = E;` et les motifs ; noms affectés (`SH_PNAME` des motifs,
+  `VecGraphNames`) gardés dans `VecGraph.asg`, retirés des champs ; refus si un nom est lu
+  (`SH_REF` de la valeur) dans son instruction ou avant (un pli). Résultat `$s` d'un nom
+  affecté par un motif simple : la valeur de son instruction (appel ou nœud neuf). Variables :
+  `VecGraphVarOk` (ni trace, ni tableau, ni `VAR_CONTRACT` ; `VAR_TYPED` par adoption admis :
+  variable de boucle si le dernier élément est typé réglé — `VecGraphSetLoop` efface alors
+  `VAR_TYPED` avant d'écrire, comme le foreach du bytecode —, nom affecté si son type est
+  simple, `SLAllPlain`, sans prédicat ni représentation) ; une variable de boucle affectée :
+  refus. Après les blocs et les variables de boucle, le corps est exécuté une fois
+  (`Tcl_EvalObjEx`) sur le dernier élément : les noms affectés reçoivent exactement ce que le
+  dernier tour leur donne ; un échec rend la main à la boucle ordinaire. t169 complété (s1 à
+  s4), fuzz `fzgraph` : corps à instructions (renommage, motif `(a,b,c) = $u`, pli, variable
+  de boucle affectée), variables déjà typées (adoption, `{double}s`) : 5 × 400, 0 écart.
+  Mesures (1 000 éléments) : `( s = [dot $u $v]; $s*$s + $s )` 1,0 → 0,21 ms ; chaîne nommée
+  `( E = [green $F]; S = [hooke …]; d = [invariants $S]; $d(3) / 250.0 )` 3,9 → 0,40 ms.
+  Pas encore : un résultat tuple `( a, b )` (une liste nue), foreach avec cumul, les boucles imbriquées
   de taille fixe (déroulées dans le graphe), un entier lu (`$k` = 3).
 * *Le graphe de forme vient de l'analyseur d'expr* (4 décembre, fait) : à la compilation
   du corps (`TclSetByteCodeFromAny`, ou la branche TIP 759 de `TclCompileScript`), patch

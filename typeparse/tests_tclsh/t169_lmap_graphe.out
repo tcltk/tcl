@@ -8,11 +8,17 @@ matrices                     graph    = types {double} u {1 1}
 chemin $u(0)                 graph    = types {{}} u {1 1}
 listes ordinaires            -        = types {double} u {1 1}
 k entier                     -        = types {{}} u {1 1}
-instructions                 -        = types {{}} u {1 1}
+instructions                 graph    = types {{}} u {1 1}
 opérande rendu               -        = types {{} double} u {1 1}
 procédure non typée          -        = types {{}} u {1 1}
 division par zéro            -        = types {{}} u {1 1}
 longueurs diverses           -        = types {} u {1 1}
     ERR argument "b": v3 needs exactly 3 elements but got 0
 trace                        -        = types {{}} u {1 1}
+instructions (graphe) : graph graph graph ; s = 0.31300000000000006 0.246 -1.194 (v3), a b c = 0.932 0.074 -0.389, d = 0.007337999999999997 0.991051 0.20611000000000002 (v3)
+instructions (ordinaire) :    ; s = 0.31300000000000006 0.246 -1.194 (v3), a b c = 0.932 0.074 -0.389, d = 0.007337999999999997 0.991051 0.20611000000000002 (v3)
+instructions : =
+pli (lu avant)               -        = types {{}} u {1 1}
+affecte une var. de boucle   -        = types {{}} u {1 0}
+variable typée               -        = types {{}} u {1 1}
 redéfinie : graph graph 1 =

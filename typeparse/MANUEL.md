@@ -1753,8 +1753,25 @@ réglée (les éléments d'une collection typée), ou `double` pour un flottant 
 éléments d'une liste doivent être de ce même type. Le résultat est celui de la procédure
 appelée quand le corps est un appel (`[add …]` rend un `v3`), sinon un flottant neuf, comme
 `expr` ; un corps qui rendrait un opérande tel quel (`max(…)`, `$x`, `?:`) est laissé à la
-boucle ordinaire, de même que les instructions (`s = E; …` écrirait `s`), les procédures non
-typées, un entier là où un flottant est attendu, des listes de longueurs diverses, une trace.
+boucle ordinaire, de même que les procédures non typées, un entier là où un flottant est
+attendu, des listes de longueurs diverses, une trace.
+
+Le corps peut nommer ses étapes (affectations de la TIP 759, motifs compris) :
+
+    lmap F $FT {( E = [green $F]; S = [hooke $E $lambda $mu]; d = [invariants $S]; $d(3) / $sy )}
+    lmap u $UT v $VT {( (a,b,c) = $u; d = [cross $u $v]; [dot $d $v] + $a*$b - $c )}
+
+Le corps d'un `lmap` s'exécute dans la portée de l'appelant : ces noms y sont de vraies
+variables, et après la boucle ordinaire elles valent ce que le dernier tour leur a donné.
+La voie graphe fait de même : après le calcul par blocs, le corps est exécuté une fois sur le
+dernier élément, et chaque variable reçoit exactement ce qu'elle aurait reçu (`( s = E; $s )`
+rend la valeur de `E`). Restent à la boucle ordinaire : un nom lu avant d'être affecté
+(`s = $s + …` : un pli, l'état d'un tour lu au suivant), l'affectation d'une variable de
+boucle, une variable affectée qui porte une trace, un contrat déclaré (`{double}s`), ou un
+type adopté à prédicat (chaque tour serait vérifié). Une variable typée par adoption (elle
+tient une valeur typée) est admise : variable de boucle, elle prend le type du dernier
+élément, comme avec `foreach` ; variable affectée, son type sans prédicat reçoit à chaque tour
+une valeur du même type.
 Au moindre écart, rien n'est fait : la boucle ordinaire s'exécute, avec son résultat et ses
 erreurs ; à la fin, chaque variable de boucle vaut son dernier élément. Le graphe est refait
 si une procédure développée est redéfinie, ou si les types des valeurs changent.

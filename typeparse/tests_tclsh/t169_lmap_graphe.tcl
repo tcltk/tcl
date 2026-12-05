@@ -76,6 +76,34 @@ proc q7 {} {essai "longueurs diverses" {lmap u $UT v [lrange $VT 0 end-1] {( [do
 q7
 proc q8 {} {essai "trace" {trace add variable u write {apply {args {}}}; lmap u $UT v $VT {( [dot $u $v] )}}}
 q8
+# v18n : des instructions dans le corps ; les noms affectés valent, après la
+# boucle, ce que le dernier tour leur a donné (le corps est exécuté une fois
+# sur le dernier élément)
+proc s1 {} {
+    set out {}
+    foreach mode {graphe ordinaire} {
+	if {$mode eq "ordinaire"} {set ::env(TCL_TYPE_NOVECLOOP) 1}
+	unset -nocomplain s a b c d
+	::tcl::unsupported::veclast
+	set r1 [lmap u $::UT v $::VT {( s = [dot $u $v]; $s * $s + $s )}]
+	set l1 [::tcl::unsupported::veclast]
+	set r2 [lmap u $::UT v $::VT {( (a,b,c) = $u; d = [cross $u $v]; [dot $d $v] + $a*$b - $c )}]
+	set l2 [::tcl::unsupported::veclast]
+	set r3 [lmap u $::UT v $::VT {( s = [add $u $v]; $s )}]
+	set l3 [::tcl::unsupported::veclast]
+	lappend out [list $r1 $r2 $r3 $s [type get $s] $a $b $c $d [type get $d] [lmap e $r3 {type get $e}]]
+	puts "instructions ($mode) : $l1 $l2 $l3 ; s = $s ([type get $s]), a b c = $a $b $c, d = $d ([type get $d])"
+	unset -nocomplain ::env(TCL_TYPE_NOVECLOOP)
+    }
+    puts "instructions : [expr {[lindex $out 0] eq [lindex $out 1] ? "=" : "ÉCART"}]"
+}
+s1
+proc s2 {} {essai "pli (lu avant)" {set s 0.0; lmap u $UT v $VT {( s = $s + [dot $u $v]; $s * 2 )}}}
+s2
+proc s3 {} {essai "affecte une var. de boucle" {lmap u $UT v $VT {( u = [add $u $v]; [dot $u $v] )}}}
+s3
+proc s4 {} {essai "variable typée" {set {double}s 1.0; lmap u $UT v $VT {( s = [dot $u $v]; $s * 2 )}}}
+s4
 # une procédure développée redéfinie : le graphe est refait
 proc r1 {} {lmap u $::UT v $::VT {( [dot $u $v] * 2 )}}
 set a [r1]; set la [::tcl::unsupported::veclast]
