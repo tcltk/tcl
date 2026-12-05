@@ -868,6 +868,7 @@ TclGraphemeIndexFromObj(
  *
  * Results:
  *	A Tcl_Obj with refcount 0 containing the grapheme or NULL on error.
+ *	An empty Tcl_Obj is returned if at end of string.
  *
  * Side effects:
  *	The variable idxVarObjPtr is updated with the offset to the
@@ -910,6 +911,7 @@ TclGraphemeObjNext(
     if (Tcl_ObjSetVar2(interp, idxVarObjPtr, NULL,
 		Tcl_NewWideIntObj(strIndex + grWidth), TCL_LEAVE_ERR_MSG)
 	    == NULL) {
+	Tcl_DecrRefCount(resultObjPtr);
 	return NULL;
     }
     return resultObjPtr;
@@ -951,38 +953,68 @@ GraphemeNextCmd(TCL_UNUSED(void *),
     } else {
 	return TCL_ERROR;
     }
-#if 0
+}
+
+/*
+ *------------------------------------------------------------------------
+ *
+ * TclGraphemeObjPrev --
+ *
+ *	Retrieves the grapheme preceding code point index stored in
+ *	variable named in *idxVarObjPtr. If the variable does not
+ *	exist, the index is treated as end of the string.
+ *
+ * Results:
+ *	A Tcl_Obj with refcount 0 containing the grapheme or NULL on error.
+ *	An empty Tcl_Obj is returned if index is at beginning of string.
+ *
+ * Side effects:
+ *	The variable idxVarObjPtr is updated with the index to the
+ *	code point that starts the returned grapheme.
+ *
+ *------------------------------------------------------------------------
+ */
+Tcl_Obj *
+TclGraphemeObjPrev(
+	Tcl_Interp *interp,	/* Interpreter to resolve variables. */
+	Tcl_Obj *objPtr,	/* String containing grapheme */
+	Tcl_Obj *idxVarObjPtr)	/* Name of variable holding codepoint offset */
+{
     Tcl_Size grWidth = 0;
-    Tcl_Obj *indexObj = Tcl_ObjGetVar2(interp, objv[2], NULL, 0);
-    Tcl_Size uniLen = Tcl_GetCharLength(objv[1]);
+    Tcl_Obj *indexObj = Tcl_ObjGetVar2(interp, idxVarObjPtr, NULL, 0);
+    Tcl_Size uniLen = Tcl_GetCharLength(objPtr);
     Tcl_Size strIndex;
 
     if (indexObj == NULL) {
-	strIndex = 0;
+	strIndex = uniLen;
     } else {
 	if (TclGetIntForIndexM(interp, indexObj, uniLen, &strIndex) != TCL_OK) {
-	    return TCL_ERROR;
+	    return NULL;
 	}
 	if (strIndex < 0) {
 	    strIndex = 0;
+	} else if (strIndex > uniLen) {
+	    strIndex = uniLen;
 	}
     }
 
-    if (strIndex < uniLen) {
-	const Tcl_UniChar *grStartPtr = Tcl_GetUnicodeFromObj(objv[1], &uniLen);
-	grStartPtr += strIndex;
-	(void)GraphemeUniNext(grStartPtr, uniLen - strIndex, &grWidth);
-	Tcl_SetObjResult(interp, Tcl_NewUnicodeObj(grStartPtr, grWidth));
+    Tcl_Obj *resultObjPtr;
+    if (strIndex > 0) {
+	const Tcl_UniChar *startPtr = Tcl_GetUnicodeFromObj(objPtr, &uniLen);
+	Tcl_UniChar *grPtr
+		= GraphemeUniPrev(startPtr + strIndex, strIndex, &grWidth);
+	resultObjPtr = Tcl_NewUnicodeObj(grPtr, grWidth);
     } else {
-	strIndex = uniLen;
+	TclNewObj(resultObjPtr);
     }
-    if (Tcl_ObjSetVar2(interp, objv[2], NULL,
-		Tcl_NewWideIntObj(strIndex + grWidth), TCL_LEAVE_ERR_MSG)
+
+    if (Tcl_ObjSetVar2(interp, idxVarObjPtr, NULL,
+		Tcl_NewWideIntObj(strIndex - grWidth), TCL_LEAVE_ERR_MSG)
 	    == NULL) {
-	return TCL_ERROR;
+	Tcl_DecrRefCount(resultObjPtr);
+	return NULL;
     }
-    return TCL_OK;
-#endif
+    return resultObjPtr;
 }
 
 /*
@@ -1015,37 +1047,13 @@ GraphemePrevCmd(
 	return TCL_ERROR;
     }
 
-    Tcl_Size grWidth = 0;
-    Tcl_Obj *indexObj = Tcl_ObjGetVar2(interp, objv[2], NULL, 0);
-    Tcl_Size uniLen = Tcl_GetCharLength(objv[1]);
-    Tcl_Size strIndex;
-
-    if (indexObj == NULL) {
-	strIndex = uniLen;
+    Tcl_Obj *objPtr = TclGraphemeObjPrev(interp, objv[1], objv[2]);
+    if (objPtr != NULL) {
+	Tcl_SetObjResult(interp, objPtr);
+	return TCL_OK;
     } else {
-	if (TclGetIntForIndexM(interp, indexObj, uniLen, &strIndex) != TCL_OK) {
-	    return TCL_ERROR;
-	}
-	if (strIndex < 0) {
-	    strIndex = 0;
-	} else if (strIndex > uniLen) {
-	    strIndex = uniLen;
-	}
-    }
-
-    if (strIndex > 0) {
-	const Tcl_UniChar *startPtr = Tcl_GetUnicodeFromObj(objv[1], &uniLen);
-	Tcl_UniChar *grPtr
-		= GraphemeUniPrev(startPtr + strIndex, strIndex, &grWidth);
-	Tcl_SetObjResult(interp, Tcl_NewUnicodeObj(grPtr, grWidth));
-    }
-
-    if (Tcl_ObjSetVar2(interp, objv[2], NULL,
-		Tcl_NewWideIntObj(strIndex - grWidth), TCL_LEAVE_ERR_MSG)
-	    == NULL) {
 	return TCL_ERROR;
     }
-    return TCL_OK;
 }
 
 /*
