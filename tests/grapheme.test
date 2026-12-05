@@ -453,7 +453,7 @@ namespace eval grapheme::test {
     } -result [list A\u0301 0 3]
 
     test Tcl_GraphemeNext-null-pointer-1 {GraphemeNext null grWidthPtr, nul terminated} -body {
-        set s [tutf8 A\u0301\0]
+        set s [tutf8 A\u0301]\0
         lassign [testgrapheme Tcl_GraphemeNext $s -2 -nowidthptr] grapheme width consumed
         list $grapheme $width $consumed
     } -result [list A\u0301 0 3]
