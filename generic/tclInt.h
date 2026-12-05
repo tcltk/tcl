@@ -4302,6 +4302,7 @@ MODULE_SCOPE Tcl_Obj *	TclGraphemeObjSplit(Tcl_Obj *objPtr);
 MODULE_SCOPE Tcl_Obj *	TclGraphemeObjRange(Tcl_Interp *interp,
 			    Tcl_Obj *objPtr, Tcl_Obj *firstIndexObjPtr,
 			    Tcl_Obj *lastIndexObjPtr);
+MODULE_SCOPE const char *TclGraphemeOpName(unsigned char opName);
 
 /*
  * Error message utility functions

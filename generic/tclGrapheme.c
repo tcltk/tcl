@@ -50,7 +50,9 @@ static Tcl_ObjCmdProc2		GraphemeReverseCmd;
 static Tcl_ObjCmdProc2		GraphemeSplitCmd;
 
 /*
- * Table of grapheme subcommand names and implementations.
+ * Table of grapheme subcommand names and implementations. Order must
+ * match order of InstGraphemeOp enumeration for disassembler to decode
+ * grapheme operation.
  */
 
 const EnsembleImplMap tclGraphemeImplMap[] = {
@@ -118,6 +120,34 @@ static const Tcl_ObjType tclGraphemeListType = {
 	NULL)			/* In */
 };
 
+/*
+ *------------------------------------------------------------------------
+ *
+ * TclGraphemeOpName --
+ *
+ *	Maps a grapheme operation code to its name.
+ *
+ * Results:
+ *	Pointer to a const string for the operation name or "?" if
+ *	unknown.
+ *
+ * Side effects:
+ *	None.
+ *
+ *------------------------------------------------------------------------
+ */
+const char *
+TclGraphemeOpName(
+    unsigned char graphemeOp
+)
+{
+    if (graphemeOp
+	    >= sizeof(tclGraphemeImplMap) / sizeof(tclGraphemeImplMap[0])) {
+	return "?";
+    }
+    return tclGraphemeImplMap[graphemeOp].name;
+}
+
 /*
  *------------------------------------------------------------------------
  *
