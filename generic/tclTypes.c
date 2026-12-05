@@ -10951,6 +10951,9 @@ typedef struct MProg {
 				 * sous-ensemble, sous forme canonique (pour
 				 * type map -report) ; NULL : opérations
 				 * typées éteintes */
+    Tcl_Obj *rawConst;		/* v18n : la première constante dont
+				 * l'écriture n'est pas celle d'un résultat
+				 * (0x1F, 1e3), ou NULL */
 } MProg;
 
 static int
@@ -11010,6 +11013,8 @@ MIdent(char c)
 
 static Tcl_Obj *CEParseTok(Tcl_Interp *interp, Tcl_Token *t, int bare,
 	int depth);
+static int MCanonText(Tcl_Obj *o);
+static int MFresh(const MProg *g, int i);
 
 /* hors du sous-ensemble : la première partie est gardée */
 static int
@@ -11137,6 +11142,10 @@ MFromTree(MProg *g, Tcl_Obj *t, int stmts, int depth)
 		} else {
 		    g->n[r].k.isD = 1;
 		    g->n[r].k.d = *(double *) ptr;
+		}
+		if (g->rawConst == NULL && !MCanonText(o)) {
+		    g->rawConst = Tcl_NewStringObj(tx, tl);
+		    Tcl_IncrRefCount(g->rawConst);
 		}
 	    }
 	    Tcl_DecrRefCount(o);
@@ -12845,6 +12854,9 @@ MProgFree(MProg *g)
     }
     if (g->badText != NULL) {
 	Tcl_DecrRefCount(g->badText);
+    }
+    if (g->rawConst != NULL) {
+	Tcl_DecrRefCount(g->rawConst);
     }
 }
 
@@ -15682,7 +15694,23 @@ struct MapPair {
     size_t cstride;
     int ckind, csize;
     Tcl_Size estride;		/* pas dans elems (vue d'objets) */
+    Tcl_Obj *coll;		/* v18n : la liste telle que donnée (une
+				 * collection typée : ses éléments sortent
+				 * typés, comme dans foreach) */
 };
+
+/* v18n : l'élément E de la paire tel que la boucle le donne à sa
+ * variable : typé s'il sort d'une collection typée (rend E ou un objet
+ * neuf, compte 0) */
+static Tcl_Obj *
+MapLoopElem(const struct MapPair *pr, Tcl_Obj *e)
+{
+    if (e == NULL || pr->nvars != 1 || pr->coll == NULL
+	    || !TclIsAnnotated(pr->coll)) {
+	return e;
+    }
+    return TclAnnotElemLike(pr->coll, e, 1);
+}
 
 /*
  * Le rassemblement d'un bloc : pour chaque variable de boucle lue par
@@ -15697,7 +15725,8 @@ struct MapPair {
 static void
 TypeMapGather(const struct MapPair *pairs, Tcl_Size npairs,
 	const int *slotOf, double *const *cols, Tcl_WideInt *const *icols,
-	Tcl_Size i0, int nb, unsigned char *bad, unsigned char *ibad)
+	Tcl_Size i0, int nb, unsigned char *bad, unsigned char *ibad,
+	int asIs)
 {
     Tcl_Size k, v = 0;
     int e;
@@ -15827,6 +15856,10 @@ TypeMapGather(const struct MapPair *pairs, Tcl_Size npairs,
 		    } else {
 			bad[e] = ibad[e] = 1;
 		    }
+		    if (asIs && !(bad[e] && ibad[e]) && !MCanonText(o)) {
+			bad[e] = ibad[e] = 1;	/* (v18n : rendu tel quel,
+						 * son écriture compte) */
+		    }
 		}
 	    }
 	    continue;
@@ -15846,7 +15879,8 @@ TypeMapGather(const struct MapPair *pairs, Tcl_Size npairs,
 		if (s < 0) {
 		    continue;
 		}
-		if (j < np && MNumOf(parts[j], &t)) {
+		if (j < np && MNumOf(parts[j], &t)
+			&& !(asIs && !MCanonText(parts[j]))) {
 		    if (t.isD == 1) {
 			cols[s][e] = t.d;
 			ibad[e] = 1;
@@ -16029,6 +16063,12 @@ MPGet(Tcl_Interp *interp, const char *text)
     e = (MPEntry *) Tcl_Alloc(sizeof(MPEntry));
     memset(e, 0, sizeof(MPEntry));
     e->root = MParse(&e->g, text, 0);
+    if (e->root >= 0 && e->g.rawConst != NULL && !MFresh(&e->g, e->root)) {
+	/* v18n : une constante qui peut être rendue telle quelle garde son
+	 * écriture (0x1F, 1e3) : expr */
+	MBadTree(&e->g, e->g.rawConst);
+	e->root = -1;
+    }
     if (!e->g.bad && MDType(&e->g, e->root) == 1) {
 	MDCompile(&e->g, e->root, &e->dp);
 	e->dp.ok = (e->dp.maxDepth <= 32);
@@ -16138,7 +16178,7 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
     const char *bt;
     Tcl_Size blen;
     MProg g;
-    int root = -1, fast, allD = 1, allW = 1, rc = TCL_OK;
+    int root = -1, fast, allD = 1, allW = 1, rc = TCL_OK, asIs = 0;
     int cellsOut = 0;		/* -sum, -min, -max : entiers en cases */
     struct MapPair *pairs;
     int *slotOf = NULL;		/* rang de chaque variable de boucle dans
@@ -16231,6 +16271,7 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	pairs[k].cdata = NULL;
 	pairs[k].elems = NULL;
 	pairs[k].list = lo;
+	pairs[k].coll = objv[3 + 2 * k];
 	Tcl_IncrRefCount(lo);
 	/* la liste des noms à l'abri d'un changement de représentation (le
 	 * littéral "x" lu comme nom de variable), comme lmap */
@@ -16285,6 +16326,10 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	pe = MPGet(interp, bt);
 	g = pe->g;			/* (badText : celui de l'entrée) */
 	root = pe->root;
+	/* v18n : un résultat qui peut être un opérande tel quel : chaque
+	 * nombre lu doit être écrit comme un résultat (sinon expr, qui rend
+	 * l'opérande avec son écriture) */
+	asIs = (root >= 0 && !g.bad && !MFresh(&g, root));
 	dp = pe->dp;
 	mi = pe->mi;
     } else {
@@ -16340,7 +16385,8 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    }
 	    fObj = fold->init;
 	    Tcl_IncrRefCount(fObj);
-	    fIsNum = !TclIsAnnotated(fObj) && MNumOf(fObj, &fNum);
+	    fIsNum = !TclIsAnnotated(fObj) && MNumOf(fObj, &fNum)
+		    && !(asIs && !MCanonText(fObj));
 	}
 	for (i = 0; fast && i < g.nnames; i++) {
 	    int loop = 0;
@@ -16351,7 +16397,8 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    if (!loop && i != fSlot) {
 		Tcl_Obj *o = Tcl_ObjGetVar2(interp, g.names[i], NULL, 0);
 
-		if (o == NULL || !MNumOf(o, &vals[i])) {
+		if (o == NULL || !MNumOf(o, &vals[i])
+			|| (asIs && !MCanonText(o))) {
 		    fast = 0;		/* absente ou pas un nombre : expr */
 		    if (rep != NULL && rWhy == NULL) {
 			rWhy = Tcl_ObjPrintf("expr: variable \"%s\" %s",
@@ -16596,7 +16643,7 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		MNum *dst = num + bStart;
 
 		TypeMapGather(pairs, npairs, slotOf, bcols,
-			iRun ? icols : NULL, bStart, nb, bbad, ibad);
+			iRun ? icols : NULL, bStart, nb, bbad, ibad, asIs);
 		if (dRun) {
 		    MDRunBlock(split ? &dE : &dp, bcols, vals, nb,
 			    bmem + (size_t) g.nnames * MD_BLK, bbad,
@@ -16817,7 +16864,8 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		if (cnum[v].isD >= 0) {
 		    vals[slotOf[v]] = cnum[v];
 		} else if (cnum[v].isD == -1
-			|| !MNumOf(lastVals[v], &vals[slotOf[v]])) {
+			|| !MNumOf(lastVals[v], &vals[slotOf[v]])
+			|| (asIs && !MCanonText(lastVals[v]))) {
 		    ok = 0;
 		    break;
 		}
@@ -16868,8 +16916,8 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	    for (k = 0, v = 0; k < npairs; k++) {
 		for (j = 0; j < pairs[k].nvars; j++, v++) {
 		    if (Tcl_ObjSetVar2(interp, pairs[k].vars[j], NULL,
-			    lastVals[v] ? lastVals[v] : Tcl_NewObj(),
-			    TCL_LEAVE_ERR_MSG) == NULL) {
+			    lastVals[v] ? MapLoopElem(&pairs[k], lastVals[v])
+			    : Tcl_NewObj(), TCL_LEAVE_ERR_MSG) == NULL) {
 			rc = TCL_ERROR;
 			n = i;
 			goto loopdone;
@@ -16940,7 +16988,8 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		Tcl_DecrRefCount(fObj);
 		fObj = r;		/* (la référence d'expr) */
 		fStale = 0;
-		fIsNum = !TclIsAnnotated(r) && MNumOf(r, &t);
+		fIsNum = !TclIsAnnotated(r) && MNumOf(r, &t)
+			&& !(asIs && !MCanonText(r));
 		if (fIsNum) {
 		    fNum = t;
 		}
@@ -16950,7 +16999,9 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 		MNum t;
 		int isNum = !TclIsAnnotated(r) && MNumOf(r, &t)
 			&& TclHasInternalRep(r, t.isD ? &tclDoubleType
-			: &tclIntType);
+			: &tclIntType) && MCanonText(r);	/* (v18n : un
+						 * opérande rendu par expr
+						 * garde son écriture) */
 
 		if (isNum) {
 		    num[i] = t;		/* un nombre pur : en cases aussi */
@@ -16986,8 +17037,8 @@ TypeMapCore(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[],
 	for (k = 0; k < npairs; k++) {
 	    for (j = 0; j < pairs[k].nvars; j++, v++) {
 		if (Tcl_ObjSetVar2(interp, pairs[k].vars[j], NULL,
-			lastVals[v] ? lastVals[v] : Tcl_NewObj(),
-			TCL_LEAVE_ERR_MSG) == NULL) {
+			lastVals[v] ? MapLoopElem(&pairs[k], lastVals[v])
+			: Tcl_NewObj(), TCL_LEAVE_ERR_MSG) == NULL) {
 		    rc = TCL_ERROR;
 		    break;
 		}
@@ -17216,6 +17267,7 @@ MapSetLastVars(Tcl_Interp *interp, const struct MapPair *pairs,
 		? TclCompactElement(pairs[k].list, n - 1)
 		: pairs[k].elems[(n - 1) * pairs[k].estride];
 
+	e = MapLoopElem(&pairs[k], e);
 	if (e == NULL) {
 	    e = Tcl_NewObj();
 	}
@@ -17312,6 +17364,7 @@ MapTupleFast(Tcl_Interp *interp, Tcl_Size ac, Tcl_Obj *const av[],
 
 	    pr->nvars = 1;
 	    pr->estride = 1;
+	    pr->coll = (nv > 1) ? cv[j] : one;
 	    if (TclObjViewInfo(lo, &vbase, &vel, &vn, &vst)) {
 		pr->list = vbase;
 		pr->elems = (Tcl_Obj **) vel;
@@ -17469,7 +17522,9 @@ MapTupleFast(Tcl_Interp *interp, Tcl_Size ac, Tcl_Obj *const av[],
     for (i = 0; i < n; i += MD_BLK) {
 	int nb = (n - i > MD_BLK) ? MD_BLK : (int) (n - i);
 
-	TypeMapGather(pairs, npairs, slotOf, gcols, NULL, i, nb, bbad, ibad);
+	TypeMapGather(pairs, npairs, slotOf, gcols, NULL, i, nb, bbad, ibad,
+		0);			/* (des cases : écrites comme des
+					 * résultats) */
 	if (memchr(bbad, 1, nb) != NULL) {
 	    MTF_FAIL(Tcl_ObjPrintf("element %" TCL_SIZE_MODIFIER "d is not a "
 		    "double in every input", i + (Tcl_Size) ((unsigned char *)
@@ -19192,6 +19247,11 @@ MCanonText(Tcl_Obj *o)
     MNum v;
     char buf[TCL_DOUBLE_SPACE + 2];
 
+    if (TclIsAnnotated(o)) {
+	return 0;			/* (v18n : une valeur typée rendue telle
+					 * quelle garde son type, qu'un résultat
+					 * n'a pas) */
+    }
     o = TCL_ANNOT_CONTENT(o);
     if (o->bytes == NULL) {
 	return 1;
@@ -33506,6 +33566,9 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     SLProg *p;
     size_t uid, gen = 0;
     double *in = NULL, *val = NULL, out[64], *fbuf[VG_MAXV];
+    double *invIn = NULL;		/* v18n : les entrées fixes, lues une
+					 * fois */
+    unsigned char *fok[VG_MAXV];	/* (mise à plat réussie, par élément) */
     /* v18n : les plis d'un foreach : l'état, celui d'avant le dernier
      * tour, la source d'un min/max (-1 : la valeur d'origine) */
     Tcl_Obj *forig[VG_MAXV];
@@ -33516,6 +33579,7 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     memset(names, 0, sizeof(names));
     memset(ttx, 0, sizeof(ttx));
     memset(fbuf, 0, sizeof(fbuf));
+    memset(fok, 0, sizeof(fok));
     memset(forig, 0, sizeof(forig));
     if (objc < 4 || (objc % 2) != 0
 	    || TclTypeOpsMode() == TCL_TYPE_OPS_OFF
@@ -33832,8 +33896,26 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	fsize[k] = (ctp[k] != NULL && ctp[k]->kind != TCLT_DOUBLE)
 		? SLFlatSize(ctp[k], 0) : -1;
 	if (fsize[k] > 0) {
-	    fbuf[k] = (double *) Tcl_Alloc((size_t) fsize[k] * VPC_LANES
+	    /* une mise à plat par élément distinct : la boucle intérieure,
+	     * ses m éléments une fois ; l'extérieure, ses éléments d'un
+	     * bloc (au plus VPC_LANES) */
+	    size_t ne = (ldim[loopOf[k]] && m > VPC_LANES) ? (size_t) m
+		    : VPC_LANES;
+
+	    fbuf[k] = (double *) Tcl_Alloc((size_t) fsize[k] * ne
 		    * sizeof(double));
+	    fok[k] = (unsigned char *) Tcl_Alloc(ne);
+	    if (ldim[loopOf[k]]) {
+		Tcl_Size e;
+
+		for (e = 0; e < m; e++) {
+		    int pos = 0;
+
+		    fok[k][e] = (unsigned char) SLFlatten(ctp[k],
+			    lev[loopOf[k]][e], fbuf[k] + (size_t) e
+			    * fsize[k], &pos, 0);
+		}
+	    }
 	}
     }
     for (k = 0; k < p->nin; k++) {
@@ -33853,37 +33935,57 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     }
     in = (double *) Tcl_Alloc(((size_t) p->nin + 1) * VPC_LANES
 	    * sizeof(double));
+    invIn = (double *) Tcl_Alloc(((size_t) p->nin + 1) * sizeof(double));
+    for (k = 0; k < p->nin; k++) {
+	Tcl_Size j = SLPosOf(sig, p->in[k].arg);
+
+	if (!isLoop[j] && !SLReadInput(&p->in[k], inv[j], &invIn[k])) {
+	    goto done;
+	}
+    }
     val = (double *) Tcl_Alloc(((size_t) p->nnode + 1) * VPC_LANES
 	    * sizeof(double));
     res = Tcl_NewListObj(n, NULL);
     Tcl_IncrRefCount(res);
 #define VG_IDX(j_, L_) (ldim[j_] ? (L_) % m : (L_) / m)
     for (i = 0; i < N; i += nl) {
-	int fok[VG_MAXV][VPC_LANES];
+	Tcl_Size o0 = i / m;		/* (le premier élément extérieur du
+					 * bloc) */
 
 	nl = (int) ((N - i < VPC_LANES) ? N - i : VPC_LANES);
 	for (k = 0; k < g->nref; k++) {
-	    for (l = 0; l < nl; l++) {
+	    Tcl_Size e, o1;
+
+	    if (fbuf[k] == NULL || ldim[loopOf[k]]) {
+		continue;
+	    }
+	    o1 = (i + nl - 1) / m;
+	    for (e = o0; e <= o1; e++) {
 		int pos = 0;
 
-		fok[k][l] = fbuf[k] != NULL && SLFlatten(ctp[k],
-			lev[loopOf[k]][VG_IDX(loopOf[k], i + l)],
-			fbuf[k] + (size_t) l * fsize[k], &pos, 0);
+		fok[k][e - o0] = (unsigned char) SLFlatten(ctp[k],
+			lev[loopOf[k]][e], fbuf[k] + (size_t) (e - o0)
+			* fsize[k], &pos, 0);
 	    }
 	}
 	for (k = 0; k < p->nin; k++) {
 	    const SLInput *ip = &p->in[k];
 	    Tcl_Size j = SLPosOf(sig, ip->arg);
+	    double *dst = in + (size_t) k * VPC_LANES;
 
+	    if (!isLoop[j]) {
+		for (l = 0; l < nl; l++) {
+		    dst[l] = invIn[k];	/* (lue une fois) */
+		}
+		continue;
+	    }
 	    for (l = 0; l < nl; l++) {
-		Tcl_Obj *o = isLoop[j]
-			? lev[loopOf[j]][VG_IDX(loopOf[j], i + l)] : inv[j];
+		Tcl_Size ei = VG_IDX(loopOf[j], i + l);
+		Tcl_Size slot = ldim[loopOf[j]] ? ei : ei - o0;
 
-		if (flatOff[k] >= 0 && fok[j][l]) {
-		    in[(size_t) k * VPC_LANES + l] =
-			    fbuf[j][(size_t) l * fsize[j] + flatOff[k]];
-		} else if (!SLReadInput(ip, o,
-			in + (size_t) k * VPC_LANES + l)) {
+		if (flatOff[k] >= 0 && fok[j][slot]) {
+		    dst[l] = fbuf[j][(size_t) slot * fsize[j] + flatOff[k]];
+		} else if (!SLReadInput(ip, lev[loopOf[j]][ei], dst + l)) {
 		    goto done;
 		}
 	    }
@@ -34034,6 +34136,9 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	if (fbuf[k] != NULL) {
 	    Tcl_Free(fbuf[k]);
 	}
+	if (fok[k] != NULL) {
+	    Tcl_Free(fok[k]);
+	}
     }
     if (key != NULL) {
 	Tcl_DecrRefCount(key);
@@ -34043,6 +34148,9 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     }
     if (in != NULL) {
 	Tcl_Free(in);
+    }
+    if (invIn != NULL) {
+	Tcl_Free(invIn);
     }
     if (val != NULL) {
 	Tcl_Free(val);

@@ -506,6 +506,60 @@ autres :
   de la v18l (`typemap`) laisse à une variable de boucle qui parcourt une collection typée
   son dernier élément sans type (`type get $u` : vide au lieu de `v3`) ; ex. `foreach u $UT
   x $X {( s = $s - exp(-abs($x)) )}`.
+  **Entiers (noté, en suspens)** : le graphe calcule en flottants ; un entier Tcl en diffère
+  (division et modulo entiers, pas de débordement mais des grands entiers, écriture `5` et non
+  `5.0`, type d'un nœud qui dépend des valeurs). Extension prévue : admettre une variable ou un
+  élément entier dont chaque usage rencontre un flottant (opération dont l'autre opérande est
+  flottant, paramètre `{double}` ; vérifié une fois sur le graphe, comme pour les constantes
+  `SH_INT`) et dont la valeur reste dans ±2⁵³ (vérifié par élément). Un entier qui rencontre
+  un entier : boucle ordinaire (un graphe entier, voies int64 et abandon au débordement,
+  serait un autre chantier).
+  **Pistes notées (4 décembre, discussion)** :
+  - *Graphe de forme sur les jetons* : l'arbre canonique en listes (un objet par nœud) fait
+    le coût de compilation ; l'analyseur d'expr rend déjà l'arbre à plat (jetons, préordre,
+    `numComponents`). Un seul parcours normalisant des jetons (les choix de `CEParseTok` :
+    nombres écrits, noms nus des motifs et de `is`, littéraux) et deux constructeurs : les
+    listes (`::tcl::expr::parse`, l'extérieur) et le graphe de forme (l'intérieur, sans
+    objet). La greffe n'en dépend pas (elle transplante le graphe ; clés structurelles) ; le
+    texte canonique d'un nœud (diagnostics) refait au besoin depuis le texte du corps.
+  - *Types récursifs* : la forme à plat (`<**>`, `<*>` puis les plis) marche déjà (ordre
+    des additions différent d'une récursion : au programmeur de choisir) ; la récursion
+    remontante vectorisée niveau par niveau (nœuds rangés par hauteur, graphe du corps,
+    l'appel récursif lu dans les résultats déjà faits ; variantes : un graphe par variante ;
+    enfants en nombre variable : un pli par nœud) ; le fond : des arbres typés à plat, sur
+    le modèle des jetons (préordre, taille de sous-arbre : `<**>` est une tranche, le
+    parcours à l'envers est un ordre remontant sûr ; une colonne par champ, un code de
+    variante), du ressort de la TIP 764.
+  **Étape 1 faite (4 décembre, soir) : les petits bugs.** (a) `type map` et l'écriture : un
+  corps qui peut rendre un opérande tel quel (`asIs = !MFresh(root)`) exige que chaque nombre
+  lu soit écrit comme un résultat (`MCanonText`), aux lectures élément par élément, valeurs
+  fixes, état du cumul, et par blocs (`TypeMapGather` reçoit `asIs`) ; sinon expr pour cet
+  élément. Une constante mal écrite (`MProg.rawConst` : `0x1F`, `1e3`) dans un tel corps :
+  tout par expr. Le résultat d'expr n'entre en cases que s'il est écrit comme un résultat.
+  `MCanonText` rend 0 pour une valeur typée (rendue telle quelle, elle garde son type : la
+  voie `script`, `min(2, $s)` avec s typé). (b) La variable de boucle d'une collection typée
+  sort typée de type map et de la voie `typemap` (`MapPair.coll`, `MapLoopElem` :
+  `TclAnnotElemLike(coll, e, 1)`, comme foreach), aux trois écritures. (c) Boucles imbriquées :
+  une mise à plat par élément distinct (l'intérieure une fois pour toutes, l'extérieure par
+  bloc), les entrées fixes lues une fois (`invIn`) : `SLFlatten` 62 M → 11 M instructions,
+  rotation `dot` 0,73 → 0,66 ms, arithmétique 0,57 → 0,46 ms. t171 (nouveau). `fzmap` prend
+  désormais la boucle ordinaire pour référence (l'écriture d'un opérande dépend de la forme
+  de l'expression, `expr {$x}` canonise, `!$y ? $x : -3 && 2 || $y` non) : 0 écart.
+  **Plan arrêté (4 décembre, soir)** : 1. les petits bugs (écriture de `type map`, type perdu
+  par la voie `typemap`, mise à plat en double des boucles imbriquées) ; 2. la compaction de
+  l'arbre canonique (un parcours normalisant des jetons, un bloc à plat ; la forme en listes
+  à la demande) ; 3. la mise au propre (découpage de `tclTypes.c` : types binaires, ligne
+  droite et vectorisation, arbre canonique… ; inventaire et découpage en TIP : 764 sur 9.1,
+  le lot 759 avec l'arbre canonique en TIP propre, 772, une TIP des optimisations) ; 4. le
+  type `parse` (ce que rend `Tcl_ParseCommand` : jetons à plat, étendues dans le texte
+  source, forme en liste à la TclPro `{type {début longueur} {sous-jetons}}`, type récursif
+  764 à représentation native, `[…]` analysé à la demande ; `::tcl::parse command|script|
+  expr|varname|braces|quoted`) ; 5. `rewrite` (le rêve : substituer seulement ce qui est
+  désigné — variables `-values` citées selon le contexte, en entrant dans les corps grâce à
+  une table extensible des arguments-scripts et arguments-expressions ; commandes
+  `-rename`, `-eval`, `-inline` hygiénique ; formes d'expressions par règles à trous sur
+  l'arbre canonique `{pow(?a, 2)} {?a * ?a}` ; données et code distincts ; spécialiser,
+  c'est préparer le déroulement et le graphe).
   Pas encore : un résultat tuple `( a, b )` (une liste nue), foreach avec cumul, les boucles imbriquées
   de taille fixe (déroulées dans le graphe), un entier lu (`$k` = 3).
 * *Le graphe de forme vient de l'analyseur d'expr* (4 décembre, fait) : à la compilation
