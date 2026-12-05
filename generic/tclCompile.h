@@ -1075,19 +1075,18 @@ MODULE_SCOPE StringClassDesc const tclStringClassTable[];
 
 /*
  * Constants corresponding to grapheme operations implemented by
- * INST_GRAPHEME and INST_GRAPHEME_ITER.
+ * INST_GRAPHEME. Order must match that of tclGraphemeImplMap for
+ * disassembly to be able to decode operation.
  */
 typedef enum InstGraphemeOp {
     GRAPHEME_OP_COUNT,
     GRAPHEME_OP_INDEX,
+    GRAPHEME_OP_NEXT,
     GRAPHEME_OP_OFFSET,
+    GRAPHEME_OP_PREV,
     GRAPHEME_OP_RANGE,
     GRAPHEME_OP_REVERSE,
     GRAPHEME_OP_SPLIT,
-
-    /* Ops that take a iterator variable  */
-    GRAPHEME_OP_NEXT,
-    GRAPHEME_OP_PREV,
 } InstGraphemeOp;
 
 /*

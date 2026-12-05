@@ -731,21 +731,8 @@ FormatInstruction(
 	case OPERAND_GRAPHEME_OP:
 	    opnd = TclGetUInt1AtPtr(pc+numBytes);
 	    numBytes++;
-	    switch (opnd) {
-	    case GRAPHEME_OP_COUNT:   name = "count "; break;
-	    case GRAPHEME_OP_INDEX:   name = "index "; break;
-	    case GRAPHEME_OP_OFFSET:  name = "offset "; break;
-	    case GRAPHEME_OP_RANGE:   name = "range "; break;
-	    case GRAPHEME_OP_REVERSE: name = "reverse "; break;
-	    case GRAPHEME_OP_SPLIT:   name = "split "; break;
-	    case GRAPHEME_OP_NEXT:    name = "next "; break;
-	    case GRAPHEME_OP_PREV:    name = "prev "; break;
-	    default:
-		Tcl_Panic("unknown grapheme op");
-	    }
-	    Tcl_AppendToObj(bufferObj, name, -1);
+	    Tcl_AppendToObj(bufferObj, TclGraphemeOpName(opnd), -1);
 	    break;
-
 	case OPERAND_NONE:
 	default:
 	    break;
@@ -1205,6 +1192,12 @@ DisassembleByteCodeAsDicts(
 		opnd++;
 		Tcl_ListObjAppendElement(NULL, inst, Tcl_ObjPrintf(
 			"=%s", tclStringClassTable[val].name));
+		break;
+	    case OPERAND_GRAPHEME_OP:
+		val = TclGetUInt1AtPtr(opnd);
+		opnd++;
+		Tcl_ListObjAppendElement(NULL, inst,
+			Tcl_NewStringObj(TclGraphemeOpName(val), -1));
 		break;
 	    case OPERAND_NONE:
 		Tcl_Panic("opcode %d with more than zero 'no' operands", *pc);
