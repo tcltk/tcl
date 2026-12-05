@@ -7928,19 +7928,10 @@ TEBCresume(
 	    objResultPtr = TclGraphemeObjSplit(valuePtr);
 	    TRACE_APPEND_OBJ(objResultPtr);
 	    NEXT_INST_F(2, 1, 1);
-	default:
-	    Tcl_Panic("TEBCResume: unrecognized grapheme op %u", pc[1]);
-	}
-    }
-
-    case INST_GRAPHEME_ITER: {
-	unsigned int graphemeOp = TclGetUInt1AtPtr(pc + 1);
-	valuePtr = OBJ_AT_TOS;
-	value2Ptr = OBJ_UNDER_TOS;
-	int code;
-	TRACE("\"%.30s\" %.20s => ", O2S(valuePtr), O2S(value2Ptr));
-	if (graphemeOp == GRAPHEME_OP_NEXT) {
+	case GRAPHEME_OP_NEXT:
 	    DECACHE_STACK_INFO();
+	    value2Ptr = OBJ_UNDER_TOS;
+	    TRACE("\"%.30s\" %.20s => ", O2S(valuePtr), O2S(value2Ptr));
 	    objResultPtr = TclGraphemeObjNext(interp, valuePtr, value2Ptr);
 	    CACHE_STACK_INFO();
 	    if (objResultPtr == NULL) {
@@ -7950,9 +7941,10 @@ TEBCresume(
 	    }
 	    TRACE_APPEND_OBJ(objResultPtr);
 	    NEXT_INST_F(2, 2, 1);
-
-	} else {
+	case GRAPHEME_OP_PREV:
 	    DECACHE_STACK_INFO();
+	    value2Ptr = OBJ_UNDER_TOS;
+	    TRACE("\"%.30s\" %.20s => ", O2S(valuePtr), O2S(value2Ptr));
 	    objResultPtr = TclGraphemeObjPrev(interp, valuePtr, value2Ptr);
 	    CACHE_STACK_INFO();
 	    if (objResultPtr == NULL) {
@@ -7962,6 +7954,9 @@ TEBCresume(
 	    }
 	    TRACE_APPEND_OBJ(objResultPtr);
 	    NEXT_INST_F(2, 2, 1);
+
+	default:
+	    Tcl_Panic("TEBCResume: unrecognized grapheme op %u", pc[1]);
 	}
     }
 

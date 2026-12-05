@@ -3559,16 +3559,11 @@ TclCompileGraphemeTwoArgCmd(
     /* Grapheme byte code implementation always assumes string is TOS */
     PUSH_TOKEN(			otherArgPtr, 2);
     PUSH_TOKEN(			stringArgPtr, 1);
-    switch (graphemeOp) {
-	case GRAPHEME_OP_NEXT:
-	case GRAPHEME_OP_PREV:
-	    OP1(GRAPHEME_ITER, graphemeOp);
-	    break;
-	default:
-	    OP1(GRAPHEME, graphemeOp);
-	    break;
-	}
-    /* Adjust stack for the grapheme index taking an additional arg */
+    OP1(GRAPHEME, graphemeOp);
+    /*
+     * Need to adjust stack for the grapheme commands that take an
+     * additional argument 
+     */
     TclAdjustStackDepth(-1, envPtr);
     return TCL_OK;
 }
