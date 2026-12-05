@@ -32514,6 +32514,11 @@ typedef struct VecGraph {
     int nasg;			/* les noms affectés par les instructions
 				 * (écrits après la boucle) */
     Tcl_Obj *asg[VG_MAXV];
+    int nin;			/* v18n : lmap v $L {lmap w $M {corps}} : le
+				 * graphe est celui du corps intérieur ; ses
+				 * variables w (et leurs listes M, lues une
+				 * fois), 0 sinon */
+    Tcl_Obj *inVar[VG_MAXV], *inList[VG_MAXV];
     /* le programme, pour une clé (types des champs, retour) */
     Tcl_Obj *key;
     size_t gen;
@@ -32563,6 +32568,10 @@ VecGraphFreeAny(void *pv)
     }
     for (k = 0; k < g->nasg; k++) {
 	Tcl_DecrRefCount(g->asg[k]);
+    }
+    for (k = 0; k < g->nin; k++) {
+	Tcl_DecrRefCount(g->inVar[k]);
+	Tcl_DecrRefCount(g->inList[k]);
     }
     if (g->retCmd != NULL) {
 	Tcl_DecrRefCount(g->retCmd);
@@ -32660,11 +32669,116 @@ VecGraphIn(Tcl_Obj *list, Tcl_Obj *name)
 /* la forme du corps, lue une fois : NULL si ce n'est pas un graphe (pas
  * d'appel, hors de la ligne droite, une variable lue avant d'être
  * affectée...) */
+static VecGraph *VecGraphBuild(Tcl_Interp *interp, const char *s,
+	const char *e, int nested);
+
+/*
+ * v18n : la forme du corps. Une boucle imbriquée, lmap w1 $M1 ?w2 $M2 ...?
+ * {corps} (une seule commande, les listes des variables simples) : le
+ * graphe est celui du corps intérieur, et chaque voie est une paire
+ * (élément extérieur, élément intérieur) ; les listes intérieures sont
+ * lues une fois (elles ne doivent pas dépendre de la boucle extérieure).
+ */
 static VecGraph *
 VecGraphParse(Tcl_Interp *interp, Tcl_Obj *bodyObj)
 {
     Tcl_Size len;
     const char *s = Tcl_GetStringFromObj(bodyObj, &len), *e = s + len;
+    Tcl_Parse parse;
+    Tcl_Token *w;
+    Tcl_Obj *iv[VG_MAXV], *il[VG_MAXV];
+    VecGraph *g = NULL;
+    const char *bs = NULL, *be = NULL, *end;
+    int k, ni = 0, ok;
+
+    while (s < e && isspace(UCHAR(*s))) {
+	s++;
+    }
+    while (e > s && isspace(UCHAR(e[-1]))) {
+	e--;
+    }
+    if (e - s < 5 || strncmp(s, "lmap", 4) != 0 || !isspace(UCHAR(s[4]))) {
+	return VecGraphBuild(interp, s, e, 0);
+    }
+    if (Tcl_ParseCommand(NULL, s, e - s, 0, &parse) != TCL_OK) {
+	return NULL;
+    }
+    end = parse.commandStart + parse.commandSize;
+    ok = parse.numWords >= 4 && (parse.numWords % 2) == 0
+	    && parse.numWords - 2 <= 2 * VG_MAXV && parse.commentSize == 0
+	    && TclParseAllWhiteSpace(end, e - end) == e - end
+	    && parse.tokenPtr->type == TCL_TOKEN_SIMPLE_WORD;
+    w = parse.tokenPtr;
+    for (k = 1; ok && k < parse.numWords; k++) {
+	Tcl_Token *c;
+
+	w += w->numComponents + 1;
+	c = w + 1;
+	if (k == parse.numWords - 1) {
+	    /* le corps intérieur : entre accolades */
+	    ok = w->type == TCL_TOKEN_SIMPLE_WORD && w->start[0] == '{';
+	    bs = c->start;
+	    be = c->start + c->size;
+	} else if (k % 2 == 1) {
+	    /* une variable : un nom simple */
+	    ok = w->type == TCL_TOKEN_SIMPLE_WORD && c->size > 0
+		    && MName(c->start, c->size);
+	    if (ok) {
+		iv[ni] = Tcl_NewStringObj(c->start, c->size);
+	    }
+	} else {
+	    /* sa liste : $nom */
+	    ok = w->type == TCL_TOKEN_WORD && w->numComponents == 2
+		    && c->type == TCL_TOKEN_VARIABLE && c->numComponents == 1
+		    && c[1].type == TCL_TOKEN_TEXT
+		    && MName(c[1].start, c[1].size);
+	    if (ok) {
+		il[ni] = Tcl_NewStringObj(c[1].start, c[1].size);
+		ni++;
+	    } else {
+		Tcl_DecrRefCount(Tcl_NewListObj(1, &iv[ni]));
+	    }
+	}
+    }
+    Tcl_FreeParse(&parse);
+    if (ok) {
+	g = VecGraphBuild(interp, bs, be, 1);
+    }
+    if (g != NULL) {
+	for (k = 0; k < ni; k++) {
+	    g->inVar[k] = iv[k];
+	    g->inList[k] = il[k];
+	    Tcl_IncrRefCount(iv[k]);
+	    Tcl_IncrRefCount(il[k]);
+	}
+	g->nin = ni;
+	/* une variable intérieure affectée par le corps : non */
+	for (k = 0; k < g->nasg && ok; k++) {
+	    int j;
+
+	    for (j = 0; j < ni; j++) {
+		if (strcmp(Tcl_GetString(g->asg[k]),
+			Tcl_GetString(iv[j])) == 0) {
+		    ok = 0;
+		}
+	    }
+	}
+	if (!ok) {
+	    VecGraphFreeAny(g);
+	    g = NULL;
+	}
+    } else {
+	for (k = 0; k < ni; k++) {
+	    Tcl_DecrRefCount(Tcl_NewListObj(1, &iv[k]));
+	    Tcl_DecrRefCount(Tcl_NewListObj(1, &il[k]));
+	}
+    }
+    return g;
+}
+
+static VecGraph *
+VecGraphBuild(Tcl_Interp *interp, const char *s, const char *e, int nested)
+{
     Tcl_Obj *text;
     SLShape *sh;
     VecGraph *g;
@@ -32798,7 +32912,7 @@ VecGraphParse(Tcl_Interp *interp, Tcl_Obj *bodyObj)
 	Tcl_IncrRefCount(nd->name);
 	g->nref++;
     }
-    if (calls == 0) {
+    if (calls == 0 && !nested) {
 	VecGraphFreeAny(g);
 	return NULL;
     }
@@ -32937,6 +33051,8 @@ VecGraphForm(Tcl_Interp *interp, const char *body, Tcl_Size len)
     if (g == NULL) {
 	return 0;
     }
+    ok = 1;				/* (VecGraphParse : au moins un appel,
+					 * sauf une boucle imbriquée) */
     for (k = 0; k < g->sh->nnode; k++) {
 	const SHNode *nd = &g->sh->node[k];
 	Tcl_Command cmd;
@@ -32963,9 +33079,11 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     Interp *iPtr = (Interp *) interp;
     VecSlot *sl;
     VecGraph *g = NULL;
-    Tcl_Obj *names[VG_MAXV], **lev[VG_MAXV], *inv[VG_MAXV], *ttx[VG_MAXV];
-    Tcl_Obj *res = NULL, *key = NULL;
-    Tcl_Size nloop, n = -1, i, k;
+    Tcl_Obj *names[2 * VG_MAXV], **lev[2 * VG_MAXV], *inv[VG_MAXV];
+    Tcl_Obj *ttx[VG_MAXV], *res = NULL, *key = NULL, *cur = NULL;
+    Tcl_Size nloop, nall, n = -1, m = 1, N, i, k;
+    int ldim[2 * VG_MAXV];		/* 0 : boucle extérieure ; 1 :
+					 * intérieure (v18n) */
     int isLoop[VG_MAXV], loopOf[VG_MAXV], rc = TCL_CONTINUE, l, nl, *flatOff
 	    = NULL, fsize[VG_MAXV];
     TclType *ctp[VG_MAXV];
@@ -33007,7 +33125,7 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
      * change de forme quand le nom sert à chercher la variable) */
     for (k = 0; k < nloop; k++) {
 	Tcl_Obj **vv;
-	Tcl_Size nv, m;
+	Tcl_Size nv, ml;
 	const char *vn;
 
 	if (Tcl_ListObjGetElements(NULL, objv[1 + 2 * k], &nv, &vv) != TCL_OK
@@ -33021,14 +33139,65 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	}
 	names[k] = Tcl_NewStringObj(vn, -1);
 	Tcl_IncrRefCount(names[k]);
-	if (Tcl_ListObjGetElements(NULL, objv[2 + 2 * k], &m, &lev[k])
-		!= TCL_OK || (n >= 0 && m != n) || m == 0
-		|| !VecGraphVarOk(interp, names[k], 1, lev[k][m - 1])) {
+	ldim[k] = 0;
+	if (Tcl_ListObjGetElements(NULL, objv[2 + 2 * k], &ml, &lev[k])
+		!= TCL_OK || (n >= 0 && ml != n) || ml == 0
+		|| !VecGraphVarOk(interp, names[k], 1, lev[k][ml - 1])) {
 	    goto done;
 	}
-	n = m;
+	n = ml;
     }
-    if (n < VPC_MIN) {
+    m = 1;
+    nall = nloop;
+    /* v18n : une boucle intérieure ; ses listes, lues une fois, ne sont ni
+     * des variables de boucle ni des noms affectés */
+    for (k = 0; k < g->nin; k++) {
+	Tcl_Obj *lv, **ev;
+	Tcl_Size j, ne;
+	Var *varPtr, *arrayPtr = NULL;
+
+	for (j = 0; j < nall; j++) {
+	    if (strcmp(Tcl_GetString(names[j]), Tcl_GetString(g->inVar[k]))
+		    == 0 || strcmp(Tcl_GetString(names[j]),
+		    Tcl_GetString(g->inList[k])) == 0) {
+		goto done;
+	    }
+	}
+	for (j = 0; j < g->nin; j++) {
+	    if (strcmp(Tcl_GetString(g->inVar[j]),
+		    Tcl_GetString(g->inList[k])) == 0) {
+		goto done;
+	    }
+	}
+	for (j = 0; j < g->nasg; j++) {
+	    if (strcmp(Tcl_GetString(g->asg[j]),
+		    Tcl_GetString(g->inList[k])) == 0) {
+		goto done;
+	    }
+	}
+	varPtr = TclObjLookupVarEx(interp, g->inList[k], NULL, 0, NULL, 0,
+		0, &arrayPtr);
+	if (varPtr == NULL || TclIsVarArray(varPtr) || TclIsVarTraced(varPtr)
+		|| (arrayPtr != NULL && TclIsVarTraced(arrayPtr))
+		|| (lv = Tcl_ObjGetVar2(interp, g->inList[k], NULL, 0)) == NULL
+		|| Tcl_ListObjGetElements(NULL, lv, &ne, &ev) != TCL_OK
+		|| ne == 0 || (k > 0 && ne != m)) {
+	    Tcl_ResetResult(interp);
+	    goto done;
+	}
+	m = ne;
+	names[nall] = g->inVar[k];
+	Tcl_IncrRefCount(names[nall]);
+	lev[nall] = ev;
+	ldim[nall] = 1;
+	if (!VecGraphVarOk(interp, names[nall], 1, ev[ne - 1])) {
+	    nall++;
+	    goto done;
+	}
+	nall++;
+    }
+    N = n * m;
+    if (N < VPC_MIN) {
 	goto done;
     }
     /* les noms affectés : ni variable de boucle, ni trace, ni type, ni
@@ -33036,7 +33205,7 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     for (k = 0; k < g->nasg; k++) {
 	Tcl_Size j;
 
-	for (j = 0; j < nloop; j++) {
+	for (j = 0; j < nall; j++) {
 	    if (strcmp(Tcl_GetString(g->asg[k]), Tcl_GetString(names[j]))
 		    == 0) {
 		goto done;
@@ -33056,7 +33225,7 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	Tcl_Size j;
 
 	loopOf[k] = -1;
-	for (j = 0; j < nloop; j++) {
+	for (j = 0; j < nall; j++) {
 	    if (strcmp(rn, Tcl_GetString(names[j])) == 0) {
 		loopOf[k] = (int) j;
 	    }
@@ -33176,8 +33345,9 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 
 	if (isLoop[k]) {
 	    Tcl_Obj **ev = lev[loopOf[k]];
+	    Tcl_Size cnt = ldim[loopOf[k]] ? m : n;
 
-	    for (i = 0; i < n; i++) {
+	    for (i = 0; i < cnt; i++) {
 		if (!SLWordCheck(interp, a, ev[i], gen)) {
 		    goto done;
 		}
@@ -33218,16 +33388,17 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	    * sizeof(double));
     res = Tcl_NewListObj(n, NULL);
     Tcl_IncrRefCount(res);
-    for (i = 0; i < n; i += nl) {
+#define VG_IDX(j_, L_) (ldim[j_] ? (L_) % m : (L_) / m)
+    for (i = 0; i < N; i += nl) {
 	int fok[VG_MAXV][VPC_LANES];
 
-	nl = (int) ((n - i < VPC_LANES) ? n - i : VPC_LANES);
+	nl = (int) ((N - i < VPC_LANES) ? N - i : VPC_LANES);
 	for (k = 0; k < g->nref; k++) {
 	    for (l = 0; l < nl; l++) {
 		int pos = 0;
 
 		fok[k][l] = fbuf[k] != NULL && SLFlatten(ctp[k],
-			lev[loopOf[k]][i + l],
+			lev[loopOf[k]][VG_IDX(loopOf[k], i + l)],
 			fbuf[k] + (size_t) l * fsize[k], &pos, 0);
 	    }
 	}
@@ -33236,7 +33407,8 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	    Tcl_Size j = SLPosOf(sig, ip->arg);
 
 	    for (l = 0; l < nl; l++) {
-		Tcl_Obj *o = isLoop[j] ? lev[loopOf[j]][i + l] : inv[j];
+		Tcl_Obj *o = isLoop[j]
+			? lev[loopOf[j]][VG_IDX(loopOf[j], i + l)] : inv[j];
 
 		if (flatOff[k] >= 0 && fok[j][l]) {
 		    in[(size_t) k * VPC_LANES + l] =
@@ -33262,10 +33434,25 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	    } else if ((r = SLResultObj(interp, sig, p, out)) == NULL) {
 		goto done;
 	    }
-	    Tcl_ListObjAppendElement(NULL, res, r);
+	    if (g->nin == 0) {
+		Tcl_ListObjAppendElement(NULL, res, r);
+	    } else {
+		/* la liste intérieure d'un élément extérieur */
+		if (cur == NULL) {
+		    cur = Tcl_NewListObj(m, NULL);
+		    Tcl_IncrRefCount(cur);
+		}
+		Tcl_ListObjAppendElement(NULL, cur, r);
+		if ((i + l) % m == m - 1) {
+		    Tcl_ListObjAppendElement(NULL, res, cur);
+		    Tcl_DecrRefCount(cur);
+		    cur = NULL;
+		}
+	    }
 	    Tcl_DecrRefCount(r);
 	}
     }
+#undef VG_IDX
     /* les variables de boucle : leur dernier élément, comme après la
      * boucle */
     for (k = 0; k < nloop; k++) {
@@ -33280,7 +33467,7 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
      * variable reçoit exactement ce qu'elle aurait reçu. Un échec (qui ne
      * devrait pas arriver) rend la main à la boucle ordinaire, qui refait
      * tout depuis le début. */
-    if (g->nasg > 0) {
+    if (g->nasg > 0 || g->nin > 0) {
 	Tcl_Obj *body = objv[objc - 1];
 	int code;
 
@@ -33295,10 +33482,15 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     Tcl_SetObjResult(interp, res);
     rc = TCL_OK;
   done:
-    for (k = 0; k < VG_MAXV; k++) {
+    if (cur != NULL) {
+	Tcl_DecrRefCount(cur);
+    }
+    for (k = 0; k < 2 * VG_MAXV; k++) {
 	if (names[k] != NULL) {
 	    Tcl_DecrRefCount(names[k]);
 	}
+    }
+    for (k = 0; k < VG_MAXV; k++) {
 	if (ttx[k] != NULL) {
 	    Tcl_DecrRefCount(ttx[k]);
 	}

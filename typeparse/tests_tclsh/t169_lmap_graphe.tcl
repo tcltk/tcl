@@ -104,6 +104,26 @@ proc s3 {} {essai "affecte une var. de boucle" {lmap u $UT v $VT {( u = [add $u 
 s3
 proc s4 {} {essai "variable typée" {set {double}s 1.0; lmap u $UT v $VT {( s = [dot $u $v]; $s * 2 )}}}
 s4
+# v18n : une boucle imbriquée, lmap p $P {lmap row $M {corps}} : le graphe du
+# corps intérieur, chaque voie une paire (point, ligne) ; M lue une fois
+type def {-compact}m3v list(3).v3
+set {m3v}R {0.36 0.48 -0.8} {-0.8 0.6 0.0} {0.48 0.64 0.6}
+set {v3s}Rs {0.36 0.48 -0.8} {-0.8 0.6 0.0} {0.48 0.64 0.6}
+set Rl {{0.36 0.48 -0.8} {-0.8 0.6 0.0} {0.48 0.64 0.6}}
+proc n1 {} {essai "imbriquée : dot" {lmap u $UT {lmap row $Rs {( [dot $row $u] )}}} Rs $::Rs}
+n1
+proc n2 {} {essai "imbriquée : arithmétique" {lmap u $UT {lmap row $Rs {( $row(0)*$u(0) + $row(1)*$u(1) + $row(2)*$u(2) )}}} Rs $::Rs}
+n2
+proc n3 {} {essai "imbriquée : en cases" {lmap u $UT {lmap row $R {( [dot $row $u] )}}} R $::R}
+n3
+proc n4 {} {essai "imbriquée : deux listes" {lmap u $UT {lmap row $Rs w $W3 {( [dot [cross $row $w] $u] )}}} Rs $::Rs W3 [lrange $::WT 0 2]}
+n4
+proc n5 {} {essai "imbriquée : instruction" {lmap u $UT {lmap row $Rs {( s = [dot $row $u]; $s * $s )}}} Rs $::Rs}
+n5
+proc n6 {} {essai "imbriquée : liste ordinaire" {lmap u $UT {lmap row $Rl {( [dot $row $u] )}}} Rl $::Rl}
+n6
+proc n7 {} {essai "imbriquée : dépend de u" {lmap u $UT {lmap c $u {( $c * 2.0 )}}}}
+n7
 # une procédure développée redéfinie : le graphe est refait
 proc r1 {} {lmap u $::UT v $::VT {( [dot $u $v] * 2 )}}
 set a [r1]; set la [::tcl::unsupported::veclast]

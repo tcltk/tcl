@@ -464,6 +464,21 @@ autres :
   de boucle affectée), variables déjà typées (adoption, `{double}s`) : 5 × 400, 0 écart.
   Mesures (1 000 éléments) : `( s = [dot $u $v]; $s*$s + $s )` 1,0 → 0,21 ms ; chaîne nommée
   `( E = [green $F]; S = [hooke …]; d = [invariants $S]; $d(3) / 250.0 )` 3,9 → 0,40 ms.
+  **Boucles imbriquées** (même jour) : `VecGraphParse` reconnaît `lmap w1 $M1 ?w2 $M2 …?
+  {corps}` (une commande, listes en `$nom`) ; `VecGraphBuild` fait le graphe du corps
+  intérieur (sans exiger d'appel) ; `VecGraph.inVar/inList`. `VecGraphLoop` : listes
+  intérieures lues une fois (ni variable de boucle, ni nom affecté, sans trace), mêmes
+  longueurs m ; les voies sont les n × m paires (`ldim`, `VG_IDX` : l'indice extérieur
+  L / m, intérieur L % m), le résultat regroupé par m ; après, le corps extérieur exécuté
+  une fois sur le dernier élément (variables intérieures et affectées). Choix fait plutôt que
+  de dérouler la boucle intérieure dans le graphe : aucune limite sur m, pas de renommage des
+  variables dans le texte des appels ; on perd le partage, entre les lignes, de ce qui ne
+  dépend que du point (à reprendre si un cas le demande). Mesures (1 000 points, rotation
+  3×3) : `( [dot $row $p] )` 2,6 → 0,73 ms (les 3 000 résultats typés dominent) ;
+  `( $row(0)*$p(0) + … )` 9,7 → 0,57 ms ; deux listes intérieures 5,3 → 0,78 ; une
+  instruction dans le corps intérieur 2,9 → 0,46. t169 (n1 à n7), fuzz local `fznest2.tcl`
+  (3 × 400, ~60 % par le graphe) : 0 écart. Limite : une matrice en liste nue (`{{…} {…}}`)
+  n'a pas de type, la boucle ordinaire.
   Pas encore : un résultat tuple `( a, b )` (une liste nue), foreach avec cumul, les boucles imbriquées
   de taille fixe (déroulées dans le graphe), un entier lu (`$k` = 3).
 * *Le graphe de forme vient de l'analyseur d'expr* (4 décembre, fait) : à la compilation

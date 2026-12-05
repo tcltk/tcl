@@ -1772,6 +1772,21 @@ type adopté à prédicat (chaque tour serait vérifié). Une variable typée pa
 tient une valeur typée) est admise : variable de boucle, elle prend le type du dernier
 élément, comme avec `foreach` ; variable affectée, son type sans prédicat reçoit à chaque tour
 une valeur du même type.
+
+Une boucle imbriquée dont les listes intérieures ne dépendent pas de la boucle extérieure —
+une matrice appliquée à beaucoup de points — est faite d'un seul graphe :
+
+    lmap p $points {lmap row $R {( [dot $row $p] )}}                       ;# 1 000 points : ×3,5
+    lmap p $points {lmap row $R {( $row(0)*$p(0) + $row(1)*$p(1) + $row(2)*$p(2) )}}   ;# ×17
+
+Le graphe est celui du corps intérieur ; chaque voie est une paire (élément extérieur,
+élément intérieur), et les blocs de 32 parcourent toutes les paires. Les listes intérieures
+sont des variables (`$R`), lues une fois, typées comme les autres (une `list.v3`, ou une
+matrice en cases) ; une liste qui dépend de la boucle extérieure (`lmap c $p {…}`), ou nue,
+laisse la boucle ordinaire. Le résultat est la liste des listes intérieures, comme la boucle
+l'aurait faite ; après, le corps extérieur est exécuté une fois sur le dernier élément, ce qui
+donne aux variables intérieures et affectées leur dernière valeur. Le corps intérieur n'a pas
+besoin d'appeler une procédure.
 Au moindre écart, rien n'est fait : la boucle ordinaire s'exécute, avec son résultat et ses
 erreurs ; à la fin, chaque variable de boucle vaut son dernier élément. Le graphe est refait
 si une procédure développée est redéfinie, ou si les types des valeurs changent.
