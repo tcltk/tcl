@@ -329,6 +329,7 @@ COREOBJS = \
 	$(TMP_DIR)\tclTypeParse.obj \
 	$(TMP_DIR)\tclTypeGeneric.obj \
 	$(TMP_DIR)\tclAnnotObj.obj \
+	$(TMP_DIR)\tclAnnotNotes.obj \
 	$(TMP_DIR)\tclTypedVar.obj \
 	$(TMP_DIR)\tclTypePath.obj \
 	$(TMP_DIR)\tclVarRef.obj \

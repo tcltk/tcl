@@ -21,7 +21,7 @@
 #
 # Étapes : 1. extrait l'archive dans un dossier temporaire et ne remplace dans typeparse/ que
 #             les fichiers qui DIFFÈRENT (cmp) ; liste ce qui est nouveau/modifié/absent de l'archive
-#          2. sources de types (tclTypes*.{c,h}, tclAnnotObj.c, tclTypedVar.c, tclTypePath.c,
+#          2. sources de types (tclTypes*.{c,h}, tclAnnot{Obj,Notes}.c, tclAnnotInt.h, tclTypedVar.c, tclTypePath.c,
 #             tclTypeGeneric.c, tclTypeParse.c, tclVarRef.c, tclTypesOps.h, tclTypeDebug.h) : livrées ENTIÈRES dans typeparse/,
 #             copiées dans generic/ quand elles diffèrent ; elles ne sont jamais patchées
 #          3. patchs de typeparse/noyau/ORDRE.txt, partie NOYAU seulement (les sections qui visent
@@ -36,6 +36,7 @@
 
 main() {
     local DRY=0 YES=0 BUILD=auto TEST=1 MSG="" ZIP="" FORCEBUILD=0
+    local ARGS=("$@") SELFNEW=0
     while [ $# -gt 0 ]; do
         case "$1" in
             -n|--dry-run) DRY=1 ;;
@@ -81,7 +82,7 @@ main() {
     }
 
     ask() { [ "$YES" = 1 ] && return 0; read -r -p "$1 [o/N] " a; [ "$a" = o ] || [ "$a" = O ] || [ "$a" = y ]; }
-    local TOUCHED; TOUCHED="$(mktemp)"
+    local TOUCHED; TOUCHED="${MAJ_TOUCHED:-$(mktemp)}"
 
     echo "== 1. Archive $ZIP"
     # FR : pas « TMP » : sous MSYS2, TMP est exportée, et un « local TMP » l'est aussi ;
@@ -108,6 +109,7 @@ main() {
         else
             continue
         fi
+        [ "$rel" = typeparse/maj.sh ] && SELFNEW=1
         if [ "$DRY" = 0 ]; then mkdir -p "$(dirname "$rel")"; cp "$f" "$rel"; echo "$rel" >> "$TOUCHED"; fi
     done < <(find "$XDIR/typeparse" -type f -print0)
     # fichiers présents chez vous mais plus dans l'archive : signalés, jamais supprimés
@@ -117,10 +119,16 @@ main() {
     done < <(find typeparse -type f -print0 2>/dev/null)
     echo "   $nnew nouveau(x), $nmod modifié(s)"
     rm -rf "$XDIR"
+    # Ce script vient d'être remplacé : la suite doit être celle de la NOUVELLE version
+    # (sa liste de fichiers, ses patchs). On la relance ; son étape 1 ne trouvera plus rien.
+    if [ "$SELFNEW" = 1 ] && [ "$DRY" = 0 ] && [ -z "$MAJ_REEXEC" ]; then
+        echo "   maj.sh a changé : relance de la nouvelle version"
+        MAJ_REEXEC=1 MAJ_TOUCHED="$TOUCHED" exec bash typeparse/maj.sh "${ARGS[@]}"
+    fi
 
     echo "== 2. Sources de types -> generic/"
     local applied_now=0 p line
-    local TYPEFILES="tclAnnotObj.c tclTypes.c tclTypeParse.c tclTypeGeneric.c tclTypedVar.c tclTypePath.c tclVarRef.c tclTypes.h tclTypesInt.h tclTypesOps.h tclTypeDebug.h"
+    local TYPEFILES="tclAnnotObj.c tclAnnotNotes.c tclAnnotInt.h tclTypes.c tclTypeParse.c tclTypeGeneric.c tclTypedVar.c tclTypePath.c tclVarRef.c tclTypes.h tclTypesInt.h tclTypesOps.h tclTypeDebug.h"
     for f in $TYPEFILES; do
         [ -f "typeparse/$f" ] || { echo "   MANQUE   typeparse/$f"; return 1; }
         if [ ! -f "generic/$f" ] || ! same "typeparse/$f" "generic/$f"; then

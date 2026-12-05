@@ -380,6 +380,7 @@ GENERIC_OBJS = \
 	tclTypeParse.$(OBJEXT) \
 	tclTypeGeneric.$(OBJEXT) \
 	tclAnnotObj.$(OBJEXT) \
+	tclAnnotNotes.$(OBJEXT) \
 	tclTypedVar.$(OBJEXT) \
 	tclTypePath.$(OBJEXT) \
 	tclVarRef.$(OBJEXT) \

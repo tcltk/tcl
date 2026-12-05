@@ -1,0 +1,10 @@
+--- a/win/makefile.vc	2026-12-05 12:55:47.216876730 +0100
++++ b/win/makefile.vc	2026-12-05 12:55:55.849525184 +0100
+@@ -329,6 +329,7 @@
+ 	$(TMP_DIR)\tclTypeParse.obj \
+ 	$(TMP_DIR)\tclTypeGeneric.obj \
+ 	$(TMP_DIR)\tclAnnotObj.obj \
++	$(TMP_DIR)\tclAnnotNotes.obj \
+ 	$(TMP_DIR)\tclTypedVar.obj \
+ 	$(TMP_DIR)\tclTypePath.obj \
+ 	$(TMP_DIR)\tclVarRef.obj \

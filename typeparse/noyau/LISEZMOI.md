@@ -3019,3 +3019,15 @@ conditionnelles (sous `?:`, `&&`, `||`). Commande de diagnostic :
 `::tcl::unsupported::exprprofile EXPR` (enregistrée par tclTypes.c). Étape 1 : le profil n'est
 pas encore utilisé par la compilation des boucles. La liste des fonctions vient de `type map`
 (`TclMapFuncKnown`), une seule source.
+
+
+## Découpage des sources (5 décembre 2026)
+
+Les notes quittent `tclAnnotObj.c` pour `tclAnnotNotes.c` ; ce qui traverse les deux
+fichiers est déclaré dans `tclAnnotInt.h` (interne). Construction : dans `ORDRE.txt`,
+`decoupage-annotations.patch` (`unix/Makefile.in`) et `decoupage-annotations-win.patch`
+(`win/Makefile.in`, MinGW ; suppose `windows-mingw.patch` appliqué) ; `make` relance
+`config.status` de lui-même. Pour MSVC seulement, à la main :
+`patch --binary -p1 < noyau/decoupage-annotations-vc.patch` (`win/makefile.vc`).
+`maj.sh` copie les nouveaux fichiers, et se relance quand l'archive en apporte une
+nouvelle version (la liste des fichiers et des patchs est alors la sienne).

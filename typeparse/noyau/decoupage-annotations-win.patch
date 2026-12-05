@@ -1,0 +1,10 @@
+--- a/win/Makefile.in	2026-12-05 12:55:47.216608287 +0100
++++ b/win/Makefile.in	2026-12-05 12:55:47.223824535 +0100
+@@ -380,6 +380,7 @@
+ 	tclTypeParse.$(OBJEXT) \
+ 	tclTypeGeneric.$(OBJEXT) \
+ 	tclAnnotObj.$(OBJEXT) \
++	tclAnnotNotes.$(OBJEXT) \
+ 	tclTypedVar.$(OBJEXT) \
+ 	tclTypePath.$(OBJEXT) \
+ 	tclVarRef.$(OBJEXT) \

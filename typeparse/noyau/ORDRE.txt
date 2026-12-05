@@ -70,3 +70,5 @@ for-compte-vectorise.patch
 procs-avant-liaison.patch
 procs-graphe-forme.patch
 expr-raccourci-en-tete.patch
+decoupage-annotations.patch
+decoupage-annotations-win.patch
