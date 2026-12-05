@@ -303,15 +303,20 @@ coût fixe au démarrage, ~25 000 instructions).
 1. Valider cet inventaire (§ 7 validé le 5 décembre à midi).
 2. TIP 1 : `tclAnnotNotes.c`, puis `tclAnnotObj.c` réduit : `tclTypeCompact.c`,
    `tclTypeCollections.c`, `tclTypeRegisterOps.c` (faits).
-3. TIP 3 : `tclTypeBinary.c`, `tclTypeCompact.c` (faits) ; le pas sur les bits de `tclTypePath.c`.
+3. TIP 3 : `tclTypeBinary.c`, `tclTypeCompact.c` (faits). Le pas sur les bits reste dans
+   `tclTypePath.c` (décidé le 5 décembre au soir) : quatre petites fonctions (≈ 70 lignes :
+   `BitsPos`, `BitsSlice`, `BitsSliceType`, `BitsStride`) et deux cas dans la marche des
+   chemins, liés aux statiques du langage des chemins (`ListIndex`, `RangeSpec`,
+   `PathErr`, `IndexStep`) ; le travail sur les bits lui-même est déjà dans
+   `tclTypeBinary.c` (`TclBitsGet`, `TclBitsGather`). Les sortir exporterait le langage
+   des chemins pour 70 lignes.
 4. TIP 4 : `tclTypeProc.c` (fait).
 5. Optimisations : `tclTypeMap.c`, `tclTypeVectorize.c`, `tclTypeStraight.c` (faits) ;
    `tclTypeExprTree.c` (fait, en attente du patch 9).
 6. TIP 2 (fait) : le reste de `tclTypes.c` par notion : `tclTypeCmd.c`, `tclTypeFamily.c`,
    `tclTypeCompile.c`, `tclTypeAlgebraic.c` (sommes et produits) ; `tclTypeCollections.c`
    et `tclTypeRegisterOps.c` (depuis `tclAnnotObj.c`). L'entrée des bibliothèques
-   externes (`TclTypesRegisterOps`, `Ext*`) est restée dans `tclTypeFamily.c` : à
-   rapprocher de `tclTypeRegisterOps.c`.
+   externes (`TclTypesRegisterOps`, `Ext*`) a rejoint `tclTypeRegisterOps.c` (fait).
 7. À chaque étape : construction sans avertissement, les tests, les fuzzers, valgrind ;
    aucun changement de comportement.
 8. Étape à part : les deux enveloppes (§ 7), les accesseurs (annotation, type, contenu) et

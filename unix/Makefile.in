@@ -1624,7 +1624,7 @@ tclTypeCompact.o: $(GENERIC_DIR)/tclTypeCompact.c $(GENERIC_DIR)/tclTypes.h $(GE
 tclTypeCollections.o: $(GENERIC_DIR)/tclTypeCollections.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclAnnotInt.h
 	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeCollections.c
 
-tclTypeRegisterOps.o: $(GENERIC_DIR)/tclTypeRegisterOps.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclAnnotInt.h
+tclTypeRegisterOps.o: $(GENERIC_DIR)/tclTypeRegisterOps.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclAnnotInt.h $(GENERIC_DIR)/tclTypesLocal.h
 	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeRegisterOps.c
 
 tclTypedVar.o: $(GENERIC_DIR)/tclTypedVar.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h

@@ -1,8 +1,9 @@
 /*
  * tclTypeRegisterOps.c --
  *
- *	Les spécialisations intégrées (voir TclTypesRegisterOps) : lecture
- *	rapide des listes de scalaires et des listes de produits typées.
+ *	Le registre des spécialisations (TclTypesRegisterOps, l'entrée des
+ *	bibliothèques externes, tclTypesOps.h) et les spécialisations intégrées :
+ *	lecture rapide des listes de scalaires et des listes de produits typées.
  *	TIP « Types ».
  *
  * See the file "license.terms" for information on usage and redistribution of
@@ -11,6 +12,13 @@
 
 #include "tclTypes.h"
 #include "tclAnnotInt.h"
+#include "tclTypesInt.h"
+#include "tclCompile.h"
+#include "tclTomMath.h"
+#include <ctype.h>
+#include <stddef.h>
+#include <math.h>
+#include "tclTypesLocal.h"
 
 /*
  * 23/11 : les spécialisations intégrées (voir TclTypesRegisterOps). Elles
@@ -177,4 +185,151 @@ int
 TclTypeBareElem(const TclType *tp)
 {
     return tp != NULL && TclAnnotBareLoopElem(tp);
+}
+
+/*
+ * 23/11 : le registre des spécialisations. Une déclaration fait monter la
+ * génération : chaque type refait son choix à son prochain usage (les types
+ * déjà définis profitent d'une bibliothèque chargée après eux).
+ */
+int
+TclTypesRegisterOps(Tcl_Interp *interp, const TclTypeSpec *spec)
+{
+    TypeData *d = TclTypeGetData(interp);
+
+    if (d == NULL || spec == NULL || spec->match == NULL
+	    || spec->ops == NULL || spec->version != TCL_TYPE_OPS_VERSION
+	    || spec->ops->version != TCL_TYPE_OPS_VERSION) {
+	if (interp != NULL) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("type ops \"%s\": "
+		    "version %d expected", (spec && spec->name) ? spec->name
+		    : "?", TCL_TYPE_OPS_VERSION));
+	}
+	return TCL_ERROR;
+    }
+    if (d->nSpecs == d->capSpecs) {
+	d->capSpecs = d->capSpecs ? 2 * d->capSpecs : 8;
+	d->specs = (TclTypeSpec *) Tcl_Realloc(d->specs,
+		d->capSpecs * sizeof(TclTypeSpec));
+    }
+    d->specs[d->nSpecs++] = *spec;
+    d->opsGen++;
+    return TCL_OK;
+}
+
+/*
+ * Mode de contrôle (variable d'environnement TCL_TYPE_OPS) : "off", aucune
+ * spécialisation ; "check", la spécialisation ET le chemin général, comparés
+ * (texte et type) ; un écart est écrit sur stderr et le résultat général
+ * l'emporte. Lu une fois.
+ */
+int
+TclTypeOpsMode(void)
+{
+    static int mode = -1;
+
+    if (mode < 0) {
+	const char *e = getenv("TCL_TYPE_OPS");
+
+	mode = (e == NULL) ? TCL_TYPE_OPS_ON : strcmp(e, "off") == 0
+		? TCL_TYPE_OPS_OFF : strcmp(e, "check") == 0
+		? TCL_TYPE_OPS_CHECK : TCL_TYPE_OPS_ON;
+    }
+    return mode;
+}
+
+/* Compare la valeur d'une spécialisation (OPS) à celle du chemin général
+ * (GEN) ; 1 si égales. */
+int
+TclTypeOpsSame(const char *where, Tcl_Obj *ops, Tcl_Obj *gen)
+{
+    TclType *t1 = NULL, *t2 = NULL;
+    int same;
+
+    if (ops == NULL || gen == NULL) {
+	same = (ops == gen);
+    } else {
+	TclAnnotInfo(ops, NULL, &t1, NULL, NULL);
+	TclAnnotInfo(gen, NULL, &t2, NULL, NULL);
+	same = (t1 == t2) && strcmp(Tcl_GetString(ops), Tcl_GetString(gen)) == 0;
+    }
+    if (!same) {
+	fprintf(stderr, "type ops %s : \"%s\" (%s) au lieu de \"%s\" (%s)\n",
+		where, ops ? Tcl_GetString(ops) : "NULL", t1 ? t1->name : "-",
+		gen ? Tcl_GetString(gen) : "NULL", t2 ? t2->name : "-");
+    }
+    return same;
+}
+
+const TclTypeOps *
+TclTypeOpsOf(const TclType *tp)
+{
+    TypeData *d;
+    TclType *t = (TclType *) tp;
+    Tcl_Size k;
+    int best = 0, found = 0;
+
+    if (tp == NULL || (d = tp->owner) == NULL || d->dead
+	    || TclTypeOpsMode() == TCL_TYPE_OPS_OFF) {
+	return NULL;
+    }
+    if (t->opsGen == d->opsGen) {
+	return t->ops;
+    }
+    t->ops = NULL;
+    for (k = 0; k < d->nSpecs; k++) {
+	const TclTypeSpec *sp = &d->specs[k];
+
+	if ((!found || sp->priority > best)
+		&& sp->match(d->interp, tp, sp->clientData)) {
+	    t->ops = sp->ops;
+	    best = sp->priority;
+	    found = 1;
+	}
+    }
+    t->opsGen = d->opsGen;
+    return t->ops;
+}
+
+/*
+ * 23/11 : l'entrée des bibliothèques externes (version simplifiée, TIP 764).
+ * Une extension la trouve par Tcl_GetAssocData(interp, "tclTypesOps", NULL)
+ * (tclTypesOps.h) : la déclaration des spécialisations, la lecture d'un
+ * type (opaque) et la fabrication d'une valeur typée.
+ */
+static int ExtKind(const TclType *tp) { return (int) tp->kind; }
+static const char *ExtName(const TclType *tp) { return tp->name; }
+static const TclType *ExtElem(const TclType *tp) { return tp->elem; }
+static Tcl_Size ExtNFields(const TclType *tp)
+{
+    return tp->kind == TCLT_PRODUCT ? tp->nfields : 0;
+}
+static const char *ExtFieldName(const TclType *tp, Tcl_Size f)
+{
+    return (f >= 0 && f < ExtNFields(tp) && tp->fields[f].name)
+	    ? Tcl_GetString(tp->fields[f].name) : NULL;
+}
+static const TclType *ExtFieldType(const TclType *tp, Tcl_Size f)
+{
+    return (f >= 0 && f < ExtNFields(tp)) ? tp->fields[f].type : NULL;
+}
+static Tcl_Obj *ExtWrap(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *c)
+{
+    (void) interp;
+    return TclAnnotWrapType(c, tp);
+}
+
+const TclTypesOpsApi tclTypeTypesOpsApi = {
+    TCL_TYPE_OPS_VERSION,
+    TclTypesRegisterOps,
+    ExtKind, ExtName, ExtElem, ExtNFields, ExtFieldName, ExtFieldType,
+    ExtWrap
+};
+
+const char *
+TclTypeOpsName(const TclType *tp)
+{
+    const TclTypeOps *ops = TclTypeOpsOf(tp);
+
+    return (ops != NULL && ops->name != NULL) ? ops->name : NULL;
 }

@@ -3076,3 +3076,8 @@ déclarations compilées, tuples). `decoupage-types-tronc.patch` et
 	$(TMP_DIR)\tclTypeFamily.obj \
 	$(TMP_DIR)\tclTypeCmd.obj \
 	$(TMP_DIR)\tclTypeCompile.obj \
+
+Sixième étape (5 décembre, soir) : l'entrée des bibliothèques externes
+(`TclTypesRegisterOps`, `Ext*`) passe de `tclTypeFamily.c` à `tclTypeRegisterOps.c`.
+`decoupage-registerops.patch` (dépendance de `tclTypeRegisterOps.o` sur `tclTypesLocal.h`,
+`unix/Makefile.in` seulement). Rien à faire pour Windows ni MSVC.

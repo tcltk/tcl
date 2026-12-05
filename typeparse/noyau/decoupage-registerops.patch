@@ -1,0 +1,12 @@
+diff -ru a/unix/Makefile.in b/unix/Makefile.in
+--- a/unix/Makefile.in	2026-12-05 22:48:46.428515539 +0100
++++ b/unix/Makefile.in	2026-12-05 22:48:46.429990318 +0100
+@@ -1624,7 +1624,7 @@
+ tclTypeCollections.o: $(GENERIC_DIR)/tclTypeCollections.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclAnnotInt.h
+ 	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeCollections.c
+ 
+-tclTypeRegisterOps.o: $(GENERIC_DIR)/tclTypeRegisterOps.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclAnnotInt.h
++tclTypeRegisterOps.o: $(GENERIC_DIR)/tclTypeRegisterOps.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclAnnotInt.h $(GENERIC_DIR)/tclTypesLocal.h
+ 	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeRegisterOps.c
+ 
+ tclTypedVar.o: $(GENERIC_DIR)/tclTypedVar.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h

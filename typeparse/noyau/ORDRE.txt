@@ -81,3 +81,4 @@ decoupage-types.patch
 decoupage-types-win.patch
 decoupage-types-tronc.patch
 decoupage-types-tronc-win.patch
+decoupage-registerops.patch
