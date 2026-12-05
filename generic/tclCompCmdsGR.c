@@ -3499,7 +3499,7 @@ TclCompileObjectSelfCmd(
 /*
  *----------------------------------------------------------------------
  *
- * TclCompileDict*Cmd --
+ * TclCompileGrapheme*Cmd --
  *
  *	Functions called to compile "graphemes" subcommands.
  *

@@ -571,7 +571,6 @@ FormatInstruction(
     char *suffixSrc = NULL;
     Tcl_Obj *suffixObj = NULL;
     AuxData *auxPtr = NULL;
-    const char *name = NULL;
 
     suffixBuffer[0] = '\0';
     Tcl_AppendPrintfToObj(bufferObj, "(%u) %s ", pcOffset, instDesc->name);
