@@ -1,0 +1,11 @@
+diff -ru a/win/Makefile.in b/win/Makefile.in
+--- a/win/Makefile.in	2026-12-05 20:17:34.721910895 +0100
++++ b/win/Makefile.in	2026-12-05 20:17:34.724769325 +0100
+@@ -381,6 +381,7 @@
+ 	tclTypeGeneric.$(OBJEXT) \
+ 	tclAnnotObj.$(OBJEXT) \
+ 	tclAnnotNotes.$(OBJEXT) \
++	tclCompact.$(OBJEXT) \
+ 	tclTypedVar.$(OBJEXT) \
+ 	tclTypePath.$(OBJEXT) \
+ 	tclVarRef.$(OBJEXT) \

@@ -3031,3 +3031,13 @@ fichiers est déclaré dans `tclAnnotInt.h` (interne). Construction : dans `ORDR
 `patch --binary -p1 < noyau/decoupage-annotations-vc.patch` (`win/makefile.vc`).
 `maj.sh` copie les nouveaux fichiers, et se relance quand l'archive en apporte une
 nouvelle version (la liste des fichiers et des patchs est alors la sienne).
+
+Deuxième étape (5 décembre, soir) : les cases quittent `tclAnnotObj.c` pour `tclCompact.c`.
+`decoupage-cases.patch` et `decoupage-cases-win.patch` (dans `ORDRE.txt`). Pour MSVC,
+ajouter à la main dans `win/makefile.vc`, sous la ligne `$(TMP_DIR)\tclAnnotNotes.obj \` :
+
+	$(TMP_DIR)\tclTypeCompact.obj \
+
+Le fichier s'appelle ensuite `tclTypeCompact.c` (demande de l'utilisateur) :
+`renommage-tclTypeCompact.patch` (dans `ORDRE.txt`). `generic/tclCompact.c` n'est plus
+utilisé : `fossil rm generic/tclCompact.c` s'il a été commité.

@@ -72,3 +72,6 @@ procs-graphe-forme.patch
 expr-raccourci-en-tete.patch
 decoupage-annotations.patch
 decoupage-annotations-win.patch
+decoupage-cases.patch
+decoupage-cases-win.patch
+renommage-tclTypeCompact.patch

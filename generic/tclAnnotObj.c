@@ -23,6 +23,7 @@
  */
 
 #include "tclTypes.h"
+#include "tclAnnotInt.h"
 
 /* --------------------------------------------------------------------
  * Utilitaires
@@ -72,7 +73,7 @@ static Tcl_DupInternalRepProc	DupTypeRef;
 static Tcl_UpdateStringProc	UpdateStringOfTypeRef;
 static Tcl_SetFromAnyProc	SetTypeRefFromAny;
 
-static const Tcl_ObjType typeRefObjType = {
+const Tcl_ObjType tclTypeRefObjType = {
     "typeref", FreeTypeRef, DupTypeRef, UpdateStringOfTypeRef,
     SetTypeRefFromAny, TCL_OBJTYPE_V0
 };
@@ -92,7 +93,7 @@ DupTypeRef(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
     TclTypeHold((const TclType *) srcPtr->internalRep.twoPtrValue.ptr1);
     ir.twoPtrValue.ptr1 = srcPtr->internalRep.twoPtrValue.ptr1;
     ir.twoPtrValue.ptr2 = srcPtr->internalRep.twoPtrValue.ptr2;
-    Tcl_StoreInternalRep(dupPtr, &typeRefObjType, &ir);
+    Tcl_StoreInternalRep(dupPtr, &tclTypeRefObjType, &ir);
 }
 
 static void
@@ -116,18 +117,6 @@ SetTypeRefFromAny(Tcl_Interp *interp, Tcl_Obj *objPtr)
 }
 
 /* Table des T internés, une par interpréteur (données associées). */
-
-typedef struct RefData {
-    Tcl_HashTable refs;		/* "%p/%d" -> Tcl_Obj* (compté) */
-    Tcl_Obj **fresh;		/* v16m : valeurs annotées par un mot, en
-				 * attente de la fin de la commande qui les
-				 * reçoit (comptées) */
-    Tcl_Size nFresh, capFresh;
-    Tcl_Obj *handOff;		/* v18h : le résultat de annotate : il
-				 * survit à la fin de sa propre commande et
-				 * expire avec celle qui le reçoit (non
-				 * compté, comparé par adresse) */
-} RefData;
 
 static void
 DeleteRefData(void *clientData, Tcl_Interp *interp)
@@ -165,8 +154,8 @@ DeleteRefData(void *clientData, Tcl_Interp *interp)
     Tcl_Free(rd);
 }
 
-static RefData *
-GetRefData(Tcl_Interp *interp)
+RefData *
+TclAnnotRefData(Tcl_Interp *interp)
 {
     RefData *rd = (RefData *) ((Interp *) interp)->typeRefsData;
 
@@ -182,8 +171,8 @@ GetRefData(Tcl_Interp *interp)
     return rd;
 }
 
-static Tcl_Obj *
-TypeRefObj(Tcl_Interp *interp, TclType *tp, int variant)
+Tcl_Obj *
+TclAnnotTypeRefObj(Tcl_Interp *interp, TclType *tp, int variant)
 {
     RefData *rd;
     char key[64];
@@ -201,7 +190,7 @@ TypeRefObj(Tcl_Interp *interp, TclType *tp, int variant)
     if (slot >= 0 && slot < 8 && tp->refCache[slot] != NULL) {
 	return tp->refCache[slot];	/* le cas courant : sans hachage */
     }
-    rd = GetRefData(interp);
+    rd = TclAnnotRefData(interp);
     snprintf(key, sizeof(key), "%p/%d", (void *) tp, variant);
     hPtr = Tcl_CreateHashEntry(&rd->refs, key, &isNew);
     if (!isNew) {
@@ -215,7 +204,7 @@ TypeRefObj(Tcl_Interp *interp, TclType *tp, int variant)
     TclTypeHold(tp);
     ir.twoPtrValue.ptr1 = tp;
     ir.twoPtrValue.ptr2 = (void *) (intptr_t) (variant + 1);
-    Tcl_StoreInternalRep(tPtr, &typeRefObjType, &ir);
+    Tcl_StoreInternalRep(tPtr, &tclTypeRefObjType, &ir);
     TclInvalidateStringRep(tPtr);	/* Tcl_NewObj() donne "" : à invalider */
     Tcl_IncrRefCount(tPtr);
     Tcl_SetHashValue(hPtr, tPtr);
@@ -270,80 +259,18 @@ static Tcl_ObjTypeInOperatorProc AnnotListIn;
 
 static TclTypeKind EffectiveKind(const TclType *tp, int variant,
 	Tcl_Obj *content);
-static Tcl_Obj *MakeAnnotated(Tcl_Obj *vPtr, Tcl_Obj *tPtr);
 static Tcl_Obj *NormContent(TclType *tp, int variant, Tcl_Obj *v);
 
-static const Tcl_ObjType annotatedObjType = {
+const Tcl_ObjType tclAnnotatedObjType = {
     "annotated", FreeAnnotated, DupAnnotated, UpdateStringOfAnnotated,
     SetAnnotatedFromAny, ANNOT_LIST_PROCS
 };
 
-const Tcl_ObjType *const TclAnnotatedObjTypePtr = &annotatedObjType;
+const Tcl_ObjType *const TclAnnotatedObjTypePtr = &tclAnnotatedObjType;
 
-/* v16v : les tests de forme, en ligne dans ce fichier (les fonctions
- * exportées d'une bibliothèque partagée ne s'y insèrent pas). */
-/* les listes en cases (plus bas, « Forme compacte ») */
-static Tcl_FreeInternalRepProc	FreeCompact;
-static Tcl_DupInternalRepProc	DupCompact;
-static Tcl_UpdateStringProc	UpdateStringOfCompact;
-static Tcl_ObjTypeLengthProc	CompactLength;
-static Tcl_ObjTypeIndexProc	CompactIndex;
-static Tcl_ObjTypeReplaceProc	CompactReplace;
-static Tcl_ObjTypeGetElements	CompactGetElements;
-
-static const Tcl_ObjType compactListType = {
-    "compactlist", FreeCompact, DupCompact, UpdateStringOfCompact, NULL,
-    TCL_OBJTYPE_V2(CompactLength, CompactIndex, NULL, NULL,
-	    CompactGetElements, NULL, CompactReplace, NULL)
-};
-
-static Tcl_FreeInternalRepProc	FreeCompactElem;
-static Tcl_DupInternalRepProc	DupCompactElem;
-static Tcl_UpdateStringProc	UpdateStringOfCompactElem;
-static Tcl_ObjTypeLengthProc	CompactElemLength;
-static Tcl_ObjTypeIndexProc	CompactElemIndex;
-static Tcl_ObjTypeGetElements	CompactElemGetElements;
-static Tcl_ObjTypeReplaceProc	CompactElemReplace;
-
-/* 24/11 : une vue à pas sur les cases scalaires d'une liste en cases */
-static Tcl_FreeInternalRepProc	FreeCompactView;
-static Tcl_DupInternalRepProc	DupCompactView;
-static Tcl_UpdateStringProc	UpdateStringOfCompactView;
-static Tcl_ObjTypeLengthProc	CompactViewLength;
-static Tcl_ObjTypeIndexProc	CompactViewIndex;
-static Tcl_ObjTypeGetElements	CompactViewGetElements;
-
-static Tcl_FreeInternalRepProc	FreeObjView;
-static Tcl_DupInternalRepProc	DupObjView;
-static Tcl_UpdateStringProc	UpdateStringOfObjView;
-static Tcl_ObjTypeLengthProc	ObjViewLength;
-static Tcl_ObjTypeIndexProc	ObjViewIndex;
-static Tcl_ObjTypeGetElements	ObjViewGetElements;
-
-static const Tcl_ObjType objViewType = {
-    "objview", FreeObjView, DupObjView, UpdateStringOfObjView, NULL,
-    TCL_OBJTYPE_V2(ObjViewLength, ObjViewIndex, NULL, NULL,
-	    ObjViewGetElements, NULL, NULL, NULL)
-};
-
-static const Tcl_ObjType compactViewType = {
-    "compactview", FreeCompactView, DupCompactView,
-    UpdateStringOfCompactView, NULL,
-    TCL_OBJTYPE_V2(CompactViewLength, CompactViewIndex, NULL, NULL,
-	    CompactViewGetElements, NULL, NULL, NULL)
-};
-
-static const Tcl_ObjType compactElemType = {
-    "compactelem", FreeCompactElem, DupCompactElem, UpdateStringOfCompactElem,
-    NULL, TCL_OBJTYPE_V2(CompactElemLength, CompactElemIndex, NULL, NULL,
-	    CompactElemGetElements, NULL, CompactElemReplace, NULL)
-};
-#define TclIsCompact(v) ((v) != NULL && (v)->typePtr == &compactListType)
-#define TclIsCompactElem(v) ((v) != NULL && (v)->typePtr == &compactElemType)
-#define TclIsAnnotated(o) ((o)->typePtr == &annotatedObjType)
-#define TclAnnotIsSettled(o) ((o)->typePtr == &annotatedObjType \
+#define TclAnnotIsSettled(o) ((o)->typePtr == &tclAnnotatedObjType \
 	&& ((Tcl_Obj *) (o)->internalRep.twoPtrValue.ptr2)->typePtr \
-	== &typeRefObjType)
+	== &tclTypeRefObjType)
 
 /* --------------------------------------------------------------------
  * État {T, N} : le T résolu et les NOTES (nominaux en attente)
@@ -413,8 +340,8 @@ NoteCmp(const void *a, const void *b)
 	    Tcl_GetString(*(Tcl_Obj *const *) b));
 }
 
-static Tcl_Obj *
-NotesJoined(Tcl_Obj *notes)
+Tcl_Obj *
+TclAnnotNotesJoined(Tcl_Obj *notes)
 {
     Tcl_Obj **elv, **v;
     Tcl_Size n, i, k = 0;
@@ -451,7 +378,7 @@ NotesJoined(Tcl_Obj *notes)
 static void
 UpdateStringOfAnnotState(Tcl_Obj *objPtr)
 {
-    Tcl_Obj *j = NotesJoined((Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2);
+    Tcl_Obj *j = TclAnnotNotesJoined((Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2);
     Tcl_Size len;
     const char *b;
 
@@ -473,15 +400,15 @@ SetAnnotStateFromAny(Tcl_Interp *interp, Tcl_Obj *objPtr)
     return TCL_ERROR;
 }
 
-static int
-IsTypeRef(Tcl_Obj *tPtr)
+int
+TclAnnotIsTypeRef(Tcl_Obj *tPtr)
 {
-    return tPtr != NULL && Tcl_FetchInternalRep(tPtr, &typeRefObjType) != NULL;
+    return tPtr != NULL && Tcl_FetchInternalRep(tPtr, &tclTypeRefObjType) != NULL;
 }
 
 /* ptr2 -> (T, N) ; N reste NULL sans note. */
-static void
-SplitT(Tcl_Obj *p2, Tcl_Obj **tPtrPtr, Tcl_Obj **nPtrPtr)
+void
+TclAnnotSplitT(Tcl_Obj *p2, Tcl_Obj **tPtrPtr, Tcl_Obj **nPtrPtr)
 {
     Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(p2, &annotStateObjType);
 
@@ -496,8 +423,8 @@ SplitT(Tcl_Obj *p2, Tcl_Obj **tPtrPtr, Tcl_Obj **nPtrPtr)
 
 /* Construit le ptr2 pour (T, N) : T seul sans note ; NULL si rien du tout.
  * Le résultat n'a pas de référence propre (l'appelant l'attache). */
-static Tcl_Obj *
-StateObj(Tcl_Obj *tPtr, Tcl_Obj *nPtr)
+Tcl_Obj *
+TclAnnotStateObj(Tcl_Obj *tPtr, Tcl_Obj *nPtr)
 {
     Tcl_Size n = 0;
     Tcl_Obj *st;
@@ -525,17 +452,15 @@ StateObj(Tcl_Obj *tPtr, Tcl_Obj *nPtr)
 Tcl_Obj *
 TclAnnotNotes(Tcl_Obj *objPtr)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     Tcl_Obj *t, *n;
 
     if (ir == NULL) {
 	return NULL;
     }
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
     return n;
 }
-
-static Tcl_Obj *PendingOfEx(Tcl_Obj *objPtr, int withCleared, int all);
 
 /*
  * v17e : le méta-type d'une valeur. Les annotations locales ({/v}, {-x})
@@ -554,7 +479,7 @@ IsNoteText(Tcl_Obj *o)
 TclMeta
 TclAnnotMeta(Tcl_Obj *objPtr)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     Tcl_Obj *t, *n, **nv;
     Tcl_Size nn = 0, k;
     int typed = 0, noted = 0;
@@ -562,9 +487,9 @@ TclAnnotMeta(Tcl_Obj *objPtr)
     if (ir == NULL) {
 	return TCL_META_BARE;
     }
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
     if (t != NULL) {
-	if (IsTypeRef(t)) {
+	if (TclAnnotIsTypeRef(t)) {
 	    typed = 1;
 	} else if (IsNoteText(t)) {
 	    noted = 1;			/* texte brut : une note */
@@ -588,17 +513,17 @@ TclAnnotMeta(Tcl_Obj *objPtr)
 Tcl_Obj *
 TclAnnotAddNote(Tcl_Obj *objPtr, Tcl_Obj *note)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     Tcl_Obj *t = NULL, *n = NULL, *nl, *content = objPtr;
 
     if (ir != NULL) {
 	content = Tcl_DuplicateObj((Tcl_Obj *) ir->twoPtrValue.ptr1);
-	SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+	TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
     }
     nl = (n != NULL) ? Tcl_DuplicateObj(n) : Tcl_NewListObj(0, NULL);
     Tcl_ListObjAppendElement(NULL, nl, note);
     Tcl_ListObjAppendElement(NULL, nl, Tcl_NewObj());	/* la marque */
-    return MakeAnnotated(content, StateObj(t, nl));
+    return TclAnnotMake(content, TclAnnotStateObj(t, nl));
 }
 
 /*
@@ -612,7 +537,7 @@ TclAnnotNoteList(Tcl_Interp *interp, Tcl_Obj *objPtr)
     Tcl_Size n = 0, i;
 
     Tcl_IncrRefCount(norm);
-    notes = PendingOfEx(norm, 0, 1);
+    notes = TclAnnotPendingOfEx(norm, 0, 1);
     Tcl_IncrRefCount(notes);
     res = Tcl_NewListObj(0, NULL);
     if (Tcl_ListObjGetElements(NULL, notes, &n, &elv) == TCL_OK) {
@@ -697,17 +622,17 @@ CarryNotesEx(Tcl_Obj *from, Tcl_Obj *to, int dataOnly)
 	Tcl_ListObjAppendElement(NULL, keep, Tcl_NewObj());
 	n = keep;
     }
-    ir = Tcl_FetchInternalRep(to, &annotatedObjType);
+    ir = Tcl_FetchInternalRep(to, &tclAnnotatedObjType);
     if (ir != NULL) {
 	content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-	SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &old);
-	if (old != NULL || (t != NULL && !IsTypeRef(t))) {
+	TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &old);
+	if (old != NULL || (t != NULL && !TclAnnotIsTypeRef(t))) {
 	    TclDiscard(n);
 	    return to;
 	}
     }
-    res = MakeAnnotated(ir != NULL ? Tcl_DuplicateObj(content) : to,
-	    StateObj(t, n));
+    res = TclAnnotMake(ir != NULL ? Tcl_DuplicateObj(content) : to,
+	    TclAnnotStateObj(t, n));
     if (ir != NULL && to->refCount == 0) {
 	TclDiscard(to);
     }
@@ -720,15 +645,15 @@ CarryNotesEx(Tcl_Obj *from, Tcl_Obj *to, int dataOnly)
 static Tcl_Obj *
 AnnotAddNote(Tcl_Obj *src, Tcl_Obj *nameObj)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(src, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(src, &tclAnnotatedObjType);
     Tcl_Obj *content = src, *t = NULL, *n = NULL, *newN, *raw = NULL, *p2;
     Tcl_Obj *res;
     Tcl_Size len;
 
     if (ir != NULL) {
 	content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-	SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
-	if (t != NULL && !IsTypeRef(t)) {
+	TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+	if (t != NULL && !TclAnnotIsTypeRef(t)) {
 	    Tcl_GetStringFromObj(t, &len);
 	    if (len > 0) {
 		raw = t;
@@ -748,8 +673,8 @@ AnnotAddNote(Tcl_Obj *src, Tcl_Obj *nameObj)
     if (nameObj != NULL) {
 	Tcl_ListObjAppendElement(NULL, newN, Tcl_DuplicateObj(nameObj));
     }
-    p2 = StateObj(t, newN);
-    res = MakeAnnotated(Tcl_DuplicateObj(content), p2);
+    p2 = TclAnnotStateObj(t, newN);
+    res = TclAnnotMake(Tcl_DuplicateObj(content), p2);
     return res;
 }
 
@@ -757,14 +682,14 @@ AnnotAddNote(Tcl_Obj *src, Tcl_Obj *nameObj)
 static Tcl_Obj *
 AnnotClearType(Tcl_Obj *src)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(src, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(src, &tclAnnotatedObjType);
     Tcl_Obj *content = src, *t, *n = NULL;
 
     if (ir != NULL) {
 	content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-	SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+	TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
     }
-    return MakeAnnotated(Tcl_DuplicateObj(content), StateObj(
+    return TclAnnotMake(Tcl_DuplicateObj(content), TclAnnotStateObj(
 	    Tcl_NewStringObj("", 0), n));
 }
 
@@ -772,18 +697,18 @@ AnnotClearType(Tcl_Obj *src)
 static Tcl_Obj *
 AnnotWithNotes(Tcl_Obj *res, Tcl_Obj *notes)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(res, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(res, &tclAnnotatedObjType);
     Tcl_Obj *t, *n;
 
     if (ir == NULL || notes == NULL) {
 	return res;
     }
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
     if (n != NULL) {
 	return res;
     }
-    return MakeAnnotated(Tcl_DuplicateObj(
-	    (Tcl_Obj *) ir->twoPtrValue.ptr1), StateObj(t, notes));
+    return TclAnnotMake(Tcl_DuplicateObj(
+	    (Tcl_Obj *) ir->twoPtrValue.ptr1), TclAnnotStateObj(t, notes));
 }
 
 /*
@@ -794,7 +719,7 @@ AnnotWithNotes(Tcl_Obj *res, Tcl_Obj *notes)
 Tcl_Obj *
 TclAnnotNormalize(Tcl_Interp *interp, Tcl_Obj *objPtr)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     Tcl_Obj *t, *n, *saved, *res = objPtr;
     Tcl_Size len;
     const char *text;
@@ -803,8 +728,8 @@ TclAnnotNormalize(Tcl_Interp *interp, Tcl_Obj *objPtr)
     if (ir == NULL) {
 	return objPtr;
     }
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
-    if (t == NULL || IsTypeRef(t)) {
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    if (t == NULL || TclAnnotIsTypeRef(t)) {
 	return objPtr;
     }
     text = Tcl_GetStringFromObj(t, &len);
@@ -822,7 +747,6 @@ TclAnnotNormalize(Tcl_Interp *interp, Tcl_Obj *objPtr)
     }
     return res;
 }
-
 
 /*
  * Un scalaire annoté (string, int, un élément atomique...) est une liste
@@ -845,11 +769,6 @@ static int selfCellsEver = 0;	/* une case a-t-elle déjà été créée ? (sinon
 /* v16s : la table du thread, gardée dans une variable propre au thread
  * (sans Tcl_GetThreadData à chaque libération d'une valeur annotée) ; NULL
  * tant que ce thread n'a créé aucune case. */
-#if defined(_MSC_VER)
-#  define SELF_TLS __declspec(thread)
-#elif defined(__GNUC__) || defined(__clang__)
-#  define SELF_TLS __thread
-#endif
 #ifdef SELF_TLS
 static SELF_TLS SelfCells *selfCellsTls = NULL;
 static SELF_TLS int selfCellsExiting = 0;
@@ -988,7 +907,7 @@ LostRecord(Tcl_Obj *objPtr)
     if (!ld->on || ld->busy) {
 	return;
     }
-    SplitT((Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2, &t0, &n0);
+    TclAnnotSplitT((Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2, &t0, &n0);
     if (n0 != NULL && Tcl_ListObjGetElements(NULL, n0, &nn, &nv) == TCL_OK) {
 	for (i = 0; i < nn; i++) {
 	    if (Tcl_GetCharLength(nv[i]) > 0) {
@@ -996,11 +915,11 @@ LostRecord(Tcl_Obj *objPtr)
 	    }
 	}
     }
-    if (!IsTypeRef(t0) && notes == 0) {
+    if (!TclAnnotIsTypeRef(t0) && notes == 0) {
 	return;				/* rien à perdre */
     }
     ld->busy = 1;
-    if (IsTypeRef(t0)) {
+    if (TclAnnotIsTypeRef(t0)) {
 	TclType *tp = (TclType *) t0->internalRep.twoPtrValue.ptr1;
 
 	typeName = Tcl_NewStringObj(tp->name, TCL_AUTO_LENGTH);
@@ -1153,7 +1072,7 @@ DupAnnotated(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
     Tcl_IncrRefCount(tPtr);
     ir.twoPtrValue.ptr1 = vPtr;
     ir.twoPtrValue.ptr2 = tPtr;
-    Tcl_StoreInternalRep(dupPtr, &annotatedObjType, &ir);
+    Tcl_StoreInternalRep(dupPtr, &tclAnnotatedObjType, &ir);
 }
 
 /* L'annotation est une MÉTA-DONNÉE : chaîne de A = chaîne de V. */
@@ -1243,7 +1162,7 @@ WrapElem(Tcl_Obj *e, TclType *et, int variant)
     if (et == NULL || TclTypeIsAny(et)) {
 	return e;
     }
-    return MakeAnnotated(e, NewTypeRefNoCache(et, variant));
+    return TclAnnotMake(e, NewTypeRefNoCache(et, variant));
 }
 
 static TclType *
@@ -1326,7 +1245,7 @@ AnnotListElemTypeAt(Tcl_Obj *aPtr, Tcl_Size index)
     return lt->elem;
 }
 
-/* Comme TypeRefObj, sans l'interpréteur (les procédures de liste n'en ont
+/* Comme TclAnnotTypeRefObj, sans l'interpréteur (les procédures de liste n'en ont
  * pas toujours) et sans la table : objet neuf, refcount 0. */
 static Tcl_Obj *
 NewTypeRefNoCache(TclType *tp, int variant)
@@ -1342,7 +1261,7 @@ NewTypeRefNoCache(TclType *tp, int variant)
     TclTypeHold(tp);
     ir.twoPtrValue.ptr1 = tp;
     ir.twoPtrValue.ptr2 = (void *) (intptr_t) (variant + 1);
-    Tcl_StoreInternalRep(tPtr, &typeRefObjType, &ir);
+    Tcl_StoreInternalRep(tPtr, &tclTypeRefObjType, &ir);
     TclInvalidateStringRep(tPtr);
     return tPtr;
 }
@@ -1523,13 +1442,13 @@ AnnotWrapElems(Tcl_Obj *aPtr, Tcl_Obj *v, Tcl_Size from, Tcl_Size to)
  * note) par un type liste dont les éléments sont typés. Rend le type liste
  * et V, ou NULL (cas général : AnnotListView, AnnotListElemType).
  */
-static inline TclType *
-FastListType(Tcl_Obj *aPtr, Tcl_Obj **vPtr)
+inline TclType *
+TclAnnotFastListType(Tcl_Obj *aPtr, Tcl_Obj **vPtr)
 {
     Tcl_Obj *t = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2;
     TclType *lt;
 
-    if (t->typePtr != &typeRefObjType) {
+    if (t->typePtr != &tclTypeRefObjType) {
 	return NULL;
     }
     lt = (TclType *) t->internalRep.twoPtrValue.ptr1;
@@ -1552,7 +1471,7 @@ FastProductType(Tcl_Obj *aPtr, Tcl_Obj **vPtr)
     Tcl_Obj *v = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr1;
     TclType *pt;
 
-    if (t->typePtr != &typeRefObjType) {
+    if (t->typePtr != &tclTypeRefObjType) {
 	return NULL;
     }
     pt = (TclType *) t->internalRep.twoPtrValue.ptr1;
@@ -1578,8 +1497,8 @@ TclAnnotIterList(Tcl_Obj *aPtr)
     Tcl_Size n, i;
     int pass;
 
-    if (aPtr->typePtr != &annotatedObjType
-	    || FastListType(aPtr, &v) == NULL
+    if (aPtr->typePtr != &tclAnnotatedObjType
+	    || TclAnnotFastListType(aPtr, &v) == NULL
 	    || AnnotListElemType(aPtr) == NULL) {
 	return NULL;
     }
@@ -1634,7 +1553,7 @@ AnnotListLength(Tcl_Obj *aPtr)
     Tcl_Obj *v;
     Tcl_Size n;
 
-    if (FastListType(aPtr, &v) != NULL || FastProductType(aPtr, &v) != NULL) {
+    if (TclAnnotFastListType(aPtr, &v) != NULL || FastProductType(aPtr, &v) != NULL) {
 	return (Tcl_ListObjLength(NULL, v, &n) == TCL_OK) ? n : 1;
     }
 
@@ -1654,11 +1573,11 @@ TypeNotesOnly(Tcl_Obj *e, TclType *et)
     if (et == NULL || TclTypeIsAny(et)) {
 	return e;			/* v17e : any, méta-type */
     }
-    if (e == NULL || et == NULL || e->typePtr != &annotatedObjType
+    if (e == NULL || et == NULL || e->typePtr != &tclAnnotatedObjType
 	    || TclTypeIsPlainString(et)) {
 	return e;			/* {list}, list.string : texte ordinaire */
     }
-    SplitT((Tcl_Obj *) e->internalRep.twoPtrValue.ptr2, &t0, &n0);
+    TclAnnotSplitT((Tcl_Obj *) e->internalRep.twoPtrValue.ptr2, &t0, &n0);
     if (t0 != NULL || n0 == NULL) {
 	return e;
     }
@@ -1673,7 +1592,7 @@ AnnotListIndex(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size index,
 	Tcl_Obj **elemPtr)
 {
     Tcl_Obj *v;
-    TclType *lt = FastListType(aPtr, &v);
+    TclType *lt = TclAnnotFastListType(aPtr, &v);
 
     if (lt != NULL) {
 	/* 23/11 : la spécialisation du type, s'il en a une */
@@ -1717,7 +1636,7 @@ AnnotListIndexGeneral(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size index,
 	Tcl_Obj **elemPtr)
 {
     Tcl_Obj *v;
-    TclType *lt = FastListType(aPtr, &v);
+    TclType *lt = TclAnnotFastListType(aPtr, &v);
 
     if (lt != NULL && TclIsCompact(v)) {
 	/* liste typée en cases : la vue sur la case, typée (refcount 0),
@@ -1826,12 +1745,12 @@ TclAnnotFastIndex(
     TclType *tp, *et;
     Tcl_Size n, index;
 
-    if (aPtr->typePtr != &annotatedObjType) {
+    if (aPtr->typePtr != &tclAnnotatedObjType) {
 	return 0;
     }
     t = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2;
     v = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr1;
-    if (t->typePtr != &typeRefObjType || v->typePtr != &tclListType) {
+    if (t->typePtr != &tclTypeRefObjType || v->typePtr != &tclListType) {
 	return 0;
     }
     tp = (TclType *) t->internalRep.twoPtrValue.ptr1;
@@ -1847,10 +1766,10 @@ TclAnnotFastIndex(
 	TclNewObj(*elemPtr);
 	return 1;
     }
-    if (ev[index]->typePtr == &annotatedObjType) {
+    if (ev[index]->typePtr == &tclAnnotatedObjType) {
 	Tcl_Obj *t0, *n0;
 
-	SplitT((Tcl_Obj *) ev[index]->internalRep.twoPtrValue.ptr2, &t0, &n0);
+	TclAnnotSplitT((Tcl_Obj *) ev[index]->internalRep.twoPtrValue.ptr2, &t0, &n0);
 	if (t0 == NULL && n0 != NULL) {
 	    return 0;			/* v17a : élément noté, sans type : à
 					 * envelopper (il gardera ses notes) */
@@ -1919,11 +1838,11 @@ CollElemType(Tcl_Obj *coll, TclType **ctPtr)
     Tcl_Obj *t0, *n0;
     TclType *ct;
 
-    if (coll == NULL || coll->typePtr != &annotatedObjType) {
+    if (coll == NULL || coll->typePtr != &tclAnnotatedObjType) {
 	return NULL;
     }
-    SplitT((Tcl_Obj *) coll->internalRep.twoPtrValue.ptr2, &t0, &n0);
-    if (!IsTypeRef(t0)) {
+    TclAnnotSplitT((Tcl_Obj *) coll->internalRep.twoPtrValue.ptr2, &t0, &n0);
+    if (!TclAnnotIsTypeRef(t0)) {
 	return NULL;
     }
     ct = (TclType *) t0->internalRep.twoPtrValue.ptr1;
@@ -2029,7 +1948,7 @@ AnnotListSlice0(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size from,
     Tcl_Size n, i;
 
     /* une tranche vide (le reste de lassign $p x y) : rien à typer */
-    if ((FastListType(aPtr, &v) != NULL || FastProductType(aPtr, &v) != NULL)
+    if ((TclAnnotFastListType(aPtr, &v) != NULL || FastProductType(aPtr, &v) != NULL)
 	    && Tcl_ListObjLength(NULL, v, &n) == TCL_OK
 	    && (from > to || from >= n || to < 0)) {
 	*newPtr = Tcl_NewObj();
@@ -2037,7 +1956,7 @@ AnnotListSlice0(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size from,
     }
     /* v16s : lrange $L end-1 end ne type que la tranche (pas toute la
      * liste) quand le contenu est privé */
-    if (FastListType(aPtr, &v) != NULL && !TclIsCompact(v)
+    if (TclAnnotFastListType(aPtr, &v) != NULL && !TclIsCompact(v)
 	    && !Tcl_IsShared(v)
 	    && Tcl_ListObjLength(NULL, v, &n) == TCL_OK) {
 	if (from < 0) {
@@ -2128,19 +2047,19 @@ TclAnnotSetContent(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj *wPtr)
 	{
 	    Tcl_Obj *ot, *on;
 
-	    SplitT((Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2, &ot, &on);
+	    TclAnnotSplitT((Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2, &ot, &on);
 	    if (on != NULL) {
 		keepNotes = on;
 	    }
 	}
     } else {
-	nPtr = MakeAnnotated(Tcl_DuplicateObj(wPtr),
+	nPtr = TclAnnotMake(Tcl_DuplicateObj(wPtr),
 		(Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2);
     }
     newV = (Tcl_Obj *) nPtr->internalRep.twoPtrValue.ptr1;
     newT = (Tcl_Obj *) nPtr->internalRep.twoPtrValue.ptr2;
     if (keepNotes != NULL) {
-	newT = StateObj(newT, keepNotes);	/* les notes suivent la valeur */
+	newT = TclAnnotStateObj(newT, keepNotes);	/* les notes suivent la valeur */
     }
     oldV = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr1;
     oldT = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2;
@@ -2257,7 +2176,7 @@ TclAnnotSwapContent(Tcl_Obj *a, Tcl_Obj *v)
 {
     Tcl_Obj *old;
 
-    if (a->typePtr != &annotatedObjType || Tcl_IsShared(a)) {
+    if (a->typePtr != &tclAnnotatedObjType || Tcl_IsShared(a)) {
 	return 0;
     }
     old = (Tcl_Obj *) a->internalRep.twoPtrValue.ptr1;
@@ -2292,7 +2211,7 @@ AnnotListSetElement(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size indexCount,
      * boucle).
      */
     if (valueObj != NULL && indexCount == 1 && !Tcl_IsShared(aPtr)
-	    && aPtr->typePtr == &annotatedObjType && !TclIsAnnotated(valueObj)
+	    && aPtr->typePtr == &tclAnnotatedObjType && !TclIsAnnotated(valueObj)
 	    && TclAnnotIsSettled(aPtr)
 	    && TclAnnotInfo(aPtr, &w, &ltp, NULL, NULL) == 1
 	    && ltp->kind == TCLT_LIST && ltp->elem != NULL
@@ -2422,8 +2341,8 @@ AnnotListIn(Tcl_Interp *interp, Tcl_Obj *valuePtr, Tcl_Obj *aPtr, int *resPtr)
 }
 #endif /* TCL_OBJTYPE_V2 */
 
-static Tcl_Obj *
-MakeAnnotated(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
+Tcl_Obj *
+TclAnnotMake(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
 {
     Tcl_Obj *aPtr = Tcl_NewObj();
     Tcl_ObjInternalRep ir;
@@ -2433,10 +2352,10 @@ MakeAnnotated(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
     /* v17a : un contenu qui ne porte que des notes (une valeur notée, sans
      * type) devient une valeur typée ET notée : on prend son contenu, et ses
      * notes passent dans l'état de la nouvelle valeur. */
-    if (IsTypeRef(tPtr) && vPtr->typePtr == &annotatedObjType) {
+    if (TclAnnotIsTypeRef(tPtr) && vPtr->typePtr == &tclAnnotatedObjType) {
 	Tcl_Obj *t0, *n0;
 
-	SplitT((Tcl_Obj *) vPtr->internalRep.twoPtrValue.ptr2, &t0, &n0);
+	TclAnnotSplitT((Tcl_Obj *) vPtr->internalRep.twoPtrValue.ptr2, &t0, &n0);
 	if (t0 == NULL && n0 != NULL) {
 	    Tcl_Obj *inner = (Tcl_Obj *) vPtr->internalRep.twoPtrValue.ptr1;
 
@@ -2454,9 +2373,9 @@ MakeAnnotated(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
     /* v17a : les nombres prennent leur écriture canonique. Un contenu sans
      * propriétaire (compte 0 : copie ou neuf) est remplacé ; un contenu
      * partagé reste intact, la valeur typée en reçoit un autre. */
-    if (IsTypeRef(tPtr) && vPtr->typePtr != &compactListType
-	    && vPtr->typePtr != &compactViewType	/* (24/11 : cases) */
-	    && vPtr->typePtr != &objViewType) {	/* (24/11 : vue d'objets) */
+    if (TclAnnotIsTypeRef(tPtr) && vPtr->typePtr != &tclCompactListType
+	    && vPtr->typePtr != &tclCompactViewType	/* (24/11 : cases) */
+	    && vPtr->typePtr != &tclObjViewType) {	/* (24/11 : vue d'objets) */
 	Tcl_Obj *nc = NormContent(
 		(TclType *) tPtr->internalRep.twoPtrValue.ptr1,
 		(int) (intptr_t) tPtr->internalRep.twoPtrValue.ptr2 - 1, vPtr);
@@ -2469,7 +2388,7 @@ MakeAnnotated(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
 	}
     }
     if (keepNotes != NULL) {
-	tPtr = StateObj(tPtr, Tcl_DuplicateObj(keepNotes));
+	tPtr = TclAnnotStateObj(tPtr, Tcl_DuplicateObj(keepNotes));
 	Tcl_DecrRefCount(keepNotes);
     }
 
@@ -2477,7 +2396,7 @@ MakeAnnotated(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
     Tcl_IncrRefCount(tPtr);
     ir.twoPtrValue.ptr1 = vPtr;
     ir.twoPtrValue.ptr2 = tPtr;
-    Tcl_StoreInternalRep(aPtr, &annotatedObjType, &ir);
+    Tcl_StoreInternalRep(aPtr, &tclAnnotatedObjType, &ir);
     TclInvalidateStringRep(aPtr);
     return aPtr;
 }
@@ -2757,17 +2676,17 @@ NormContent(TclType *tp, int variant, Tcl_Obj *v)
     if (tp == NULL || v == NULL) {
 	return NULL;
     }
-    if (v->typePtr == &annotatedObjType) {
+    if (v->typePtr == &tclAnnotatedObjType) {
 	/* v18k : un élément noté (notes seules, ou du même type) prend aussi
 	 * l'écriture canonique ; ses notes restent */
 	Tcl_Obj *st = (Tcl_Obj *) v->internalRep.twoPtrValue.ptr2, *t0, *n0;
 	Tcl_Obj *inner = (Tcl_Obj *) v->internalRep.twoPtrValue.ptr1, *nc, *r;
 	Tcl_ObjInternalRep ir;
 
-	SplitT(st, &t0, &n0);
-	if (n0 == NULL || (t0 != NULL && !(IsTypeRef(t0)
+	TclAnnotSplitT(st, &t0, &n0);
+	if (n0 == NULL || (t0 != NULL && !(TclAnnotIsTypeRef(t0)
 		&& (TclType *) t0->internalRep.twoPtrValue.ptr1 == tp))
-		|| inner->typePtr == &annotatedObjType) {
+		|| inner->typePtr == &tclAnnotatedObjType) {
 	    return NULL;
 	}
 	nc = NormContent(tp, variant, inner);
@@ -2779,7 +2698,7 @@ NormContent(TclType *tp, int variant, Tcl_Obj *v)
 	Tcl_IncrRefCount(st);
 	ir.twoPtrValue.ptr1 = nc;
 	ir.twoPtrValue.ptr2 = st;
-	Tcl_StoreInternalRep(r, &annotatedObjType, &ir);
+	Tcl_StoreInternalRep(r, &tclAnnotatedObjType, &ir);
 	TclInvalidateStringRep(r);
 	return r;
     }
@@ -2919,14 +2838,14 @@ TclNewAnnotated(Tcl_Interp *interp, TclType *tp, int variant,
 		(int) pt->variantIdx, content), *r;
 
 	Tcl_IncrRefCount(pc);
-	r = MakeAnnotated(pc, TypeRefObj(interp, tp, variant));
+	r = TclAnnotMake(pc, TclAnnotTypeRefObj(interp, tp, variant));
 	Tcl_DecrRefCount(pc);
 	return r;
     }
     cv = CompactContent(tp, content);
 
-    return MakeAnnotated(cv != NULL ? cv : Tcl_DuplicateObj(content),
-	    TypeRefObj(interp, tp, variant));
+    return TclAnnotMake(cv != NULL ? cv : Tcl_DuplicateObj(content),
+	    TclAnnotTypeRefObj(interp, tp, variant));
 }
 
 /*
@@ -2939,7 +2858,7 @@ Tcl_Obj *
 TclNewAnnotatedShared(Tcl_Interp *interp, TclType *tp, int variant,
 	Tcl_Obj *content)
 {
-    return MakeAnnotated(content, TypeRefObj(interp, tp, variant));
+    return TclAnnotMake(content, TclAnnotTypeRefObj(interp, tp, variant));
 }
 
 /*
@@ -2950,21 +2869,21 @@ TclNewAnnotatedShared(Tcl_Interp *interp, TclType *tp, int variant,
 Tcl_Obj *
 TclTypeRefFor(Tcl_Interp *interp, TclType *tp, int variant)
 {
-    return TypeRefObj(interp, tp, variant);
+    return TclAnnotTypeRefObj(interp, tp, variant);
 }
 
 Tcl_Obj *
 TclNewAnnotatedOwn(Tcl_Obj *content, Tcl_Obj *typeRef)
 {
-    TclType *tp = IsTypeRef(typeRef)
+    TclType *tp = TclAnnotIsTypeRef(typeRef)
 	    ? (TclType *) typeRef->internalRep.twoPtrValue.ptr1 : NULL;
     Tcl_Obj *cv = (tp != NULL) ? CompactContent(tp, content) : NULL;
 
     if (cv != NULL) {
 	TclDiscard(content);		/* le contenu neuf est remplacé */
-	return MakeAnnotated(cv, typeRef);
+	return TclAnnotMake(cv, typeRef);
     }
-    return MakeAnnotated(content, typeRef);
+    return TclAnnotMake(content, typeRef);
 }
 
 /* Annotation du parseur : T brut = copie privée du texte du type. */
@@ -2974,14 +2893,14 @@ TclNewRawAnnotation(Tcl_Obj *typeText, Tcl_Obj *content)
     Tcl_Size len;
     const char *text = Tcl_GetStringFromObj(typeText, &len);
 
-    return MakeAnnotated(Tcl_DuplicateObj(content),
+    return TclAnnotMake(Tcl_DuplicateObj(content),
 	    Tcl_NewStringObj(text, len));
 }
 
 int
 (TclIsAnnotated)(Tcl_Obj *objPtr)
 {
-    return Tcl_FetchInternalRep(objPtr, &annotatedObjType) != NULL;
+    return Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType) != NULL;
 }
 
 /* Valeur typée par une référence de type, sans note : TclAnnotSettle n'a
@@ -2989,8 +2908,8 @@ int
 int
 (TclAnnotIsSettled)(Tcl_Obj *objPtr)
 {
-    return objPtr->typePtr == &annotatedObjType && ((Tcl_Obj *)
-	    objPtr->internalRep.twoPtrValue.ptr2)->typePtr == &typeRefObjType;
+    return objPtr->typePtr == &tclAnnotatedObjType && ((Tcl_Obj *)
+	    objPtr->internalRep.twoPtrValue.ptr2)->typePtr == &tclTypeRefObjType;
 }
 
 /*
@@ -3004,11 +2923,11 @@ TclAnnotNumericContent(Tcl_Obj *objPtr)
     Tcl_Obj *t, *c;
     TclType *tp;
 
-    if (objPtr->typePtr != &annotatedObjType) {
+    if (objPtr->typePtr != &tclAnnotatedObjType) {
 	return NULL;
     }
     t = (Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2;
-    if (t->typePtr != &typeRefObjType) {
+    if (t->typePtr != &tclTypeRefObjType) {
 	return NULL;
     }
     tp = (TclType *) t->internalRep.twoPtrValue.ptr1;
@@ -3034,12 +2953,12 @@ TclAnnotInfo(Tcl_Obj *objPtr, Tcl_Obj **contentPtr, TclType **tpPtr,
     Tcl_ObjInternalRep *ir, *tir;
     Tcl_Obj *vPtr, *tPtr, *nPtr;
 
-    if (objPtr->typePtr != &annotatedObjType) {
+    if (objPtr->typePtr != &tclAnnotatedObjType) {
 	return 0;
     }
     ir = &objPtr->internalRep;
     tPtr = (Tcl_Obj *) ir->twoPtrValue.ptr2;
-    if (tPtr->typePtr == &typeRefObjType) {
+    if (tPtr->typePtr == &tclTypeRefObjType) {
 	/* Cas courant : valeur typée, sans note (appel par élément). */
 	if (contentPtr != NULL) {
 	    *contentPtr = (Tcl_Obj *) ir->twoPtrValue.ptr1;
@@ -3054,7 +2973,7 @@ TclAnnotInfo(Tcl_Obj *objPtr, Tcl_Obj **contentPtr, TclType **tpPtr,
 	return 1;
     }
     vPtr = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &tPtr, &nPtr);
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &tPtr, &nPtr);
     if (contentPtr != NULL) {
 	*contentPtr = vPtr;
     }
@@ -3065,7 +2984,7 @@ TclAnnotInfo(Tcl_Obj *objPtr, Tcl_Obj **contentPtr, TclType **tpPtr,
 	Tcl_ListObjLength(NULL, nPtr, &nn);
 	Tcl_ListObjIndex(NULL, nPtr, nn - 1, &tPtr);
     }
-    tir = Tcl_FetchInternalRep(tPtr, &typeRefObjType);
+    tir = Tcl_FetchInternalRep(tPtr, &tclTypeRefObjType);
     if (tir != NULL) {
 	if (tpPtr != NULL) {
 	    *tpPtr = (TclType *) tir->twoPtrValue.ptr1;
@@ -3383,14 +3302,14 @@ TclAnnotUnwrap(Tcl_Interp *interp, Tcl_Obj *objPtr, int want,
 	/* Le cas courant : un scalaire typé sans note (un double lu par
 	 * chemin, un int) ; son genre suffit, sans résolution. */
 	Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr,
-		&annotatedObjType);
+		&tclAnnotatedObjType);
 	Tcl_Obj *t, *n;
 
 	if (ir != NULL) {
-	    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
-	    if (n == NULL && t != NULL && IsTypeRef(t)) {
+	    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+	    if (n == NULL && t != NULL && TclAnnotIsTypeRef(t)) {
 		TclType *ft = (TclType *) Tcl_FetchInternalRep(t,
-			&typeRefObjType)->twoPtrValue.ptr1;
+			&tclTypeRefObjType)->twoPtrValue.ptr1;
 
 		if ((ft->kind == TCLT_INT || ft->kind == TCLT_DOUBLE
 			|| ft->kind == TCLT_STRING) && KindAllows(ft->kind, want)) {
@@ -3467,7 +3386,6 @@ TclAnnotUnwrap(Tcl_Interp *interp, Tcl_Obj *objPtr, int want,
     }
     return TCL_OK;
 }
-
 
 /* --------------------------------------------------------------------
  * Annotation à l'exécution (mot {T}$x, {T}[cmd], {T}"...$x...")
@@ -3750,7 +3668,6 @@ TclAnnotTypeOf(Tcl_Interp *interp, Tcl_Obj *textObj)
     return tp;
 }
 
-
 /*
  * v17f : {T@n1,n2}valeur, la forme de type canonic, lue par un
  * constructeur : T le type, puis des notes (séparées par des virgules,
@@ -3787,9 +3704,6 @@ HexDigit(int c)
 	    ? c - 'A' + 10 : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : -1;
 }
 
-static Tcl_Obj *NotesParse(Tcl_Interp *interp, Tcl_Obj *textObj);
-static Tcl_Obj *NoteLeafText(Tcl_Obj *leaf);
-
 /* Les notes de {T@notes} (liste, compte 0), ou NULL. */
 static Tcl_Obj *
 AtNotes(Tcl_Obj *textObj)
@@ -3811,14 +3725,14 @@ AtNotes(Tcl_Obj *textObj)
 	Tcl_Size ln, li;
 
 	Tcl_IncrRefCount(part);
-	lv0 = NotesParse(NULL, part);
+	lv0 = TclAnnotNotesParse(NULL, part);
 	Tcl_DecrRefCount(part);
 	if (lv0 != NULL) {
 	    Tcl_IncrRefCount(lv0);
 	    res = Tcl_NewListObj(0, NULL);
 	    Tcl_ListObjGetElements(NULL, lv0, &ln, &lv);
 	    for (li = 0; li < ln; li++) {
-		Tcl_ListObjAppendElement(NULL, res, NoteLeafText(lv[li]));
+		Tcl_ListObjAppendElement(NULL, res, TclAnnotNoteLeafText(lv[li]));
 	    }
 	    Tcl_DecrRefCount(lv0);
 	    return res;
@@ -3960,15 +3874,15 @@ TclAnnotPush(Tcl_Obj *value, Tcl_Obj *typeText)
 int
 TclAnnotIsCleared(Tcl_Obj *objPtr)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     Tcl_Obj *t, *n;
     Tcl_Size len;
 
     if (ir == NULL) {
 	return 0;
     }
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
-    if (t == NULL || IsTypeRef(t)) {
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    if (t == NULL || TclAnnotIsTypeRef(t)) {
 	return 0;
     }
     Tcl_GetStringFromObj(t, &len);
@@ -4005,19 +3919,17 @@ FreshStart(Tcl_Obj *n)
     return 0;
 }
 
-static Tcl_Obj *PendingOfEx(Tcl_Obj *objPtr, int withCleared, int all);
-
 static Tcl_Obj *
 PendingOf(Tcl_Obj *objPtr, int withCleared)
 {
-    return PendingOfEx(objPtr, withCleared, 0);
+    return TclAnnotPendingOfEx(objPtr, withCleared, 0);
 }
 
 /* all : aussi les notes expirées (affichage, note get). */
-static Tcl_Obj *
-PendingOfEx(Tcl_Obj *objPtr, int withCleared, int all)
+Tcl_Obj *
+TclAnnotPendingOfEx(Tcl_Obj *objPtr, int withCleared, int all)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     Tcl_Obj *t, *n, *res, **elv;
     Tcl_Size len, nn, i;
 
@@ -4025,8 +3937,8 @@ PendingOfEx(Tcl_Obj *objPtr, int withCleared, int all)
     if (ir == NULL) {
 	return res;
     }
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
-    if (t != NULL && !IsTypeRef(t)) {
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    if (t != NULL && !TclAnnotIsTypeRef(t)) {
 	Tcl_GetStringFromObj(t, &len);
 	if (len == 0 && !withCleared) {
 	    return res;
@@ -4216,7 +4128,7 @@ TclAnnotIsUnknown(Tcl_Interp *interp, Tcl_Obj *textObj)
 Tcl_Obj *
 TclAnnotPopTop(Tcl_Obj *src, Tcl_Obj **topPtr)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(src, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(src, &tclAnnotatedObjType);
     Tcl_Obj *content, *t, *n, *newN, *p2;
     Tcl_Size nn = 0, len;
 
@@ -4224,7 +4136,7 @@ TclAnnotPopTop(Tcl_Obj *src, Tcl_Obj **topPtr)
 	return NULL;
     }
     content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
     if (n != NULL) {
 	Tcl_ListObjLength(NULL, n, &nn);
     }
@@ -4235,7 +4147,7 @@ TclAnnotPopTop(Tcl_Obj *src, Tcl_Obj **topPtr)
 	Tcl_ListObjIndex(NULL, n, nn - 1, topPtr);
 	newN = Tcl_DuplicateObj(n);
 	Tcl_ListObjReplace(NULL, newN, nn - 1, 1, 0, NULL);
-	p2 = StateObj(t, newN);
+	p2 = TclAnnotStateObj(t, newN);
 	if (p2 == NULL) {
 	    TclDiscard(newN);
 	    return Tcl_DuplicateObj(content);
@@ -4243,9 +4155,9 @@ TclAnnotPopTop(Tcl_Obj *src, Tcl_Obj **topPtr)
 	if (p2 == t) {
 	    TclDiscard(newN);
 	}
-	return MakeAnnotated(Tcl_DuplicateObj(content), p2);
+	return TclAnnotMake(Tcl_DuplicateObj(content), p2);
     }
-    if (t != NULL && !IsTypeRef(t)) {
+    if (t != NULL && !TclAnnotIsTypeRef(t)) {
 	Tcl_GetStringFromObj(t, &len);
 	if (len > 0) {
 	    *topPtr = t;
@@ -4263,7 +4175,7 @@ TclAnnotPopTop(Tcl_Obj *src, Tcl_Obj **topPtr)
 Tcl_Obj *
 TclAnnotKeepExpired(Tcl_Obj *res, Tcl_Obj *src)
 {
-    Tcl_ObjInternalRep *sir = Tcl_FetchInternalRep(src, &annotatedObjType);
+    Tcl_ObjInternalRep *sir = Tcl_FetchInternalRep(src, &tclAnnotatedObjType);
     Tcl_ObjInternalRep *rir;
     Tcl_Obj *st, *sn, *rt = NULL, *rn = NULL, *content = res, *newN, **elv;
     Tcl_Size fs, nn;
@@ -4271,15 +4183,15 @@ TclAnnotKeepExpired(Tcl_Obj *res, Tcl_Obj *src)
     if (sir == NULL) {
 	return res;
     }
-    SplitT((Tcl_Obj *) sir->twoPtrValue.ptr2, &st, &sn);
+    TclAnnotSplitT((Tcl_Obj *) sir->twoPtrValue.ptr2, &st, &sn);
     fs = FreshStart(sn);
     if (fs <= 1) {
 	return res;			/* aucune note expirée */
     }
-    rir = Tcl_FetchInternalRep(res, &annotatedObjType);
+    rir = Tcl_FetchInternalRep(res, &tclAnnotatedObjType);
     if (rir != NULL) {
 	content = (Tcl_Obj *) rir->twoPtrValue.ptr1;
-	SplitT((Tcl_Obj *) rir->twoPtrValue.ptr2, &rt, &rn);
+	TclAnnotSplitT((Tcl_Obj *) rir->twoPtrValue.ptr2, &rt, &rn);
 	if (FreshStart(rn) > 0) {
 	    return res;			/* déjà portées */
 	}
@@ -4290,7 +4202,7 @@ TclAnnotKeepExpired(Tcl_Obj *res, Tcl_Obj *src)
 	Tcl_ListObjGetElements(NULL, rn, &nn, &elv);
 	Tcl_ListObjReplace(NULL, newN, fs, 0, nn, elv);
     }
-    return MakeAnnotated(Tcl_DuplicateObj(content), StateObj(rt, newN));
+    return TclAnnotMake(Tcl_DuplicateObj(content), TclAnnotStateObj(rt, newN));
 }
 
 /* res (valeur typée fraîche, sans pile) + la pile donnée. */
@@ -4346,7 +4258,7 @@ int
 TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	int flags, Tcl_Obj **resultPtr)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     Tcl_Obj *content, *t, *n, *pend, **elv, *remaining, *val = NULL, *res;
     TclType *cur = NULL, *rt[SETTLE_MAX], *tp;
     int curVar = -1, rv[SETTLE_MAX], nr = 0, changed = 0, stopped = 0;
@@ -4361,12 +4273,12 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	return TCL_OK;
     }
     content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
-    if (n == NULL && t != NULL && IsTypeRef(t) && !(flags & TCLA_SETTLE_KEEP)) {
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    if (n == NULL && t != NULL && TclAnnotIsTypeRef(t) && !(flags & TCLA_SETTLE_KEEP)) {
 	return TCL_OK;		/* type résolu, aucune note : rien à faire */
     }
-    if (t != NULL && IsTypeRef(t)) {
-	Tcl_ObjInternalRep *tir = Tcl_FetchInternalRep(t, &typeRefObjType);
+    if (t != NULL && TclAnnotIsTypeRef(t)) {
+	Tcl_ObjInternalRep *tir = Tcl_FetchInternalRep(t, &tclTypeRefObjType);
 
 	cur = (TclType *) tir->twoPtrValue.ptr1;
 	curVar = (int) (intptr_t) tir->twoPtrValue.ptr2 - 1;
@@ -4624,8 +4536,8 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 		&& TclTypeSumRoot(cur) == TclTypeSumRoot(pt)) {
 	    /* v18b : {/some}$t, t une valeur de la somme qu'est la charge :
 	     * la charge garde son type et sa variante (mesure/some/celsius) */
-	    copy = MakeAnnotated(Tcl_DuplicateObj(content),
-		    TypeRefObj(interp, pt, curVar));
+	    copy = TclAnnotMake(Tcl_DuplicateObj(content),
+		    TclAnnotTypeRefObj(interp, pt, curVar));
 	} else {
 	    copy = Tcl_DuplicateObj(content);
 	}
@@ -4643,8 +4555,8 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	Tcl_IncrRefCount(val);
 	Tcl_DecrRefCount(copy);
     } else if (nr > 0 && cur != NULL) {
-	Tcl_Obj *base = MakeAnnotated(Tcl_DuplicateObj(content),
-		TypeRefObj(interp, cur, curVar));
+	Tcl_Obj *base = TclAnnotMake(Tcl_DuplicateObj(content),
+		TclAnnotTypeRefObj(interp, cur, curVar));
 
 	Tcl_IncrRefCount(base);
 	if (((flags & TCLA_SETTLE_CAST)
@@ -4659,8 +4571,8 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	    return TCL_ERROR;
 	}
 	if (val == base) {
-	    val = MakeAnnotated(Tcl_DuplicateObj(content),
-		    TypeRefObj(interp, cur, curVar));
+	    val = TclAnnotMake(Tcl_DuplicateObj(content),
+		    TclAnnotTypeRefObj(interp, cur, curVar));
 	}
 	Tcl_IncrRefCount(val);
 	Tcl_DecrRefCount(base);
@@ -4680,8 +4592,8 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	Tcl_IncrRefCount(val);
 	Tcl_DecrRefCount(copy);
     } else if (cur != NULL) {
-	val = MakeAnnotated(Tcl_DuplicateObj(content),
-		TypeRefObj(interp, cur, curVar));
+	val = TclAnnotMake(Tcl_DuplicateObj(content),
+		TclAnnotTypeRefObj(interp, cur, curVar));
 	Tcl_IncrRefCount(val);
     }
 
@@ -4723,11 +4635,11 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
     }
     Tcl_ListObjLength(NULL, remaining, &np);
     if (val != NULL) {
-	Tcl_ObjInternalRep *vir = Tcl_FetchInternalRep(val, &annotatedObjType);
+	Tcl_ObjInternalRep *vir = Tcl_FetchInternalRep(val, &tclAnnotatedObjType);
 
-	res = (np == 0) ? val : MakeAnnotated(
+	res = (np == 0) ? val : TclAnnotMake(
 		(Tcl_Obj *) vir->twoPtrValue.ptr1,
-		StateObj((Tcl_Obj *) vir->twoPtrValue.ptr2, remaining));
+		TclAnnotStateObj((Tcl_Obj *) vir->twoPtrValue.ptr2, remaining));
 	if (res != val) {
 	    Tcl_IncrRefCount(res);
 	    Tcl_DecrRefCount(val);
@@ -4736,7 +4648,7 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	 * la confiant au résultat (l'appelant l'incrémente). */
 	res->refCount--;
     } else if (np > 0) {
-	res = MakeAnnotated(Tcl_DuplicateObj(content), StateObj(NULL,
+	res = TclAnnotMake(Tcl_DuplicateObj(content), TclAnnotStateObj(NULL,
 		remaining));
     } else {
 	res = Tcl_DuplicateObj(content);	/* plus rien : valeur ordinaire */
@@ -4854,17 +4766,17 @@ AnnotLocalObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 static int
 HasFresh(Tcl_Obj *objPtr, Tcl_Obj **tPtr, Tcl_Obj **nPtr)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     Tcl_Obj *t, *n;
     Tcl_Size len, nn = 0;
 
     if (ir == NULL) {
 	return 0;
     }
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
     *tPtr = t;
     *nPtr = n;
-    if (t != NULL && !IsTypeRef(t)) {
+    if (t != NULL && !TclAnnotIsTypeRef(t)) {
 	Tcl_GetStringFromObj(t, &len);
 	if (len > 0) {
 	    return 1;
@@ -4976,12 +4888,12 @@ NoteAppendSplit(Tcl_Obj *newN, Tcl_Obj *text)
 
     if (strchr(s, '@') == NULL && (strchr(s, ',') != NULL
 	    || strchr(s, '(') != NULL)) {
-	leaves = NotesParse(NULL, text);
+	leaves = TclAnnotNotesParse(NULL, text);
 	if (leaves != NULL) {
 	    Tcl_IncrRefCount(leaves);
 	    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
 	    for (i = 0; i < n; i++) {
-		Tcl_ListObjAppendElement(NULL, newN, NoteLeafText(lv[i]));
+		Tcl_ListObjAppendElement(NULL, newN, TclAnnotNoteLeafText(lv[i]));
 	    }
 	    Tcl_DecrRefCount(leaves);
 	    if (n > 0) {
@@ -5007,7 +4919,7 @@ AnnotExpireEx(Tcl_Interp *interp, Tcl_Obj *objPtr, int keepLabels)
     if (interp != NULL) {
 	state = Tcl_SaveInterpState(interp, TCL_OK);
     }
-    ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     st = (Tcl_Obj *) ir->twoPtrValue.ptr2;
     Tcl_IncrRefCount(st);
     newN = Tcl_NewListObj(0, NULL);
@@ -5021,7 +4933,7 @@ AnnotExpireEx(Tcl_Interp *interp, Tcl_Obj *objPtr, int keepLabels)
 	}
     }
     newT = t;
-    if (t != NULL && !IsTypeRef(t)) {
+    if (t != NULL && !TclAnnotIsTypeRef(t)) {
 	Tcl_GetStringFromObj(t, &len);
 	if (len > 0) {
 	    newT = NULL;		/* {int}5 brut : devient une note */
@@ -5197,10 +5109,10 @@ TclAnnotRegisterFresh(Tcl_Interp *interp, Tcl_Obj *objPtr)
     RefData *rd;
     Tcl_Size i, j;
 
-    if (interp == NULL || objPtr->typePtr != &annotatedObjType) {
+    if (interp == NULL || objPtr->typePtr != &tclAnnotatedObjType) {
 	return;
     }
-    rd = GetRefData(interp);
+    rd = TclAnnotRefData(interp);
     if (rd->nFresh >= rd->capFresh) {
 	/* Les inscrits que plus rien ne tient (refCount 1) s'en vont. Une
 	 * commande en erreur ne fait pas expirer les siens : l'encadrement
@@ -5258,7 +5170,7 @@ TclAnnotExpireFrom(Tcl_Interp *interp, Tcl_Size mark)
 	o = rd->fresh[--rd->nFresh];
 	/* Rien d'autre ne le tient, ni lui ni son état (une copie le
 	 * partagerait) : il part sans expirer. */
-	if (o->refCount > 1 || o->typePtr != &annotatedObjType
+	if (o->refCount > 1 || o->typePtr != &tclAnnotatedObjType
 		|| ((Tcl_Obj *) o->internalRep.twoPtrValue.ptr2)->refCount > 1) {
 	    TclAnnotExpire(interp, o);
 	}
@@ -5286,7 +5198,7 @@ TclAnnotExpireFromRet(Tcl_Interp *interp, Tcl_Size mark, int code)
 	    && iPtr->framePtr->procPtr->typedSig != NULL
 	    && iPtr->returnLevel == 1 && iPtr->returnCode == TCL_OK) {
 	res = Tcl_GetObjResult(interp);
-	if (res->typePtr == &annotatedObjType
+	if (res->typePtr == &tclAnnotatedObjType
 		&& ((lab = TclAnnotLabelOf(res)) != NULL
 		|| TclAnnotHasOldLabel(res))) {
 	    if (lab != NULL) {
@@ -5444,7 +5356,6 @@ AnnotRawObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
     return TCL_OK;
 }
 
-
 /*
  * Vrai si l'annotation a été ÉCRITE dans le source ({T}M, {}M) : un texte de
  * type brut, pas encore résolu. Une valeur substituée ($nm) porte au plus un
@@ -5453,14 +5364,14 @@ AnnotRawObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 int
 TclAnnotIsSourceRaw(Tcl_Obj *objPtr)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     Tcl_Obj *t, *n;
 
     if (ir == NULL) {
 	return 0;
     }
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
-    return t != NULL && !IsTypeRef(t);
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    return t != NULL && !TclAnnotIsTypeRef(t);
 }
 
 /* v16z : le texte brut d'une annotation écrite ({T}M), sans note ; NULL
@@ -5468,27 +5379,27 @@ TclAnnotIsSourceRaw(Tcl_Obj *objPtr)
 Tcl_Obj *
 TclAnnotRawText(Tcl_Obj *objPtr)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     Tcl_Obj *t, *n;
 
     if (ir == NULL) {
 	return NULL;
     }
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
-    return (t != NULL && n == NULL && !IsTypeRef(t)) ? t : NULL;
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    return (t != NULL && n == NULL && !TclAnnotIsTypeRef(t)) ? t : NULL;
 }
 
 /* Vrai si la valeur n'a que des notes (aucun type résolu ni brut). */
 int
 TclAnnotIsNoteOnly(Tcl_Obj *objPtr)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
     Tcl_Obj *t, *n;
 
     if (ir == NULL) {
 	return 0;
     }
-    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
     return t == NULL && n != NULL;
 }
 
@@ -5509,9 +5420,9 @@ TclAnnotDisplay(Tcl_Interp *interp, Tcl_Obj *objPtr, int withNotes)
 
     norm = TclAnnotNormalize(interp, objPtr);
     Tcl_IncrRefCount(norm);
-    ir = Tcl_FetchInternalRep(norm, &annotatedObjType);
+    ir = Tcl_FetchInternalRep(norm, &tclAnnotatedObjType);
     if (ir != NULL) {
-	SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+	TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
 	kind = TclAnnotInfo(norm, &content, &tp, &variant, &raw);
 	if (kind == 1) {
 	    Tcl_AppendToObj(res, tp->name, TCL_AUTO_LENGTH);
@@ -5548,14 +5459,14 @@ TclAnnotDisplay(Tcl_Interp *interp, Tcl_Obj *objPtr, int withNotes)
 	(void) t;
 	(void) n;
 	(void) raw;
-	notes = PendingOfEx(norm, 0, 1);
+	notes = TclAnnotPendingOfEx(norm, 0, 1);
 	Tcl_IncrRefCount(notes);
 	if (withNotes) {
 	    Tcl_Size nn = 0;
 
 	    Tcl_ListObjLength(NULL, notes, &nn);
 	    if (nn > 0) {
-		j = NotesJoined(notes);
+		j = TclAnnotNotesJoined(notes);
 		Tcl_AppendToObj(res, "@", 1);
 		Tcl_AppendObjToObj(res, j);
 		TclDiscard(j);
@@ -5565,1175 +5476,6 @@ TclAnnotDisplay(Tcl_Interp *interp, Tcl_Obj *objPtr, int withNotes)
     }
     Tcl_DecrRefCount(norm);
     return res;
-}
-
-
-/* --------------------------------------------------------------------
- * v18h : le texte des notes (la syntaxe de exemples/texte_enrichi,
- * te::LireNotes) : « , » sépare des sœurs, « . » descend, « (…) » groupe
- * des enfants, « = » donne une valeur à une feuille, "…" cite. Le texte est
- * lu en feuilles {chemin aValeur valeur} ; la dernière l'emporte : une
- * feuille retire ce qui est sur son chemin, au-dessus comme au-dessous
- * (comme un raccourci CSS remet à zéro ses propriétés détaillées). Chaque
- * feuille est rangée comme une note, sous sa forme canonique : a.b=v.
- * -------------------------------------------------------------------- */
-
-static int
-NoteDelim(int c)
-{
-    return c == ',' || c == '.' || c == '(' || c == ')' || c == '='
-	    || c == '"' || c == '\\' || c == ' ' || c == '\t' || c == '\n'
-	    || c == '\r' || c == '\0';
-}
-
-typedef struct {
-    const char *s;
-    Tcl_Size len, i;
-    Tcl_Obj *leaves;		/* liste de {chemin aValeur valeur} */
-    const char *err;
-    Tcl_Interp *subst;		/* v18j : =$nom, =[script] substitués (une
-				 * valeur entière, jamais relue), dans la
-				 * portée courante ; NULL : littéral */
-    int failed;			/* l'erreur est dans subst (variable,
-				 * script) */
-} NoteParse;
-
-/* v18i : une valeur =$nom, =${nom} ou =[script]. NULL en cas d'erreur. */
-static Tcl_Obj *
-NoteSubstValue(NoteParse *np)
-{
-    const char *s = np->s;
-    Tcl_Size i = np->i, j;
-    Tcl_Obj *r;
-
-    if (s[i] == '$') {
-	Tcl_Obj *name;
-
-	if (i + 1 < np->len && s[i + 1] == '{') {
-	    for (j = i + 2; j < np->len && s[j] != '}'; j++) {
-	    }
-	    if (j >= np->len) {
-		np->err = "missing close-brace for variable name";
-		return NULL;
-	    }
-	    name = Tcl_NewStringObj(s + i + 2, j - i - 2);
-	    j++;
-	} else {
-	    for (j = i + 1; j < np->len && (isalnum(UCHAR(s[j]))
-		    || s[j] == '_' || s[j] == ':' || UCHAR(s[j]) >= 0x80); j++) {
-	    }
-	    if (j == i + 1) {
-		np->err = "variable name expected";
-		return NULL;
-	    }
-	    name = Tcl_NewStringObj(s + i + 1, j - i - 1);
-	}
-	Tcl_IncrRefCount(name);
-	r = Tcl_ObjGetVar2(np->subst, name, NULL, TCL_LEAVE_ERR_MSG);
-	Tcl_DecrRefCount(name);
-	if (r == NULL) {
-	    np->failed = 1;
-	    return NULL;
-	}
-	np->i = j;
-	return Tcl_DuplicateObj(r);
-    } else {			/* [script] : jusqu'au crochet apparié */
-	int depth = 0, braces = 0;
-
-	for (j = i; j < np->len; j++) {
-	    if (s[j] == '\\') {
-		j++;
-		continue;
-	    }
-	    if (s[j] == '{') {
-		braces++;
-	    } else if (s[j] == '}' && braces > 0) {
-		braces--;
-	    } else if (braces == 0 && s[j] == '[') {
-		depth++;
-	    } else if (braces == 0 && s[j] == ']' && --depth == 0) {
-		break;
-	    }
-	}
-	if (j >= np->len) {
-	    np->err = "missing close-bracket";
-	    return NULL;
-	}
-	if (Tcl_EvalEx(np->subst, s + i + 1, j - i - 1, 0) != TCL_OK) {
-	    np->failed = 1;
-	    return NULL;
-	}
-	r = Tcl_DuplicateObj(Tcl_GetObjResult(np->subst));
-	Tcl_ResetResult(np->subst);
-	np->i = j + 1;
-	return r;
-    }
-}
-
-static Tcl_Obj *
-NoteToken(NoteParse *np)
-{
-    const char *s = np->s;
-
-    if (np->i < np->len && s[np->i] == '"') {
-	Tcl_DString ds;
-	Tcl_Size j = np->i + 1;
-
-	Tcl_DStringInit(&ds);
-	while (j < np->len && s[j] != '"') {
-	    if (s[j] == '\\') {
-		char buf[8];
-		int used;
-		Tcl_Size n = Tcl_UtfBackslash(s + j, &used, buf);
-
-		Tcl_DStringAppend(&ds, buf, n);
-		j += used;
-	    } else {
-		Tcl_DStringAppend(&ds, s + j, 1);
-		j++;
-	    }
-	}
-	if (j >= np->len) {
-	    Tcl_DStringFree(&ds);
-	    np->err = "missing close-quote";
-	    return NULL;
-	}
-	np->i = j + 1;
-	{
-	    Tcl_Obj *r = Tcl_NewStringObj(Tcl_DStringValue(&ds),
-		    Tcl_DStringLength(&ds));
-
-	    Tcl_DStringFree(&ds);
-	    return r;
-	}
-    } else {
-	Tcl_Size j = np->i;
-
-	while (j < np->len && !NoteDelim(UCHAR(s[j]))) {
-	    j++;
-	}
-	if (j == np->i) {
-	    np->err = "name expected";
-	    return NULL;
-	}
-	{
-	    Tcl_Obj *r = Tcl_NewStringObj(s + np->i, j - np->i);
-
-	    np->i = j;
-	    return r;
-	}
-    }
-}
-
-/* La dernière l'emporte : retirer les feuilles dont le chemin est un
- * préfixe du nouveau, ou l'a pour préfixe. */
-static void
-NoteLeafAdd(Tcl_Obj *leaves, Tcl_Obj *leaf)
-{
-    Tcl_Obj **lv, *path, **pv, *op, **ov;
-    Tcl_Size n, i, pn, on, m, k;
-    Tcl_Obj *keep = Tcl_NewListObj(0, NULL);
-
-    Tcl_ListObjIndex(NULL, leaf, 0, &path);
-    Tcl_ListObjGetElements(NULL, path, &pn, &pv);
-    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
-    for (i = 0; i < n; i++) {
-	Tcl_ListObjIndex(NULL, lv[i], 0, &op);
-	Tcl_ListObjGetElements(NULL, op, &on, &ov);
-	m = pn < on ? pn : on;
-	for (k = 0; k < m; k++) {
-	    if (strcmp(Tcl_GetString(pv[k]), Tcl_GetString(ov[k])) != 0) {
-		break;
-	    }
-	}
-	if (k < m) {
-	    Tcl_ListObjAppendElement(NULL, keep, lv[i]);
-	}
-    }
-    Tcl_ListObjAppendElement(NULL, keep, leaf);
-    Tcl_ListObjReplace(NULL, leaves, 0, n, 0, NULL);
-    Tcl_ListObjGetElements(NULL, keep, &n, &lv);
-    Tcl_ListObjReplace(NULL, leaves, 0, 0, n, lv);
-    Tcl_DecrRefCount(keep);
-}
-
-static int NoteSuite(NoteParse *np, Tcl_Obj *prefix);
-
-static int
-NoteOne(NoteParse *np, Tcl_Obj *prefix)
-{
-    Tcl_Obj *path = Tcl_DuplicateObj(prefix), *tok, *leaf;
-    Tcl_Obj *val = NULL;
-
-    Tcl_IncrRefCount(path);
-    tok = NoteToken(np);
-    if (tok == NULL) {
-	Tcl_DecrRefCount(path);
-	return 0;
-    }
-    Tcl_ListObjAppendElement(NULL, path, tok);
-    while (np->i < np->len && np->s[np->i] == '.') {
-	np->i++;
-	if (np->i < np->len && np->s[np->i] == '(') {
-	    np->i++;
-	    if (!NoteSuite(np, path)) {
-		Tcl_DecrRefCount(path);
-		return 0;
-	    }
-	    if (np->i >= np->len || np->s[np->i] != ')') {
-		np->err = "missing \")\"";
-		Tcl_DecrRefCount(path);
-		return 0;
-	    }
-	    np->i++;
-	    Tcl_DecrRefCount(path);
-	    return 1;
-	}
-	tok = NoteToken(np);
-	if (tok == NULL) {
-	    Tcl_DecrRefCount(path);
-	    return 0;
-	}
-	Tcl_ListObjAppendElement(NULL, path, tok);
-    }
-    if (np->i < np->len && np->s[np->i] == '=') {
-	np->i++;
-	val = (np->subst != NULL && np->i < np->len
-		&& (np->s[np->i] == '$' || np->s[np->i] == '['))
-		? NoteSubstValue(np) : NoteToken(np);
-	if (val == NULL) {
-	    Tcl_DecrRefCount(path);
-	    return 0;
-	}
-    }
-    leaf = Tcl_NewListObj(0, NULL);
-    Tcl_ListObjAppendElement(NULL, leaf, path);
-    Tcl_ListObjAppendElement(NULL, leaf, Tcl_NewBooleanObj(val != NULL));
-    Tcl_ListObjAppendElement(NULL, leaf, val ? val : Tcl_NewObj());
-    Tcl_IncrRefCount(leaf);
-    NoteLeafAdd(np->leaves, leaf);
-    Tcl_DecrRefCount(leaf);
-    Tcl_DecrRefCount(path);
-    return 1;
-}
-
-static int
-NoteSuite(NoteParse *np, Tcl_Obj *prefix)
-{
-    while (1) {
-	if (!NoteOne(np, prefix)) {
-	    return 0;
-	}
-	if (np->i >= np->len || np->s[np->i] != ',') {
-	    return 1;
-	}
-	np->i++;
-    }
-}
-
-/* Lit un texte de notes en feuilles (liste neuve, sans référence), ou NULL
- * (message dans interp s'il n'est pas NULL). Un texte vide : aucune feuille. */
-static Tcl_Obj *NotesParseEx(Tcl_Interp *interp, Tcl_Obj *textObj,
-	Tcl_Interp *subst);
-
-static Tcl_Obj *
-NotesParse(Tcl_Interp *interp, Tcl_Obj *textObj)
-{
-    return NotesParseEx(interp, textObj, NULL);
-}
-
-static Tcl_Obj *
-NotesParseEx(Tcl_Interp *interp, Tcl_Obj *textObj, Tcl_Interp *subst)
-{
-    NoteParse np;
-    Tcl_Obj *prefix;
-    int ok;
-
-    np.s = Tcl_GetStringFromObj(textObj, &np.len);
-    np.i = 0;
-    np.err = NULL;
-    np.subst = subst;
-    np.failed = 0;
-    np.leaves = Tcl_NewListObj(0, NULL);
-    Tcl_IncrRefCount(np.leaves);
-    if (np.len == 0) {
-	np.leaves->refCount--;
-	return np.leaves;
-    }
-    prefix = Tcl_NewListObj(0, NULL);
-    Tcl_IncrRefCount(prefix);
-    ok = NoteSuite(&np, prefix);
-    Tcl_DecrRefCount(prefix);
-    if (ok && np.i < np.len) {
-	np.err = "unexpected character";
-	ok = 0;
-    }
-    if (!ok) {
-	if (np.failed) {
-	    /* le message de la variable ou du script est dans subst */
-	} else if (interp != NULL) {
-	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
-		    "bad notes \"%s\": %s at %" TCL_SIZE_MODIFIER "d",
-		    np.s, np.err, np.i));
-	    Tcl_SetErrorCode(interp, "TCL", "NOTE", "SYNTAX", (char *) NULL);
-	}
-	Tcl_DecrRefCount(np.leaves);
-	return NULL;
-    }
-    np.leaves->refCount--;
-    return np.leaves;
-}
-
-static void
-NoteAppendWord(Tcl_Obj *res, Tcl_Obj *w)
-{
-    Tcl_Size l, k;
-    const char *s = Tcl_GetStringFromObj(w, &l);
-    int bare = l > 0;
-
-    for (k = 0; k < l && bare; k++) {
-	if (NoteDelim(UCHAR(s[k])) || UCHAR(s[k]) < 32
-		|| s[k] == '$' || s[k] == '[') {
-	    bare = 0;		/* v18j : jamais resubstitué */
-	}
-    }
-    if (bare) {
-	Tcl_AppendToObj(res, s, l);
-	return;
-    }
-    Tcl_AppendToObj(res, "\"", 1);
-    for (k = 0; k < l; ) {
-	unsigned char c = UCHAR(s[k]);
-
-	if (c == '\\' || c == '"') {
-	    Tcl_AppendToObj(res, "\\", 1);
-	    Tcl_AppendToObj(res, s + k, 1);
-	} else if (c == '\n') {
-	    Tcl_AppendToObj(res, "\\n", 2);
-	} else if (c == '\t') {
-	    Tcl_AppendToObj(res, "\\t", 2);
-	} else if (c < 32) {
-	    Tcl_AppendPrintfToObj(res, "\\u%04x", c);
-	} else if (c >= 0x80) {
-	    /* v18i : un caractère UTF-8 entier, jamais octet par octet */
-	    const char *nx = Tcl_UtfNext(s + k);
-
-	    Tcl_AppendToObj(res, s + k, nx - (s + k));
-	    k = nx - s;
-	    continue;
-	} else {
-	    Tcl_AppendToObj(res, s + k, 1);
-	}
-	k++;
-    }
-    Tcl_AppendToObj(res, "\"", 1);
-}
-
-/* La forme canonique d'une feuille : a.b=v (objet neuf). */
-static Tcl_Obj *
-NoteLeafText(Tcl_Obj *leaf)
-{
-    Tcl_Obj *path, *has, *val, **pv, *res = Tcl_NewObj();
-    Tcl_Size pn, k;
-    int hv = 0;
-
-    Tcl_ListObjIndex(NULL, leaf, 0, &path);
-    Tcl_ListObjIndex(NULL, leaf, 1, &has);
-    Tcl_ListObjIndex(NULL, leaf, 2, &val);
-    Tcl_GetBooleanFromObj(NULL, has, &hv);
-    Tcl_ListObjGetElements(NULL, path, &pn, &pv);
-    for (k = 0; k < pn; k++) {
-	if (k > 0) {
-	    Tcl_AppendToObj(res, ".", 1);
-	}
-	NoteAppendWord(res, pv[k]);
-    }
-    if (hv) {
-	Tcl_AppendToObj(res, "=", 1);
-	NoteAppendWord(res, val);
-    }
-    return res;
-}
-
-/* La feuille d'une note déjà rangée (relue ; à défaut, son texte entier
- * comme un nom). */
-static Tcl_Obj *
-NoteLeafOf(Tcl_Obj *note)
-{
-    Tcl_Obj *l = NotesParse(NULL, note), *leaf;
-    Tcl_Size n = 0;
-
-    if (l != NULL) {
-	Tcl_IncrRefCount(l);
-	Tcl_ListObjLength(NULL, l, &n);
-    }
-    if (l != NULL && n == 1) {
-	Tcl_ListObjIndex(NULL, l, 0, &leaf);
-	Tcl_IncrRefCount(leaf);
-	Tcl_DecrRefCount(l);
-	leaf->refCount--;
-	return leaf;
-    }
-    if (l != NULL) {
-	Tcl_DecrRefCount(l);
-    }
-    leaf = Tcl_NewListObj(0, NULL);
-    Tcl_ListObjAppendElement(NULL, leaf, Tcl_NewListObj(1, &note));
-    Tcl_ListObjAppendElement(NULL, leaf, Tcl_NewBooleanObj(0));
-    Tcl_ListObjAppendElement(NULL, leaf, Tcl_NewObj());
-    return leaf;
-}
-
-/* note has / delete NOM : la note elle-même, ou une feuille sous ce chemin
- * (NOM.x...) ou qui le porte avec une valeur (NOM=v). */
-static int
-NoteMatches(Tcl_Obj *note, Tcl_Obj *name)
-{
-    Tcl_Size nl, ml;
-    const char *n = Tcl_GetStringFromObj(note, &nl);
-    const char *m = Tcl_GetStringFromObj(name, &ml);
-
-    if (nl == ml && memcmp(n, m, nl) == 0) {
-	return 1;
-    }
-    return nl > ml && memcmp(n, m, ml) == 0 && (n[ml] == '=' || n[ml] == '.');
-}
-
-/*
- * v18j : le texte d'une annotation écrite, {…}mot. Comme le texte d'expr,
- * il est littéral pour le parseur ; c'est la machinerie des annotations qui
- * substitue les valeurs de notes =$nom et =[script], au moment où le mot
- * est évalué, dans la portée de celui qui l'a écrit. Chaque substitution
- * est une valeur entière, jamais relue. Ailleurs (un type, un chemin, une
- * clé), $ garde son sens : list($n).f64le. Rend le texte (le même objet si
- * rien n'est à substituer), ou NULL (message dans interp).
- */
-Tcl_Obj *
-TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text)
-{
-    Tcl_Size len, at = -1, k;
-    const char *s = Tcl_GetStringFromObj(text, &len);
-    Tcl_Obj *notesPart, *leaves, **lv, *res;
-    Tcl_Size n, i;
-
-    if ((strstr(s, "=$") == NULL && strstr(s, "=[") == NULL)
-	    || interp == NULL) {
-	return text;
-    }
-    /* {T@notes} : seules les notes (après le premier @ qui précède tout =) */
-    for (k = 0; k < len && s[k] != '='; k++) {
-	if (s[k] == '@') {
-	    at = k;
-	    break;
-	}
-    }
-    notesPart = Tcl_NewStringObj(s + at + 1, len - at - 1);
-    Tcl_IncrRefCount(notesPart);
-    leaves = NotesParseEx(interp, notesPart, interp);
-    Tcl_DecrRefCount(notesPart);
-    if (leaves == NULL) {
-	return NULL;
-    }
-    Tcl_IncrRefCount(leaves);
-    res = Tcl_NewStringObj(s, at + 1);		/* "T@" ou "" */
-    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
-    for (i = 0; i < n; i++) {
-	Tcl_Obj *lt = NoteLeafText(lv[i]);
-
-	if (i > 0) {
-	    Tcl_AppendToObj(res, ",", 1);
-	}
-	Tcl_AppendObjToObj(res, lt);
-	TclDiscard(lt);
-    }
-    Tcl_DecrRefCount(leaves);
-    return res;
-}
-
-/* La valeur v avec les notes newN (liste de textes), toutes expirées (des
- * données) ; contenu et type résolu inchangés. Objet neuf. */
-static Tcl_Obj *
-ValueWithNotes(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *newN)
-{
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(v, &annotatedObjType);
-    Tcl_Obj *t = NULL, *nl, *content = v, *res;
-    Tcl_Size k = 0;
-
-    if (ir != NULL) {
-	SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &nl);
-	if (t != NULL && !IsTypeRef(t)) {
-	    t = NULL;
-	}
-	content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-    }
-    Tcl_ListObjLength(NULL, newN, &k);
-    if (k == 0) {
-	if (t == NULL) {
-	    return Tcl_DuplicateObj(content);
-	}
-	return MakeAnnotated(Tcl_DuplicateObj(content), StateObj(t, NULL));
-    }
-    res = MakeAnnotated(Tcl_DuplicateObj(content), StateObj(t, newN));
-    Tcl_IncrRefCount(res);
-    TclAnnotExpire(interp, res);	/* des données, pas des options */
-    res->refCount--;
-    return res;
-}
-
-/* Les notes d'une valeur, sans les marques d'expiration (liste neuve). */
-static Tcl_Obj *
-NotesOf(Tcl_Obj *v)
-{
-    Tcl_Obj *all = PendingOfEx(v, 0, 1), **ev, *res = Tcl_NewListObj(0, NULL);
-    Tcl_Size n, i, el;
-
-    Tcl_IncrRefCount(all);
-    Tcl_ListObjGetElements(NULL, all, &n, &ev);
-    for (i = 0; i < n; i++) {
-	(void) Tcl_GetStringFromObj(ev[i], &el);
-	if (el > 0) {
-	    Tcl_ListObjAppendElement(NULL, res, ev[i]);
-	}
-    }
-    Tcl_DecrRefCount(all);
-    return res;
-}
-
-/*
- * v18k : la valeur v avec, en plus de ses notes, les notes de la liste
- * texts (des données, expirées, jamais lues comme des types) ; la dernière
- * l'emporte. Chaque élément de texts : {arbre texte}. Pour type parse, qui
- * relit {T@notes}. Objet neuf.
- */
-Tcl_Obj *
-TclAnnotAddNotes(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *texts)
-{
-    Tcl_Obj *merged = Tcl_NewListObj(0, NULL), *old = NotesOf(v), **ev;
-    Tcl_Obj *newN, *res, **lv;
-    Tcl_Size n, i;
-
-    Tcl_IncrRefCount(merged);
-    Tcl_IncrRefCount(old);
-    Tcl_ListObjGetElements(NULL, old, &n, &ev);
-    for (i = 0; i < n; i++) {
-	NoteLeafAdd(merged, NoteLeafOf(ev[i]));
-    }
-    Tcl_ListObjGetElements(NULL, texts, &n, &ev);
-    for (i = 0; i < n; i++) {
-	/* {arbre texte} : arbre, le texte écrit avec des groupes ou des
-	 * guillemets, relu en syntaxe de notes ; sinon une seule note */
-	Tcl_Obj *flag, *txt, *l = NULL, **lv2;
-	int tree = 0;
-	Tcl_Size nl = 0, k;
-
-	Tcl_ListObjIndex(NULL, ev[i], 0, &flag);
-	Tcl_ListObjIndex(NULL, ev[i], 1, &txt);
-	Tcl_GetBooleanFromObj(NULL, flag, &tree);
-	if (tree && (l = NotesParse(NULL, txt)) != NULL) {
-	    Tcl_IncrRefCount(l);
-	    Tcl_ListObjGetElements(NULL, l, &nl, &lv2);
-	    for (k = 0; k < nl; k++) {
-		NoteLeafAdd(merged, lv2[k]);
-	    }
-	    Tcl_DecrRefCount(l);
-	} else {
-	    NoteLeafAdd(merged, NoteLeafOf(txt));
-	}
-    }
-    newN = Tcl_NewListObj(0, NULL);
-    Tcl_IncrRefCount(newN);
-    Tcl_ListObjGetElements(NULL, merged, &n, &lv);
-    for (i = 0; i < n; i++) {
-	Tcl_ListObjAppendElement(NULL, newN, NoteLeafText(lv[i]));
-    }
-    res = ValueWithNotes(interp, v, newN);
-    Tcl_DecrRefCount(newN);
-    Tcl_DecrRefCount(old);
-    Tcl_DecrRefCount(merged);
-    return res;
-}
-
-/* note set NOTES v, note add NOTES v. */
-static int
-NoteSetAdd(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *v, int add)
-{
-    Tcl_Obj *leaves = NotesParse(interp, text), *merged, *newN, **lv;
-    Tcl_Size n, i;
-
-    if (leaves == NULL) {
-	return TCL_ERROR;
-    }
-    Tcl_IncrRefCount(leaves);
-    merged = Tcl_NewListObj(0, NULL);
-    Tcl_IncrRefCount(merged);
-    if (add) {
-	Tcl_Obj *old = NotesOf(v), **ov;
-	Tcl_Size on;
-
-	Tcl_IncrRefCount(old);
-	Tcl_ListObjGetElements(NULL, old, &on, &ov);
-	for (i = 0; i < on; i++) {
-	    NoteLeafAdd(merged, NoteLeafOf(ov[i]));
-	}
-	Tcl_DecrRefCount(old);
-    }
-    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
-    for (i = 0; i < n; i++) {
-	NoteLeafAdd(merged, lv[i]);
-    }
-    newN = Tcl_NewListObj(0, NULL);
-    Tcl_IncrRefCount(newN);
-    Tcl_ListObjGetElements(NULL, merged, &n, &lv);
-    for (i = 0; i < n; i++) {
-	Tcl_ListObjAppendElement(NULL, newN, NoteLeafText(lv[i]));
-    }
-    Tcl_SetObjResult(interp, ValueWithNotes(interp, v, newN));
-    Tcl_DecrRefCount(newN);
-    Tcl_DecrRefCount(merged);
-    Tcl_DecrRefCount(leaves);
-    return TCL_OK;
-}
-
-/*
- * annotate NOTES VALUE : la forme calculée de {NOTES}$v. Chaque feuille du
- * texte est empilée en attente, comme une annotation écrite sur le mot, pour
- * la commande qui reçoit le mot ; elle expire avec elle. Un texte qui n'est
- * pas un texte de notes (list(2).int) est une seule annotation ; un texte
- * vide est {} (retirer le type). annotated VALUE : annotate [note get $v] $v,
- * les notes de la valeur remises en attente (ôtées comme données).
- */
-
-/* --------------------------------------------------------------------
- * v18i : les notes arborescentes. Les feuilles restent rangées à plat
- * (a.b=v) ; la lecture les regroupe.
- * -------------------------------------------------------------------- */
-
-/* Les feuilles {chemin aValeur valeur} des notes d'une valeur. */
-static Tcl_Obj *
-LeavesOf(Tcl_Obj *v)
-{
-    Tcl_Obj *notes = NotesOf(v), **nv, *res = Tcl_NewListObj(0, NULL);
-    Tcl_Size n, i;
-
-    Tcl_IncrRefCount(notes);
-    Tcl_ListObjGetElements(NULL, notes, &n, &nv);
-    for (i = 0; i < n; i++) {
-	Tcl_ListObjAppendElement(NULL, res, NoteLeafOf(nv[i]));
-    }
-    Tcl_DecrRefCount(notes);
-    return res;
-}
-
-static int
-StrSortCmp(const void *a, const void *b)
-{
-    return strcmp(Tcl_GetString(*(Tcl_Obj *const *) a),
-	    Tcl_GetString(*(Tcl_Obj *const *) b));
-}
-
-/* Le texte regroupé de feuilles (la forme de te::EcrireNotes) : clés
- * triées, une branche à un enfant a.b, à plusieurs a.(b,c). */
-static void
-GroupText(Tcl_Obj *leaves, Tcl_Obj *out)
-{
-    Tcl_Obj **lv, *keys = Tcl_NewListObj(0, NULL), **kv;
-    Tcl_Size n, i, nk, k;
-    int first = 1;
-
-    Tcl_IncrRefCount(keys);
-    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
-    for (i = 0; i < n; i++) {
-	Tcl_Obj *path, *k0;
-	Tcl_Size m, j;
-	int dup = 0;
-
-	Tcl_ListObjIndex(NULL, lv[i], 0, &path);
-	Tcl_ListObjIndex(NULL, path, 0, &k0);
-	Tcl_ListObjGetElements(NULL, keys, &m, &kv);
-	for (j = 0; j < m && !dup; j++) {
-	    dup = strcmp(Tcl_GetString(kv[j]), Tcl_GetString(k0)) == 0;
-	}
-	if (!dup) {
-	    Tcl_ListObjAppendElement(NULL, keys, k0);
-	}
-    }
-    Tcl_ListObjGetElements(NULL, keys, &nk, &kv);
-    if (nk > 1) {
-	Tcl_Obj **sorted = (Tcl_Obj **) Tcl_Alloc(nk * sizeof(Tcl_Obj *));
-
-	memcpy(sorted, kv, nk * sizeof(Tcl_Obj *));
-	qsort(sorted, nk, sizeof(Tcl_Obj *), StrSortCmp);
-	Tcl_ListObjReplace(NULL, keys, 0, nk, nk, sorted);
-	Tcl_Free(sorted);
-	Tcl_ListObjGetElements(NULL, keys, &nk, &kv);
-    }
-    for (k = 0; k < nk; k++) {
-	Tcl_Obj *sub = Tcl_NewListObj(0, NULL), *subKeys = Tcl_NewListObj(0, NULL);
-	Tcl_Size ns = 0, nsk = 0;
-
-	Tcl_IncrRefCount(sub);
-	Tcl_IncrRefCount(subKeys);
-	for (i = 0; i < n; i++) {
-	    Tcl_Obj *path, *k0, *has, *val, **pv;
-	    Tcl_Size pn;
-
-	    Tcl_ListObjIndex(NULL, lv[i], 0, &path);
-	    Tcl_ListObjIndex(NULL, path, 0, &k0);
-	    if (strcmp(Tcl_GetString(k0), Tcl_GetString(kv[k])) != 0) {
-		continue;
-	    }
-	    Tcl_ListObjIndex(NULL, lv[i], 1, &has);
-	    Tcl_ListObjIndex(NULL, lv[i], 2, &val);
-	    Tcl_ListObjGetElements(NULL, path, &pn, &pv);
-	    if (pn == 1) {
-		/* la clé seule (ou clé=valeur) : une feuille à ce niveau */
-		if (!first) {
-		    Tcl_AppendToObj(out, ",", 1);
-		}
-		first = 0;
-		{
-		    Tcl_Obj *lt = NoteLeafText(lv[i]);
-
-		    Tcl_AppendObjToObj(out, lt);
-		    TclDiscard(lt);
-		}
-		continue;
-	    } else {
-		Tcl_Obj *leaf = Tcl_NewListObj(0, NULL);
-		Tcl_Size m, j;
-		int dup = 0;
-		Tcl_Obj **skv;
-
-		Tcl_ListObjAppendElement(NULL, leaf, Tcl_NewListObj(pn - 1, pv + 1));
-		Tcl_ListObjAppendElement(NULL, leaf, has);
-		Tcl_ListObjAppendElement(NULL, leaf, val);
-		Tcl_ListObjAppendElement(NULL, sub, leaf);
-		Tcl_ListObjGetElements(NULL, subKeys, &m, &skv);
-		for (j = 0; j < m && !dup; j++) {
-		    dup = strcmp(Tcl_GetString(skv[j]), Tcl_GetString(pv[1])) == 0;
-		}
-		if (!dup) {
-		    Tcl_ListObjAppendElement(NULL, subKeys, pv[1]);
-		}
-	    }
-	}
-	Tcl_ListObjLength(NULL, sub, &ns);
-	Tcl_ListObjLength(NULL, subKeys, &nsk);
-	if (ns > 0) {
-	    if (!first) {
-		Tcl_AppendToObj(out, ",", 1);
-	    }
-	    first = 0;
-	    NoteAppendWord(out, kv[k]);
-	    Tcl_AppendToObj(out, nsk == 1 ? "." : ".(", -1);
-	    GroupText(sub, out);
-	    if (nsk != 1) {
-		Tcl_AppendToObj(out, ")", 1);
-	    }
-	}
-	Tcl_DecrRefCount(subKeys);
-	Tcl_DecrRefCount(sub);
-    }
-    Tcl_DecrRefCount(keys);
-}
-
-/* Un chemin (texte a.b.c, sans valeur) en liste, ou NULL. */
-static Tcl_Obj *
-PathOf(Tcl_Interp *interp, Tcl_Obj *text)
-{
-    Tcl_Obj *l = NotesParse(interp, text), *leaf, *path, *has;
-    Tcl_Size n = 0;
-    int hv = 0;
-
-    if (l == NULL) {
-	return NULL;
-    }
-    Tcl_IncrRefCount(l);
-    Tcl_ListObjLength(NULL, l, &n);
-    if (n == 1) {
-	Tcl_ListObjIndex(NULL, l, 0, &leaf);
-	Tcl_ListObjIndex(NULL, leaf, 1, &has);
-	Tcl_GetBooleanFromObj(NULL, has, &hv);
-    }
-    if (n != 1 || hv) {
-	Tcl_DecrRefCount(l);
-	if (interp != NULL) {
-	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("bad note path \"%s\"",
-		    Tcl_GetString(text)));
-	    Tcl_SetErrorCode(interp, "TCL", "NOTE", "PATH", (char *) NULL);
-	}
-	return NULL;
-    }
-    Tcl_ListObjIndex(NULL, leaf, 0, &path);
-    Tcl_IncrRefCount(path);
-    Tcl_DecrRefCount(l);
-    path->refCount--;
-    return path;
-}
-
-/* v18k : le texte des notes de v, comme note get (compte 0). */
-Tcl_Obj *
-TclAnnotNotesText(Tcl_Obj *v)
-{
-    Tcl_Obj *leaves = LeavesOf(v), *out = Tcl_NewObj();
-
-    Tcl_IncrRefCount(leaves);
-    GroupText(leaves, out);
-    Tcl_DecrRefCount(leaves);
-    return out;
-}
-
-/* note get VALUE ?PATH? */
-static int
-NoteGetCmd(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *pathText)
-{
-    Tcl_Obj *leaves = LeavesOf(v), *path, **lv, **pv, *sub, *out;
-    Tcl_Size n, i, pn;
-
-    Tcl_IncrRefCount(leaves);
-    if (pathText == NULL) {
-	out = Tcl_NewObj();
-	GroupText(leaves, out);
-	Tcl_SetObjResult(interp, out);
-	Tcl_DecrRefCount(leaves);
-	return TCL_OK;
-    }
-    path = PathOf(interp, pathText);
-    if (path == NULL) {
-	Tcl_DecrRefCount(leaves);
-	return TCL_ERROR;
-    }
-    Tcl_IncrRefCount(path);
-    Tcl_ListObjGetElements(NULL, path, &pn, &pv);
-    sub = Tcl_NewListObj(0, NULL);
-    Tcl_IncrRefCount(sub);
-    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
-    for (i = 0; i < n; i++) {
-	Tcl_Obj *lp, **lpv, *has, *val;
-	Tcl_Size lpn, k;
-
-	Tcl_ListObjIndex(NULL, lv[i], 0, &lp);
-	Tcl_ListObjGetElements(NULL, lp, &lpn, &lpv);
-	if (lpn < pn) {
-	    continue;
-	}
-	for (k = 0; k < pn; k++) {
-	    if (strcmp(Tcl_GetString(lpv[k]), Tcl_GetString(pv[k])) != 0) {
-		break;
-	    }
-	}
-	if (k < pn) {
-	    continue;
-	}
-	Tcl_ListObjIndex(NULL, lv[i], 1, &has);
-	Tcl_ListObjIndex(NULL, lv[i], 2, &val);
-	if (lpn == pn) {		/* la feuille même : sa valeur */
-	    Tcl_SetObjResult(interp, val);
-	    Tcl_DecrRefCount(sub);
-	    Tcl_DecrRefCount(path);
-	    Tcl_DecrRefCount(leaves);
-	    return TCL_OK;
-	} else {
-	    Tcl_Obj *leaf = Tcl_NewListObj(0, NULL);
-
-	    Tcl_ListObjAppendElement(NULL, leaf,
-		    Tcl_NewListObj(lpn - pn, lpv + pn));
-	    Tcl_ListObjAppendElement(NULL, leaf, has);
-	    Tcl_ListObjAppendElement(NULL, leaf, val);
-	    Tcl_ListObjAppendElement(NULL, sub, leaf);
-	}
-    }
-    Tcl_ListObjLength(NULL, sub, &n);
-    if (n == 0) {
-	Tcl_SetObjResult(interp, Tcl_ObjPrintf("no note \"%s\"",
-		Tcl_GetString(pathText)));
-	Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "NOTE",
-		Tcl_GetString(pathText), (char *) NULL);
-	Tcl_DecrRefCount(sub);
-	Tcl_DecrRefCount(path);
-	Tcl_DecrRefCount(leaves);
-	return TCL_ERROR;
-    }
-    out = Tcl_NewObj();
-    GroupText(sub, out);			/* une branche : son sous-arbre */
-    Tcl_SetObjResult(interp, out);
-    Tcl_DecrRefCount(sub);
-    Tcl_DecrRefCount(path);
-    Tcl_DecrRefCount(leaves);
-    return TCL_OK;
-}
-
-/* note dict ?-paths? VALUE : un dict imbriqué (une feuille sans valeur
- * vaut {}), ou, avec -paths, {chemin {valeur}|{}} (la forme de
- * te::LireNotes : sans ambiguïté). */
-static int
-NoteDictCmd(Tcl_Interp *interp, Tcl_Obj *v, int paths)
-{
-    Tcl_Obj *leaves = LeavesOf(v), **lv, *d = Tcl_NewDictObj();
-    Tcl_Size n, i;
-
-    Tcl_IncrRefCount(leaves);
-    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
-    for (i = 0; i < n; i++) {
-	Tcl_Obj *path, *has, *val, **pv;
-	Tcl_Size pn;
-	int hv = 0;
-
-	Tcl_ListObjIndex(NULL, lv[i], 0, &path);
-	Tcl_ListObjIndex(NULL, lv[i], 1, &has);
-	Tcl_ListObjIndex(NULL, lv[i], 2, &val);
-	Tcl_GetBooleanFromObj(NULL, has, &hv);
-	if (paths) {
-	    Tcl_DictObjPut(NULL, d, path,
-		    hv ? Tcl_NewListObj(1, &val) : Tcl_NewObj());
-	} else {
-	    Tcl_ListObjGetElements(NULL, path, &pn, &pv);
-	    if (Tcl_DictObjPutKeyList(NULL, d, pn, pv,
-		    hv ? val : Tcl_NewObj()) != TCL_OK) {
-		/* une valeur et une branche au même nom : la branche gagne */
-	    }
-	}
-    }
-    Tcl_DecrRefCount(leaves);
-    Tcl_SetObjResult(interp, d);
-    return TCL_OK;
-}
-
-/* note merge FROM VALUE : VALUE avec les notes de FROM dessous ; celles de
- * VALUE l'emportent (la dernière gagne). Un héritage écrit. */
-static int
-NoteMergeCmd(Tcl_Interp *interp, Tcl_Obj *from, Tcl_Obj *v)
-{
-    Tcl_Obj *a = LeavesOf(from), *b = LeavesOf(v), *merged, **lv, *newN;
-    Tcl_Size n, i;
-
-    Tcl_IncrRefCount(a);
-    Tcl_IncrRefCount(b);
-    merged = Tcl_NewListObj(0, NULL);
-    Tcl_IncrRefCount(merged);
-    Tcl_ListObjGetElements(NULL, a, &n, &lv);
-    for (i = 0; i < n; i++) {
-	NoteLeafAdd(merged, lv[i]);
-    }
-    Tcl_ListObjGetElements(NULL, b, &n, &lv);
-    for (i = 0; i < n; i++) {
-	NoteLeafAdd(merged, lv[i]);
-    }
-    newN = Tcl_NewListObj(0, NULL);
-    Tcl_IncrRefCount(newN);
-    Tcl_ListObjGetElements(NULL, merged, &n, &lv);
-    for (i = 0; i < n; i++) {
-	Tcl_ListObjAppendElement(NULL, newN, NoteLeafText(lv[i]));
-    }
-    Tcl_SetObjResult(interp, ValueWithNotes(interp, v, newN));
-    Tcl_DecrRefCount(newN);
-    Tcl_DecrRefCount(merged);
-    Tcl_DecrRefCount(b);
-    Tcl_DecrRefCount(a);
-    return TCL_OK;
-}
-
-static int
-AnnotatePush(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *texts)
-{
-    Tcl_Obj **tv, *cur = v, *next = NULL;
-    Tcl_Size n, i;
-
-    Tcl_IncrRefCount(cur);
-    Tcl_ListObjGetElements(NULL, texts, &n, &tv);
-    for (i = 0; i < n; i++) {
-	if (TclAnnotateValue(interp, tv[i], cur, &next) != TCL_OK) {
-	    Tcl_DecrRefCount(cur);
-	    return TCL_ERROR;
-	}
-	Tcl_IncrRefCount(next);
-	Tcl_DecrRefCount(cur);
-	cur = next;
-    }
-    TclAnnotRegisterFresh(interp, cur);
-    Tcl_SetObjResult(interp, cur);
-    if (cur->typePtr == &annotatedObjType) {
-	GetRefData(interp)->handOff = cur;
-    }
-    Tcl_DecrRefCount(cur);
-    return TCL_OK;
-}
-
-static int
-AnnotatePublicObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
-	Tcl_Obj *const objv[])
-{
-    Tcl_Obj *leaves, *texts, **lv;
-    Tcl_Size n, i;
-    int rc;
-
-    (void) clientData;
-    if (objc != 3) {
-	Tcl_WrongNumArgs(interp, 1, objv, "notes value");
-	return TCL_ERROR;
-    }
-    texts = Tcl_NewListObj(0, NULL);
-    Tcl_IncrRefCount(texts);
-    leaves = (Tcl_GetCharLength(objv[1]) == 0) ? NULL
-	    : NotesParse(NULL, objv[1]);
-    if (leaves == NULL) {
-	Tcl_ListObjAppendElement(NULL, texts, objv[1]);	/* {}, list(2).int */
-    } else {
-	Tcl_IncrRefCount(leaves);
-	Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
-	for (i = 0; i < n; i++) {
-	    Tcl_ListObjAppendElement(NULL, texts, NoteLeafText(lv[i]));
-	}
-	Tcl_DecrRefCount(leaves);
-    }
-    rc = AnnotatePush(interp, objv[2], texts);
-    Tcl_DecrRefCount(texts);
-    return rc;
-}
-
-static int
-AnnotatedObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
-	Tcl_Obj *const objv[])
-{
-    Tcl_Obj *notes, *base, *empty;
-    int rc;
-
-    (void) clientData;
-    if (objc != 2) {
-	Tcl_WrongNumArgs(interp, 1, objv, "value");
-	return TCL_ERROR;
-    }
-    notes = NotesOf(objv[1]);
-    Tcl_IncrRefCount(notes);
-    empty = Tcl_NewListObj(0, NULL);
-    Tcl_IncrRefCount(empty);
-    base = ValueWithNotes(interp, objv[1], empty);
-    Tcl_IncrRefCount(base);
-    rc = AnnotatePush(interp, base, notes);
-    Tcl_DecrRefCount(base);
-    Tcl_DecrRefCount(empty);
-    Tcl_DecrRefCount(notes);
-    return rc;
-}
-
-/*
- * note get VALUE | note has VALUE NAME | note delete VALUE ?NAME?
- *
- * Les valeurs sont immuables : delete RENVOIE la valeur sans la note (ou
- * sans aucune note), contenu et type résolu inchangés.
- */
-static int
-NoteObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
-	Tcl_Obj *const objv[])
-{
-    const char *sub;
-    Tcl_Obj *norm, *notes, **elv;
-    Tcl_Size n, i;
-    int rc = TCL_OK;
-
-    (void) clientData;
-    if (objc < 3) {
-	Tcl_WrongNumArgs(interp, 1, objv,
-		"get|has|delete value ?path? | set|add notes value | dict ?-paths? value | merge from value");
-	return TCL_ERROR;
-    }
-    sub = Tcl_GetString(objv[1]);
-    if ((strcmp(sub, "set") == 0 || strcmp(sub, "add") == 0) && objc == 4) {
-	/* v18h : note set|add NOTES VALUE */
-	return NoteSetAdd(interp, objv[2], objv[3], sub[0] == 'a');
-    }
-    if (strcmp(sub, "get") == 0 && (objc == 3 || objc == 4)) {
-	return NoteGetCmd(interp, objv[2], objc == 4 ? objv[3] : NULL);
-    }					/* v18i : regroupé, ou un chemin */
-    if (strcmp(sub, "dict") == 0 && objc == 3) {
-	return NoteDictCmd(interp, objv[2], 0);
-    }
-    if (strcmp(sub, "dict") == 0 && objc == 4
-	    && strcmp(Tcl_GetString(objv[2]), "-paths") == 0) {
-	return NoteDictCmd(interp, objv[3], 1);
-    }
-    if (strcmp(sub, "merge") == 0 && objc == 4) {
-	return NoteMergeCmd(interp, objv[2], objv[3]);
-    }
-    norm = objv[2];
-    Tcl_IncrRefCount(norm);
-    notes = PendingOfEx(norm, 0, 1);	/* la pile, vue d'un lecteur */
-    Tcl_IncrRefCount(notes);
-    if (strcmp(sub, "get") == 0 && objc == 3) {
-	Tcl_Obj *j = NotesJoined(notes);
-
-	Tcl_SetObjResult(interp, j);
-    } else if (strcmp(sub, "has") == 0 && objc == 4) {
-	int found = 0;
-
-	if (notes != NULL && Tcl_ListObjGetElements(NULL, notes, &n, &elv)
-		== TCL_OK) {
-	    for (i = 0; i < n; i++) {
-		if (NoteMatches(elv[i], objv[3])) {	/* v18h : un chemin */
-		    found = 1;
-		    break;
-		}
-	    }
-	}
-	Tcl_SetObjResult(interp, Tcl_NewBooleanObj(found));
-    } else if (strcmp(sub, "delete") == 0 && (objc == 3 || objc == 4)) {
-	Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(norm, &annotatedObjType);
-	Tcl_Obj *t, *nl, *newN, *content, *res;
-
-	Tcl_Size pn = 0;
-
-	Tcl_ListObjLength(NULL, notes, &pn);
-	if (ir == NULL || pn == 0) {
-	    Tcl_SetObjResult(interp, objv[2]);	/* rien à retirer */
-	} else {
-	    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &nl);
-	    if (t != NULL && !IsTypeRef(t)) {
-		t = NULL;			/* texte brut : il est dans la pile */
-	    }
-	    content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-	    newN = Tcl_NewListObj(0, NULL);
-	    if (objc == 4) {
-		Tcl_ListObjGetElements(NULL, notes, &n, &elv);
-		for (i = 0; i < n; i++) {
-		    if (!NoteMatches(elv[i], objv[3])) {
-			Tcl_ListObjAppendElement(NULL, newN,
-				Tcl_DuplicateObj(elv[i]));
-		    }
-		}
-	    }
-	    if (t == NULL) {
-		Tcl_Size k = 0;
-
-		Tcl_ListObjLength(NULL, newN, &k);
-		if (k == 0) {			/* plus rien : valeur ordinaire */
-		    res = Tcl_DuplicateObj(content);
-		} else {
-		    res = MakeAnnotated(Tcl_DuplicateObj(content),
-			    StateObj(NULL, newN));
-		}
-	    } else {
-		res = MakeAnnotated(Tcl_DuplicateObj(content),
-			StateObj(t, newN));
-	    }
-	    TclDiscard(newN);
-	    if (Tcl_FetchInternalRep(res, &annotatedObjType)
-		    && TclAnnotNotes(res) != NULL) {
-		Tcl_IncrRefCount(res);
-		TclAnnotExpire(interp, res);	/* métadonnées (v16m) */
-		Tcl_SetObjResult(interp, res);
-		Tcl_DecrRefCount(res);
-	    } else {
-		Tcl_SetObjResult(interp, res);
-	    }
-	}
-    } else {
-	Tcl_WrongNumArgs(interp, 1, objv,
-		"get|has|delete value ?path? | set|add notes value | dict ?-paths? value | merge from value");
-	rc = TCL_ERROR;
-    }
-    Tcl_DecrRefCount(notes);
-    Tcl_DecrRefCount(norm);
-    return rc;
 }
 
 /* --------------------------------------------------------------------
@@ -7037,10 +5779,10 @@ TypeDebugTrace(void *clientData, Tcl_Interp *interp, Tcl_Size level,
 	}
     }
     for (i = 1; i < objc && rc == TCL_OK; i++) {
-	if (objv[i]->typePtr != &annotatedObjType) {
+	if (objv[i]->typePtr != &tclAnnotatedObjType) {
 	    continue;
 	}
-	notes = PendingOfEx(objv[i], 0, 1);
+	notes = TclAnnotPendingOfEx(objv[i], 0, 1);
 	Tcl_IncrRefCount(notes);
 	if (Tcl_ListObjGetElements(NULL, notes, &nn, &nv) == TCL_OK) {
 	    for (k = 0; k < nn && rc == TCL_OK; k++) {
@@ -7200,10 +5942,10 @@ TclTypeDebugCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 void
 TclAnnotInit(Tcl_Interp *interp)
 {
-    Tcl_CreateObjCommand2(interp, "note", NoteObjCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "annotate", AnnotatePublicObjCmd, NULL,
+    Tcl_CreateObjCommand2(interp, "note", TclNoteObjCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "annotate", TclAnnotatePublicObjCmd, NULL,
 	    NULL);					/* v18h */
-    Tcl_CreateObjCommand2(interp, "annotated", AnnotatedObjCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "annotated", TclAnnotatedObjCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tcl::annotate", AnnotateObjCmd, NULL,
 	    NULL);
     Tcl_CreateObjCommand2(interp, "::tcl::annotmark", AnnotMarkObjCmd, NULL,
@@ -7310,2738 +6052,6 @@ TclAnnotOldLabel(Tcl_Interp *interp, const TclType *tp, const char *text)
     return 1;
 }
 
-/* ====================================================================
- * Représentation compacte (prototype ; tcl::unsupported::compact on)
- * ====================================================================
- *
- * Le contenu V d'une liste list.T, quand T est un scalaire à taille fixe
- * (int(s,n), int(u,n) avec n = 8, 16, 32, 64 ; double, double(32|64)) ou un
- * produit de tels champs, devient un tableau de cases : une case par
- * élément, disposée comme le struct C équivalent (alignement naturel,
- * mesuré à la compilation : TclTypeAbiAlign). V reste un Tcl_Obj, de type
- * "compactlist", liste abstraite (longueur, index, remplacement) : le reste
- * de Tcl le voit comme une liste ; ce qui demande tous les éléments à la
- * fois (Tcl_ListObjGetElements) le convertit en liste ordinaire.
- *
- * EIAS : la forme compacte n'est prise que si chaque nombre est écrit sous
- * sa forme canonique (celle que Tcl regénère) et chaque élément aussi
- * (espaces) ; la chaîne de la liste entière, si elle existe, est gardée
- * telle quelle jusqu'à la première modification. Ainsi la chaîne d'une
- * valeur compacte est toujours celle qu'aurait la liste ordinaire.
- *
- * Pour le C : le type "compactlist" est enregistré (Tcl_GetObjType) ;
- * V->internalRep.twoPtrValue.ptr1 pointe sur un TclCompactBuf dont les
- * quatre premiers champs sont publics (voir typeparse/tclCompact.h). Le
- * pointeur data est valable tant que l'objet n'est pas modifié ni converti.
- */
-
-enum { CN_PROD = 0, CN_INT, CN_UINT, CN_FLT };
-
-typedef struct CNode {
-    int kind;
-    int size;			/* scalaire : octets (1, 2, 4, 8) */
-    size_t off;			/* décalage dans la case de l'élément */
-    int nchild;			/* produit : nombre de champs */
-    int nscal;			/* scalaires du sous-arbre */
-    int nsub;			/* noeuds du sous-arbre, lui compris */
-    const char *name;		/* champ (pour la disposition), ou NULL */
-    int isList;			/* produit : 1 si c'est une liste de taille
-				 * fixe list(n).T (n enfants identiques,
-				 * disposés comme un tableau C T[n]) */
-    int index;			/* élément d'une telle liste : son rang, sinon
-				 * -1 */
-} CNode;
-
-/* Au-delà, une liste de taille fixe (développée noeud par noeud) n'est pas
- * mise en cases. */
-#define COMPACT_MAX_NODES 4096
-
-struct TclCompactLayout {
-    size_t refCount;
-    size_t size, align;
-    int nnodes;
-    CNode node[1];		/* préordre */
-};
-
-typedef struct TclCompactBuf {
-    /* public (tclCompact.h) */
-    unsigned char *data;
-    Tcl_Size n;
-    size_t stride;
-    const char *elemType;	/* nom du type des éléments */
-    /* privé */
-    size_t refCount;
-    Tcl_Size cap;
-    TclType *et;
-    TclCompactLayout *lay;
-    int norm;			/* type {-compact} : les nombres sont normalisés
-				 * (écrits sous leur forme canonique) au lieu
-				 * de refuser la forme compacte */
-} TclCompactBuf;
-
-static int compactOn = 0;
-
-/* compactListType : en tête du fichier (v16v) */
-
-/* ptr2 : ce qu'on fabrique à la demande et garde tant que V ne change
- * pas, pour que V reste compact : la liste ordinaire des éléments (à la
- * première demande de TOUS les éléments : lsort, lrange...) et une copie
- * en chaîne, que les conversions du noyau (string length...) convertissent
- * à la place de V. */
-typedef struct CompactAux {
-    Tcl_Obj *list;
-    Tcl_Obj *conv;
-} CompactAux;
-
-#define COMPACT_AUX(o) ((CompactAux *) (o)->internalRep.twoPtrValue.ptr2)
-#define COMPACT_CACHE(o) (COMPACT_AUX(o) ? COMPACT_AUX(o)->list : NULL)
-
-static CompactAux *
-CompactAuxOf(Tcl_Obj *objPtr)
-{
-    CompactAux *a = COMPACT_AUX(objPtr);
-
-    if (a == NULL) {
-	a = (CompactAux *) Tcl_Alloc(sizeof(CompactAux));
-	a->list = a->conv = NULL;
-	objPtr->internalRep.twoPtrValue.ptr2 = a;
-    }
-    return a;
-}
-
-static void
-CompactDropCache(Tcl_Obj *objPtr)
-{
-    CompactAux *a = COMPACT_AUX(objPtr);
-
-    if (a != NULL) {
-	objPtr->internalRep.twoPtrValue.ptr2 = NULL;
-	if (a->list != NULL) {
-	    Tcl_DecrRefCount(a->list);
-	}
-	if (a->conv != NULL) {
-	    Tcl_DecrRefCount(a->conv);
-	}
-	Tcl_Free(a);
-    }
-}
-
-#define COMPACT_BUF(o) ((TclCompactBuf *) (o)->internalRep.twoPtrValue.ptr1)
-
-/*
- * Un élément produit d'une liste compacte, lu sans être recopié : une vue
- * (tampon partagé, début de la case, noeud). La liste qui change copie son
- * tampon s'il est partagé : la vue garde la valeur qu'elle a lue.
- */
-typedef struct CompactElem {
-    TclCompactBuf *b;
-    size_t cell;		/* début de la case de l'élément */
-    int node;			/* le produit vu (noeud de la disposition) */
-    Tcl_Obj *cache;		/* liste ordinaire, à la demande */
-} CompactElem;
-
-/* compactElemType : en tête du fichier (v16v) */
-
-#define COMPACT_ELEM(o) ((CompactElem *) (o)->internalRep.twoPtrValue.ptr1)
-static Tcl_Obj *NewCompactElemObj(TclCompactBuf *b, size_t cell, int node);
-
-/* --- disposition --- */
-
-static int
-CompactScalar(const TclType *t, int *kindPtr, int *sizePtr)
-{
-    union { uint16_t u; unsigned char c[2]; } bo;
-    int native;
-
-    bo.u = 1;
-    native = bo.c[0] ? TCLBIN_LE : TCLBIN_BE;
-    if (t->binLink != NULL || t->binTag != NULL || t->binAt != NULL
-	    || t->binDyn != NULL || t->bitWidth != 0) {
-	return 0;
-    }
-    if (t->binEnd != TCLBIN_AUTO && t->binEnd != native) {
-	return 0;
-    }
-    if (t->kind == TCLT_DOUBLE) {
-	if (t->binKind == TCLBIN_NONE) {
-	    *kindPtr = CN_FLT;
-	    *sizePtr = 8;
-	    return 1;
-	}
-	if (t->binKind == TCLBIN_FLOAT && (t->binSize == 4 || t->binSize == 8)) {
-	    *kindPtr = CN_FLT;
-	    *sizePtr = (int) t->binSize;
-	    return 1;
-	}
-	return 0;
-    }
-    if (t->kind == TCLT_INT && (t->binKind == TCLBIN_SINT
-	    || t->binKind == TCLBIN_UINT) && (t->binSize == 1
-	    || t->binSize == 2 || t->binSize == 4 || t->binSize == 8)) {
-	*kindPtr = (t->binKind == TCLBIN_SINT) ? CN_INT : CN_UINT;
-	*sizePtr = (int) t->binSize;
-	return 1;
-    }
-    return 0;
-}
-
-/* Compte les noeuds (ou -1 : pas de forme compacte). */
-static int
-CompactCount(const TclType *t, int depth)
-{
-    int k, s, n = 1, i, c;
-
-    if (depth > 32) {
-	return -1;
-    }
-    if (CompactScalar(t, &k, &s)) {
-	return 1;
-    }
-    if (t->kind == TCLT_LIST) {
-	/* list(n).T, n fixe, T en cases : un tableau C T[n] */
-	if (t->arity < 1 || t->elem == NULL || t->binTag != NULL
-		|| t->binAt != NULL || t->binDyn != NULL || t->binLink != NULL
-		|| (c = CompactCount(t->elem, depth + 1)) < 0
-		|| (Tcl_WideInt) c * t->arity >= COMPACT_MAX_NODES) {
-	    return -1;
-	}
-	return 1 + (int) (c * t->arity);
-    }
-    if (t->kind != TCLT_PRODUCT || t->nfields < 1 || t->binTag != NULL
-	    || t->binAt != NULL || t->binDyn != NULL) {
-	return -1;
-    }
-    for (i = 0; i < t->nfields; i++) {
-	if (t->fields[i].type == NULL
-		|| (c = CompactCount(t->fields[i].type, depth + 1)) < 0) {
-	    return -1;
-	}
-	n += c;
-	if (n >= COMPACT_MAX_NODES) {
-	    return -1;
-	}
-    }
-    return n;
-}
-
-static size_t
-AlignUp(size_t x, size_t a)
-{
-    return (x + a - 1) / a * a;
-}
-
-/* Remplit en préordre ; *off et *align avancent comme dans un struct C. */
-static void
-CompactFill(const TclType *t, const char *name, CNode *nodes, int *idx,
-	size_t *off, size_t *align)
-{
-    int me = (*idx)++;
-    CNode *nd = &nodes[me];
-    int k, s, i;
-
-    nd->name = name;
-    nd->nsub = 1;
-    nd->isList = 0;
-    nd->index = -1;
-    if (CompactScalar(t, &k, &s)) {
-	size_t a = (size_t) TclTypeAbiAlign(k == CN_FLT, s * 8);
-
-	*off = AlignUp(*off, a);
-	nd->kind = k;
-	nd->size = s;
-	nd->off = *off;
-	nd->nchild = 0;
-	nd->nscal = 1;
-	*off += (size_t) s;
-	if (a > *align) {
-	    *align = a;
-	}
-	return;
-    }
-    {
-	/* un produit imbriqué est un struct imbriqué : il s'aligne et se
-	 * complète comme tel */
-	size_t inner = 0, ialign = 1, base;
-	int first = *idx;
-
-	nd->kind = CN_PROD;
-	nd->nscal = 0;
-	if (t->kind == TCLT_LIST) {
-	    nd->isList = 1;
-	    nd->nchild = (int) t->arity;
-	    for (i = 0; i < t->arity; i++) {
-		int child = *idx;
-
-		CompactFill(t->elem, NULL, nodes, idx, &inner, &ialign);
-		nodes[child].index = i;
-	    }
-	} else {
-	    nd->nchild = (int) t->nfields;
-	    for (i = 0; i < t->nfields; i++) {
-		CompactFill(t->fields[i].type,
-			Tcl_GetString(t->fields[i].name), nodes, idx, &inner,
-			&ialign);
-	    }
-	}
-	inner = AlignUp(inner, ialign);
-	base = AlignUp(*off, ialign);
-	for (i = first; i < *idx; i++) {
-	    nodes[i].off += base;
-	    if (nodes[i].kind != CN_PROD) {
-		nd->nscal++;
-	    }
-	}
-	nd->off = base;
-	nd->nsub = *idx - me;
-	*off = base + inner;
-	if (ialign > *align) {
-	    *align = ialign;
-	}
-    }
-}
-
-TclCompactLayout *
-TclCompactLayoutOf(TclType *et)
-{
-    TclCompactLayout *lay;
-    int n, idx = 0;
-    size_t off = 0, align = 1;
-
-    if (et->compactState != 0) {
-	return et->compact;
-    }
-    n = CompactCount(et, 0);
-    if (n < 0) {
-	et->compactState = -1;
-	return NULL;
-    }
-    lay = (TclCompactLayout *) Tcl_Alloc(sizeof(TclCompactLayout)
-	    + (size_t) (n - 1) * sizeof(CNode));
-    memset(lay, 0, sizeof(TclCompactLayout) + (size_t) (n - 1) * sizeof(CNode));
-    CompactFill(et, NULL, lay->node, &idx, &off, &align);
-    lay->nnodes = n;
-    lay->align = align;
-    lay->size = AlignUp(off, align);
-    lay->refCount = 1;			/* celle du type */
-    et->compact = lay;
-    et->compactState = 1;
-    return lay;
-}
-
-void
-TclCompactLayoutRelease(TclCompactLayout *lay)
-{
-    if (lay != NULL && --lay->refCount == 0) {
-	Tcl_Free(lay);
-    }
-}
-
-/* --- cases --- */
-
-static int
-EncodeScalar(const CNode *nd, Tcl_Obj *o, unsigned char *p, int norm)
-{
-    char buf[TCL_DOUBLE_SPACE + 32];
-    int pure;
-
-    o = TCL_ANNOT_CONTENT(o);
-    if (nd->kind == CN_FLT) {
-	double d;
-
-	pure = norm || (TclHasInternalRep(o, &tclDoubleType) && o->bytes == NULL);
-	if (Tcl_GetDoubleFromObj(NULL, o, &d) != TCL_OK) {
-	    return 0;
-	}
-	if (nd->size == 4) {
-	    float f = (float) d;
-
-	    if ((double) f != d && d == d && !norm) {
-		return 0;		/* pas exactement un float */
-	    }
-	    memcpy(p, &f, 4);
-	} else {
-	    memcpy(p, &d, 8);
-	}
-	if (!pure) {
-	    Tcl_PrintDouble(NULL, d, buf);
-	    if (strcmp(Tcl_GetString(o), buf) != 0) {
-		return 0;		/* forme non canonique : 1, 0x10, 1e3 */
-	    }
-	}
-	return 1;
-    }
-    pure = norm || (TclHasInternalRep(o, &tclIntType) && o->bytes == NULL);
-    if (nd->kind == CN_UINT) {
-	Tcl_WideUInt u;
-
-	if (Tcl_GetWideUIntFromObj(NULL, o, &u) != TCL_OK
-		|| (nd->size < 8 && u >> (nd->size * 8) != 0)) {
-	    return 0;
-	}
-	switch (nd->size) {
-	case 1: { uint8_t v = (uint8_t) u; memcpy(p, &v, 1); break; }
-	case 2: { uint16_t v = (uint16_t) u; memcpy(p, &v, 2); break; }
-	case 4: { uint32_t v = (uint32_t) u; memcpy(p, &v, 4); break; }
-	default: { uint64_t v = (uint64_t) u; memcpy(p, &v, 8); break; }
-	}
-	if (!pure) {
-	    snprintf(buf, sizeof(buf), "%llu", (unsigned long long) u);
-	    if (strcmp(Tcl_GetString(o), buf) != 0) {
-		return 0;
-	    }
-	}
-	return 1;
-    } else {
-	Tcl_WideInt w;
-
-	if (Tcl_GetWideIntFromObj(NULL, o, &w) != TCL_OK) {
-	    return 0;
-	}
-	if (nd->size < 8) {
-	    Tcl_WideInt lim = (Tcl_WideInt) 1 << (nd->size * 8 - 1);
-
-	    if (w < -lim || w >= lim) {
-		return 0;
-	    }
-	}
-	switch (nd->size) {
-	case 1: { int8_t v = (int8_t) w; memcpy(p, &v, 1); break; }
-	case 2: { int16_t v = (int16_t) w; memcpy(p, &v, 2); break; }
-	case 4: { int32_t v = (int32_t) w; memcpy(p, &v, 4); break; }
-	default: { int64_t v = (int64_t) w; memcpy(p, &v, 8); break; }
-	}
-	if (!pure) {
-	    snprintf(buf, sizeof(buf), "%lld", (long long) w);
-	    if (strcmp(Tcl_GetString(o), buf) != 0) {
-		return 0;
-	    }
-	}
-	return 1;
-    }
-}
-
-static void
-FormatScalar(const CNode *nd, const unsigned char *p, Tcl_DString *ds)
-{
-    char buf[TCL_DOUBLE_SPACE + 32];
-
-    switch (nd->kind) {
-    case CN_FLT:
-	if (nd->size == 4) {
-	    float f;
-
-	    memcpy(&f, p, 4);
-	    Tcl_PrintDouble(NULL, (double) f, buf);
-	} else {
-	    double d;
-
-	    memcpy(&d, p, 8);
-	    Tcl_PrintDouble(NULL, d, buf);
-	}
-	break;
-    case CN_INT: {
-	long long w = 0;
-
-	switch (nd->size) {
-	case 1: { int8_t v; memcpy(&v, p, 1); w = v; break; }
-	case 2: { int16_t v; memcpy(&v, p, 2); w = v; break; }
-	case 4: { int32_t v; memcpy(&v, p, 4); w = v; break; }
-	default: { int64_t v; memcpy(&v, p, 8); w = v; break; }
-	}
-	snprintf(buf, sizeof(buf), "%lld", w);
-	break;
-    }
-    default: {
-	unsigned long long u = 0;
-
-	switch (nd->size) {
-	case 1: { uint8_t v; memcpy(&v, p, 1); u = v; break; }
-	case 2: { uint16_t v; memcpy(&v, p, 2); u = v; break; }
-	case 4: { uint32_t v; memcpy(&v, p, 4); u = v; break; }
-	default: { uint64_t v; memcpy(&v, p, 8); u = v; break; }
-	}
-	snprintf(buf, sizeof(buf), "%llu", u);
-	break;
-    }
-    }
-    Tcl_DStringAppend(ds, buf, TCL_AUTO_LENGTH);
-}
-
-static Tcl_Obj *
-DecodeScalar(const CNode *nd, const unsigned char *p)
-{
-    switch (nd->kind) {
-    case CN_FLT:
-	if (nd->size == 4) {
-	    float f;
-
-	    memcpy(&f, p, 4);
-	    return Tcl_NewDoubleObj((double) f);
-	} else {
-	    double d;
-
-	    memcpy(&d, p, 8);
-	    return Tcl_NewDoubleObj(d);
-	}
-    case CN_INT:
-	switch (nd->size) {
-	case 1: { int8_t v; memcpy(&v, p, 1); return Tcl_NewWideIntObj(v); }
-	case 2: { int16_t v; memcpy(&v, p, 2); return Tcl_NewWideIntObj(v); }
-	case 4: { int32_t v; memcpy(&v, p, 4); return Tcl_NewWideIntObj(v); }
-	default: { int64_t v; memcpy(&v, p, 8); return Tcl_NewWideIntObj(v); }
-	}
-    default:
-	switch (nd->size) {
-	case 1: { uint8_t v; memcpy(&v, p, 1); return Tcl_NewWideIntObj(v); }
-	case 2: { uint16_t v; memcpy(&v, p, 2); return Tcl_NewWideIntObj(v); }
-	case 4: { uint32_t v; memcpy(&v, p, 4); return Tcl_NewWideIntObj(v); }
-	default: { uint64_t v; memcpy(&v, p, 8); return Tcl_NewWideUIntObj(v); }
-	}
-    }
-}
-
-/* Texte d'un noeud (sans quotation extérieure). Rend l'indice suivant. */
-static int
-FormatNode(const CNode *nodes, int i, const unsigned char *cell,
-	Tcl_DString *ds)
-{
-    const CNode *nd = &nodes[i];
-    int k, j = i + 1;
-
-    if (nd->kind != CN_PROD) {
-	FormatScalar(nd, cell + nd->off, ds);
-	return j;
-    }
-    for (k = 0; k < nd->nchild; k++) {
-	Tcl_DString sub;
-	int flags;
-	Tcl_Size len;
-	char *q;
-
-	if (k > 0) {
-	    Tcl_DStringAppend(ds, " ", 1);
-	}
-	Tcl_DStringInit(&sub);
-	j = FormatNode(nodes, j, cell, &sub);
-	len = Tcl_ScanCountedElement(Tcl_DStringValue(&sub),
-		Tcl_DStringLength(&sub), &flags);
-	q = (char *) Tcl_Alloc(len + 1);
-	len = Tcl_ConvertCountedElement(Tcl_DStringValue(&sub),
-		Tcl_DStringLength(&sub), q,
-		flags | (k > 0 ? TCL_DONT_QUOTE_HASH : 0));
-	Tcl_DStringAppend(ds, q, len);
-	Tcl_Free(q);
-	Tcl_DStringFree(&sub);
-    }
-    return j;
-}
-
-/* Encode un élément (contenu, éventuellement annoté) ; -1 si impossible. */
-static int
-EncodeNode(const CNode *nodes, int i, Tcl_Obj *o, unsigned char *cell,
-	int norm)
-{
-    const CNode *nd = &nodes[i];
-    Tcl_Obj **ev;
-    Tcl_Size n, k;
-    int j = i + 1;
-
-    if (nd->kind != CN_PROD) {
-	return EncodeScalar(nd, o, cell + nd->off, norm) ? j : -1;
-    }
-    o = TCL_ANNOT_CONTENT(o);
-    if (o->typePtr == &compactElemType && o->bytes == NULL) {
-	/* une vue sur une case de même disposition : copie des octets */
-	CompactElem *ce = COMPACT_ELEM(o);
-	const CNode *src = &ce->b->lay->node[ce->node];
-
-	if (src->nsub == nd->nsub && memcmp(src, nd, (size_t) nd->nsub
-		* sizeof(CNode)) == 0) {
-	    /* mêmes noeuds, décalages compris : la case entière ou la partie */
-	    size_t lo = nd->off, hi = lo;
-	    int q;
-
-	    for (q = i; q < i + nd->nsub; q++) {
-		if (nodes[q].kind != CN_PROD
-			&& nodes[q].off + (size_t) nodes[q].size > hi) {
-		    hi = nodes[q].off + (size_t) nodes[q].size;
-		}
-	    }
-	    memcpy(cell + lo, ce->b->data + ce->cell + lo, hi - lo);
-	    return i + nd->nsub;
-	}
-    }
-    if (Tcl_ListObjGetElements(NULL, o, &n, &ev) != TCL_OK
-	    || n != nd->nchild) {
-	return -1;
-    }
-    for (k = 0; k < n; k++) {
-	j = EncodeNode(nodes, j, ev[k], cell, norm);
-	if (j < 0) {
-	    return -1;
-	}
-    }
-    if (o->bytes != NULL && !norm) {
-	/* le texte de l'élément doit être celui qu'on regénérera */
-	Tcl_DString ds;
-	int same;
-
-	Tcl_DStringInit(&ds);
-	FormatNode(nodes, i, cell, &ds);
-	same = (Tcl_DStringLength(&ds) == o->length
-		&& memcmp(Tcl_DStringValue(&ds), o->bytes, o->length) == 0);
-	Tcl_DStringFree(&ds);
-	if (!same) {
-	    return -1;
-	}
-    }
-    return j;
-}
-
-/* Un noeud d'une case du tampon b : vue pour un produit, nombre sinon. */
-static Tcl_Obj *
-CompactPart(TclCompactBuf *b, size_t cell, int node)
-{
-    const CNode *nd = &b->lay->node[node];
-
-    if (nd->kind == CN_PROD) {
-	return NewCompactElemObj(b, cell, node);
-    }
-    return DecodeScalar(nd, b->data + cell + nd->off);
-}
-
-static Tcl_Obj *
-DecodeNode(const CNode *nodes, int *ip, const unsigned char *cell)
-{
-    const CNode *nd = &nodes[(*ip)++];
-    Tcl_Obj *l;
-    int k;
-
-    if (nd->kind != CN_PROD) {
-	return DecodeScalar(nd, cell + nd->off);
-    }
-    l = Tcl_NewListObj(0, NULL);
-    for (k = 0; k < nd->nchild; k++) {
-	Tcl_ListObjAppendElement(NULL, l, DecodeNode(nodes, ip, cell));
-    }
-    return l;
-}
-
-/* --- le tampon --- */
-
-static TclCompactBuf *
-NewCompactBuf(TclType *et, TclCompactLayout *lay, Tcl_Size cap)
-{
-    TclCompactBuf *b = (TclCompactBuf *) Tcl_Alloc(sizeof(TclCompactBuf));
-    size_t bytes = (size_t) (cap > 0 ? cap : 1) * lay->size;
-
-    b->data = (unsigned char *) Tcl_Alloc(bytes);
-    if (lay->node[0].kind == CN_PROD) {
-	memset(b->data, 0, bytes);	/* remplissage d'alignement : 0 */
-    }					/* (un scalaire : tout est écrit) */
-    b->n = 0;
-    b->cap = cap > 0 ? cap : 1;
-    b->stride = lay->size;
-    b->elemType = et->name;
-    b->refCount = 1;
-    b->et = et;
-    TclTypeHold(et);			/* v16u : b->et, b->elemType */
-    b->lay = lay;
-    b->norm = 0;
-    lay->refCount++;
-    return b;
-}
-
-static void
-ReleaseCompactBuf(TclCompactBuf *b)
-{
-    if (--b->refCount == 0) {
-	TclCompactLayoutRelease(b->lay);
-	Tcl_Free(b->data);
-	TclTypeRelease(b->et);
-	Tcl_Free(b);
-    }
-}
-
-static void
-FreeCompact(Tcl_Obj *objPtr)
-{
-    CompactDropCache(objPtr);
-    ReleaseCompactBuf(COMPACT_BUF(objPtr));
-    objPtr->typePtr = NULL;
-}
-
-static void
-DupCompact(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
-{
-    TclCompactBuf *b = COMPACT_BUF(srcPtr);
-    Tcl_ObjInternalRep ir;
-
-    b->refCount++;			/* partagé ; copie à l'écriture */
-    ir.twoPtrValue.ptr1 = b;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(dupPtr, &compactListType, &ir);
-}
-
-static void
-UpdateStringOfCompact(Tcl_Obj *objPtr)
-{
-    TclCompactBuf *b = COMPACT_BUF(objPtr);
-    Tcl_DString ds, el;
-    Tcl_Size i, len;
-    int flags;
-    char *q;
-
-    Tcl_DStringInit(&ds);
-    for (i = 0; i < b->n; i++) {
-	if (i > 0) {
-	    Tcl_DStringAppend(&ds, " ", 1);
-	}
-	Tcl_DStringInit(&el);
-	FormatNode(b->lay->node, 0, b->data + (size_t) i * b->stride, &el);
-	len = Tcl_ScanCountedElement(Tcl_DStringValue(&el),
-		Tcl_DStringLength(&el), &flags);
-	q = (char *) Tcl_Alloc(len + 1);
-	len = Tcl_ConvertCountedElement(Tcl_DStringValue(&el),
-		Tcl_DStringLength(&el), q,
-		flags | (i > 0 ? TCL_DONT_QUOTE_HASH : 0));
-	Tcl_DStringAppend(&ds, q, len);
-	Tcl_Free(q);
-	Tcl_DStringFree(&el);
-    }
-    Tcl_InitStringRep(objPtr, Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
-    Tcl_DStringFree(&ds);
-}
-
-static Tcl_Size
-CompactLength(Tcl_Obj *objPtr)
-{
-    return COMPACT_BUF(objPtr)->n;
-}
-
-static int
-CompactIndex(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Size index,
-	Tcl_Obj **elemPtr)
-{
-    TclCompactBuf *b = COMPACT_BUF(objPtr);
-    int i = 0;
-
-    (void) interp;
-    if (index < 0 || index >= b->n) {
-	*elemPtr = NULL;
-	return TCL_OK;
-    }
-    (void) i;
-    *elemPtr = CompactPart(b, (size_t) index * b->stride, 0);
-    return TCL_OK;
-}
-
-/* Liste ordinaire des éléments (refcount 0). */
-static Tcl_Obj *
-CompactMaterialize(TclCompactBuf *b)
-{
-    Tcl_Obj *l = Tcl_NewListObj(b->n, NULL);
-    Tcl_Size k;
-
-    for (k = 0; k < b->n; k++) {
-	int i = 0;
-
-	Tcl_ListObjAppendElement(NULL, l, DecodeNode(b->lay->node, &i,
-		b->data + (size_t) k * b->stride));
-    }
-    return l;
-}
-
-static int
-CompactGetElements(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Size *objcPtr,
-	Tcl_Obj ***objvPtr)
-{
-    CompactAux *a = CompactAuxOf(objPtr);
-
-    if (a->list == NULL) {
-	a->list = CompactMaterialize(COMPACT_BUF(objPtr));
-	Tcl_IncrRefCount(a->list);
-    }
-    return Tcl_ListObjGetElements(interp, a->list, objcPtr, objvPtr);
-}
-
-/* La copie en chaîne de V, que les conversions du noyau peuvent
- * transformer sans défaire la forme compacte. */
-Tcl_Obj *
-TclCompactConv(Tcl_Obj *v)
-{
-    CompactAux *a;
-
-    if (v->typePtr != &compactListType) {
-	return v;
-    }
-    a = CompactAuxOf(v);
-    if (a->conv == NULL) {
-	Tcl_Size len;
-	const char *s = Tcl_GetStringFromObj(v, &len);
-
-	a->conv = Tcl_NewStringObj(s, len);
-	Tcl_IncrRefCount(a->conv);
-    }
-    return a->conv;
-}
-
-/* Le cache des éléments d'un V compact (pour l'enveloppe des éléments
- * d'une valeur annotée), ou NULL. */
-Tcl_Obj *
-TclCompactCache(Tcl_Obj *v)
-{
-    Tcl_Size n;
-    Tcl_Obj **ev;
-
-    if (v->typePtr != &compactListType) {
-	return NULL;
-    }
-    CompactGetElements(NULL, v, &n, &ev);
-    return COMPACT_CACHE(v);
-}
-
-static int
-CompactReplace(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Size first,
-	Tcl_Size numToDelete, Tcl_Size numToInsert, Tcl_Obj *const insertObjs[])
-{
-    TclCompactBuf *b = COMPACT_BUF(objPtr), *nb;
-    size_t st = b->stride;
-    unsigned char *tmp = NULL;
-    Tcl_Size k, n = b->n, newn;
-    int ok = 1;
-
-    if (first < 0) {
-	first = 0;
-    }
-    if (first > n) {
-	first = n;
-    }
-    if (numToDelete < 0) {
-	numToDelete = 0;
-    }
-    if (first + numToDelete > n) {
-	numToDelete = n - first;
-    }
-    if (numToInsert > 0) {
-	tmp = (unsigned char *) Tcl_Alloc((size_t) numToInsert * st);
-	memset(tmp, 0, (size_t) numToInsert * st);
-	for (k = 0; k < numToInsert && ok; k++) {
-	    /* une case ne contient que des éléments valides pour le type */
-	    ok = TclTypeValidate(NULL, b->et, TCL_ANNOT_CONTENT(insertObjs[k]),
-		    -1, NULL) == TCL_OK
-		    && EncodeNode(b->lay->node, 0, insertObjs[k],
-			    tmp + (size_t) k * st, b->norm) >= 0;
-	}
-    }
-    if (!ok) {
-	/* repli : liste ordinaire */
-	Tcl_Obj *l = CompactMaterialize(b), **ev;
-	Tcl_Size ln;
-	int rc;
-
-	Tcl_Free(tmp);
-	Tcl_IncrRefCount(l);
-	rc = Tcl_ListObjReplace(interp, l, first, numToDelete, numToInsert,
-		insertObjs);
-	if (rc == TCL_OK) {
-	    Tcl_ListObjGetElements(NULL, l, &ln, &ev);
-	    Tcl_SetListObj(objPtr, ln, ev);
-	}
-	Tcl_DecrRefCount(l);
-	return rc;
-    }
-    newn = n - numToDelete + numToInsert;
-    if (b->refCount > 1 || newn > b->cap) {
-	Tcl_Size cap = (newn > b->cap) ? (newn < 2 * b->cap ? 2 * b->cap : newn)
-		: b->cap;
-	Tcl_ObjInternalRep ir;
-
-	nb = NewCompactBuf(b->et, b->lay, cap);
-	nb->norm = b->norm;
-	memcpy(nb->data, b->data, (size_t) first * st);
-	if (numToInsert > 0) {
-	    memcpy(nb->data + (size_t) first * st, tmp, (size_t) numToInsert * st);
-	}
-	memcpy(nb->data + (size_t) (first + numToInsert) * st,
-		b->data + (size_t) (first + numToDelete) * st,
-		(size_t) (n - first - numToDelete) * st);
-	nb->n = newn;
-	b->refCount++;			/* garder b pendant le remplacement */
-	ir.twoPtrValue.ptr1 = nb;
-	ir.twoPtrValue.ptr2 = NULL;
-	Tcl_StoreInternalRep(objPtr, &compactListType, &ir);	/* libère b */
-	ReleaseCompactBuf(b);
-    } else {
-	memmove(b->data + (size_t) (first + numToInsert) * st,
-		b->data + (size_t) (first + numToDelete) * st,
-		(size_t) (n - first - numToDelete) * st);
-	if (numToInsert > 0) {
-	    memcpy(b->data + (size_t) first * st, tmp, (size_t) numToInsert * st);
-	}
-	b->n = newn;
-    }
-    Tcl_Free(tmp);
-    if (objPtr->typePtr == &compactListType) {
-	CompactDropCache(objPtr);
-    }
-    TclInvalidateStringRep(objPtr);
-    return TCL_OK;
-}
-
-
-/* --- vues d'éléments --- */
-
-static Tcl_Obj *
-NewCompactElemObj(TclCompactBuf *b, size_t cell, int node)
-{
-    CompactElem *ce = (CompactElem *) Tcl_Alloc(sizeof(CompactElem));
-    Tcl_Obj *o = Tcl_NewObj();
-    Tcl_ObjInternalRep ir;
-
-    ce->b = b;
-    b->refCount++;
-    ce->cell = cell;
-    ce->node = node;
-    ce->cache = NULL;
-    ir.twoPtrValue.ptr1 = ce;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(o, &compactElemType, &ir);
-    TclInvalidateStringRep(o);
-    return o;
-}
-
-static void
-FreeCompactElem(Tcl_Obj *objPtr)
-{
-    CompactElem *ce = COMPACT_ELEM(objPtr);
-
-    if (ce->cache != NULL) {
-	Tcl_DecrRefCount(ce->cache);
-    }
-    ReleaseCompactBuf(ce->b);
-    Tcl_Free(ce);
-    objPtr->typePtr = NULL;
-}
-
-static void
-DupCompactElem(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
-{
-    CompactElem *src = COMPACT_ELEM(srcPtr);
-    CompactElem *ce = (CompactElem *) Tcl_Alloc(sizeof(CompactElem));
-    Tcl_ObjInternalRep ir;
-
-    *ce = *src;
-    ce->cache = NULL;
-    ce->b->refCount++;
-    ir.twoPtrValue.ptr1 = ce;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(dupPtr, &compactElemType, &ir);
-}
-
-static void
-UpdateStringOfCompactElem(Tcl_Obj *objPtr)
-{
-    CompactElem *ce = COMPACT_ELEM(objPtr);
-    Tcl_DString ds;
-
-    Tcl_DStringInit(&ds);
-    FormatNode(ce->b->lay->node, ce->node, ce->b->data + ce->cell, &ds);
-    Tcl_InitStringRep(objPtr, Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
-    Tcl_DStringFree(&ds);
-}
-
-static Tcl_Size
-CompactElemLength(Tcl_Obj *objPtr)
-{
-    CompactElem *ce = COMPACT_ELEM(objPtr);
-
-    return ce->b->lay->node[ce->node].nchild;
-}
-
-static int
-CompactElemChild(CompactElem *ce, Tcl_Size k)
-{
-    const CNode *nodes = ce->b->lay->node;
-    int j = ce->node + 1;
-    Tcl_Size c;
-
-    for (c = 0; c < k; c++) {
-	j += nodes[j].nsub;
-    }
-    return j;
-}
-
-static int
-CompactElemIndex(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Size index,
-	Tcl_Obj **elemPtr)
-{
-    CompactElem *ce = COMPACT_ELEM(objPtr);
-
-    (void) interp;
-    if (index < 0 || index >= ce->b->lay->node[ce->node].nchild) {
-	*elemPtr = NULL;
-	return TCL_OK;
-    }
-    *elemPtr = CompactPart(ce->b, ce->cell, CompactElemChild(ce, index));
-    return TCL_OK;
-}
-
-static int
-CompactElemGetElements(Tcl_Interp *interp, Tcl_Obj *objPtr,
-	Tcl_Size *objcPtr, Tcl_Obj ***objvPtr)
-{
-    CompactElem *ce = COMPACT_ELEM(objPtr);
-
-    if (ce->cache == NULL) {
-	Tcl_Size k, n = ce->b->lay->node[ce->node].nchild;
-
-	ce->cache = Tcl_NewListObj(n, NULL);
-	Tcl_IncrRefCount(ce->cache);
-	for (k = 0; k < n; k++) {
-	    Tcl_ListObjAppendElement(NULL, ce->cache,
-		    CompactPart(ce->b, ce->cell, CompactElemChild(ce, k)));
-	}
-    }
-    return Tcl_ListObjGetElements(interp, ce->cache, objcPtr, objvPtr);
-}
-
-/* Modifier une vue : elle devient une liste ordinaire. */
-static int
-CompactElemReplace(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Size first,
-	Tcl_Size numToDelete, Tcl_Size numToInsert, Tcl_Obj *const insertObjs[])
-{
-    Tcl_Obj **ev, *l;
-    Tcl_Size n;
-    int rc;
-
-    if (CompactElemGetElements(interp, objPtr, &n, &ev) != TCL_OK) {
-	return TCL_ERROR;
-    }
-    l = Tcl_NewListObj(n, ev);
-    Tcl_IncrRefCount(l);
-    rc = Tcl_ListObjReplace(interp, l, first, numToDelete, numToInsert,
-	    insertObjs);
-    if (rc == TCL_OK) {
-	Tcl_ListObjGetElements(NULL, l, &n, &ev);
-	Tcl_SetListObj(objPtr, n, ev);
-    }
-    Tcl_DecrRefCount(l);
-    return rc;
-}
-
-/* --- interface --- */
-
-int
-(TclIsCompact)(Tcl_Obj *v)
-{
-    return v != NULL && v->typePtr == &compactListType;
-}
-
-int
-(TclIsCompactElem)(Tcl_Obj *v)
-{
-    return v != NULL && v->typePtr == &compactElemType;
-}
-
-int
-TclCompactHolds(Tcl_Obj *v, const TclType *et, Tcl_Size *nPtr)
-{
-    if (v == NULL || v->typePtr != &compactListType
-	    || COMPACT_BUF(v)->et != et) {
-	return 0;
-    }
-    if (nPtr != NULL) {
-	*nPtr = COMPACT_BUF(v)->n;
-    }
-    return 1;
-}
-
-/*
- * Le champ idx d'une vue sur une case (produit en cases), s'il est un
- * nombre : lu dans la case, objet neuf (refcount 0) ; NULL sinon (pas une
- * vue, champ hors bornes, champ produit).
- */
-Tcl_Obj *
-TclCompactFieldNumber(Tcl_Obj *o, Tcl_Size idx)
-{
-    CompactElem *ce;
-    const CNode *nd;
-
-    if (o == NULL || o->typePtr != &compactElemType) {
-	return NULL;
-    }
-    ce = COMPACT_ELEM(o);
-    if (idx < 0 || idx >= ce->b->lay->node[ce->node].nchild) {
-	return NULL;
-    }
-    nd = &ce->b->lay->node[CompactElemChild(ce, idx)];
-    if (nd->kind == CN_PROD) {
-	return NULL;
-    }
-    return DecodeScalar(nd, ce->b->data + ce->cell + nd->off);
-}
-
-Tcl_Obj *
-TclCompactElement(Tcl_Obj *v, Tcl_Size i)
-{
-    Tcl_Obj *e = NULL;
-
-    if (v->typePtr == &compactViewType) {
-	CompactViewIndex(NULL, v, i, &e);	/* 24/11 : une vue */
-	return e;
-    }
-    CompactIndex(NULL, v, i, &e);
-    return e;
-}
-
-
-/*
- * Lecture directe d'une partie par chemin : l'élément idx, puis les champs
- * names[0..nnames-1] (des produits). Rend le contenu neuf (refcount 0) et
- * son type, ou NULL si le chemin ne se suit pas ici (le chemin ordinaire
- * dira l'erreur). *usedPtr : nombre de noms consommés (tous).
- */
-/* Le noeud (et son type) désigné par names dans une case du tampon b ;
- * -1 si le chemin ne se suit pas ici. */
-static int
-CompactWalkFrom(TclCompactBuf *b, int i, TclType *t, Tcl_Size nnames,
-	const char *const names[], TclType **tpPtr)
-{
-    Tcl_Size k;
-
-    for (k = 0; k < nnames; k++) {
-	const CNode *nd = &b->lay->node[i];
-	Tcl_Size f, c;
-	int j;
-
-	if (nd->kind != CN_PROD) {
-	    return -1;
-	}
-	if (nd->isList && t->kind == TCLT_LIST) {
-	    /* un rang écrit en chiffres ; le reste (end, i+1...) au chemin
-	     * ordinaire */
-	    const char *q = names[k];
-
-	    if (*q == '\0' || (q[0] == '0' && q[1] != '\0')) {
-		return -1;
-	    }
-	    for (f = 0; *q; q++) {
-		if (*q < '0' || *q > '9' || f > nd->nchild) {
-		    return -1;
-		}
-		f = f * 10 + (*q - '0');
-	    }
-	} else if (!nd->isList && t->kind == TCLT_PRODUCT) {
-	    f = TclTypeFieldIndex(t, names[k]);
-	} else {
-	    return -1;
-	}
-	if (f < 0 || f >= nd->nchild) {
-	    return -1;
-	}
-	for (j = i + 1, c = 0; c < f; c++) {
-	    j += b->lay->node[j].nsub;
-	}
-	i = j;
-	t = (t->kind == TCLT_LIST) ? t->elem : t->fields[f].type;
-    }
-    *tpPtr = t;
-    return i;
-}
-
-static int
-CompactWalk(TclCompactBuf *b, Tcl_Size nnames, const char *const names[],
-	TclType **tpPtr)
-{
-    return CompactWalkFrom(b, 0, b->et, nnames, names, tpPtr);
-}
-
-/*
- * Idem depuis une vue sur une case (une ligne d'une matrice, une matrice
- * d'un lot), vue typée vt : la partie names lue dans la case (contenu neuf,
- * refcount 0, et son type), ou NULL.
- */
-Tcl_Obj *
-TclCompactViewReadPath(Tcl_Obj *view, TclType *vt, Tcl_Size nnames,
-	const char *const names[], TclType **tpPtr)
-{
-    CompactElem *ce;
-    int i;
-
-    if (view == NULL || view->typePtr != &compactElemType || nnames < 1) {
-	return NULL;
-    }
-    ce = COMPACT_ELEM(view);
-    i = CompactWalkFrom(ce->b, ce->node, vt, nnames, names, tpPtr);
-    if (i < 0) {
-	return NULL;
-    }
-    return DecodeNode(ce->b->lay->node, &i, ce->b->data + ce->cell);
-}
-
-Tcl_Obj *
-TclCompactReadPath(Tcl_Obj *v, Tcl_Size idx, Tcl_Size nnames,
-	const char *const names[], TclType **tpPtr)
-{
-    TclCompactBuf *b;
-    int i;
-
-    if (v->typePtr != &compactListType) {
-	return NULL;
-    }
-    b = COMPACT_BUF(v);
-    if (idx < 0 || idx >= b->n
-	    || (i = CompactWalk(b, nnames, names, tpPtr)) < 0) {
-	return NULL;
-    }
-    return DecodeNode(b->lay->node, &i, b->data + (size_t) idx * b->stride);
-}
-
-/*
- * v18m : L(i.j...) numérique d'une liste en cases, le chemin gardé. La
- * marche dans la disposition (CompactWalk) ne dépend que de la disposition
- * et des noms : elle est gardée par fil, dans 64 cases choisies par
- * l'adresse de l'objet d'index (le littéral du bytecode), vérifiées par le
- * texte et par la disposition (tenue par la case, libérée à la sortie du
- * fil). Seul le rang, écrit en chiffres, est gardé tel quel ; il est revu
- * contre la longueur à chaque lecture.
- */
-
-#define CPATH_SLOTS 64
-#define CPATH_TEXT 40
-
-typedef struct CPathEntry {
-    Tcl_Obj *key;		/* sans référence : vérifiée par le texte */
-    TclCompactLayout *lay;	/* tenue */
-    TclType *tp;		/* le type de la partie */
-    Tcl_Size len, idx;
-    int node;
-    char text[CPATH_TEXT];
-} CPathEntry;
-
-typedef struct CPathCache {
-    int init;
-    CPathEntry e[CPATH_SLOTS];
-} CPathCache;
-
-static Tcl_ThreadDataKey cpathKey;
-#ifdef SELF_TLS
-static SELF_TLS CPathCache *cpathTls = NULL;	/* (sans Tcl_GetThreadData) */
-#endif
-
-static void
-CPathExit(TCL_UNUSED(void *))
-{
-    CPathCache *c = (CPathCache *) Tcl_GetThreadData(&cpathKey,
-	    sizeof(CPathCache));
-    int k;
-
-    for (k = 0; k < CPATH_SLOTS; k++) {
-	TclCompactLayoutRelease(c->e[k].lay);
-	c->e[k].lay = NULL;
-	c->e[k].key = NULL;
-    }
-#ifdef SELF_TLS
-    cpathTls = NULL;
-#endif
-}
-
-static CPathCache *
-CPathGet(void)
-{
-    CPathCache *c;
-
-#ifdef SELF_TLS
-    if (cpathTls != NULL) {
-	return cpathTls;
-    }
-#endif
-    c = (CPathCache *) Tcl_GetThreadData(&cpathKey, sizeof(CPathCache));
-    if (!c->init) {
-	c->init = 1;
-	Tcl_CreateThreadExitHandler(CPathExit, NULL);
-    }
-#ifdef SELF_TLS
-    cpathTls = c;
-#endif
-    return c;
-}
-
-#define CPATH_SLOT(key) \
-    ((int) (((uintptr_t) (key) >> 4) % CPATH_SLOTS))
-
-/* la partie, si le chemin de key est gardé pour la disposition de v ;
- * sinon NULL (l'appelant fait la lecture ordinaire puis TclCompactPathKeep) */
-Tcl_Obj *
-TclCompactReadKept(Tcl_Obj *v, Tcl_Obj *key, TclType **tpPtr)
-{
-    CPathCache *c;
-    CPathEntry *e;
-    TclCompactBuf *b;
-    Tcl_Size len;
-    const char *t;
-    const CNode *nd;
-
-    if (v->typePtr != &compactListType) {
-	return NULL;
-    }
-    b = COMPACT_BUF(v);
-    c = CPathGet();
-    e = &c->e[CPATH_SLOT(key)];
-    if (e->key != key || e->lay != b->lay || e->idx >= b->n) {
-	return NULL;
-    }
-    t = Tcl_GetStringFromObj(key, &len);
-    if (len != e->len || memcmp(t, e->text, (size_t) len) != 0) {
-	return NULL;
-    }
-    nd = &b->lay->node[e->node];
-    *tpPtr = e->tp;
-    return DecodeScalar(nd, b->data + (size_t) e->idx * b->stride + nd->off);
-}
-
-/* garde le chemin key (rang idx écrit en chiffres, puis names) pour la
- * disposition de v, si la partie est un scalaire */
-void
-TclCompactPathKeep(Tcl_Obj *v, Tcl_Obj *key, Tcl_Size idx, Tcl_Size nnames,
-	const char *const names[])
-{
-    CPathCache *c;
-    CPathEntry *e;
-    TclCompactBuf *b;
-    TclType *tp;
-    Tcl_Size len;
-    const char *t;
-    int i;
-
-    if (v->typePtr != &compactListType) {
-	return;
-    }
-    b = COMPACT_BUF(v);
-    t = Tcl_GetStringFromObj(key, &len);
-    if (len >= CPATH_TEXT || (i = CompactWalk(b, nnames, names, &tp)) < 0
-	    || b->lay->node[i].kind == CN_PROD) {
-	return;
-    }
-    c = CPathGet();
-    e = &c->e[CPATH_SLOT(key)];
-    if (e->lay != b->lay) {
-	TclCompactLayoutRelease(e->lay);
-	e->lay = b->lay;
-	e->lay->refCount++;
-    }
-    e->key = key;
-    e->tp = tp;
-    e->idx = idx;
-    e->node = i;
-    e->len = len;
-    memcpy(e->text, t, (size_t) len);
-}
-
-/*
- * v18m : le programme en ligne droite d'un corps-expression (tclTypes.c,
- * TclTypedProcStraight) lit des nombres dans des cases et écrit le résultat
- * dans des cases neuves, sans objet entre les deux.
- */
-
-/* le décalage dans la case de l'élément de type et de la partie names,
- * si c'est un scalaire ; *isFlt, *size : sa sorte. 0 : pas une partie
- * scalaire de la disposition. */
-int
-TclCompactLeafOff(TclType *et, Tcl_Size nnames, const char *const names[],
-	size_t *offPtr, int *isFlt, int *sizePtr)
-{
-    TclCompactLayout *lay = TclCompactLayoutOf(et);
-    TclCompactBuf tmp;
-    TclType *t;
-    int i;
-
-    if (lay == NULL) {
-	return 0;
-    }
-    memset(&tmp, 0, sizeof(tmp));
-    tmp.lay = lay;
-    tmp.et = et;
-    i = CompactWalkFrom(&tmp, 0, et, nnames, names, &t);
-    if (i < 0 || lay->node[i].kind == CN_PROD) {
-	return 0;
-    }
-    *offPtr = lay->node[i].off;
-    *isFlt = (lay->node[i].kind == CN_FLT);
-    *sizePtr = lay->node[i].size;
-    return 1;
-}
-
-/* les cases de v, si v est une liste en cases de la disposition lay */
-int
-TclCompactCellsOf(Tcl_Obj *v, const TclCompactLayout *lay,
-	const unsigned char **dataPtr, Tcl_Size *nPtr, size_t *stridePtr)
-{
-    TclCompactBuf *b;
-
-    if (v == NULL || v->typePtr != &compactListType) {
-	return 0;
-    }
-    b = COMPACT_BUF(v);
-    if (b->lay != lay) {
-	return 0;
-    }
-    *dataPtr = b->data;
-    *nPtr = b->n;
-    *stridePtr = b->stride;
-    return 1;
-}
-
-/* le nombre de parties scalaires d'un élément de type et, si elles sont
- * toutes des flottants ; -1 sinon */
-Tcl_Size
-TclCompactFloatLeaves(TclType *et)
-{
-    TclCompactLayout *lay = TclCompactLayoutOf(et);
-    Tcl_Size k = 0;
-    int i;
-
-    if (lay == NULL) {
-	return -1;
-    }
-    for (i = 0; i < lay->nnodes; i++) {
-	if (lay->node[i].kind == CN_PROD) {
-	    continue;
-	}
-	if (lay->node[i].kind != CN_FLT) {
-	    return -1;
-	}
-	k++;
-    }
-    return k;
-}
-
-/* une valeur du type liste tp (en cases), de n éléments, dont les parties
- * scalaires sont leaves (dans l'ordre de la disposition, élément par
- * élément) ; NULL si l'élément n'est pas fait que de flottants */
-Tcl_Obj *
-TclCompactNewDoubles(Tcl_Interp *interp, TclType *tp, const double *leaves,
-	Tcl_Size n)
-{
-    TclCompactLayout *lay;
-    TclCompactBuf *b;
-    Tcl_ObjInternalRep ir;
-    Tcl_Obj *v;
-    Tcl_Size k, m = 0;
-    int i;
-
-    if (tp->kind != TCLT_LIST || tp->elem == NULL
-	    || TclCompactFloatLeaves(tp->elem) < 0
-	    || (lay = TclCompactLayoutOf(tp->elem)) == NULL) {
-	return NULL;
-    }
-    b = NewCompactBuf(tp->elem, lay, n);
-    for (k = 0; k < n; k++) {
-	unsigned char *cell = b->data + (size_t) k * lay->size;
-
-	for (i = 0; i < lay->nnodes; i++) {
-	    const CNode *nd = &lay->node[i];
-
-	    if (nd->kind == CN_PROD) {
-		continue;
-	    }
-	    if (nd->size == 4) {
-		float f = (float) leaves[m++];
-
-		memcpy(cell + nd->off, &f, 4);
-	    } else {
-		memcpy(cell + nd->off, &leaves[m++], 8);
-	    }
-	}
-    }
-    b->n = n;
-    b->norm = tp->compactWanted || tp->elem->compactWanted;
-    v = Tcl_NewObj();
-    ir.twoPtrValue.ptr1 = b;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(v, &compactListType, &ir);
-    TclInvalidateStringRep(v);
-    return TclNewAnnotatedOwn(v, TypeRefObj(interp, tp, -1));
-}
-
-/*
- * L(idx.names...) = value écrit sur place dans la case, quand la partie
- * est un scalaire et que rien d'autre ne voit ces cases : V non partagé,
- * son tampon non plus (ni copie, ni vue vivante). value doit être un nombre
- * nu que le type de la partie accepte, et (sauf type {-compact}) sous sa
- * forme canonique. 1 : écrit (chaîne de V invalidée) ; 0 : rien n'a changé,
- * le chemin ordinaire s'en charge.
- */
-int
-TclCompactWriteScalar(Tcl_Obj *v, Tcl_Size idx, Tcl_Size nnames,
-	const char *const names[], Tcl_Obj *value)
-{
-    TclCompactBuf *b;
-    TclType *t;
-    const CNode *nd;
-    unsigned char tmp[8];
-    int i;
-
-    if (v->typePtr != &compactListType || Tcl_IsShared(v)
-	    || TclIsAnnotated(value)) {
-	return 0;
-    }
-    b = COMPACT_BUF(v);
-    if (idx < 0 || idx >= b->n
-	    || (i = CompactWalk(b, nnames, names, &t)) < 0) {
-	return 0;
-    }
-    nd = &b->lay->node[i];
-    if (nd->kind == CN_PROD
-	    || TclTypeValidate(NULL, t, value, -1, NULL) != TCL_OK) {
-	return 0;
-    }
-    if (b->refCount > 1) {
-	CompactDropCache(v);		/* ses vues tiennent le tampon */
-	if (b->refCount > 1) {
-	    return 0;
-	}
-    }
-    if (!EncodeScalar(nd, value, tmp, b->norm)) {
-	return 0;
-    }
-    memcpy(b->data + (size_t) idx * b->stride + nd->off, tmp,
-	    (size_t) nd->size);
-    CompactDropCache(v);
-    TclInvalidateStringRep(v);
-    return 1;
-}
-
-/*
- * type repeat L N valeur (v17t) : une liste L de n fois la valeur, rangée
- * en cases sans liste intermédiaire : la valeur codée une fois, sa case
- * recopiée par blocs qui doublent (un octet : memset). NULL si L n'a pas
- * de forme en cases (ou la valeur ne s'y code pas) : l'appelant fait une
- * liste d'objets.
- */
-Tcl_Obj *
-TclCompactRepeat(TclType *ltp, Tcl_Obj *value, Tcl_Size n)
-{
-    TclCompactLayout *lay;
-    TclCompactBuf *b;
-    Tcl_Obj *v;
-    Tcl_ObjInternalRep ir;
-    size_t es, done, total;
-    int wanted;
-
-    if (ltp == NULL || ltp->kind != TCLT_LIST || ltp->elem == NULL || n <= 0) {
-	return NULL;
-    }
-    /* toujours en cases quand l'élément en a une forme (une création en
-     * masse : comme les résultats de type map) */
-    wanted = ltp->compactWanted || ltp->elem->compactWanted;
-    if ((lay = TclCompactLayoutOf(ltp->elem)) == NULL
-	    || (value->typePtr == &annotatedObjType
-		&& TclAnnotNotes(value) != NULL)) {
-	return NULL;
-    }
-    b = NewCompactBuf(ltp->elem, lay, n);
-    b->norm = wanted || !compactOn ? 1 : 0;
-    if (EncodeNode(lay->node, 0, value, b->data, b->norm) < 0) {
-	ReleaseCompactBuf(b);
-	return NULL;
-    }
-    es = (size_t) lay->size;
-    total = (size_t) n * es;
-    if (es == 1) {
-	memset(b->data + 1, b->data[0], total - 1);
-    } else {
-	for (done = es; done < total; ) {
-	    size_t c = (done < total - done) ? done : total - done;
-
-	    memcpy(b->data + done, b->data, c);
-	    done += c;
-	}
-    }
-    b->n = n;
-    v = Tcl_NewObj();
-    ir.twoPtrValue.ptr1 = b;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(v, &compactListType, &ir);
-    TclInvalidateStringRep(v);
-    return v;
-}
-
-/*
- * Recopie l'élément idx (déjà écrit) dans count positions first, first+step...
- * (une tranche remplie d'une même valeur : vérifiée et codée une fois).
- * 1 si fait ; 0 si le tampon n'est pas à v seul (rien n'est écrit).
- */
-int
-TclCompactFillFrom(Tcl_Obj *v, Tcl_Size idx, Tcl_Size first, Tcl_Size count,
-	Tcl_Size step)
-{
-    TclCompactBuf *b;
-    const unsigned char *src;
-    size_t es;
-    Tcl_Size k, i;
-
-    if (v->typePtr != &compactListType || Tcl_IsShared(v)) {
-	return 0;
-    }
-    b = COMPACT_BUF(v);
-    if (b->refCount > 1 || idx < 0 || idx >= b->n || count < 0
-	    || (count > 0 && (first < 0 || first >= b->n
-		|| first + (count - 1) * step < 0
-		|| first + (count - 1) * step >= b->n))) {
-	return 0;
-    }
-    es = (size_t) b->stride;
-    src = b->data + (size_t) idx * es;
-    if (es == 1) {
-	unsigned char c = *src;
-
-	for (k = 0, i = first; k < count; k++, i += step) {
-	    b->data[i] = c;
-	}
-    } else {
-	for (k = 0, i = first; k < count; k++, i += step) {
-	    if (i != idx) {
-		memcpy(b->data + (size_t) i * es, src, es);
-	    }
-	}
-    }
-    CompactDropCache(v);
-    TclInvalidateStringRep(v);
-    return 1;
-}
-
-/* Contenu compact (objet neuf) d'une liste list.T, ou NULL. */
-Tcl_Obj *
-TclCompactFrom(TclType *ltp, Tcl_Obj *content)
-{
-    TclCompactLayout *lay;
-    TclCompactBuf *b;
-    Tcl_Obj **ev, *v;
-    Tcl_Size n, k;
-    Tcl_ObjInternalRep ir;
-
-    int wanted;
-
-    if (ltp == NULL || ltp->kind != TCLT_LIST || ltp->elem == NULL) {
-	return NULL;
-    }
-    /* type def {-compact}L (la liste) ou {-compact}P (son élément) */
-    wanted = ltp->compactWanted || ltp->elem->compactWanted;
-    if (!(compactOn || wanted) || content->typePtr == &compactListType
-	    || (lay = TclCompactLayoutOf(ltp->elem)) == NULL
-	    || Tcl_ListObjGetElements(NULL, content, &n, &ev) != TCL_OK) {
-	return NULL;
-    }
-    for (k = 0; k < n; k++) {
-	if (k > 0 && ev[k] == ev[k - 1]) {
-	    continue;
-	}
-	if (ev[k]->typePtr == &annotatedObjType && TclAnnotNotes(ev[k]) != NULL) {
-	    return NULL;		/* v17a : un élément noté garde ses notes */
-	}
-    }
-    b = NewCompactBuf(ltp->elem, lay, n);
-    b->norm = wanted;
-    {
-	/* 24/11 : un scalaire qui est le même objet que le précédent
-	 * (lrepeat) : sa case recopiée, sans le reconvertir */
-	int scalar = (lay->nnodes == 1 && (lay->node[0].kind == CN_INT
-		|| lay->node[0].kind == CN_UINT || lay->node[0].kind == CN_FLT));
-
-	size_t es = (size_t) lay->size;
-
-	for (k = 0; k < n; ) {
-	    unsigned char *cell = b->data + (size_t) k * es;
-	    Tcl_Size r = 1;
-
-	    if (EncodeNode(lay->node, 0, ev[k], cell, b->norm) < 0) {
-		ReleaseCompactBuf(b);
-		return NULL;
-	    }
-	    if (scalar) {
-		/* la suite du même objet : la case recopiée par blocs qui
-		 * doublent (un octet : memset) */
-		while (k + r < n && ev[k + r] == ev[k]) {
-		    r++;
-		}
-		if (r > 1) {
-		    if (es == 1) {
-			memset(cell + 1, cell[0], (size_t) (r - 1));
-		    } else {
-			size_t done = es, total = (size_t) r * es;
-
-			while (done < total) {
-			    size_t c = (done < total - done) ? done
-				    : total - done;
-
-			    memcpy(cell + done, cell, c);
-			    done += c;
-			}
-		    }
-		}
-	    }
-	    k += r;
-	}
-    }
-    b->n = n;
-    v = Tcl_NewObj();
-    ir.twoPtrValue.ptr1 = b;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(v, &compactListType, &ir);
-    TclInvalidateStringRep(v);		/* Tcl_NewObj a mis "" */
-    if (content->bytes != NULL && !b->norm) {
-	Tcl_InitStringRep(v, content->bytes, content->length);	/* EIAS */
-    }
-    return v;
-}
-
-/*
- * Pour les codecs binaires en C (type binary encode / decode) : la
- * disposition à plat des cases d'un type élément (ses scalaires en préordre :
- * décalage, taille, flottant ou non) et l'accès aux cases.
- */
-int
-TclCompactFlat(TclType *et, size_t *stridePtr, int max, size_t off[],
-	int size[], int isFloat[])
-{
-    TclCompactLayout *lay = TclCompactLayoutOf(et);
-    int i, k = 0;
-
-    if (lay == NULL) {
-	return -1;
-    }
-    for (i = 0; i < lay->nnodes; i++) {
-	const CNode *nd = &lay->node[i];
-
-	if (nd->kind == CN_PROD) {
-	    continue;
-	}
-	if (k >= max) {
-	    return -1;
-	}
-	off[k] = nd->off;
-	size[k] = nd->size;
-	isFloat[k] = (nd->kind == CN_FLT);
-	k++;
-    }
-    *stridePtr = lay->size;
-    return k;
-}
-
-/* v18m : le nombre de feuilles à plat d'un type élément, -1 sans cases */
-int
-TclCompactLeafCount(TclType *et)
-{
-    TclCompactLayout *lay = TclCompactLayoutOf(et);
-    int i, k = 0;
-
-    if (lay == NULL) {
-	return -1;
-    }
-    for (i = 0; i < lay->nnodes; i++) {
-	if (lay->node[i].kind != CN_PROD) {
-	    k++;
-	}
-    }
-    return k;
-}
-
-/* Les cases de V si V est une liste compacte d'éléments et, sinon NULL. */
-const unsigned char *
-TclCompactData(Tcl_Obj *v, const TclType *et, Tcl_Size *nPtr)
-{
-    if (v == NULL || v->typePtr != &compactListType
-	    || COMPACT_BUF(v)->et != et) {
-	return NULL;
-    }
-    *nPtr = COMPACT_BUF(v)->n;
-    return COMPACT_BUF(v)->data;
-}
-
-/*
- * Une liste compacte neuve (refcount 0) de n cases à zéro, à remplir par
- * *dataPtr, pour une liste du type ltp qui serait de toute façon en cases
- * (type ou élément {-compact}, ou forme compacte partout). NULL sinon.
- */
-Tcl_Obj *
-TclCompactNew(TclType *ltp, Tcl_Size n, unsigned char **dataPtr)
-{
-    TclCompactLayout *lay;
-    TclCompactBuf *b;
-    Tcl_Obj *v;
-    Tcl_ObjInternalRep ir;
-    int wanted;
-
-    if (ltp == NULL || ltp->kind != TCLT_LIST || ltp->elem == NULL || n < 0) {
-	return NULL;
-    }
-    /* toujours en cases quand l'élément en a une forme (une création en
-     * masse : comme les résultats de type map) */
-    wanted = ltp->compactWanted || ltp->elem->compactWanted;
-    if ((lay = TclCompactLayoutOf(ltp->elem)) == NULL) {
-	return NULL;
-    }
-    b = NewCompactBuf(ltp->elem, lay, n);
-    b->norm = wanted;
-    b->n = n;
-    v = Tcl_NewObj();
-    ir.twoPtrValue.ptr1 = b;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(v, &compactListType, &ir);
-    TclInvalidateStringRep(v);		/* chaîne recalculée depuis les cases */
-    *dataPtr = b->data;
-    return v;
-}
-
-
-/*
- * 24/11 : vue à pas. Une tranche b(a:b:c) ou une colonne P(*.x) d'une liste
- * en cases de scalaires : la base (comptée), le début, le pas, le nombre et
- * le scalaire lu (genre, taille). Pas de copie ; une valeur Tcl comme une
- * autre (liste abstraite, immuable : la base partagée est copiée avant
- * toute écriture, b->refCount > 1). Lue directement par les commandes de
- * masse (TclCompactScalarInfo) ; ailleurs, élément par élément.
- */
-typedef struct CompactView {
-    TclCompactBuf *base;
-    size_t off;			/* octets depuis base->data */
-    size_t stride;
-    Tcl_Size n;
-    CNode node;			/* le scalaire (off 0) */
-    Tcl_Obj *list;		/* les éléments, faits à la demande */
-} CompactView;
-
-#define COMPACT_VIEW(o) ((CompactView *) (o)->internalRep.twoPtrValue.ptr1)
-
-static Tcl_Obj *
-NewCompactView(TclCompactBuf *b, size_t off, size_t stride, Tcl_Size n,
-	const CNode *nd)
-{
-    CompactView *cv = (CompactView *) Tcl_Alloc(sizeof(CompactView));
-    Tcl_Obj *o = Tcl_NewObj();
-    Tcl_ObjInternalRep ir;
-
-    cv->base = b;
-    b->refCount++;
-    cv->off = off;
-    cv->stride = stride;
-    cv->n = n;
-    cv->node = *nd;
-    cv->node.off = 0;
-    cv->list = NULL;
-    ir.twoPtrValue.ptr1 = cv;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(o, &compactViewType, &ir);
-    TclInvalidateStringRep(o);
-    return o;
-}
-
-static void
-FreeCompactView(Tcl_Obj *objPtr)
-{
-    CompactView *cv = COMPACT_VIEW(objPtr);
-
-    if (cv->list != NULL) {
-	Tcl_DecrRefCount(cv->list);
-    }
-    ReleaseCompactBuf(cv->base);
-    Tcl_Free(cv);
-    objPtr->typePtr = NULL;
-}
-
-static void
-DupCompactView(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
-{
-    CompactView *cv = COMPACT_VIEW(srcPtr), *nv;
-    Tcl_ObjInternalRep ir;
-
-    nv = (CompactView *) Tcl_Alloc(sizeof(CompactView));
-    *nv = *cv;
-    nv->list = NULL;
-    nv->base->refCount++;
-    ir.twoPtrValue.ptr1 = nv;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(dupPtr, &compactViewType, &ir);
-}
-
-static Tcl_Obj *
-CompactViewElem(const CompactView *cv, Tcl_Size i)
-{
-    return DecodeScalar(&cv->node,
-	    cv->base->data + cv->off + (size_t) i * cv->stride);
-}
-
-static void
-UpdateStringOfCompactView(Tcl_Obj *objPtr)
-{
-    CompactView *cv = COMPACT_VIEW(objPtr);
-    Tcl_DString ds;
-    Tcl_Size i;
-
-    Tcl_DStringInit(&ds);
-    for (i = 0; i < cv->n; i++) {
-	Tcl_Obj *e = CompactViewElem(cv, i);
-
-	Tcl_DStringAppendElement(&ds, Tcl_GetString(e));
-	TclDiscard(e);
-    }
-    TclInitStringRep(objPtr, Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
-    Tcl_DStringFree(&ds);
-}
-
-static Tcl_Size
-CompactViewLength(Tcl_Obj *objPtr)
-{
-    return COMPACT_VIEW(objPtr)->n;
-}
-
-static int
-CompactViewIndex(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Size index,
-	Tcl_Obj **elemPtr)
-{
-    CompactView *cv = COMPACT_VIEW(objPtr);
-
-    (void) interp;
-    *elemPtr = (index < 0 || index >= cv->n) ? NULL
-	    : CompactViewElem(cv, index);
-    return TCL_OK;
-}
-
-static int
-CompactViewGetElements(Tcl_Interp *interp, Tcl_Obj *objPtr,
-	Tcl_Size *objcPtr, Tcl_Obj ***objvPtr)
-{
-    CompactView *cv = COMPACT_VIEW(objPtr);
-
-    if (cv->list == NULL) {
-	Tcl_Size i;
-
-	cv->list = Tcl_NewListObj(cv->n, NULL);
-	Tcl_IncrRefCount(cv->list);
-	for (i = 0; i < cv->n; i++) {
-	    Tcl_ListObjAppendElement(NULL, cv->list, CompactViewElem(cv, i));
-	}
-    }
-    return Tcl_ListObjGetElements(interp, cv->list, objcPtr, objvPtr);
-}
-
-/* une vue sur V (liste en cases de scalaires, ou vue) : les éléments
- * first, first+step... (count), step >= 1 */
-Tcl_Obj *
-TclCompactViewNew(Tcl_Obj *v, Tcl_Size first, Tcl_Size step, Tcl_Size count)
-{
-    if (step < 1 || count < 0 || first < 0) {
-	return NULL;
-    }
-    if (v->typePtr == &compactViewType) {
-	CompactView *cv = COMPACT_VIEW(v);
-
-	if (count > 0 && first + (count - 1) * step >= cv->n) {
-	    return NULL;
-	}
-	return NewCompactView(cv->base, cv->off + (size_t) first * cv->stride,
-		cv->stride * (size_t) step, count, &cv->node);
-    }
-    if (v->typePtr == &compactListType) {
-	TclCompactBuf *b = COMPACT_BUF(v);
-	const CNode *nd = &b->lay->node[0];
-
-	if (nd->kind == CN_PROD
-		|| (count > 0 && first + (count - 1) * step >= b->n)) {
-	    return NULL;
-	}
-	return NewCompactView(b, nd->off + (size_t) first * b->stride,
-		b->stride * (size_t) step, count, nd);
-    }
-    return NULL;
-}
-
-/* 24/11 : le tampon d'une liste en cases de scalaires, à elle seule, prêt
- * à être écrit (cache des éléments et texte jetés) ; 0 si une vue ou une
- * copie le partage */
-int
-TclCompactScalarWritable(Tcl_Obj *v)
-{
-    TclCompactBuf *b;
-
-    if (v->typePtr != &compactListType || Tcl_IsShared(v)) {
-	return 0;
-    }
-    b = COMPACT_BUF(v);
-    if (b->lay->node[0].kind == CN_PROD) {
-	return 0;
-    }
-    CompactDropCache(v);
-    if (b->refCount > 1) {
-	return 0;
-    }
-    TclInvalidateStringRep(v);
-    return 1;
-}
-
-int
-TclIsCompactView(Tcl_Obj *v)
-{
-    return v != NULL && v->typePtr == &compactViewType;
-}
-
-/*
- * 24/11 : une vue à pas sur une liste d'objets (le « résumé » d'une liste
- * éparpillée) : la liste de base, tenue par une copie privée qui partage son
- * stockage (TclListObjCopy, sans toucher les éléments), un début, un pas et
- * un nombre. Une tranche d'une liste d'objets se fait ainsi en O(1), sans
- * compter ni décompter chaque élément ; les commandes de masse (type map)
- * lisent directement base[début + i * pas]. Ailleurs : élément par élément
- * (lindex, llength), ou la liste faite une fois à la demande. Immuable,
- * comme la vue en cases : le stockage partagé n'est jamais modifié sur
- * place (son compte est > 1).
- */
-typedef struct ObjView {
-    Tcl_Obj *base;		/* copie privée, stockage partagé */
-    Tcl_Size off, stride, n;
-    Tcl_Obj *list;		/* les éléments, faits à la demande */
-} ObjView;
-
-#define OBJ_VIEW(o) ((ObjView *) (o)->internalRep.twoPtrValue.ptr1)
-
-static Tcl_Obj *const *
-ObjViewElems(const ObjView *ov)
-{
-    Tcl_Size n;
-    Tcl_Obj **ev;
-
-    if (TclListObjGetElements(NULL, ov->base, &n, &ev) != TCL_OK) {
-	return NULL;			/* (ne se produit pas : une liste) */
-    }
-    return ev + ov->off;
-}
-
-static Tcl_Obj *
-NewObjView(Tcl_Obj *base, Tcl_Size off, Tcl_Size stride, Tcl_Size n)
-{
-    ObjView *ov = (ObjView *) Tcl_Alloc(sizeof(ObjView));
-    Tcl_Obj *o = Tcl_NewObj();
-    Tcl_ObjInternalRep ir;
-
-    ov->base = base;
-    Tcl_IncrRefCount(base);
-    ov->off = off;
-    ov->stride = stride;
-    ov->n = n;
-    ov->list = NULL;
-    ir.twoPtrValue.ptr1 = ov;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(o, &objViewType, &ir);
-    TclInvalidateStringRep(o);
-    return o;
-}
-
-static void
-FreeObjView(Tcl_Obj *objPtr)
-{
-    ObjView *ov = OBJ_VIEW(objPtr);
-
-    if (ov->list != NULL) {
-	Tcl_DecrRefCount(ov->list);
-    }
-    Tcl_DecrRefCount(ov->base);
-    Tcl_Free(ov);
-    objPtr->typePtr = NULL;
-}
-
-static void
-DupObjView(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
-{
-    ObjView *ov = OBJ_VIEW(srcPtr), *nv;
-    Tcl_ObjInternalRep ir;
-
-    nv = (ObjView *) Tcl_Alloc(sizeof(ObjView));
-    *nv = *ov;
-    nv->list = NULL;
-    Tcl_IncrRefCount(nv->base);
-    ir.twoPtrValue.ptr1 = nv;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(dupPtr, &objViewType, &ir);
-}
-
-static void
-UpdateStringOfObjView(Tcl_Obj *objPtr)
-{
-    ObjView *ov = OBJ_VIEW(objPtr);
-    Tcl_Obj *const *ev = ObjViewElems(ov);
-    Tcl_DString ds;
-    Tcl_Size i;
-
-    Tcl_DStringInit(&ds);
-    for (i = 0; i < ov->n; i++) {
-	Tcl_DStringAppendElement(&ds, Tcl_GetString(ev[i * ov->stride]));
-    }
-    TclInitStringRep(objPtr, Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
-    Tcl_DStringFree(&ds);
-}
-
-static Tcl_Size
-ObjViewLength(Tcl_Obj *objPtr)
-{
-    return OBJ_VIEW(objPtr)->n;
-}
-
-static int
-ObjViewIndex(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Size index,
-	Tcl_Obj **elemPtr)
-{
-    ObjView *ov = OBJ_VIEW(objPtr);
-
-    (void) interp;
-    *elemPtr = (index < 0 || index >= ov->n) ? NULL
-	    : ObjViewElems(ov)[index * ov->stride];
-    return TCL_OK;
-}
-
-static int
-ObjViewGetElements(Tcl_Interp *interp, Tcl_Obj *objPtr,
-	Tcl_Size *objcPtr, Tcl_Obj ***objvPtr)
-{
-    ObjView *ov = OBJ_VIEW(objPtr);
-
-    if (ov->list == NULL) {
-	Tcl_Obj *const *ev = ObjViewElems(ov);
-	Tcl_Obj **sel;
-	Tcl_Size i;
-
-	if (ov->stride == 1) {
-	    ov->list = Tcl_NewListObj(ov->n, ev);
-	} else {
-	    sel = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *)
-		    * (size_t) (ov->n ? ov->n : 1));
-	    for (i = 0; i < ov->n; i++) {
-		sel[i] = ev[i * ov->stride];
-	    }
-	    ov->list = Tcl_NewListObj(ov->n, sel);
-	    Tcl_Free(sel);
-	}
-	Tcl_IncrRefCount(ov->list);
-    }
-    return Tcl_ListObjGetElements(interp, ov->list, objcPtr, objvPtr);
-}
-
-/* une vue sur V (liste d'objets, ou vue d'objets) : les éléments first,
- * first+step... (count), step >= 1 ; NULL sinon */
-Tcl_Obj *
-TclObjViewNew(Tcl_Obj *v, Tcl_Size first, Tcl_Size step, Tcl_Size count)
-{
-    Tcl_Obj *base;
-    Tcl_Size n;
-
-    if (step < 1 || count < 0 || first < 0) {
-	return NULL;
-    }
-    if (v->typePtr == &objViewType) {
-	ObjView *ov = OBJ_VIEW(v);
-
-	if (count > 0 && first + (count - 1) * step >= ov->n) {
-	    return NULL;
-	}
-	return NewObjView(ov->base, ov->off + first * ov->stride,
-		ov->stride * step, count);
-    }
-    if (!TclHasInternalRep(v, &tclListType)) {
-	return NULL;
-    }
-    if (TclListObjLength(NULL, v, &n) != TCL_OK
-	    || (count > 0 && first + (count - 1) * step >= n)) {
-	return NULL;
-    }
-    base = TclListObjCopy(NULL, v);
-    if (base == NULL) {
-	return NULL;
-    }
-    return NewObjView(base, first, step, count);
-}
-
-/* les éléments d'une vue d'objets : *elemsPtr[i * *stridePtr], i < *nPtr ;
- * *basePtr tient le stockage (à garder compté pendant l'usage) */
-int
-TclObjViewInfo(Tcl_Obj *v, Tcl_Obj **basePtr, Tcl_Obj *const **elemsPtr,
-	Tcl_Size *nPtr, Tcl_Size *stridePtr)
-{
-    ObjView *ov;
-
-    if (v == NULL || v->typePtr != &objViewType) {
-	return 0;
-    }
-    ov = OBJ_VIEW(v);
-    *basePtr = ov->base;
-    *elemsPtr = ObjViewElems(ov);
-    *nPtr = ov->n;
-    *stridePtr = ov->stride;
-    return *elemsPtr != NULL;
-}
-
-int
-TclIsObjView(Tcl_Obj *v)
-{
-    return v != NULL && v->typePtr == &objViewType;
-}
-
-/* 23/11 : une liste en cases de scalaires : ses cases, leur pas, le genre
- * (0 entier signé, 1 non signé, 2 flottant) et la taille d'un scalaire. */
-int
-TclCompactScalarInfo(Tcl_Obj *v, Tcl_Size *nPtr, const unsigned char **dataPtr,
-	size_t *stridePtr, int *kindPtr, int *sizePtr)
-{
-    TclCompactBuf *b;
-    const CNode *nd;
-
-    if (v != NULL && v->typePtr == &compactViewType) {
-	CompactView *cv = COMPACT_VIEW(v);
-
-	*nPtr = cv->n;
-	*dataPtr = cv->base->data + cv->off;
-	*stridePtr = cv->stride;
-	nd = &cv->node;
-	*kindPtr = (nd->kind == CN_INT) ? 0 : (nd->kind == CN_UINT) ? 1 : 2;
-	*sizePtr = nd->size;
-	return 1;
-    }
-    if (v == NULL || v->typePtr != &compactListType) {
-	return 0;
-    }
-    b = COMPACT_BUF(v);
-    nd = &b->lay->node[0];
-    if (nd->kind == CN_PROD) {
-	return 0;
-    }
-    *nPtr = b->n;
-    *dataPtr = b->data + nd->off;
-    *stridePtr = b->stride;
-    *kindPtr = (nd->kind == CN_INT) ? 0 : (nd->kind == CN_UINT) ? 1 : 2;
-    *sizePtr = nd->size;
-    return 1;
-}
-
-/*
- * 23/11 : la colonne du champ F (scalaire) d'une liste en cases de
- * produits : une liste en cases neuve de type LT (list.T du champ), copiée
- * case à case. NULL si ce n'est pas possible ici.
- */
-Tcl_Obj *
-TclCompactFieldColumn(Tcl_Obj *v, Tcl_Size f, TclType *lt)
-{
-    TclCompactBuf *b;
-    const CNode *root, *nd;
-    Tcl_Obj *col;
-    unsigned char *dst;
-    const unsigned char *src;
-    Tcl_Size k, i, n;
-    int idx;
-
-    if (v == NULL || v->typePtr != &compactListType || lt == NULL) {
-	return NULL;
-    }
-    b = COMPACT_BUF(v);
-    root = &b->lay->node[0];
-    if (root->kind != CN_PROD || root->isList || f < 0 || f >= root->nchild) {
-	return NULL;
-    }
-    for (idx = 1, k = 0; k < f; k++) {
-	idx += b->lay->node[idx].nsub;
-    }
-    nd = &b->lay->node[idx];
-    if (nd->kind == CN_PROD) {
-	return NULL;
-    }
-    n = b->n;
-    if (getenv("TCL_TYPE_NOVIEW") == NULL) {
-	/* 24/11 : la colonne est une vue (base, décalage du champ, pas d'un
-	 * produit), sans copie */
-	(void) lt;
-	return NewCompactView(b, nd->off, b->stride, n, nd);
-    }
-    col = TclCompactNewAlways(lt, n, &dst);
-    if (col == NULL) {
-	return NULL;
-    }
-    {
-	TclCompactBuf *cb = COMPACT_BUF(col);
-	const CNode *cn = &cb->lay->node[0];
-
-	if (cn->kind != nd->kind || cn->size != nd->size) {
-	    Tcl_DecrRefCount(col);	/* (compte 0 : libéré) */
-	    return NULL;
-	}
-	src = b->data + nd->off;
-	dst = cb->data + cn->off;
-	for (i = 0; i < n; i++) {
-	    memcpy(dst + (size_t) i * cb->stride,
-		    src + (size_t) i * b->stride, (size_t) nd->size);
-	}
-    }
-    return col;
-}
-
-/* 23/11 : la même, même quand la forme compacte n'est pas demandée (le
- * résultat de type map : des nombres, en cases d'emblée). */
-/*
- * v17w : une copie privée d'une liste en cases (son propre tampon, à
- * écrire sur place), ou NULL si v n'est pas une liste en cases.
- */
-Tcl_Obj *
-TclCompactClone(Tcl_Obj *v)
-{
-    return TclCompactCloneEx(v, 1);
-}
-
-/* copy = 0 : le tampon neuf n'est pas rempli (l'appelant écrit tout) */
-Tcl_Obj *
-TclCompactCloneEx(Tcl_Obj *v, int copy)
-{
-    TclCompactBuf *b, *nb;
-    Tcl_Obj *c;
-    Tcl_ObjInternalRep ir;
-    size_t bytes;
-
-    if (v == NULL || v->typePtr != &compactListType) {
-	return NULL;
-    }
-    b = COMPACT_BUF(v);
-    nb = (TclCompactBuf *) Tcl_Alloc(sizeof(TclCompactBuf));
-    *nb = *b;
-    nb->cap = b->n > 0 ? b->n : 1;
-    bytes = (size_t) nb->cap * b->stride;
-    nb->data = (unsigned char *) Tcl_Alloc(bytes);
-    if (copy) {
-	memcpy(nb->data, b->data, (size_t) b->n * b->stride);
-    }
-    nb->refCount = 1;
-    TclTypeHold(nb->et);
-    nb->lay->refCount++;
-    c = Tcl_NewObj();
-    ir.twoPtrValue.ptr1 = nb;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(c, &compactListType, &ir);
-    TclInvalidateStringRep(c);
-    return c;
-}
-
-Tcl_Obj *
-TclCompactNewAlways(TclType *ltp, Tcl_Size n, unsigned char **dataPtr)
-{
-    TclCompactLayout *lay;
-    TclCompactBuf *b;
-    Tcl_Obj *v;
-    Tcl_ObjInternalRep ir;
-
-    if (ltp == NULL || ltp->kind != TCLT_LIST || ltp->elem == NULL || n < 0
-	    || (lay = TclCompactLayoutOf(ltp->elem)) == NULL) {
-	return NULL;
-    }
-    b = NewCompactBuf(ltp->elem, lay, n);
-    b->norm = 1;
-    b->n = n;
-    v = Tcl_NewObj();
-    ir.twoPtrValue.ptr1 = b;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(v, &compactListType, &ir);
-    TclInvalidateStringRep(v);
-    *dataPtr = b->data;
-    return v;
-}
-
-/* Deux dispositions de cases identiques (noms des champs exceptés). */
-static int
-SameCompactLayout(const TclCompactLayout *a, const TclCompactLayout *b)
-{
-    int i;
-
-    if (a == b) {
-	return 1;
-    }
-    if (a->nnodes != b->nnodes || a->size != b->size) {
-	return 0;
-    }
-    for (i = 0; i < a->nnodes; i++) {
-	if (a->node[i].kind != b->node[i].kind
-		|| a->node[i].off != b->node[i].off
-		|| (a->node[i].kind == CN_PROD
-		    ? (a->node[i].nchild != b->node[i].nchild
-			|| a->node[i].isList != b->node[i].isList)
-		    : a->node[i].size != b->node[i].size)) {
-	    return 0;
-	}
-    }
-    return 1;
-}
-
-/*
- * Cast d'une liste vers le type liste target dont les éléments ont une
- * disposition en cases, quand le résultat serait en cases : contenu neuf
- * (refcount 0), ou NULL (le cast ordinaire s'en charge). Une source déjà en
- * cases de même disposition (list.point vers list.pointC) est copiée d'un
- * bloc ; sinon les éléments sont écrits directement dans les cases
- * (TclCompactFrom), sans objet intermédiaire.
- */
-Tcl_Obj *
-TclCompactCast(TclType *target, Tcl_Obj *content)
-{
-    TclCompactLayout *tl;
-    TclCompactBuf *sb, *b;
-    Tcl_Obj *v;
-    Tcl_ObjInternalRep ir;
-    int wanted;
-
-    if (target == NULL || target->kind != TCLT_LIST || target->elem == NULL) {
-	return NULL;
-    }
-    wanted = target->compactWanted || target->elem->compactWanted;
-    if (!(compactOn || wanted)
-	    || (tl = TclCompactLayoutOf(target->elem)) == NULL) {
-	return NULL;
-    }
-    if (content->typePtr != &compactListType) {
-	return TclCompactFrom(target, content);
-    }
-    sb = COMPACT_BUF(content);
-    if (!SameCompactLayout(sb->lay, tl)
-	    || (target->arity >= 0 && sb->n != target->arity)) {
-	return NULL;
-    }
-    b = NewCompactBuf(target->elem, tl, sb->n);
-    memcpy(b->data, sb->data, (size_t) sb->n * tl->size);
-    b->n = sb->n;
-    b->norm = wanted;
-    v = Tcl_NewObj();
-    ir.twoPtrValue.ptr1 = b;
-    ir.twoPtrValue.ptr2 = NULL;
-    Tcl_StoreInternalRep(v, &compactListType, &ir);
-    TclInvalidateStringRep(v);		/* chaîne recalculée depuis les cases */
-    return v;
-}
-
-/*
- * tcl::unsupported::compact          -> on | off
- * tcl::unsupported::compact on|off
- * tcl::unsupported::compact info V   -> {} ou {n N stride S elem T}
- * tcl::unsupported::compact layout T -> {size S align A fields {{chemin
- *                                       genre octets décalage} ...}}
- */
-static void
-LayoutFields(const CNode *nodes, int *ip, Tcl_DString *path, Tcl_Obj *out)
-{
-    const CNode *nd = &nodes[(*ip)++];
-    Tcl_Size mark = Tcl_DStringLength(path);
-    int k;
-
-    if (nd->name != NULL || nd->index >= 0) {
-	char num[TCL_INTEGER_SPACE];
-
-	if (mark > 0) {
-	    Tcl_DStringAppend(path, ".", 1);
-	}
-	if (nd->name != NULL) {
-	    Tcl_DStringAppend(path, nd->name, TCL_AUTO_LENGTH);
-	} else {
-	    snprintf(num, sizeof(num), "%d", nd->index);
-	    Tcl_DStringAppend(path, num, TCL_AUTO_LENGTH);
-	}
-    }
-    if (nd->kind == CN_PROD) {
-	for (k = 0; k < nd->nchild; k++) {
-	    LayoutFields(nodes, ip, path, out);
-	}
-    } else {
-	Tcl_Obj *f[4];
-	static const char *const kinds[] = {"", "int", "uint", "float"};
-
-	f[0] = Tcl_NewStringObj(Tcl_DStringValue(path), Tcl_DStringLength(path));
-	f[1] = Tcl_NewStringObj(kinds[nd->kind], TCL_AUTO_LENGTH);
-	f[2] = Tcl_NewIntObj(nd->size);
-	f[3] = Tcl_NewWideIntObj((Tcl_WideInt) nd->off);
-	Tcl_ListObjAppendElement(NULL, out, Tcl_NewListObj(4, f));
-    }
-    Tcl_DStringSetLength(path, mark);
-}
-
-static int
-CompactObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
-	Tcl_Obj *const objv[])
-{
-    const char *sub;
-
-    (void) clientData;
-    if (objc == 1) {
-	Tcl_SetObjResult(interp, Tcl_NewStringObj(compactOn ? "on" : "off", -1));
-	return TCL_OK;
-    }
-    sub = Tcl_GetString(objv[1]);
-    if (objc == 2 && (strcmp(sub, "on") == 0 || strcmp(sub, "off") == 0)) {
-	compactOn = (sub[1] == 'n');
-	Tcl_SetObjResult(interp, objv[1]);
-	return TCL_OK;
-    }
-    if (objc == 3 && strcmp(sub, "info") == 0) {
-	Tcl_Obj *v = objv[2], *r;
-	TclCompactBuf *b;
-
-	if (TclIsAnnotated(v)) {
-	    v = (Tcl_Obj *) v->internalRep.twoPtrValue.ptr1;
-	}
-	if (v->typePtr != &compactListType) {
-	    Tcl_ResetResult(interp);
-	    return TCL_OK;
-	}
-	b = COMPACT_BUF(v);
-	r = Tcl_NewListObj(0, NULL);
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("n", 1));
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewWideIntObj(b->n));
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("stride", 6));
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewWideIntObj((Tcl_WideInt) b->stride));
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("elem", 4));
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj(b->elemType, -1));
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("shared", 6));
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewWideIntObj((Tcl_WideInt) b->refCount));
-	Tcl_SetObjResult(interp, r);
-	return TCL_OK;
-    }
-    if (objc == 3 && strcmp(sub, "layout") == 0) {
-	Tcl_Size tl;
-	const char *tt = Tcl_GetStringFromObj(objv[2], &tl);
-	TclType *tp = TclTypeParse(interp, tt, tl);
-	TclCompactLayout *lay;
-	Tcl_Obj *r, *fields;
-	Tcl_DString path;
-	int i = 0;
-
-	if (tp == NULL) {
-	    return TCL_ERROR;
-	}
-	if ((lay = TclCompactLayoutOf(tp)) == NULL) {
-	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("%s has no compact layout: "
-		    "only fixed-size scalars (int(s,n), int(u,n) with n = 8, 16, "
-		    "32 or 64, double, double(32|64)), products of them and "
-		    "fixed-size lists list(n) of them (at most 4096 parts per "
-		    "element)",
-		    tp->name));
-	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "COMPACT", (char *) NULL);
-	    return TCL_ERROR;
-	}
-	fields = Tcl_NewListObj(0, NULL);
-	Tcl_DStringInit(&path);
-	LayoutFields(lay->node, &i, &path, fields);
-	Tcl_DStringFree(&path);
-	r = Tcl_NewListObj(0, NULL);
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("size", 4));
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewWideIntObj((Tcl_WideInt) lay->size));
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("align", 5));
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewWideIntObj((Tcl_WideInt) lay->align));
-	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj("fields", 6));
-	Tcl_ListObjAppendElement(NULL, r, fields);
-	Tcl_SetObjResult(interp, r);
-	return TCL_OK;
-    }
-    if ((objc == 4 || objc == 5) && strcmp(sub, "cells") == 0) {
-	/*
-	 * cells TYPE BYTES ?STRIDE? : une valeur du type liste TYPE dont les
-	 * cases sont les octets donnés (un tableau de struct écrit par C,
-	 * Tcl_AnnotatedCreateCells). Toujours en cases ; seuls les scalaires
-	 * sont copiés (le remplissage reste à zéro).
-	 */
-	Tcl_Size tl, len, n, k;
-	const char *tt = Tcl_GetStringFromObj(objv[2], &tl);
-	TclType *tp = TclTypeParse(interp, tt, tl);
-	TclCompactLayout *lay;
-	TclCompactBuf *b;
-	const unsigned char *bytes;
-	Tcl_Obj *v;
-	Tcl_ObjInternalRep ir;
-	Tcl_WideInt stride;
-	int i;
-
-	if (tp == NULL) {
-	    return TCL_ERROR;
-	}
-	if (tp->kind != TCLT_LIST || tp->elem == NULL
-		|| (lay = TclCompactLayoutOf(tp->elem)) == NULL) {
-	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("%s is not a list whose "
-		    "elements have a compact layout", tp->name));
-	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "COMPACT", (char *) NULL);
-	    return TCL_ERROR;
-	}
-	if (objc == 5) {
-	    if (Tcl_GetWideIntFromObj(interp, objv[4], &stride) != TCL_OK) {
-		return TCL_ERROR;
-	    }
-	    if ((size_t) stride != lay->size) {
-		Tcl_SetObjResult(interp, Tcl_ObjPrintf("stride %" TCL_LL_MODIFIER
-			"d does not match the cells of %s (%" TCL_Z_MODIFIER
-			"u bytes)", (long long) stride, tp->elem->name,
-			lay->size));
-		Tcl_SetErrorCode(interp, "TCL", "TYPE", "COMPACT", (char *) NULL);
-		return TCL_ERROR;
-	    }
-	}
-	bytes = Tcl_GetBytesFromObj(interp, objv[3], &len);
-	if (bytes == NULL) {
-	    return TCL_ERROR;
-	}
-	if ((size_t) len % lay->size != 0) {
-	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("%" TCL_SIZE_MODIFIER
-		    "d bytes is not a whole number of %s cells (%"
-		    TCL_Z_MODIFIER "u bytes)", len, tp->elem->name, lay->size));
-	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "COMPACT", (char *) NULL);
-	    return TCL_ERROR;
-	}
-	n = (Tcl_Size) ((size_t) len / lay->size);
-	if (TclTypeListLenCheck(interp, tp, n) != TCL_OK) {
-	    return TCL_ERROR;
-	}
-	b = NewCompactBuf(tp->elem, lay, n);
-	for (k = 0; k < n; k++) {
-	    size_t base = (size_t) k * lay->size;
-
-	    for (i = 0; i < lay->nnodes; i++) {
-		const CNode *nd = &lay->node[i];
-
-		if (nd->kind != CN_PROD) {
-		    memcpy(b->data + base + nd->off, bytes + base + nd->off,
-			    (size_t) nd->size);
-		}
-	    }
-	}
-	b->n = n;
-	b->norm = tp->compactWanted || tp->elem->compactWanted;
-	v = Tcl_NewObj();
-	ir.twoPtrValue.ptr1 = b;
-	ir.twoPtrValue.ptr2 = NULL;
-	Tcl_StoreInternalRep(v, &compactListType, &ir);
-	TclInvalidateStringRep(v);
-	Tcl_SetObjResult(interp, TclNewAnnotatedOwn(v,
-		TypeRefObj(interp, tp, -1)));
-	return TCL_OK;
-    }
-    Tcl_WrongNumArgs(interp, 1, objv,
-	    "?on|off? | info value | layout type | cells type bytes ?stride?");
-    return TCL_ERROR;
-}
-
-void
-TclCompactInit(Tcl_Interp *interp)
-{
-    const char *env = getenv("TCL_TYPES_COMPACT");
-
-    if (env != NULL && env[0] == '1') {
-	compactOn = 1;			/* pour passer les tests en forme compacte */
-    }
-    Tcl_RegisterObjType(&compactListType);
-    Tcl_RegisterObjType(&compactElemType);
-    Tcl_RegisterObjType(&annotatedObjType);	/* pour tclCompact.h */
-    Tcl_CreateObjCommand2(interp, "::tcl::unsupported::compact", CompactObjCmd,
-	    NULL, NULL);
-}
-
-/*
- * 23/11 : foreach sur une liste en cases d'éléments scalaires. La boucle
- * parcourt les cases sans faire la liste de leurs objets (avant : un objet
- * par élément, gardé à côté des cases). CUR est la valeur que tient la
- * variable de boucle : si elle seule la tient, l'élément INDEX y est écrit
- * (aucun objet neuf) ; rend 1. Sinon 0 : le chemin ordinaire (CompactIndex,
- * un objet neuf).
- */
-int
-TclCompactScalarList(Tcl_Obj *v)
-{
-    return v->typePtr == &compactListType
-	    && COMPACT_BUF(v)->lay->node[0].kind != CN_PROD;
-}
-
-int
-TclCompactIndexInto(Tcl_Obj *v, Tcl_Size index, Tcl_Obj *cur)
-{
-    TclCompactBuf *b;
-    const CNode *nd;
-    const unsigned char *p;
-
-    Tcl_Obj *wrap = NULL;
-
-    if (cur == NULL || Tcl_IsShared(cur)) {
-	return 0;
-    }
-    if (v->typePtr == &annotatedObjType) {
-	/* éléments typés : la valeur typée et son contenu, tous deux à la
-	 * seule variable, du type des éléments */
-	Tcl_Obj *inner, *ct;
-	TclType *lt = FastListType(v, &inner);
-
-	if (lt == NULL || inner->typePtr != &compactListType
-		|| cur->typePtr != &annotatedObjType) {
-	    return 0;
-	}
-	ct = (Tcl_Obj *) cur->internalRep.twoPtrValue.ptr2;
-	if (ct->typePtr != &typeRefObjType
-		|| (TclType *) ct->internalRep.twoPtrValue.ptr1 != lt->elem
-		|| ct->internalRep.twoPtrValue.ptr2 != NULL
-		|| Tcl_IsShared((Tcl_Obj *) cur->internalRep.twoPtrValue.ptr1)) {
-	    return 0;
-	}
-	wrap = cur;
-	cur = (Tcl_Obj *) cur->internalRep.twoPtrValue.ptr1;
-	v = inner;
-    } else if (v->typePtr != &compactListType
-	    || cur->typePtr == &annotatedObjType) {
-	return 0;
-    }
-    b = COMPACT_BUF(v);
-    nd = &b->lay->node[0];
-    if (index < 0 || index >= b->n || nd->kind == CN_PROD) {
-	return 0;
-    }
-    p = b->data + (size_t) index * b->stride + nd->off;
-    switch (nd->kind) {
-    case CN_FLT:
-	if (nd->size == 4) {
-	    float f;
-
-	    memcpy(&f, p, 4);
-	    Tcl_SetDoubleObj(cur, (double) f);
-	} else {
-	    double d;
-
-	    memcpy(&d, p, 8);
-	    Tcl_SetDoubleObj(cur, d);
-	}
-	break;
-    case CN_INT:
-	switch (nd->size) {
-	case 1: { int8_t x; memcpy(&x, p, 1); Tcl_SetWideIntObj(cur, x); break; }
-	case 2: { int16_t x; memcpy(&x, p, 2); Tcl_SetWideIntObj(cur, x); break; }
-	case 4: { int32_t x; memcpy(&x, p, 4); Tcl_SetWideIntObj(cur, x); break; }
-	default: { int64_t x; memcpy(&x, p, 8); Tcl_SetWideIntObj(cur, x); }
-	}
-	break;
-    default:
-	switch (nd->size) {
-	case 1: { uint8_t x; memcpy(&x, p, 1); Tcl_SetWideIntObj(cur, x); break; }
-	case 2: { uint16_t x; memcpy(&x, p, 2); Tcl_SetWideIntObj(cur, x); break; }
-	case 4: { uint32_t x; memcpy(&x, p, 4); Tcl_SetWideIntObj(cur, x); break; }
-	default: {
-	    uint64_t x;
-
-	    memcpy(&x, p, 8);
-	    if (x > (uint64_t) WIDE_MAX) {
-		return 0;
-	    }
-	    Tcl_SetWideIntObj(cur, (Tcl_WideInt) x);
-	}
-	}
-    }
-    if (wrap != NULL) {
-	TclInvalidateStringRep(wrap);
-    }
-    return 1;
-}
-
 /*
  * 23/11 : les spécialisations intégrées (voir TclTypesRegisterOps). Elles
  * ne font que ce que fait le chemin général, sans passer par la
@@ -10064,13 +6074,13 @@ ScalarListIndex(const TclType *tp, Tcl_Obj *v, Tcl_Size i)
 {
     Tcl_Obj *e = NULL;
 
-    if (v->typePtr == &compactListType) {
+    if (v->typePtr == &tclCompactListType) {
 	TclCompactBuf *b = COMPACT_BUF(v);
 
 	if (i < 0 || i >= b->n || b->lay->node[0].kind == CN_PROD) {
 	    return NULL;
 	}
-	e = DecodeScalar(&b->lay->node[0], b->data
+	e = TclCompactDecodeScalar(&b->lay->node[0], b->data
 		+ (size_t) i * b->stride + b->lay->node[0].off);
 	return WrapElem(e, tp->elem, -1);
     }
@@ -10090,14 +6100,14 @@ ScalarListIndexDouble(const TclType *tp, Tcl_Obj *v, Tcl_Size i,
     if (tp->elem->kind != TCLT_DOUBLE && tp->elem->kind != TCLT_INT) {
 	return 0;
     }
-    if (v->typePtr == &compactListType) {
+    if (v->typePtr == &tclCompactListType) {
 	TclCompactBuf *b = COMPACT_BUF(v);
 	int r;
 
 	if (i < 0 || i >= b->n || b->lay->node[0].kind == CN_PROD) {
 	    return 0;
 	}
-	e = DecodeScalar(&b->lay->node[0], b->data
+	e = TclCompactDecodeScalar(&b->lay->node[0], b->data
 		+ (size_t) i * b->stride + b->lay->node[0].off);
 	r = (Tcl_GetDoubleFromObj(NULL, e, outPtr) == TCL_OK);
 	TclDiscard(e);
@@ -10134,7 +6144,7 @@ ProductListElemField(const TclType *tp, Tcl_Obj *v, Tcl_Size i, Tcl_Size f)
     Tcl_Size k;
     int n;
 
-    if (v->typePtr != &compactListType || f < 0 || f >= tp->elem->nfields) {
+    if (v->typePtr != &tclCompactListType || f < 0 || f >= tp->elem->nfields) {
 	return NULL;
     }
     b = COMPACT_BUF(v);
@@ -10148,7 +6158,7 @@ ProductListElemField(const TclType *tp, Tcl_Obj *v, Tcl_Size i, Tcl_Size f)
     for (n = 1, k = 0; k < f; k++) {
 	n += b->lay->node[n].nsub;
     }
-    return WrapElem(CompactPart(b, (size_t) i * b->stride, n), ft, -1);
+    return WrapElem(TclCompactPart(b, (size_t) i * b->stride, n), ft, -1);
 }
 
 static const TclTypeOps productListOps = {
@@ -10170,9 +6180,9 @@ const int tclBuiltinTypeSpecCount =
 int
 TclAnnotIsPlainTyped(Tcl_Obj *objPtr)
 {
-    return objPtr->typePtr == &annotatedObjType
+    return objPtr->typePtr == &tclAnnotatedObjType
 	    && ((Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2)->typePtr
-	    == &typeRefObjType;
+	    == &tclTypeRefObjType;
 }
 
 /* 23/11 : une valeur typée neuve de type TP autour de C, sans
@@ -10186,7 +6196,7 @@ TclAnnotWrapType(Tcl_Obj *c, const TclType *tp)
     if (c == NULL || tp == NULL) {
 	return NULL;
     }
-    if (c->typePtr == &annotatedObjType) {
+    if (c->typePtr == &tclAnnotatedObjType) {
 	return (TclAnnotInfo(c, NULL, &t, NULL, NULL) == 1 && t == tp)
 		? c : NULL;
     }
