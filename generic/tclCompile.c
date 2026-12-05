@@ -1000,6 +1000,7 @@ InstructionDesc const tclInstructionTable[] = {
 	 * for that operation using TclAdjustStackDepth.
 	 */
     TCL_INSTRUCTION_ENTRY2("graphemeIter", 6, 0, OPERAND_GRAPHEME_OP, OPERAND_LVT4),
+    //TCL_INSTRUCTION_ENTRY1("graphemeIter", 2, 0, OPERAND_GRAPHEME_OP),
 	/* Execute the grapheme operation indicated by op1.
 	 * Iterator variable is at frame slot op2.
 	 * Note: different operations will have different stack effect
