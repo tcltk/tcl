@@ -17667,7 +17667,8 @@ static TclVecEachloopProc VecScriptLoop;	/* v18l */
 static TclVecEachloopProc VecProcLoop;		/* v18m */
 static TclVecEachloopProc VecGraphLoop;		/* v18n */
 static int VecPCallForm(Tcl_Interp *interp, const char *body, Tcl_Size len);
-static int VecGraphForm(Tcl_Interp *interp, const char *body, Tcl_Size len);
+static int VecGraphForm(Tcl_Interp *interp, const char *body, Tcl_Size len,
+	int isLmap);
 static void VecLastSet(Tcl_Interp *interp, const char *name);
 static const char *VecLastTake(Tcl_Interp *interp);
 
@@ -22256,10 +22257,10 @@ TclVecCompilable(Tcl_Interp *interp, int isLmap, const char *body,
 	/* v18m : un lmap dont le corps appelle une procédure typée */
 	ok = VecPCallForm(interp, body, len);
     }
-    if (!ok && isLmap) {
+    if (!ok) {
 	/* v18n : un lmap dont le corps est un graphe qui appelle une
-	 * procédure typée */
-	ok = VecGraphForm(interp, body, len);
+	 * procédure typée, un foreach et ses plis */
+	ok = VecGraphForm(interp, body, len, isLmap);
     }
     if (!ok && !isLmap) {
 	/* v18l : un corps pur au sens du profil des commandes */
@@ -32519,6 +32520,10 @@ typedef struct VecGraph {
 				 * variables w (et leurs listes M, lues une
 				 * fois), 0 sinon */
     Tcl_Obj *inVar[VG_MAXV], *inList[VG_MAXV];
+    int isFold;			/* v18n : le corps d'un foreach et ses plis */
+    int nfold;
+    Tcl_Obj *fvar[VG_MAXV];	/* (les variables d'état) */
+    int fop[VG_MAXV], ffirst[VG_MAXV];
     /* le programme, pour une clé (types des champs, retour) */
     Tcl_Obj *key;
     size_t gen;
@@ -32572,6 +32577,9 @@ VecGraphFreeAny(void *pv)
     for (k = 0; k < g->nin; k++) {
 	Tcl_DecrRefCount(g->inVar[k]);
 	Tcl_DecrRefCount(g->inList[k]);
+    }
+    for (k = 0; k < g->nfold; k++) {
+	Tcl_DecrRefCount(g->fvar[k]);
     }
     if (g->retCmd != NULL) {
 	Tcl_DecrRefCount(g->retCmd);
@@ -32669,8 +32677,405 @@ VecGraphIn(Tcl_Obj *list, Tcl_Obj *name)
 /* la forme du corps, lue une fois : NULL si ce n'est pas un graphe (pas
  * d'appel, hors de la ligne droite, une variable lue avant d'être
  * affectée...) */
+/*
+ * v18n (4 décembre) : foreach et ses plis. Le corps (une expression TIP 759)
+ * est une suite d'instructions ; certaines sont des plis :
+ *
+ *     s = $s + E      s = E + $s      s = $s * E      s = E * $s
+ *     s = min($s, E)  s = min(E, $s)  s = max($s, E)  s = max(E, $s)
+ *
+ * où E ne lit pas s. Chaque pli devient, dans un corps réécrit sur l'arbre
+ * canonique, l'instruction VGfK = E ; le résultat du corps réécrit est le
+ * tuple des VGfK (des noms que le corps ne doit pas employer). Le graphe de ce corps calcule donc les E de chaque
+ * élément, par blocs ; les plis sont appliqués ensuite, en C, dans l'ordre
+ * des éléments : chaque addition est celle de la boucle, le résultat est le
+ * même au bit près. Une variable d'état ne doit être lue nulle part
+ * ailleurs dans le corps (sinon l'état d'un tour servirait à un calcul
+ * élément par élément) ; l'expression finale du corps, dont la valeur est
+ * jetée, est gardée comme une instruction (ses erreurs comptent), sauf si
+ * elle n'est que la lecture d'une variable d'état.
+ */
+
 static VecGraph *VecGraphBuild(Tcl_Interp *interp, const char *s,
-	const char *e, int nested);
+	const char *e, int mode);
+
+#define VG_FOLD_ADD 1
+#define VG_FOLD_MUL 2
+#define VG_FOLD_MIN 3
+#define VG_FOLD_MAX 4
+
+/* le sous-arbre t nomme-t-il la variable name (${name}, ${name(…)},
+ * $name dans le texte d'une commande) ? par excès */
+static int
+VGMentions(Tcl_Obj *t, const char *name)
+{
+    const char *s = Tcl_GetString(t), *p;
+    size_t nl = strlen(name);
+
+    for (p = strchr(s, '$'); p != NULL; p = strchr(p + 1, '$')) {
+	const char *q = p + 1;
+
+	if (*q == '{') {
+	    q++;
+	}
+	if (strncmp(q, name, nl) == 0 && !MIdent(q[nl])) {
+	    return 1;
+	}
+    }
+    return 0;
+}
+
+/* la feuille t est-elle exactement ${name} ? */
+static int
+VGIsRef(Tcl_Obj *t, const char *name)
+{
+    Tcl_Size l;
+    const char *s = Tcl_GetStringFromObj(t, &l);
+    size_t nl = strlen(name);
+
+    return (size_t) l == nl + 3 && s[0] == '$' && s[1] == '{'
+	    && strncmp(s + 2, name, nl) == 0 && s[l - 1] == '}';
+}
+
+/* les parties d'une chaîne de « ; » (à gauche), dans l'ordre */
+static int
+VGFlatSemi(Tcl_Obj *t, Tcl_Obj *out, int depth)
+{
+    Tcl_Obj **ev;
+    Tcl_Size n;
+
+    if (depth > 400) {
+	return 0;
+    }
+    if (Tcl_GetCharLength(t) == 0) {
+	return 1;			/* (un ; final) */
+    }
+    if (Tcl_ListObjGetElements(NULL, t, &n, &ev) != TCL_OK) {
+	return 0;
+    }
+    if (n == 3 && strcmp(Tcl_GetString(ev[1]), ";") == 0) {
+	return VGFlatSemi(ev[0], out, depth + 1)
+		&& VGFlatSemi(ev[2], out, depth + 1);
+    }
+    Tcl_ListObjAppendElement(NULL, out, t);
+    return 1;
+}
+
+/*
+ * La réécriture : le texte du corps réécrit, ou NULL (pas un pli, ou une
+ * forme refusée). Les plis trouvés : nf, leurs variables, opérations et
+ * ordres (first : $s est le premier opérande).
+ */
+static Tcl_Obj *
+VGFoldRewrite(Tcl_Interp *interp, const char *s, Tcl_Size len, int *nfp,
+	Tcl_Obj **fvar, int *fop, int *ffirst)
+{
+    Tcl_Parse parse;
+    Tcl_Obj *t = NULL, *parts, **pv, *chain = NULL, *text = NULL;
+    Tcl_Size np, k;
+    int nf = 0, j, ok = 1;
+
+    if (Tcl_ParseExpr(NULL, s, len, &parse) != TCL_OK) {
+	return NULL;
+    }
+    if (parse.numTokens > 0) {
+	t = CEParseTok(NULL, parse.tokenPtr, 0, 0);
+    }
+    Tcl_FreeParse(&parse);
+    if (t == NULL) {
+	return NULL;
+    }
+    Tcl_IncrRefCount(t);
+    parts = Tcl_NewObj();
+    Tcl_IncrRefCount(parts);
+    if (!VGFlatSemi(t, parts, 0)) {
+	goto fail;
+    }
+    if (strstr(Tcl_GetString(t), "VGf") != NULL
+	    || strstr(Tcl_GetString(t), "VGe") != NULL) {
+	goto fail;			/* (nos noms : le corps les emploie) */
+    }
+    Tcl_ListObjGetElements(NULL, parts, &np, &pv);
+    /* les plis */
+    for (k = 0; k < np && ok; k++) {
+	Tcl_Obj **ev, **vv, *E = NULL, *nw[3];
+	Tcl_Size n, vn, nl;
+	const char *name, *op;
+	int kind = 0, first = 0;
+
+	if (Tcl_ListObjGetElements(NULL, pv[k], &n, &ev) != TCL_OK || n != 3
+		|| strcmp(Tcl_GetString(ev[1]), "=") != 0) {
+	    continue;
+	}
+	name = Tcl_GetStringFromObj(ev[0], &nl);
+	if (!MName(name, nl) || Tcl_ListObjGetElements(NULL, ev[2], &vn, &vv)
+		!= TCL_OK || vn != 3) {
+	    continue;
+	}
+	op = Tcl_GetString(vv[1]);
+	if ((strcmp(op, "+") == 0 || strcmp(op, "*") == 0)
+		&& Tcl_GetCharLength(vv[0]) > 0) {
+	    kind = (op[0] == '+') ? VG_FOLD_ADD : VG_FOLD_MUL;
+	    if (VGIsRef(vv[0], name) && !VGMentions(vv[2], name)) {
+		E = vv[2];
+		first = 1;
+	    } else if (VGIsRef(vv[2], name) && !VGMentions(vv[0], name)) {
+		E = vv[0];
+	    }
+	} else if ((strcmp(op, "min") == 0 || strcmp(op, "max") == 0)
+		&& Tcl_GetCharLength(vv[0]) == 0) {
+	    Tcl_Obj **av;
+	    Tcl_Size an;
+
+	    kind = (op[1] == 'i') ? VG_FOLD_MIN : VG_FOLD_MAX;
+	    if (Tcl_ListObjGetElements(NULL, vv[2], &an, &av) == TCL_OK
+		    && an == 3 && strcmp(Tcl_GetString(av[1]), ",") == 0) {
+		Tcl_Obj **a0;
+		Tcl_Size a0n;
+
+		/* (deux arguments : le premier n'est pas une chaîne de ,) */
+		if (Tcl_ListObjGetElements(NULL, av[0], &a0n, &a0) == TCL_OK
+			&& !(a0n == 3 && strcmp(Tcl_GetString(a0[1]), ",")
+			== 0)) {
+		    if (VGIsRef(av[0], name) && !VGMentions(av[2], name)) {
+			E = av[2];
+			first = 1;
+		    } else if (VGIsRef(av[2], name)
+			    && !VGMentions(av[0], name)) {
+			E = av[0];
+		    }
+		}
+	    }
+	}
+	if (E == NULL) {
+	    continue;
+	}
+	if (nf == VG_MAXV) {
+	    ok = 0;
+	    break;
+	}
+	for (j = 0; j < nf; j++) {
+	    if (strcmp(Tcl_GetString(fvar[j]), name) == 0) {
+		ok = 0;			/* (deux plis du même état) */
+	    }
+	}
+	fvar[nf] = Tcl_NewStringObj(name, nl);
+	Tcl_IncrRefCount(fvar[nf]);
+	fop[nf] = kind;
+	ffirst[nf] = first;
+	nw[0] = Tcl_ObjPrintf("VGf%d", nf);
+	nw[1] = Tcl_NewStringObj("=", 1);
+	nw[2] = E;
+	{
+	    Tcl_Obj *np1 = Tcl_NewListObj(3, nw);
+
+	    Tcl_ListObjReplace(NULL, parts, k, 1, 1, &np1);
+	}
+	Tcl_ListObjGetElements(NULL, parts, &np, &pv);
+	nf++;
+    }
+    if (!ok || nf == 0) {
+	goto fail;
+    }
+    /* aucune variable d'état lue ailleurs ; la dernière partie, si ce
+     * n'est pas une affectation, devient une instruction (ou disparaît :
+     * la lecture d'un état) */
+    for (k = 0; k < np && ok; k++) {
+	Tcl_Obj **ev;
+	Tcl_Size n;
+	int isAsg = Tcl_ListObjGetElements(NULL, pv[k], &n, &ev) == TCL_OK
+		&& n == 3 && strcmp(Tcl_GetString(ev[1]), "=") == 0;
+	Tcl_Obj *val = isAsg ? ev[2] : pv[k], *part = pv[k];
+
+	if (!isAsg) {
+	    for (j = 0; j < nf; j++) {
+		if (VGIsRef(pv[k], Tcl_GetString(fvar[j]))) {
+		    break;
+		}
+	    }
+	    if (j < nf) {
+		continue;		/* (la lecture d'un état : jetée) */
+	    }
+	    if (k < np - 1) {
+		ok = 0;			/* (une expression au milieu) */
+		break;
+	    }
+	    {
+		Tcl_Obj *nw[3];
+
+		nw[0] = Tcl_NewStringObj("VGe", -1);
+		nw[1] = Tcl_NewStringObj("=", 1);
+		nw[2] = pv[k];
+		part = Tcl_NewListObj(3, nw);
+	    }
+	} else {
+	    /* (un état affecté hors de son pli : non) */
+	    for (j = 0; j < nf; j++) {
+		if (strcmp(Tcl_GetString(ev[0]), Tcl_GetString(fvar[j]))
+			== 0) {
+		    ok = 0;
+		}
+	    }
+	}
+	for (j = 0; j < nf && ok; j++) {
+	    if (VGMentions(val, Tcl_GetString(fvar[j]))) {
+		ok = 0;
+	    }
+	}
+	if (!ok) {
+	    break;
+	}
+	if (chain == NULL) {
+	    chain = part;
+	} else {
+	    Tcl_Obj *nw[3];
+
+	    nw[0] = chain;
+	    nw[1] = Tcl_NewStringObj(";", 1);
+	    nw[2] = part;
+	    chain = Tcl_NewListObj(3, nw);
+	}
+    }
+    if (!ok || chain == NULL) {
+	if (chain != NULL) {
+	    Tcl_DecrRefCount(Tcl_NewListObj(1, &chain));
+	}
+	goto fail;
+    }
+    /* le résultat : les E, dans l'ordre des plis */
+    {
+	Tcl_Obj *res = NULL, *nw[3];
+
+	for (j = 0; j < nf; j++) {
+	    Tcl_Obj *r = Tcl_ObjPrintf("${VGf%d}", j);
+
+	    if (res == NULL) {
+		res = r;
+	    } else {
+		nw[0] = res;
+		nw[1] = Tcl_NewStringObj(",", 1);
+		nw[2] = r;
+		res = Tcl_NewListObj(3, nw);
+	    }
+	}
+	if (nf > 1) {
+	    nw[0] = Tcl_NewObj();
+	    nw[1] = Tcl_NewStringObj("()", 2);
+	    nw[2] = res;
+	    res = Tcl_NewListObj(3, nw);
+	}
+	nw[0] = chain;
+	nw[1] = Tcl_NewStringObj(";", 1);
+	nw[2] = res;
+	chain = Tcl_NewListObj(3, nw);
+    }
+    Tcl_IncrRefCount(chain);
+    {
+	Tcl_Obj *tx = SHTreeText(interp, chain, 0);
+
+	if (tx != NULL) {
+	    Tcl_IncrRefCount(tx);
+	    text = Tcl_ObjPrintf("(%s)", Tcl_GetString(tx));
+	    Tcl_DecrRefCount(tx);
+	}
+    }
+    Tcl_DecrRefCount(chain);
+    if (text == NULL) {
+	goto fail;
+    }
+    Tcl_DecrRefCount(parts);
+    Tcl_DecrRefCount(t);
+    *nfp = nf;
+    return text;
+
+  fail:
+    for (j = 0; j < nf; j++) {
+	Tcl_DecrRefCount(fvar[j]);
+    }
+    *nfp = 0;
+    Tcl_DecrRefCount(parts);
+    Tcl_DecrRefCount(t);
+    return NULL;
+}
+
+/* le corps d'un foreach : ses plis réécrits, puis son graphe */
+static VecGraph *
+VecGraphParseFold(Tcl_Interp *interp, const char *s, const char *e)
+{
+    Tcl_Obj *fvar[VG_MAXV], *text;
+    int fop[VG_MAXV], ffirst[VG_MAXV], nf = 0, k;
+    VecGraph *g;
+    Tcl_Size tl;
+    const char *t;
+
+    if (s == e || *s != '(') {
+	return NULL;
+    }
+    text = VGFoldRewrite(interp, s, e - s, &nf, fvar, fop, ffirst);
+    if (text == NULL) {
+	return NULL;
+    }
+    Tcl_IncrRefCount(text);
+    t = Tcl_GetStringFromObj(text, &tl);
+    g = VecGraphBuild(interp, t, t + tl, 2);
+    Tcl_DecrRefCount(text);
+    if (g == NULL) {
+	for (k = 0; k < nf; k++) {
+	    Tcl_DecrRefCount(fvar[k]);
+	}
+	return NULL;
+    }
+    g->isFold = 1;
+    g->nfold = nf;
+    for (k = 0; k < nf; k++) {
+	g->fvar[k] = fvar[k];
+	g->fop[k] = fop[k];
+	g->ffirst[k] = ffirst[k];
+    }
+    /* un état n'est ni lu ni affecté ailleurs ; min et max : E neuf
+     * (min rend un opérande tel quel : l'état reçoit E) */
+    for (k = 0; k < nf; k++) {
+	int j;
+
+	for (j = 0; j < g->nref; j++) {
+	    if (strcmp(Tcl_GetString(g->ref[j]), Tcl_GetString(fvar[k]))
+		    == 0) {
+		goto bad;
+	    }
+	}
+	for (j = 0; j < g->nasg; j++) {
+	    if (strcmp(Tcl_GetString(g->asg[j]), Tcl_GetString(fvar[k]))
+		    == 0) {
+		goto bad;
+	    }
+	}
+	if (fop[k] == VG_FOLD_MIN || fop[k] == VG_FOLD_MAX) {
+	    char nm[24];
+
+	    snprintf(nm, sizeof(nm), "VGf%d", k);
+	    for (j = 0; j < g->sh->nstmt; j++) {
+		const SHNode *pn = &g->sh->node[g->sh->stmtPat[j]];
+
+		if (pn->op == SH_PNAME
+			&& strcmp(Tcl_GetString(pn->name), nm) == 0) {
+		    break;
+		}
+	    }
+	    if (j == g->sh->nstmt
+		    || !VecGraphFresh(g->sh, g->sh->stmtVal[j], 0)) {
+		goto bad;
+	    }
+	}
+    }
+    return g;
+
+  bad:
+    VecGraphFreeAny(g);
+    return NULL;
+}
+
+static VecGraph *VecGraphBuild(Tcl_Interp *interp, const char *s,
+	const char *e, int mode);
 
 /*
  * v18n : la forme du corps. Une boucle imbriquée, lmap w1 $M1 ?w2 $M2 ...?
@@ -32679,8 +33084,11 @@ static VecGraph *VecGraphBuild(Tcl_Interp *interp, const char *s,
  * (élément extérieur, élément intérieur) ; les listes intérieures sont
  * lues une fois (elles ne doivent pas dépendre de la boucle extérieure).
  */
+static VecGraph *VecGraphParseFold(Tcl_Interp *interp, const char *s,
+	const char *e);
+
 static VecGraph *
-VecGraphParse(Tcl_Interp *interp, Tcl_Obj *bodyObj)
+VecGraphParse(Tcl_Interp *interp, Tcl_Obj *bodyObj, int isLmap)
 {
     Tcl_Size len;
     const char *s = Tcl_GetStringFromObj(bodyObj, &len), *e = s + len;
@@ -32696,6 +33104,9 @@ VecGraphParse(Tcl_Interp *interp, Tcl_Obj *bodyObj)
     }
     while (e > s && isspace(UCHAR(e[-1]))) {
 	e--;
+    }
+    if (!isLmap) {
+	return VecGraphParseFold(interp, s, e);
     }
     if (e - s < 5 || strncmp(s, "lmap", 4) != 0 || !isspace(UCHAR(s[4]))) {
 	return VecGraphBuild(interp, s, e, 0);
@@ -32777,7 +33188,7 @@ VecGraphParse(Tcl_Interp *interp, Tcl_Obj *bodyObj)
 }
 
 static VecGraph *
-VecGraphBuild(Tcl_Interp *interp, const char *s, const char *e, int nested)
+VecGraphBuild(Tcl_Interp *interp, const char *s, const char *e, int mode)
 {
     Tcl_Obj *text;
     SLShape *sh;
@@ -32912,9 +33323,12 @@ VecGraphBuild(Tcl_Interp *interp, const char *s, const char *e, int nested)
 	Tcl_IncrRefCount(nd->name);
 	g->nref++;
     }
-    if (calls == 0 && !nested) {
+    if (calls == 0 && mode != 1) {
 	VecGraphFreeAny(g);
 	return NULL;
+    }
+    if (mode == 2) {
+	return g;			/* (foreach : le résultat, les E) */
     }
     {
 	int res = sh->result;
@@ -33035,7 +33449,8 @@ VecGraphTypeOf(Tcl_Interp *interp, Tcl_Obj *o)
 /* (pour la compilation : un graphe, et chacun de ses appels une procédure
  * typée maintenant) */
 static int
-VecGraphForm(Tcl_Interp *interp, const char *body, Tcl_Size len)
+VecGraphForm(Tcl_Interp *interp, const char *body, Tcl_Size len,
+	int isLmap)
 {
     Tcl_Obj *b;
     VecGraph *g;
@@ -33046,7 +33461,7 @@ VecGraphForm(Tcl_Interp *interp, const char *body, Tcl_Size len)
     }
     b = Tcl_NewStringObj(body, len);
     Tcl_IncrRefCount(b);
-    g = VecGraphParse(interp, b);
+    g = VecGraphParse(interp, b, isLmap);
     Tcl_DecrRefCount(b);
     if (g == NULL) {
 	return 0;
@@ -33091,11 +33506,18 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     SLProg *p;
     size_t uid, gen = 0;
     double *in = NULL, *val = NULL, out[64], *fbuf[VG_MAXV];
+    /* v18n : les plis d'un foreach : l'état, celui d'avant le dernier
+     * tour, la source d'un min/max (-1 : la valeur d'origine) */
+    Tcl_Obj *forig[VG_MAXV];
+    double fcur[VG_MAXV], fprev[VG_MAXV];
+    Tcl_Size fwin[VG_MAXV], fprevWin[VG_MAXV];
+    int nfo = 0;
 
     memset(names, 0, sizeof(names));
     memset(ttx, 0, sizeof(ttx));
     memset(fbuf, 0, sizeof(fbuf));
-    if (!isLmap || objc < 4 || (objc % 2) != 0
+    memset(forig, 0, sizeof(forig));
+    if (objc < 4 || (objc % 2) != 0
 	    || TclTypeOpsMode() == TCL_TYPE_OPS_OFF
 	    || VecEnv(VEC_ENV_NOVECLOOP) || VecEnv(VEC_ENV_NOSTRAIGHT)
 	    || VecEnv(VEC_ENV_NOGRAPH)
@@ -33111,7 +33533,7 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	return TCL_CONTINUE;
     }
     if (sl->graph == NULL) {
-	sl->graph = VecGraphParse(interp, objv[objc - 1]);
+	sl->graph = VecGraphParse(interp, objv[objc - 1], isLmap);
 	if (sl->graph == NULL) {
 	    sl->graph = INT2PTR(1);	/* (pas un graphe : connu) */
 	}
@@ -33120,6 +33542,9 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	return TCL_CONTINUE;
     }
     g = (VecGraph *) sl->graph;
+    if (g->isFold == isLmap) {
+	return TCL_CONTINUE;		/* (un corps lu pour l'autre boucle) */
+    }
     g->refs++;
     /* les variables de boucle (un nom chacune, copié : la liste des noms
      * change de forme quand le nom sert à chercher la variable) */
@@ -33200,6 +33625,43 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     if (N < VPC_MIN) {
 	goto done;
     }
+    /* v18n : les états des plis : là, des nombres, sans trace ni contrat,
+     * pas des variables de boucle */
+    for (k = 0; k < g->nfold; k++) {
+	Tcl_Obj *o;
+	MNum mn;
+	Tcl_Size j;
+
+	for (j = 0; j < nall; j++) {
+	    if (strcmp(Tcl_GetString(names[j]), Tcl_GetString(g->fvar[k]))
+		    == 0) {
+		goto done;
+	    }
+	}
+	if (!VecGraphVarOk(interp, g->fvar[k], 0, NULL)
+		|| (o = Tcl_ObjGetVar2(interp, g->fvar[k], NULL, 0)) == NULL) {
+	    Tcl_ResetResult(interp);
+	    goto done;
+	}
+	if (!MNumOf(TCL_ANNOT_CONTENT(o), &mn)) {
+	    goto done;
+	}
+	if (mn.isD) {
+	    fcur[k] = mn.d;
+	} else if (mn.w > ((Tcl_WideInt) 1 << 53)
+		|| mn.w < -((Tcl_WideInt) 1 << 53)) {
+	    goto done;			/* (un entier que le double change) */
+	} else {
+	    fcur[k] = (double) mn.w;
+	}
+	if (!isfinite(fcur[k])) {
+	    goto done;
+	}
+	forig[k] = o;
+	Tcl_IncrRefCount(o);
+	fwin[k] = -1;
+	nfo = k + 1;
+    }
     /* les noms affectés : ni variable de boucle, ni trace, ni type, ni
      * contrat (chaque écriture de la boucle ordinaire les verrait) */
     for (k = 0; k < g->nasg; k++) {
@@ -33261,7 +33723,13 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     }
     (void) TclTypesGeneration(interp, &uid, &gen);
     /* le retour */
-    if (g->retCmd != NULL) {
+    if (g->isFold) {
+	if (g->nfold == 1) {
+	    Tcl_AppendToObj(key, "-> double", -1);
+	} else {
+	    Tcl_AppendPrintfToObj(key, "-> list(%d).double", g->nfold);
+	}
+    } else if (g->retCmd != NULL) {
 	Tcl_Command cmd = Tcl_GetCommandFromObj(interp, g->retCmd);
 	Proc *cproc;
 	TclTypedSig *csig;
@@ -33330,7 +33798,8 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     }
     sig = g->sig;
     p = g->p;
-    if (p == NULL || !p->ok || p->nleaf > 64) {
+    if (p == NULL || !p->ok || p->nleaf > 64
+	    || (g->isFold && p->nleaf != g->nfold)) {
 	goto done;
     }
     for (k = 0; k < p->ndep; k++) {
@@ -33428,6 +33897,44 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	    for (k = 0; k < p->nleaf; k++) {
 		out[k] = val[(size_t) p->leaf[k].root * VPC_LANES + l];
 	    }
+	    if (g->isFold) {
+		/* les plis, dans l'ordre des éléments */
+		for (k = 0; k < g->nfold; k++) {
+		    double e = out[k], c = fcur[k];
+
+		    if (i + l == N - 1) {
+			fprev[k] = c;
+			fprevWin[k] = fwin[k];
+		    }
+		    switch (g->fop[k]) {
+		    case VG_FOLD_ADD:
+			c = g->ffirst[k] ? c + e : e + c;
+			fwin[k] = i + l;
+			break;
+		    case VG_FOLD_MUL:
+			c = g->ffirst[k] ? c * e : e * c;
+			fwin[k] = i + l;
+			break;
+		    case VG_FOLD_MIN:	/* (le premier gagne à égalité) */
+			if (g->ffirst[k] ? (e < c) : !(c < e)) {
+			    c = e;
+			    fwin[k] = i + l;
+			}
+			break;
+		    default:
+			if (g->ffirst[k] ? (e > c) : !(c > e)) {
+			    c = e;
+			    fwin[k] = i + l;
+			}
+			break;
+		    }
+		    if (!isfinite(c)) {
+			goto done;
+		    }
+		    fcur[k] = c;
+		}
+		continue;
+	    }
 	    if (g->retCmd == NULL) {
 		r = Tcl_NewDoubleObj(out[0]);	/* (comme expr) */
 		Tcl_IncrRefCount(r);
@@ -33467,7 +33974,18 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
      * variable reçoit exactement ce qu'elle aurait reçu. Un échec (qui ne
      * devrait pas arriver) rend la main à la boucle ordinaire, qui refait
      * tout depuis le début. */
-    if (g->nasg > 0 || g->nin > 0) {
+    /* v18n : les états des plis : celui d'avant le dernier tour (le corps
+     * exécuté sur le dernier élément fait le dernier pas) */
+    for (k = 0; k < g->nfold; k++) {
+	Tcl_Obj *o = (fprevWin[k] < 0) ? forig[k]
+		: Tcl_NewDoubleObj(fprev[k]);
+
+	if (Tcl_ObjSetVar2(interp, g->fvar[k], NULL, o, 0) == NULL) {
+	    Tcl_ResetResult(interp);
+	    goto restore;
+	}
+    }
+    if (g->nasg > 0 || g->nin > 0 || g->isFold) {
 	Tcl_Obj *body = objv[objc - 1];
 	int code;
 
@@ -33476,12 +33994,31 @@ VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	Tcl_DecrRefCount(body);
 	if (code != TCL_OK) {
 	    Tcl_ResetResult(interp);
-	    goto done;
+	    goto restore;
 	}
     }
-    Tcl_SetObjResult(interp, res);
+    if (g->isFold) {
+	Tcl_ResetResult(interp);	/* (foreach ne rend rien) */
+    } else {
+	Tcl_SetObjResult(interp, res);
+    }
     rc = TCL_OK;
+    goto done;
+
+  restore:
+    /* (rien n'a changé : les états reprennent leur valeur d'origine, la
+     * boucle ordinaire refait tout) */
+    for (k = 0; k < nfo; k++) {
+	if (Tcl_ObjSetVar2(interp, g->fvar[k], NULL, forig[k], 0) == NULL) {
+	    Tcl_ResetResult(interp);
+	}
+    }
   done:
+    for (k = 0; k < VG_MAXV; k++) {
+	if (forig[k] != NULL) {
+	    Tcl_DecrRefCount(forig[k]);
+	}
+    }
     if (cur != NULL) {
 	Tcl_DecrRefCount(cur);
     }

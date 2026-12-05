@@ -1787,6 +1787,28 @@ laisse la boucle ordinaire. Le résultat est la liste des listes intérieures, c
 l'aurait faite ; après, le corps extérieur est exécuté une fois sur le dernier élément, ce qui
 donne aux variables intérieures et affectées leur dernière valeur. Le corps intérieur n'a pas
 besoin d'appeler une procédure.
+
+**foreach et ses plis (v18n).** Le corps d'un `foreach`, une expression TIP 759, peut cumuler :
+
+    set s 0.0; set m -1e9
+    foreach u $UT v $VT {( t = [dot $u $v]; s = $s + $t; m = max($m, $t * 2) )}
+
+Les instructions `s = $s + E`, `s = $s * E`, `s = min($s, E)`, `s = max($s, E)` (et leurs
+miroirs `E + $s`, `min(E, $s)`…) sont des plis, quand `E` ne lit pas `s`. Le graphe calcule
+les `E` de tous les éléments par blocs, puis les plis sont appliqués dans l'ordre des
+éléments : chaque addition est celle de la boucle, le résultat est le même au bit près (pas
+de réassociation). Après, chaque état reçoit la valeur d'avant le dernier tour, et le corps
+est exécuté une fois sur le dernier élément : toutes les variables ont la valeur que la
+boucle leur aurait laissée. 1 000 éléments : `( s = $s + [dot $u $v] )` 0,67 → 0,13 ms ;
+deux plis et un intermédiaire 0,86 → 0,15 ms ; somme et maximum de von Mises 1,8 → 0,52 ms.
+
+Restent à la boucle ordinaire (ou à la voie des corps de la v18l) : un état lu ailleurs que
+dans son pli (`t = $s * 2`), affecté deux fois, absent, non numérique, à contrat (`{double}s`),
+ou entier au-delà de 2⁵³ ; `s = $s - E` (pas un pli de cette liste) ; `min`/`max` d'un `E` qui
+n'est pas un calcul neuf (`min($m, [dot …])` rendrait l'objet typé de l'appel) ; un état qui
+deviendrait infini. Le corps doit appeler au moins une procédure typée (sinon c'est la voie
+des corps de la v18l). Les formes classiques (`set s [expr {…}]`, `incr`) n'y passent pas :
+c'est la prime de la TIP 759.
 Au moindre écart, rien n'est fait : la boucle ordinaire s'exécute, avec son résultat et ses
 erreurs ; à la fin, chaque variable de boucle vaut son dernier élément. Le graphe est refait
 si une procédure développée est redéfinie, ou si les types des valeurs changent.

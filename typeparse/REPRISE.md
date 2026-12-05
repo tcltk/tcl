@@ -479,6 +479,33 @@ autres :
   instruction dans le corps intérieur 2,9 → 0,46. t169 (n1 à n7), fuzz local `fznest2.tcl`
   (3 × 400, ~60 % par le graphe) : 0 écart. Limite : une matrice en liste nue (`{{…} {…}}`)
   n'a pas de type, la boucle ordinaire.
+  **Mesure** (même jour, callgrind, rotation 3×3 sur 1 000 points) : le calcul du graphe
+  (`SLNodesRunN`) 3–4 % ; fabrication des résultats 13–20 % et leur libération 15–22 % ;
+  mise à plat des éléments 13–16 % (gaspillée : chaque paire remet à plat son point et sa
+  ligne, une fois par élément distinct suffirait — en suspens) ; copie des entrées ~10 %.
+  Le levier est le résultat, pas le calcul.
+* *foreach et ses plis* (4 décembre, fait ; « je préfère qu'on en reste à nos arbres
+  d'expression. Il faut bien que TIP 759 ait une petite prime… ») : `VecGraphParseFold`.
+  `VGFoldRewrite` lit le corps sur l'arbre canonique (`VGFlatSemi`), reconnaît les plis
+  (`s = $s + E`, `E + $s`, `*`, `min`/`max` à deux arguments, dans les deux ordres ; E ne
+  nomme pas s, `VGMentions` par excès) et les remplace par `VGfK = E` ; la dernière partie,
+  si c'est une expression, devient `VGe = X` (ses erreurs comptent) ou disparaît (la lecture
+  d'un état) ; une expression au milieu, un état lu ou affecté ailleurs : refus ; le corps
+  réécrit rend `VGf0` ou le tuple des VGfK (`SHTreeText`, entre parenthèses ; noms sans `_`,
+  qu'expr refuse ; un corps qui emploie déjà `VGf`/`VGe` : refus). `VecGraphBuild` mode 2
+  (pas de contrôle du résultat). `min`/`max` : E neuf (`VecGraphFresh`). Boucle : retour
+  `double` ou `list(K).double`, `p->nleaf == nfold` ; états lus (`VecGraphVarOk`, `MNumOf` sur
+  le contenu, entier ≤ 2⁵³, fini) ; plis appliqués en C dans l'ordre des voies (min : le
+  premier opérande gagne à égalité ; état non fini : abandon) ; l'état d'avant le dernier
+  tour retenu (`fprev`, `fprevWin` : -1, l'objet d'origine). Après : variables de boucle,
+  états mis à l'avant-dernier, corps exécuté une fois ; un échec remet les états d'origine
+  (`restore`). `VecGraphForm` et `VecGraphParse` prennent `isLmap` ; un corps lu pour l'autre
+  boucle : `TCL_CONTINUE`. t170 (nouveau). Fuzz local `fzfold.tcl` (plis au hasard, états
+  entiers, typés, à contrat, absents, non numériques, débordements) : 4 × 400, 0 écart par le
+  graphe. **Écart préexistant relevé, non corrigé** (aussi avant v18n) : la voie des corps
+  de la v18l (`typemap`) laisse à une variable de boucle qui parcourt une collection typée
+  son dernier élément sans type (`type get $u` : vide au lieu de `v3`) ; ex. `foreach u $UT
+  x $X {( s = $s - exp(-abs($x)) )}`.
   Pas encore : un résultat tuple `( a, b )` (une liste nue), foreach avec cumul, les boucles imbriquées
   de taille fixe (déroulées dans le graphe), un entier lu (`$k` = 3).
 * *Le graphe de forme vient de l'analyseur d'expr* (4 décembre, fait) : à la compilation
