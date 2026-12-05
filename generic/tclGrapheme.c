@@ -860,6 +860,64 @@ TclGraphemeIndexFromObj(
 /*
  *------------------------------------------------------------------------
  *
+ * TclGraphemeObjNext --
+ *
+ *	Retrieves the grapheme at a code point offset stored in the
+ *	variable named in *idxVarObjPtr. If the variable does not
+ *	exist, the offset is treated as 0.
+ *
+ * Results:
+ *	A Tcl_Obj with refcount 0 containing the grapheme or NULL on error.
+ *
+ * Side effects:
+ *	The variable idxVarObjPtr is updated with the offset to the
+ *	code point following the grapheme.
+ *
+ *------------------------------------------------------------------------
+ */
+Tcl_Obj *
+TclGraphemeObjNext(
+	Tcl_Interp *interp,	/* Interpreter to resolve variables. */
+	Tcl_Obj *objPtr,	/* String containing grapheme */
+	Tcl_Obj *idxVarObjPtr)	/* Name of variable holding codepoint offset */
+{
+    Tcl_Size grWidth = 0;
+    Tcl_Obj *indexObj = Tcl_ObjGetVar2(interp, idxVarObjPtr, NULL, 0);
+    Tcl_Size uniLen = Tcl_GetCharLength(objPtr);
+    Tcl_Size strIndex;
+
+    if (indexObj == NULL) {
+	strIndex = 0;
+    } else {
+	if (TclGetIntForIndexM(interp, indexObj, uniLen, &strIndex) != TCL_OK) {
+	    return NULL;
+	}
+	if (strIndex < 0) {
+	    strIndex = 0;
+	}
+    }
+
+    Tcl_Obj *resultObjPtr;
+    if (strIndex < uniLen) {
+	const Tcl_UniChar *grStartPtr = Tcl_GetUnicodeFromObj(objPtr, &uniLen);
+	grStartPtr += strIndex;
+	(void)GraphemeUniNext(grStartPtr, uniLen - strIndex, &grWidth);
+	resultObjPtr = Tcl_NewUnicodeObj(grStartPtr, grWidth);
+    } else {
+	TclNewObj(resultObjPtr);
+	strIndex = uniLen;
+    }
+    if (Tcl_ObjSetVar2(interp, idxVarObjPtr, NULL,
+		Tcl_NewWideIntObj(strIndex + grWidth), TCL_LEAVE_ERR_MSG)
+	    == NULL) {
+	return NULL;
+    }
+    return resultObjPtr;
+}
+
+/*
+ *------------------------------------------------------------------------
+ *
  * GraphemeNextCmd --
  *
  *	Implements the Tcl "grapheme next" command. Sets the interpreter
@@ -886,6 +944,14 @@ GraphemeNextCmd(TCL_UNUSED(void *),
 	return TCL_ERROR;
     }
 
+    Tcl_Obj *objPtr = TclGraphemeObjNext(interp, objv[1], objv[2]);
+    if (objPtr != NULL) {
+	Tcl_SetObjResult(interp, objPtr);
+	return TCL_OK;
+    } else {
+	return TCL_ERROR;
+    }
+#if 0
     Tcl_Size grWidth = 0;
     Tcl_Obj *indexObj = Tcl_ObjGetVar2(interp, objv[2], NULL, 0);
     Tcl_Size uniLen = Tcl_GetCharLength(objv[1]);
@@ -916,6 +982,7 @@ GraphemeNextCmd(TCL_UNUSED(void *),
 	return TCL_ERROR;
     }
     return TCL_OK;
+#endif
 }
 
 /*
@@ -1497,7 +1564,7 @@ GraphemeListIndexProc(
 /*
  *------------------------------------------------------------------------
  *
- * TclObjGraphemeSplit --
+ * TclGraphemeObjSplit --
  *
  *	Splits the passed Tcl_Obj value into a list of graphemes.
  *

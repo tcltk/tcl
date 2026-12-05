@@ -7865,7 +7865,6 @@ TEBCresume(
 	int code;
 	unsigned int graphemeOp = TclGetUInt1AtPtr(pc + 1);
 	valuePtr = OBJ_AT_TOS;
-	TRACE("\"%.30s\" => ", O2S(valuePtr));
 	/*
 	 * Note: to avoid shimmering crashes, do NOT hoist Tcl_GetUniCodeFromObj
 	 * to above the switch as a common statement.
@@ -7916,7 +7915,6 @@ TEBCresume(
 	    /* NEXT_INST_F only supports up to 2 args */
 	    numArgs = 3;
 	    NEXT_INST_V(2, numArgs, 1);
-
 	case GRAPHEME_OP_REVERSE:
 	    /* TODO - use string internals rather than a temp buffer. */
 	    uniPtr = Tcl_GetUnicodeFromObj(valuePtr, &ulen);
@@ -7932,6 +7930,38 @@ TEBCresume(
 	    NEXT_INST_F(2, 1, 1);
 	default:
 	    Tcl_Panic("TEBCResume: unrecognized grapheme op %u", pc[1]);
+	}
+    }
+
+    case INST_GRAPHEME_ITER: {
+	unsigned int graphemeOp = TclGetUInt1AtPtr(pc + 1);
+	valuePtr = OBJ_AT_TOS;
+	value2Ptr = OBJ_UNDER_TOS;
+	int code;
+	TRACE("\"%.30s\" %.20s => ", O2S(valuePtr), O2S(value2Ptr));
+	if (graphemeOp == GRAPHEME_OP_NEXT) {
+	    DECACHE_STACK_INFO();
+	    objResultPtr = TclGraphemeObjNext(interp, valuePtr, value2Ptr);
+	    CACHE_STACK_INFO();
+	    if (objResultPtr == NULL) {
+		code = TCL_ERROR;
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 2, 1);
+
+	} else {
+	    DECACHE_STACK_INFO();
+	    objResultPtr = TclGraphemeObjPrev(interp, valuePtr, value2Ptr);
+	    CACHE_STACK_INFO();
+	    if (objResultPtr == NULL) {
+		code = TCL_ERROR;
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 2, 1);
 	}
     }
 

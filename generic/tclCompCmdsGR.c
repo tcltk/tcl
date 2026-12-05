@@ -3559,10 +3559,30 @@ TclCompileGraphemeTwoArgCmd(
     /* Grapheme byte code implementation always assumes string is TOS */
     PUSH_TOKEN(			otherArgPtr, 2);
     PUSH_TOKEN(			stringArgPtr, 1);
-    OP1(GRAPHEME, graphemeOp);
+    switch (graphemeOp) {
+	case GRAPHEME_OP_NEXT:
+	case GRAPHEME_OP_PREV:
+	    OP1(GRAPHEME_ITER, graphemeOp);
+	    break;
+	default:
+	    OP1(GRAPHEME, graphemeOp);
+	    break;
+	}
     /* Adjust stack for the grapheme index taking an additional arg */
     TclAdjustStackDepth(-1, envPtr);
     return TCL_OK;
+}
+
+/* Compiles grapheme ops that are iterators (next, prev) */
+static int
+TclCompileGraphemeIterCmd(
+    Tcl_Interp *interp,		/* Used for looking up stuff. */
+    Tcl_Parse *parsePtr,	/* Points to a parse structure for the command
+				 * created by Tcl_ParseCommand. */
+    CompileEnv *envPtr,		/* Holds resulting instructions. */
+    InstGraphemeOp graphemeOp)  /* A grapheme op that takes two args */
+{
+    return TclCompileGraphemeTwoArgCmd(interp, parsePtr, envPtr, GRAPHEME_OP_NEXT);
 }
 
 int
@@ -3661,7 +3681,8 @@ TclCompileGraphemeNextCmd(
     TCL_UNUSED(Command *),
     CompileEnv *envPtr)		/* Holds resulting instructions. */
 {
-    return TCL_ERROR;
+    return TclCompileGraphemeIterCmd(interp, parsePtr, envPtr,
+	    GRAPHEME_OP_NEXT);
 }
 
 int
@@ -3672,7 +3693,8 @@ TclCompileGraphemePrevCmd(
     TCL_UNUSED(Command *),
     CompileEnv *envPtr)		/* Holds resulting instructions. */
 {
-    return TCL_ERROR;
+    return TclCompileGraphemeIterCmd(interp, parsePtr, envPtr,
+	    GRAPHEME_OP_NEXT);
 }
 
 /*

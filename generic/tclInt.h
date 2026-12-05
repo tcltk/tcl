@@ -4294,6 +4294,10 @@ MODULE_SCOPE int	TclGraphemeIndexFromObj(Tcl_Interp *interp,
 			    Tcl_Obj *objPtr, Tcl_Obj *firstIndexObjPtr,
 			    Tcl_Obj *lastIndexObjPtr, Tcl_Size *grCountPtr,
 			    Tcl_Size *firstIndexPtr, Tcl_Size *lastIndexPtr);
+MODULE_SCOPE Tcl_Obj *	TclGraphemeObjNext(Tcl_Interp *interp,
+			    Tcl_Obj *objPtr, Tcl_Obj *idxVarObjPtr);
+MODULE_SCOPE Tcl_Obj *	TclGraphemeObjPrev(Tcl_Interp *interp,
+			    Tcl_Obj *objPtr, Tcl_Obj *idxVarObjPtr);
 MODULE_SCOPE Tcl_Obj *	TclGraphemeObjSplit(Tcl_Obj *objPtr);
 MODULE_SCOPE Tcl_Obj *	TclGraphemeObjRange(Tcl_Interp *interp,
 			    Tcl_Obj *objPtr, Tcl_Obj *firstIndexObjPtr,
