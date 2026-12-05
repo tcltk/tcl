@@ -1,0 +1,18 @@
+dot(cross, w) * k            graph    = types {{}} u {1 1}
+partage                      graph    = types {{}} u {1 1}
+commande                     graph    = types {v3} u {1 1}
+expression d'un appel        graph    = types {v3} u {1 1}
+liste de flottants           graph    = types {{}} u {1 1}
+valeur typée fixe            graph    = types {double} u {1 1}
+matrices                     graph    = types {double} u {1 1}
+chemin $u(0)                 graph    = types {{}} u {1 1}
+listes ordinaires            -        = types {double} u {1 1}
+k entier                     -        = types {{}} u {1 1}
+instructions                 -        = types {{}} u {1 1}
+opérande rendu               -        = types {{} double} u {1 1}
+procédure non typée          -        = types {{}} u {1 1}
+division par zéro            -        = types {{}} u {1 1}
+longueurs diverses           -        = types {} u {1 1}
+    ERR argument "b": v3 needs exactly 3 elements but got 0
+trace                        -        = types {{}} u {1 1}
+redéfinie : graph graph 1 =

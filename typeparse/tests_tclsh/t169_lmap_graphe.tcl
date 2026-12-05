@@ -1,0 +1,85 @@
+# t169 (v18n) : la vectorisation du graphe d'un corps de lmap. Le corps (une
+# expression, ou une seule commande) devient un graphe en ligne droite :
+# procédures typées développées, partage, plusieurs listes, valeurs lues une
+# fois ; calculé par blocs. Toujours le résultat de la boucle ordinaire
+# (TCL_TYPE_NOVECLOOP), types des éléments compris ; ::tcl::unsupported::
+# veclast dit quelle voie a fait la boucle.
+type def {-compact}v3 list(3).double
+type def {-compact}mat3 list(3).list(3).double
+type def v3s list.v3
+type def mat3s list.mat3
+proc {v3}add {{v3}a; {v3}b} {( (p,q,s) = $a; (t,w,z) = $b; ($p + $t, $q + $w, $s + $z) )}
+proc {double}dot {{v3}a; {v3}b} {( (p,q,s) = $a; (t,w,z) = $b; $p*$t + $q*$w + $s*$z )}
+proc {v3}cross {{v3}a; {v3}b} {( (p,q,s) = $a; (t,w,z) = $b; ($q*$z - $s*$w, $s*$t - $p*$z, $p*$w - $q*$t) )}
+proc {double}inv {{double}x} {( 1.0 / $x )}
+proc {v3}row {{mat3}m} {( (r0, r1, r2) = $m; $r1 )}
+proc plain {a b} {expr {$a + $b}}
+expr {srand(169)}
+proc alea {} {expr {round((rand() - 0.5) * 2000) / 1000.0}}
+set U {}; set V {}; set W {}; set X {}; set M {}
+for {set i 0} {$i < 50} {incr i} {
+    lappend U [list [alea] [alea] [alea]]; lappend V [list [alea] [alea] [alea]]
+    lappend W [list [alea] [alea] [alea]]; lappend X [expr {[alea] + 3.0}]
+    lappend M [list [list [alea] [alea] [alea]] [list [alea] [alea] [alea]] [list [alea] [alea] [alea]]]
+}
+set {v3s}UT {*}$U; set {v3s}VT {*}$V; set {v3s}WT {*}$W; set {mat3s}MT {*}$M
+proc essai {nom body args} {
+    global UT VT WT X MT U
+    set k 2.5
+    unset -nocomplain u v w x m
+    foreach {_n _v} $args {set $_n $_v}
+    ::tcl::unsupported::veclast
+    if {[catch $body r]} {set r "ERR $r"}
+    set lane [::tcl::unsupported::veclast]
+    set after [list [info exists u] [expr {[info exists u] ? [string equal $u [lindex $UT end]] : 0}]]
+    set ty [expr {[string match ERR* $r] ? "" : [lsort -unique [lmap e $r {type get $e}]]}]
+    unset -nocomplain u v w x m
+    foreach {_n _v} $args {set $_n $_v}
+    set ::env(TCL_TYPE_NOVECLOOP) 1
+    if {[catch $body o]} {set o "ERR $o"}
+    unset ::env(TCL_TYPE_NOVECLOOP)
+    set to [expr {[string match ERR* $o] ? "" : [lsort -unique [lmap e $o {type get $e}]]}]
+    puts [format "%-28s %-8s %s types {%s} u {%s}" $nom [expr {$lane eq "" ? "-" : $lane}] \
+	[expr {$r eq $o && $ty eq $to ? "=" : "ÉCART\n   $r\n   $o"}] $ty $after]
+    if {[string match ERR* $r]} {puts "    $r"}
+}
+proc p1 {} {essai "dot(cross, w) * k" {lmap u $UT v $VT w $WT {( [dot [cross $u $v] $w] * $k )}}}
+p1
+proc p2 {} {essai "partage" {lmap u $UT v $VT {( [dot $u $v] + [dot $v $u] * [dot $u $u] )}}}
+p2
+proc p3 {} {essai "commande" {lmap u $UT v $VT {cross $u $v}}}
+p3
+proc p4 {} {essai "expression d'un appel" {lmap u $UT v $VT {( [add [cross $u $v] $u] )}}}
+p4
+proc p5 {} {essai "liste de flottants" {lmap u $UT x $X {( [dot $u $u] / $x )}}}
+p5
+proc p6 {} {essai "valeur typée fixe" {lmap u $UT {( [dot $u $w] )}} w [type {v3}{1.0 2.0 3.0}]}
+p6
+proc p7 {} {essai "matrices" {lmap m $MT u $UT {( [dot [row $m] $u] )}}}
+p7
+proc p8 {} {essai "chemin \$u(0)" {lmap u $UT v $VT {( [dot $u $v] + $u(0) )}}}
+p8
+# les refus : la boucle ordinaire (ou une autre voie), même résultat
+proc q1 {} {essai "listes ordinaires" {lmap u $U v $VT {( [dot $u $v] )}}}
+q1
+proc q2 {} {essai "k entier" {lmap u $UT v $VT {( [dot $u $v] * $k )}} k 3}
+q2
+proc q3 {} {essai "instructions" {lmap u $UT v $VT {( s = [dot $u $v]; $s * 2 )}}}
+q3
+proc q4 {} {essai "opérande rendu" {lmap u $UT v $VT {( max([dot $u $v], 0.5) )}}}
+q4
+proc q5 {} {essai "procédure non typée" {lmap u $UT v $VT {( [plain [dot $u $v] 1] )}}}
+q5
+proc q6 {} {essai "division par zéro" {lmap u $UT x [lreplace $X 7 7 0.0] {( [dot $u $u] * [inv $x] )}}}
+q6
+proc q7 {} {essai "longueurs diverses" {lmap u $UT v [lrange $VT 0 end-1] {( [dot $u $v] )}}}
+q7
+proc q8 {} {essai "trace" {trace add variable u write {apply {args {}}}; lmap u $UT v $VT {( [dot $u $v] )}}}
+q8
+# une procédure développée redéfinie : le graphe est refait
+proc r1 {} {lmap u $::UT v $::VT {( [dot $u $v] * 2 )}}
+set a [r1]; set la [::tcl::unsupported::veclast]
+proc {double}dot {{v3}a; {v3}b} {( (p,q,s) = $a; (t,w,z) = $b; $p*$t )}
+set b [r1]; set lb [::tcl::unsupported::veclast]
+set ::env(TCL_TYPE_NOVECLOOP) 1; set c [r1]; unset ::env(TCL_TYPE_NOVECLOOP)
+puts "redéfinie : $la $lb [expr {$a ne $b}] [expr {$b eq $c ? "=" : "ÉCART"}]"

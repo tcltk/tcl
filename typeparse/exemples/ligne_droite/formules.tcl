@@ -277,3 +277,27 @@ set t3 [lindex [timerate {chaine2 $FT $lambda $mu} 2000] 0]
 set tc [lindex [timerate {set {mat3s}FT2 {*}$Fs} 2000] 0]
 puts [format "  vectorisée (lmap F \$FT {vonmises \$F …}) : %s, %.0f µs (×%.1f) ;\n    (la collection typée faite une fois : %.0f µs)" \
     [expr {$r4 == $r2 ? "=" : "≠"}] $t3 [expr {$to / $t3}] $tc]
+# v18n : le corps de lmap est lui-même un graphe : des procédures développées
+# (ici toute la chaîne, sans procédure qui l'enveloppe), de l'arithmétique, une
+# valeur lue une fois (sy, la limite élastique) ; calculé par blocs
+proc chaine3 {FT lambda mu sy} {
+    lmap F $FT {( [vonmises $F $lambda $mu] / $sy )}
+}
+proc chaine4 {FT lambda mu} {
+    lmap F $FT {invariants [hooke [green $F] $lambda $mu]}
+}
+set sy 250.0
+set r5 [chaine3 $FT $lambda $mu $sy]; set l5 [::tcl::unsupported::veclast]
+set ::env(TCL_TYPE_NOVECLOOP) 1
+set r5o [chaine3 $FT $lambda $mu $sy]
+set t5o [lindex [timerate {chaine3 $FT $lambda $mu $sy} 2000] 0]
+set r6o [chaine4 $FT $lambda $mu]
+set t6o [lindex [timerate {chaine4 $FT $lambda $mu} 2000] 0]
+unset ::env(TCL_TYPE_NOVECLOOP)
+set t5 [lindex [timerate {chaine3 $FT $lambda $mu $sy} 2000] 0]
+set r6 [chaine4 $FT $lambda $mu]; set l6 [::tcl::unsupported::veclast]
+set t6 [lindex [timerate {chaine4 $FT $lambda $mu} 2000] 0]
+puts [format "  graphe du corps (lmap F \$FT {( \[vonmises \$F …\] / \$sy )}, voie %s) : %s, %.0f µs contre %.0f µs en boucle (×%.1f)" \
+    $l5 [expr {$r5 eq $r5o ? "=" : "≠"}] $t5 $t5o [expr {$t5o / $t5}]]
+puts [format "  graphe du corps (lmap F \$FT {invariants \[hooke \[green \$F\] …\]}, voie %s) : %s, %.0f µs contre %.0f µs en boucle (×%.1f)" \
+    $l6 [expr {$r6 eq $r6o ? "=" : "≠"}] $t6 $t6o [expr {$t6o / $t6}]]
