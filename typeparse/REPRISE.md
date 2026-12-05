@@ -425,6 +425,32 @@ autres :
   résultats) dominent. Pistes : `foreach … {lappend r [f …]}`, un pli (`max`, `+`) sur le
   résultat sans le faire en objets, plusieurs variables de boucle, une collection en cases
   lue directement (sans ses éléments en objets).
+* *Le graphe du corps de lmap* (4 décembre, fait ; « lmap me semble tout indiqué. Son principe
+  même est de travailler sur les vecteurs, mais éléments par éléments ») : voie `graph`
+  (`VecGraphLoop`, priorité 3, avant `procs`). Le corps, une expression `( … )` ou une seule
+  commande lue `([commande])`, passe par `SHBuild` (graphe de forme de l'arbre canonique) une
+  fois par case (`VecSlot.graph`, `VecGraphParse` : noms lus `SH_REF`, au moins un `SH_CALL`,
+  pas d'instruction, résultat un appel ou un nœud neuf `VecGraphFresh`, comme `MFresh`). À
+  l'appel : une signature faite pour le corps (`TclTypedProcSigNs` sur `{T}a; {T}b …`, le
+  retour posé à la main : celui de la procédure appelée, ou `double`), chaque nom lu un champ
+  du type de sa valeur (`VecGraphTypeOf` : le nom du type d'une valeur réglée, `double` pour
+  un flottant nu) ; programme par `SLCompileEx` (le graphe de forme donné ; `SLCompile` en
+  est l'appel ordinaire), gardé pour la clé « types → retour » et la génération, refait si
+  une procédure développée change (`SLDepsOk`). Puis comme `VecProcLoop` (éléments vérifiés
+  par `SLWordCheck`, lecture à plat, `SLNodesRunN` par blocs de 32) ; résultat
+  `SLResultObj` pour un appel, `Tcl_NewDoubleObj` sinon (comme expr) ; variables de boucle au
+  dernier élément. `VecGraphForm` pour la compilation (chaque appel une procédure typée).
+  `TCL_TYPE_NOGRAPH` ; `::tcl::unsupported::veclast` (la dernière voie qui a fait une boucle).
+  Mesures (1 000 éléments, contre la même boucle sans vectorisation, chaque appel déjà en
+  ligne droite) : `( [vonmises …] / $sy )` 1,2 ms → 0,51 ; `invariants [hooke [green $F] …]`
+  2,7 → 0,54 ; `( [dot [cross $u $v] $w] * $k )` sur trois listes 1,8 → 0,24 ;
+  `( [dot $u $v] + [dot $v $u] * [dot $u $u] )` 2,0 → 0,18 (partage). t169 (nouveau) ;
+  formules.tcl : `chaine3`, `chaine4`. Fuzz local `fzgraph.tcl` (corps au hasard : appels,
+  arithmétique, raccourcis, valeurs fixes, listes ordinaires, entiers, procédure non typée ;
+  résultat, types des éléments, variables après) : 4 × 400, 0 écart, environ la moitié par
+  le graphe. Pas encore : les instructions (écrire les variables affectées après la boucle),
+  un résultat tuple `( a, b )` (une liste nue), foreach avec cumul, les boucles imbriquées
+  de taille fixe (déroulées dans le graphe), un entier lu (`$k` = 3).
 * *Le graphe de forme vient de l'analyseur d'expr* (4 décembre, fait) : à la compilation
   du corps (`TclSetByteCodeFromAny`, ou la branche TIP 759 de `TclCompileScript`), patch
   `procs-graphe-forme.patch`, `TclTypedProcShapeAux` fait le graphe de forme (`SLShape` :

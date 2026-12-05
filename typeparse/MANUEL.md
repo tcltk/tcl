@@ -1737,6 +1737,31 @@ des variables — rien n'est fait et la boucle ordinaire s'exécute (avec ses er
 fin, la variable de boucle vaut le dernier élément. La procédure doit exister (et être typée)
 quand la boucle est compilée. `TCL_TYPE_NOVECLOOP=1` l'éteint.
 
+**Le graphe du corps de lmap (v18n).** Plus généralement, le corps d'un `lmap` qui appelle des
+procédures typées en ligne droite devient lui-même un graphe : une expression entre
+parenthèses, ou une seule commande (lue comme `([commande])`). Les procédures y sont
+développées et partagent leurs calculs ; plusieurs listes avancent ensemble ; les autres
+variables lues le sont une fois et valent la même chose sur toutes les voies.
+
+    lmap F $FT {( [vonmises $F $lambda $mu] / $sy )}          ;# 1 000 points : 0,51 ms, 1,2 ms en boucle
+    lmap F $FT {invariants [hooke [green $F] $lambda $mu]}    ;# toute la chaîne : 0,54 ms, 2,7 ms
+    lmap u $UT v $VT w $WT {( [dot [cross $u $v] $w] * $k )}  ;# trois listes : ×7,7
+    lmap u $UT v $VT {( [dot $u $v] + [dot $v $u] * [dot $u $u] )}   ;# partagé : ×11
+
+Chaque variable (de boucle ou lue) devient un champ du type de sa valeur : une valeur typée
+réglée (les éléments d'une collection typée), ou `double` pour un flottant nu ; tous les
+éléments d'une liste doivent être de ce même type. Le résultat est celui de la procédure
+appelée quand le corps est un appel (`[add …]` rend un `v3`), sinon un flottant neuf, comme
+`expr` ; un corps qui rendrait un opérande tel quel (`max(…)`, `$x`, `?:`) est laissé à la
+boucle ordinaire, de même que les instructions (`s = E; …` écrirait `s`), les procédures non
+typées, un entier là où un flottant est attendu, des listes de longueurs diverses, une trace.
+Au moindre écart, rien n'est fait : la boucle ordinaire s'exécute, avec son résultat et ses
+erreurs ; à la fin, chaque variable de boucle vaut son dernier élément. Le graphe est refait
+si une procédure développée est redéfinie, ou si les types des valeurs changent.
+`TCL_TYPE_NOGRAPH=1` éteint cette voie seule ; `::tcl::unsupported::veclast` rend le nom de la
+voie qui a fait la dernière boucle vectorisée (`graph`, `procs`, `nest`, `typemap`, `script`)
+et l'oublie.
+
 Le raccourci de la TIP 759 imbriqué, `[( E )]`, vaut `E` : dans une expression
 (`[( $a + 1.0 )] * 2.0`), en argument d'un appel développé (`[dbl [( $x + 1.0 )]]`), à droite
 d'un renommage, ou à une place du tuple rendu (`[( $a, $b )]`). Un `[ ( E ) ]` (avec des

@@ -46,3 +46,10 @@ point.
 typée de matrices (`list.mat3`) ; le graphe de `vonmises` est calculé par blocs de 32 points,
 sans appel par point. Faire la collection typée coûte, une fois, 0,59 ms : même en la comptant,
 ×7 sur le Tcl ordinaire.
+
+`chaine3` et `chaine4` (v18n) : le corps de `lmap` est lui-même un graphe. `chaine3` divise par
+une valeur lue une fois (`lmap F $FT {( [vonmises $F $lambda $mu] / $sy )}`) ; `chaine4` écrit
+toute la chaîne dans le corps, sans procédure qui l’enveloppe
+(`lmap F $FT {invariants [hooke [green $F] $lambda $mu]}`) : les trois procédures y sont
+développées, et le graphe tourne par blocs. 0,51 ms et 0,54 ms pour 1 000 points, contre 1,2 ms
+et 2,7 ms pour la même boucle sans vectorisation (chaque appel déjà en ligne droite).

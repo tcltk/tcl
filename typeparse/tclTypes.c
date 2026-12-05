@@ -25,6 +25,8 @@
 					 * complexe par l'arbre (MEval) */
 #define VEC_ENV_NONEST		64	/* TCL_TYPE_NONEST : pas de boucles
 					 * imbriquées */
+#define VEC_ENV_NOGRAPH		128	/* TCL_TYPE_NOGRAPH : pas de graphe pour
+					 * un corps de lmap (v18n) */
 static int VecEnv(int which);
 static void SLFreeAny(void *p);
 static void VecNestFreeAny(void *p);
@@ -17663,7 +17665,11 @@ TclVecRegister(const char *name, TclVecEachloopProc *proc, int priority)
 static TclVecEachloopProc VecTypeMap;
 static TclVecEachloopProc VecScriptLoop;	/* v18l */
 static TclVecEachloopProc VecProcLoop;		/* v18m */
+static TclVecEachloopProc VecGraphLoop;		/* v18n */
 static int VecPCallForm(Tcl_Interp *interp, const char *body, Tcl_Size len);
+static int VecGraphForm(Tcl_Interp *interp, const char *body, Tcl_Size len);
+static void VecLastSet(Tcl_Interp *interp, const char *name);
+static const char *VecLastTake(Tcl_Interp *interp);
 
 int
 TclVecEachloop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
@@ -17673,7 +17679,8 @@ TclVecEachloop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     static int init = 0;
 
     if (!init) {
-	TclVecRegister("procs", VecProcLoop, 2);	/* v18m, d'abord */
+	TclVecRegister("graph", VecGraphLoop, 3);	/* v18n, d'abord */
+	TclVecRegister("procs", VecProcLoop, 2);	/* v18m */
 	TclVecRegister("nest", VecNestLoop, 1);	/* v18m, avant typemap */
 	TclVecRegister("typemap", VecTypeMap, 0);
 	TclVecRegister("script", VecScriptLoop, -1);	/* après typemap */
@@ -17682,10 +17689,31 @@ TclVecEachloop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
     for (k = 0; k < nVec; k++) {
 	rc = vecReg[k].proc(interp, isLmap, objc, objv);
 	if (rc != TCL_CONTINUE) {
+	    if (rc == TCL_OK) {
+		VecLastSet(interp, vecReg[k].name);
+	    }
 	    return rc;
 	}
     }
     return TCL_CONTINUE;
+}
+
+/* v18n : ::tcl::unsupported::veclast : la voie qui a fait la dernière
+ * boucle vectorisée (graph, procs, nest, typemap, script), ou "" ; oubliée
+ * après lecture */
+static int
+VecLastObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    const char *last;
+
+    if (objc != 1) {
+	Tcl_WrongNumArgs(interp, 1, objv, NULL);
+	return TCL_ERROR;
+    }
+    last = VecLastTake(interp);
+    Tcl_SetObjResult(interp, Tcl_NewStringObj(last ? last : "", -1));
+    return TCL_OK;
 }
 
 /* le noeud rend-il toujours une valeur neuve (un calcul), jamais un de
@@ -17731,6 +17759,7 @@ VecEnv(int which)
 	f |= (getenv("TCL_TYPE_NOSTRAIGHT") != NULL) ? VEC_ENV_NOSTRAIGHT : 0;
 	f |= (getenv("TCL_TYPE_NOLINEAR") != NULL) ? VEC_ENV_NOLINEAR : 0;
 	f |= (getenv("TCL_TYPE_NONEST") != NULL) ? VEC_ENV_NONEST : 0;
+	f |= (getenv("TCL_TYPE_NOGRAPH") != NULL) ? VEC_ENV_NOGRAPH : 0;
 	flags = f;
 	epoch = TclEnvEpoch;
     }
@@ -19349,13 +19378,18 @@ typedef struct VecSlot {
     void *nest;			/* ... (VecNest), ou NULL */
     int pcallKnown;		/* v18m : l'appel d'une procédure lu ... */
     void *pcall;		/* ... (VecPCall), ou NULL */
+    void *graph;		/* v18n : le graphe du corps de lmap
+				 * (VecGraph), NULL inconnu, 1 : aucun */
 } VecSlot;
 
 static void VecPCallFree(void *pv);
+static void VecGraphFreeAny(void *pv);
 
 typedef struct VecCache {
     Tcl_HashTable text;
     VecSlot slot[VEC_SLOTS];
+    const char *last;		/* v18n : la dernière voie qui a fait une
+				 * boucle (::tcl::unsupported::veclast) */
 } VecCache;
 
 static void
@@ -19381,6 +19415,7 @@ VecSlotReset(VecSlot *sl)
     }
     VecNestFreeAny(sl->nest);
     VecPCallFree(sl->pcall);
+    VecGraphFreeAny(sl->graph);
     memset(sl, 0, sizeof(*sl));
 }
 
@@ -19425,6 +19460,22 @@ VecCacheOf(Tcl_Interp *interp)
 	Tcl_SetAssocData(interp, "tclVecScript", VecScriptCacheDelete, c);
     }
     return c;
+}
+
+static void
+VecLastSet(Tcl_Interp *interp, const char *name)
+{
+    VecCacheOf(interp)->last = name;
+}
+
+static const char *
+VecLastTake(Tcl_Interp *interp)
+{
+    VecCache *c = VecCacheOf(interp);
+    const char *r = c->last;
+
+    c->last = NULL;
+    return r;
 }
 
 /* la case du corps, vérifiée ; remise à neuf si elle était à un autre */
@@ -22205,6 +22256,11 @@ TclVecCompilable(Tcl_Interp *interp, int isLmap, const char *body,
 	/* v18m : un lmap dont le corps appelle une procédure typée */
 	ok = VecPCallForm(interp, body, len);
     }
+    if (!ok && isLmap) {
+	/* v18n : un lmap dont le corps est un graphe qui appelle une
+	 * procédure typée */
+	ok = VecGraphForm(interp, body, len);
+    }
     if (!ok && !isLmap) {
 	/* v18l : un corps pur au sens du profil des commandes */
 	Tcl_Obj *d = NULL, *pure, *col;
@@ -24477,6 +24533,8 @@ TclTypesInit(Tcl_Interp *interp)
     }
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::vecloop",
 	    VecLoopObjCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tcl::unsupported::veclast",
+	    VecLastObjCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::abi", AbiObjCmd,
 	    NULL, NULL);
     TclCompactInit(interp);
@@ -30650,9 +30708,11 @@ SHMatch(Tcl_Interp *interp, TclTypedSig *sig, SLProg *p, SLShape *sh,
     return 1;
 }
 
+/* v18n : given, un graphe de forme déjà fait (le corps d'un lmap), sinon
+ * celui du bytecode du corps */
 static SLProg *
-SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
-	size_t gen, Tcl_Namespace *ns, int depth)
+SLCompileEx(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
+	size_t gen, Tcl_Namespace *ns, int depth, SLShape *given)
 {
     SLProg *p = (SLProg *) Tcl_Alloc(sizeof(SLProg));
     Tcl_Size len, per = 0;
@@ -30697,8 +30757,15 @@ SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
     }
     {
 	/* v18m : le graphe de forme de l'analyseur d'expr, lié aux types */
-	SLShape *sh = SHOf(interp, bodyPtr);
+	SLShape *sh;
 	int k;
+
+	if (given != NULL) {
+	    sh = given;
+	    sh->refCount++;
+	} else {
+	    sh = SHOf(interp, bodyPtr);
+	}
 
 	if (!sh->ok) {
 	    p->why = sh->why;
@@ -30737,6 +30804,13 @@ SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
 }
 
 
+
+static SLProg *
+SLCompile(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Obj *bodyPtr,
+	size_t gen, Tcl_Namespace *ns, int depth)
+{
+    return SLCompileEx(interp, sig, bodyPtr, gen, ns, depth, NULL);
+}
 
 /*
  * v18m : les expressions canoniques (document « Canonical expressions »,
@@ -32400,6 +32474,623 @@ VecProcLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
 	if (fbuf[k] != NULL) {
 	    Tcl_Free(fbuf[k]);
 	}
+    }
+    return rc;
+}
+
+/*
+ * v18n (4 décembre) : la vectorisation du graphe d'un corps de lmap.
+ *
+ *     lmap F $FT G $GT {( vonmises([hooke [green $F]]) + $k * [norm $G] )}
+ *     lmap F $FT {vonmises $F 0.3}
+ *
+ * Le corps (une expression entre parenthèses, ou une seule commande, lue
+ * comme ([commande])) devient un graphe, fait comme le corps d'une
+ * procédure typée en ligne droite : graphe de forme de l'arbre canonique,
+ * procédures développées, partage. Ses entrées : les variables de boucle
+ * (une valeur par voie) et les autres variables lues (une fois, la même sur
+ * toutes les voies). Une signature est faite pour lui : chaque variable un
+ * champ, du type de sa valeur (le type d'une valeur typée réglée, ou
+ * double pour un flottant nu) ; le retour, celui de la procédure appelée si
+ * le résultat est un appel, sinon un double neuf (une opération, jamais un
+ * opérande rendu tel quel). Le graphe tourne par blocs de VPC_LANES
+ * éléments. Au moindre écart (un élément d'un autre type, un calcul refusé,
+ * une trace, des listes de longueurs diverses), rien n'est fait : la
+ * boucle ordinaire s'exécute. Après : chaque variable de boucle vaut son
+ * dernier élément. Seulement si le corps appelle une procédure (le reste
+ * est la voie de type map) et sans instruction (x = E ; : les variables
+ * affectées seraient à écrire après la boucle).
+ */
+
+#define VG_MAXV 16		/* variables (de boucle et lues) */
+
+typedef struct VecGraph {
+    int refs, dead;
+    SLShape *sh;		/* le graphe de forme du corps */
+    Tcl_Obj *body;		/* le corps lu comme expression */
+    int nref;			/* les noms lus ($x) */
+    Tcl_Obj *ref[VG_MAXV];
+    Tcl_Obj *retCmd;		/* le résultat est cet appel, ou NULL */
+    /* le programme, pour une clé (types des champs, retour) */
+    Tcl_Obj *key;
+    size_t gen;
+    TclTypedSig *sig;
+    SLProg *p;
+} VecGraph;
+
+static void
+VecGraphDrop(VecGraph *g)
+{
+    if (g->p != NULL) {
+	SLFree(g->p);
+	g->p = NULL;
+    }
+    if (g->sig != NULL) {
+	TclTypedSigRelease(g->sig);
+	g->sig = NULL;
+    }
+    if (g->key != NULL) {
+	Tcl_DecrRefCount(g->key);
+	g->key = NULL;
+    }
+}
+
+static void
+VecGraphFreeAny(void *pv)
+{
+    VecGraph *g = (VecGraph *) pv;
+    int k;
+
+    if (g == NULL || g == (VecGraph *) INT2PTR(1)) {
+	return;
+    }
+    if (g->refs > 0) {
+	g->dead = 1;			/* libéré à la fin de l'appel */
+	return;
+    }
+    VecGraphDrop(g);
+    if (g->sh != NULL) {
+	SHRelease(g->sh);
+    }
+    if (g->body != NULL) {
+	Tcl_DecrRefCount(g->body);
+    }
+    for (k = 0; k < g->nref; k++) {
+	Tcl_DecrRefCount(g->ref[k]);
+    }
+    if (g->retCmd != NULL) {
+	Tcl_DecrRefCount(g->retCmd);
+    }
+    Tcl_Free(g);
+}
+
+/* le résultat du noeud est-il toujours une valeur neuve (comme MFresh) ? */
+static int
+VecGraphFresh(const SLShape *sh, int i, int depth)
+{
+    const SHNode *nd;
+
+    if (i < 0 || i >= sh->nnode || depth > 64) {
+	return 0;
+    }
+    nd = &sh->node[i];
+    switch (nd->op) {
+    case SH_POS:
+	return VecGraphFresh(sh, nd->a, depth + 1);
+    case MD_ADD: case MD_SUB: case MD_MUL: case MD_DIV: case MD_POW:
+    case MD_NEG:
+	return 1;
+    case MD_F1: case MD_F2:
+	return !(nd->fn == MF_ABS || nd->fn == MF_DOUBLE || nd->fn == MF_INT
+		|| nd->fn == MF_MIN || nd->fn == MF_MAX
+		|| nd->fn == MF_ROUND);
+    default:
+	return 0;
+    }
+}
+
+/* la forme du corps, lue une fois : NULL si ce n'est pas un graphe (pas
+ * d'appel, des instructions, hors de la ligne droite...) */
+static VecGraph *
+VecGraphParse(Tcl_Interp *interp, Tcl_Obj *bodyObj)
+{
+    Tcl_Size len;
+    const char *s = Tcl_GetStringFromObj(bodyObj, &len), *e = s + len;
+    Tcl_Obj *text;
+    SLShape *sh;
+    VecGraph *g;
+    int k, calls = 0;
+
+    while (s < e && isspace(UCHAR(*s))) {
+	s++;
+    }
+    while (e > s && isspace(UCHAR(e[-1]))) {
+	e--;
+    }
+    if (s == e) {
+	return NULL;
+    }
+    if (*s == '(') {
+	text = Tcl_NewStringObj(s, e - s);
+    } else {
+	/* une seule commande : ([commande]) */
+	Tcl_Parse parse;
+	const char *end;
+
+	if (Tcl_ParseCommand(NULL, s, e - s, 0, &parse) != TCL_OK) {
+	    return NULL;
+	}
+	end = parse.commandStart + parse.commandSize;
+	k = (parse.numWords >= 1 && parse.commentSize == 0
+		&& TclParseAllWhiteSpace(end, e - end) == e - end);
+	Tcl_FreeParse(&parse);
+	if (!k || memchr(s, ';', (size_t) (e - s)) != NULL
+		|| memchr(s, '\n', (size_t) (e - s)) != NULL) {
+	    return NULL;
+	}
+	text = Tcl_ObjPrintf("([%.*s])", (int) (e - s), s);
+    }
+    Tcl_IncrRefCount(text);
+    {
+	Tcl_Size tl;
+	const char *t = Tcl_GetStringFromObj(text, &tl);
+
+	sh = SHBuild(interp, t, tl);
+    }
+    if (!sh->ok || sh->nstmt > 0) {
+	SHRelease(sh);
+	Tcl_DecrRefCount(text);
+	return NULL;
+    }
+    g = (VecGraph *) Tcl_Alloc(sizeof(VecGraph));
+    memset(g, 0, sizeof(VecGraph));
+    g->sh = sh;
+    g->body = text;
+    for (k = 0; k < sh->nnode; k++) {
+	const SHNode *nd = &sh->node[k];
+	int j;
+
+	if (nd->op == SH_CALL) {
+	    calls++;
+	}
+	if (nd->op != SH_REF) {
+	    continue;
+	}
+	for (j = 0; j < g->nref; j++) {
+	    if (strcmp(Tcl_GetString(g->ref[j]), Tcl_GetString(nd->name))
+		    == 0) {
+		break;
+	    }
+	}
+	if (j < g->nref) {
+	    continue;
+	}
+	if (g->nref == VG_MAXV) {
+	    calls = 0;
+	    break;
+	}
+	g->ref[g->nref] = nd->name;
+	Tcl_IncrRefCount(nd->name);
+	g->nref++;
+    }
+    if (calls == 0) {
+	VecGraphFreeAny(g);
+	return NULL;
+    }
+    if (sh->node[sh->result].op == SH_CALL) {
+	g->retCmd = sh->node[sh->result].name;
+	Tcl_IncrRefCount(g->retCmd);
+    } else if (!VecGraphFresh(sh, sh->result, 0)) {
+	VecGraphFreeAny(g);		/* un opérande rendu tel quel */
+	return NULL;
+    }
+    return g;
+}
+
+/* le texte du type de la valeur o pour un champ : le type d'une valeur
+ * typée réglée, double pour un flottant nu ; NULL sinon */
+static Tcl_Obj *
+VecGraphTypeOf(Tcl_Interp *interp, Tcl_Obj *o)
+{
+    TclType *vt = NULL;
+    MNum m;
+
+    if (TclIsAnnotated(o)) {
+	if (TclAnnotIsSettled(o) && TclAnnotInfo(o, NULL, &vt, NULL, NULL) == 1
+		&& vt != NULL) {
+	    Tcl_Obj *t = Tcl_NewStringObj(vt->name, -1);	/* (son nom : le
+							 * même type) */
+
+	    Tcl_IncrRefCount(t);
+	    return t;
+	}
+	return NULL;
+    }
+    (void) interp;
+    if (MNumOf(o, &m) && m.isD == 1) {
+	Tcl_Obj *t = Tcl_NewStringObj("double", 6);
+
+	Tcl_IncrRefCount(t);
+	return t;
+    }
+    return NULL;
+}
+
+/* (pour la compilation : un graphe, et chacun de ses appels une procédure
+ * typée maintenant) */
+static int
+VecGraphForm(Tcl_Interp *interp, const char *body, Tcl_Size len)
+{
+    Tcl_Obj *b;
+    VecGraph *g;
+    int ok = 0, k;
+
+    if (VecEnv(VEC_ENV_NOGRAPH)) {
+	return 0;
+    }
+    b = Tcl_NewStringObj(body, len);
+    Tcl_IncrRefCount(b);
+    g = VecGraphParse(interp, b);
+    Tcl_DecrRefCount(b);
+    if (g == NULL) {
+	return 0;
+    }
+    for (k = 0; k < g->sh->nnode; k++) {
+	const SHNode *nd = &g->sh->node[k];
+	Tcl_Command cmd;
+	Proc *proc;
+
+	if (nd->op != SH_CALL) {
+	    continue;
+	}
+	cmd = Tcl_FindCommand(interp, Tcl_GetString(nd->name), NULL, 0);
+	ok = cmd != NULL && (proc = TclIsProc((Command *) cmd)) != NULL
+		&& proc->typedSig != NULL;
+	if (!ok) {
+	    break;
+	}
+    }
+    VecGraphFreeAny(g);
+    return ok;
+}
+
+static int
+VecGraphLoop(Tcl_Interp *interp, int isLmap, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Interp *iPtr = (Interp *) interp;
+    VecSlot *sl;
+    VecGraph *g = NULL;
+    Tcl_Obj *names[VG_MAXV], **lev[VG_MAXV], *inv[VG_MAXV], *ttx[VG_MAXV];
+    Tcl_Obj *res = NULL, *key = NULL;
+    Tcl_Size nloop, n = -1, i, k;
+    int isLoop[VG_MAXV], loopOf[VG_MAXV], rc = TCL_CONTINUE, l, nl, *flatOff
+	    = NULL, fsize[VG_MAXV];
+    TclType *ctp[VG_MAXV];
+    TclTypedSig *sig;
+    SLProg *p;
+    size_t uid, gen = 0;
+    double *in = NULL, *val = NULL, out[64], *fbuf[VG_MAXV];
+
+    memset(names, 0, sizeof(names));
+    memset(ttx, 0, sizeof(ttx));
+    memset(fbuf, 0, sizeof(fbuf));
+    if (!isLmap || objc < 4 || (objc % 2) != 0
+	    || TclTypeOpsMode() == TCL_TYPE_OPS_OFF
+	    || VecEnv(VEC_ENV_NOVECLOOP) || VecEnv(VEC_ENV_NOSTRAIGHT)
+	    || VecEnv(VEC_ENV_NOGRAPH)
+	    || iPtr->tracePtr != NULL || iPtr->tracesForbiddingInline > 0) {
+	return TCL_CONTINUE;
+    }
+    nloop = (objc - 2) / 2;
+    if (nloop > VG_MAXV) {
+	return TCL_CONTINUE;
+    }
+    sl = VecSlotOf(interp, objv[objc - 1]);
+    if (sl == NULL) {
+	return TCL_CONTINUE;
+    }
+    if (sl->graph == NULL) {
+	sl->graph = VecGraphParse(interp, objv[objc - 1]);
+	if (sl->graph == NULL) {
+	    sl->graph = INT2PTR(1);	/* (pas un graphe : connu) */
+	}
+    }
+    if (sl->graph == INT2PTR(1)) {
+	return TCL_CONTINUE;
+    }
+    g = (VecGraph *) sl->graph;
+    g->refs++;
+    /* les variables de boucle (un nom chacune, copié : la liste des noms
+     * change de forme quand le nom sert à chercher la variable) */
+    for (k = 0; k < nloop; k++) {
+	Tcl_Obj **vv;
+	Tcl_Size nv, m;
+	const char *vn;
+
+	if (Tcl_ListObjGetElements(NULL, objv[1 + 2 * k], &nv, &vv) != TCL_OK
+		|| nv != 1) {
+	    goto done;
+	}
+	vn = Tcl_GetString(vv[0]);
+	if (strpbrk(vn, "{}()") != NULL || strstr(vn, "::") != NULL
+		|| strcmp(vn, "args") == 0) {
+	    goto done;
+	}
+	names[k] = Tcl_NewStringObj(vn, -1);
+	Tcl_IncrRefCount(names[k]);
+	if (!VecPlainVar(interp, names[k])) {
+	    goto done;
+	}
+	if (Tcl_ListObjGetElements(NULL, objv[2 + 2 * k], &m, &lev[k])
+		!= TCL_OK || (n >= 0 && m != n)) {
+	    goto done;
+	}
+	n = m;
+    }
+    if (n < VPC_MIN) {
+	goto done;
+    }
+    /* chaque nom lu : une variable de boucle, ou une valeur lue une fois ;
+     * son type */
+    key = Tcl_NewObj();
+    Tcl_IncrRefCount(key);
+    for (k = 0; k < g->nref; k++) {
+	const char *rn = Tcl_GetString(g->ref[k]);
+	Tcl_Size j;
+
+	loopOf[k] = -1;
+	for (j = 0; j < nloop; j++) {
+	    if (strcmp(rn, Tcl_GetString(names[j])) == 0) {
+		loopOf[k] = (int) j;
+	    }
+	}
+	isLoop[k] = (loopOf[k] >= 0);
+	if (strcmp(rn, "args") == 0 || strstr(rn, "::") != NULL) {
+	    goto done;
+	}
+	if (isLoop[k]) {
+	    inv[k] = NULL;
+	    ttx[k] = VecGraphTypeOf(interp, lev[loopOf[k]][0]);
+	} else {
+	    Var *varPtr, *arrayPtr = NULL;
+
+	    varPtr = TclObjLookupVarEx(interp, g->ref[k], NULL, 0, NULL, 0,
+		    0, &arrayPtr);
+	    if (varPtr == NULL || TclIsVarArray(varPtr)
+		    || TclIsVarTraced(varPtr)
+		    || (arrayPtr != NULL && TclIsVarTraced(arrayPtr))) {
+		goto done;
+	    }
+	    inv[k] = Tcl_ObjGetVar2(interp, g->ref[k], NULL, 0);
+	    if (inv[k] == NULL) {
+		Tcl_ResetResult(interp);
+		goto done;
+	    }
+	    ttx[k] = VecGraphTypeOf(interp, inv[k]);
+	}
+	if (ttx[k] == NULL) {
+	    goto done;
+	}
+	Tcl_AppendPrintfToObj(key, "{%s}%s ", Tcl_GetString(ttx[k]), rn);
+    }
+    (void) TclTypesGeneration(interp, &uid, &gen);
+    /* le retour */
+    if (g->retCmd != NULL) {
+	Tcl_Command cmd = Tcl_GetCommandFromObj(interp, g->retCmd);
+	Proc *cproc;
+	TclTypedSig *csig;
+
+	if (cmd == NULL || TclGetOriginalCommand(cmd) != NULL
+		|| (cproc = TclIsProc((Command *) cmd)) == NULL
+		|| (csig = (TclTypedSig *) cproc->typedSig) == NULL
+		|| csig->retText == NULL || csig->unfold != 0) {
+	    goto done;
+	}
+	Tcl_AppendPrintfToObj(key, "-> %s", Tcl_GetString(csig->retText));
+    } else {
+	Tcl_AppendToObj(key, "-> double", -1);
+    }
+    /* le programme : celui de la même clé, à jour, ou refait */
+    if (g->p == NULL || g->gen != gen || strcmp(Tcl_GetString(g->key),
+	    Tcl_GetString(key)) != 0 || (g->p->ndep > 0
+	    && !SLDepsOk(interp, g->p))) {
+	Tcl_Obj *argl = Tcl_NewObj(), *nm;	/* {T}a; {T}b */
+	void *sv = NULL;
+	int typedArgs = 0, ok;
+	const char *kt = Tcl_GetString(key), *arrow = strstr(kt, "-> ");
+
+	VecGraphDrop(g);
+	for (k = 0; k < g->nref; k++) {
+	    Tcl_AppendPrintfToObj(argl, "%s{%s}%s", k ? "; " : "",
+		    Tcl_GetString(ttx[k]), Tcl_GetString(g->ref[k]));
+	}
+	nm = Tcl_ObjPrintf("{%s}lmap", arrow + 3);
+	Tcl_IncrRefCount(argl);
+	Tcl_IncrRefCount(nm);
+	ok = TclTypedProcSigNs(interp, Tcl_GetCurrentNamespace(interp), nm,
+		argl, &sv, &typedArgs) == TCL_OK && sv != NULL;
+	if (!ok) {
+	    Tcl_ResetResult(interp);
+	    if (sv != NULL) {
+		TclTypedSigRelease(sv);
+	    }
+	    Tcl_DecrRefCount(argl);
+	    Tcl_DecrRefCount(nm);
+	    goto done;
+	}
+	Tcl_DecrRefCount(argl);
+	Tcl_DecrRefCount(nm);
+	sig = (TclTypedSig *) sv;
+	/* le retour (le nom n'est pas une valeur notée : posé ici) */
+	DecrIf(sig->retText);
+	sig->retText = Tcl_NewStringObj(arrow + 3, -1);
+	Tcl_IncrRefCount(sig->retText);
+	sig->unfold = 0;
+	sig->retTp = NULL;
+	if (sig->n != g->nref || sig->npos != sig->n || sig->nopts > 0
+		|| sig->rest || sig->vpos >= 0) {
+	    TclTypedSigRelease(sig);
+	    goto done;
+	}
+	sig->slBusy = 1;
+	p = SLCompileEx(interp, sig, g->body, gen,
+		Tcl_GetCurrentNamespace(interp), 0, g->sh);
+	sig->slBusy = 0;
+	g->sig = sig;
+	g->p = p;
+	g->gen = gen;
+	g->key = key;
+	Tcl_IncrRefCount(key);
+    }
+    sig = g->sig;
+    p = g->p;
+    if (p == NULL || !p->ok || p->nleaf > 64) {
+	goto done;
+    }
+    for (k = 0; k < p->ndep; k++) {
+	if (p->dep[k].cmd != NULL && p->dep[k].cmd->tracePtr != NULL) {
+	    goto done;
+	}
+    }
+    /* chaque élément, chaque valeur lue, tels quels dans leurs champs (les
+     * champs sont dans l'ordre des noms lus) */
+    for (k = 0; k < g->nref; k++) {
+	TypedArg *a = &sig->a[sig->pos[k]];
+
+	if (isLoop[k]) {
+	    Tcl_Obj **ev = lev[loopOf[k]];
+
+	    for (i = 0; i < n; i++) {
+		if (!SLWordCheck(interp, a, ev[i], gen)) {
+		    goto done;
+		}
+	    }
+	} else if (!SLWordCheck(interp, a, inv[k], gen)) {
+	    goto done;
+	}
+    }
+    /* les champs en objets d'une variable de boucle, lus à plat */
+    flatOff = (int *) Tcl_Alloc(((size_t) p->nin + 1) * sizeof(int));
+    for (k = 0; k < g->nref; k++) {
+	ctp[k] = isLoop[k] ? sig->a[sig->pos[k]].ctp : NULL;
+	fsize[k] = (ctp[k] != NULL && ctp[k]->kind != TCLT_DOUBLE)
+		? SLFlatSize(ctp[k], 0) : -1;
+	if (fsize[k] > 0) {
+	    fbuf[k] = (double *) Tcl_Alloc((size_t) fsize[k] * VPC_LANES
+		    * sizeof(double));
+	}
+    }
+    for (k = 0; k < p->nin; k++) {
+	const SLInput *ip = &p->in[k];
+	Tcl_Size j = SLPosOf(sig, ip->arg);
+	int off;
+
+	flatOff[k] = -1;
+	if (j < 0) {
+	    goto done;
+	}
+	if (isLoop[j] && fbuf[j] != NULL && ip->path != NULL
+		&& SLTypeAt(ctp[j], ip->path, (Tcl_Size) strlen(ip->path),
+		    &off) != NULL && off < fsize[j]) {
+	    flatOff[k] = off;
+	}
+    }
+    in = (double *) Tcl_Alloc(((size_t) p->nin + 1) * VPC_LANES
+	    * sizeof(double));
+    val = (double *) Tcl_Alloc(((size_t) p->nnode + 1) * VPC_LANES
+	    * sizeof(double));
+    res = Tcl_NewListObj(n, NULL);
+    Tcl_IncrRefCount(res);
+    for (i = 0; i < n; i += nl) {
+	int fok[VG_MAXV][VPC_LANES];
+
+	nl = (int) ((n - i < VPC_LANES) ? n - i : VPC_LANES);
+	for (k = 0; k < g->nref; k++) {
+	    for (l = 0; l < nl; l++) {
+		int pos = 0;
+
+		fok[k][l] = fbuf[k] != NULL && SLFlatten(ctp[k],
+			lev[loopOf[k]][i + l],
+			fbuf[k] + (size_t) l * fsize[k], &pos, 0);
+	    }
+	}
+	for (k = 0; k < p->nin; k++) {
+	    const SLInput *ip = &p->in[k];
+	    Tcl_Size j = SLPosOf(sig, ip->arg);
+
+	    for (l = 0; l < nl; l++) {
+		Tcl_Obj *o = isLoop[j] ? lev[loopOf[j]][i + l] : inv[j];
+
+		if (flatOff[k] >= 0 && fok[j][l]) {
+		    in[(size_t) k * VPC_LANES + l] =
+			    fbuf[j][(size_t) l * fsize[j] + flatOff[k]];
+		} else if (!SLReadInput(ip, o,
+			in + (size_t) k * VPC_LANES + l)) {
+		    goto done;
+		}
+	    }
+	}
+	if (!SLNodesRunN(p, in, val, nl)) {
+	    goto done;
+	}
+	for (l = 0; l < nl; l++) {
+	    Tcl_Obj *r;
+
+	    for (k = 0; k < p->nleaf; k++) {
+		out[k] = val[(size_t) p->leaf[k].root * VPC_LANES + l];
+	    }
+	    if (g->retCmd == NULL) {
+		r = Tcl_NewDoubleObj(out[0]);	/* (comme expr) */
+		Tcl_IncrRefCount(r);
+	    } else if ((r = SLResultObj(interp, sig, p, out)) == NULL) {
+		goto done;
+	    }
+	    Tcl_ListObjAppendElement(NULL, res, r);
+	    Tcl_DecrRefCount(r);
+	}
+    }
+    /* les variables de boucle : leur dernier élément, comme après la
+     * boucle */
+    for (k = 0; k < nloop; k++) {
+	if (Tcl_ObjSetVar2(interp, names[k], NULL, lev[k][n - 1],
+		TCL_LEAVE_ERR_MSG) == NULL) {
+	    rc = TCL_ERROR;
+	    goto done;
+	}
+    }
+    Tcl_SetObjResult(interp, res);
+    rc = TCL_OK;
+  done:
+    for (k = 0; k < VG_MAXV; k++) {
+	if (names[k] != NULL) {
+	    Tcl_DecrRefCount(names[k]);
+	}
+	if (ttx[k] != NULL) {
+	    Tcl_DecrRefCount(ttx[k]);
+	}
+	if (fbuf[k] != NULL) {
+	    Tcl_Free(fbuf[k]);
+	}
+    }
+    if (key != NULL) {
+	Tcl_DecrRefCount(key);
+    }
+    if (res != NULL) {
+	Tcl_DecrRefCount(res);
+    }
+    if (in != NULL) {
+	Tcl_Free(in);
+    }
+    if (val != NULL) {
+	Tcl_Free(val);
+    }
+    if (flatOff != NULL) {
+	Tcl_Free(flatOff);
+    }
+    if (g != NULL && --g->refs == 0 && g->dead) {
+	g->dead = 0;
+	VecGraphFreeAny(g);
     }
     return rc;
 }
