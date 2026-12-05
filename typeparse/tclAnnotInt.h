@@ -2,9 +2,10 @@
  * tclAnnotInt.h --
  *
  *	Déclarations internes partagées entre les fichiers des annotations
- *	(tclAnnotObj.c, tclAnnotNotes.c,
- *	tclTypeCompact.c). Engendré par le découpage : ce qui
- *	était statique et traverse un fichier y devient MODULE_SCOPE.
+ *	(tclAnnotObj.c, tclAnnotNotes.c, tclTypeCompact.c,
+ *	tclTypeCollections.c, tclTypeRegisterOps.c). Engendré par le
+ *	découpage : ce qui était statique et traverse un fichier y devient
+ *	MODULE_SCOPE.
  *
  * See the file "license.terms" for information on usage and redistribution of
  * this file, and for a DISCLAIMER OF ALL WARRANTIES.
@@ -12,6 +13,32 @@
 
 #ifndef TCLANNOTINT_H
 #define TCLANNOTINT_H
+
+/* Lectures de l'état {T, N}, en ligne : elles servent à chaque élément lu
+ * dans une collection typée (tclTypeCollections.c). */
+MODULE_SCOPE const Tcl_ObjType tclAnnotStateObjType;
+MODULE_SCOPE const Tcl_ObjType tclTypeRefObjType;
+
+static inline int
+TclAnnotIsTypeRef(Tcl_Obj *tPtr)
+{
+    return tPtr != NULL && Tcl_FetchInternalRep(tPtr, &tclTypeRefObjType) != NULL;
+}
+
+/* ptr2 -> (T, N) ; N reste NULL sans note. */
+static inline void
+TclAnnotSplitT(Tcl_Obj *p2, Tcl_Obj **tPtrPtr, Tcl_Obj **nPtrPtr)
+{
+    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(p2, &tclAnnotStateObjType);
+
+    if (ir != NULL) {
+	*tPtrPtr = (Tcl_Obj *) ir->twoPtrValue.ptr1;
+	*nPtrPtr = (Tcl_Obj *) ir->twoPtrValue.ptr2;
+    } else {
+	*tPtrPtr = p2;
+	*nPtrPtr = NULL;
+    }
+}
 
 /* Variables propres au thread sans Tcl_GetThreadData (cases des valeurs
  * annotées, chemins gardés des cases). */
@@ -38,6 +65,12 @@ typedef struct RefData {
 #define TclIsCompactElem(v) ((v) != NULL && (v)->typePtr == &tclCompactElemType)
 
 #define TclIsAnnotated(o) ((o)->typePtr == &tclAnnotatedObjType)
+
+#define TclAnnotIsSettled(o) ((o)->typePtr == &tclAnnotatedObjType \
+	&& ((Tcl_Obj *) (o)->internalRep.twoPtrValue.ptr2)->typePtr \
+	== &tclTypeRefObjType)
+
+enum { ANN_TYPE, ANN_VARIANT, ANN_UNKNOWN, ANN_LOCAL, ANN_BAD };
 
 enum { CN_PROD = 0, CN_INT, CN_UINT, CN_FLT };
 
@@ -93,16 +126,48 @@ MODULE_SCOPE const Tcl_ObjType tclCompactViewType;
 MODULE_SCOPE const Tcl_ObjType tclCompactElemType;
 MODULE_SCOPE Tcl_Obj *
 TclAnnotNotesJoined(Tcl_Obj *notes);
-MODULE_SCOPE int
-TclAnnotIsTypeRef(Tcl_Obj *tPtr);
-MODULE_SCOPE void
-TclAnnotSplitT(Tcl_Obj *p2, Tcl_Obj **tPtrPtr, Tcl_Obj **nPtrPtr);
 MODULE_SCOPE Tcl_Obj *
 TclAnnotStateObj(Tcl_Obj *tPtr, Tcl_Obj *nPtr);
+MODULE_SCOPE Tcl_Obj **
+TclAnnotSelfCell(Tcl_Obj *aPtr);
+MODULE_SCOPE Tcl_Obj *
+TclAnnotWrapElem(Tcl_Obj *e, TclType *et, int variant);
+MODULE_SCOPE int
+TclAnnotPlainScalarElem(const TclType *et);
+MODULE_SCOPE int
+TclAnnotBareLoopElem(const TclType *et);
 MODULE_SCOPE TclType *
 TclAnnotFastListType(Tcl_Obj *aPtr, Tcl_Obj **vPtr);
+MODULE_SCOPE Tcl_Size
+TclAnnotListLength(Tcl_Obj *aPtr);
+MODULE_SCOPE int
+TclAnnotListIndex(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size index,
+	Tcl_Obj **elemPtr);
+MODULE_SCOPE int
+TclAnnotListGetElements(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size *objcPtr,
+	Tcl_Obj ***objvPtr);
+MODULE_SCOPE int
+TclAnnotListSlice(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size from, Tcl_Size to,
+	Tcl_Obj **newPtr);
+MODULE_SCOPE int
+TclAnnotListReverse(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj **newPtr);
+MODULE_SCOPE int
+TclAnnotListReplace(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size first,
+	Tcl_Size numToDelete, Tcl_Size numToInsert, Tcl_Obj *const insertObjs[]);
+MODULE_SCOPE Tcl_Obj *
+TclAnnotListSetElement(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size indexCount,
+	Tcl_Obj *const indexArray[], Tcl_Obj *valueObj);
+MODULE_SCOPE int
+TclAnnotListIn(Tcl_Interp *interp, Tcl_Obj *valuePtr, Tcl_Obj *aPtr, int *resPtr);
 MODULE_SCOPE Tcl_Obj *
 TclAnnotMake(Tcl_Obj *vPtr, Tcl_Obj *tPtr);
+MODULE_SCOPE Tcl_Obj *
+TclTypeNormContent(TclType *tp, int variant, Tcl_Obj *v);
+MODULE_SCOPE TclTypeKind
+TclAnnotEffectiveKind(const TclType *tp, int variant, Tcl_Obj *content);
+MODULE_SCOPE int
+TclAnnotClassify(Tcl_Interp *interp, Tcl_Obj *textObj, const TclType *ctx,
+	TclType **tpPtr, int *variantPtr);
 MODULE_SCOPE Tcl_Obj *
 TclAnnotPendingOfEx(Tcl_Obj *objPtr, int withCleared, int all);
 MODULE_SCOPE Tcl_Obj *

@@ -318,7 +318,7 @@ GENERIC_OBJS = regcomp.o regexec.o regfree.o regerror.o tclAlloc.o \
 	tclStrToD.o tclThread.o \
 	tclThreadAlloc.o tclThreadJoin.o tclThreadStorage.o tclStubInit.o \
 	tclTimer.o tclTrace.o tclUtf.o tclUtil.o tclVar.o tclZlib.o \
-	tclTypes.o tclTypeParse.o tclTypeGeneric.o tclAnnotObj.o tclAnnotNotes.o tclTypeCompact.o tclTypedVar.o \
+	tclTypes.o tclTypeParse.o tclTypeGeneric.o tclAnnotObj.o tclAnnotNotes.o tclTypeCompact.o tclTypeCollections.o tclTypeRegisterOps.o tclTypedVar.o \
 	tclTypePath.o tclVarRef.o \
 	tclTomMathInterface.o tclZipfs.o
 
@@ -1590,6 +1590,12 @@ tclAnnotNotes.o: $(GENERIC_DIR)/tclAnnotNotes.c $(GENERIC_DIR)/tclTypes.h $(GENE
 
 tclTypeCompact.o: $(GENERIC_DIR)/tclTypeCompact.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclAnnotInt.h
 	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeCompact.c
+
+tclTypeCollections.o: $(GENERIC_DIR)/tclTypeCollections.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclAnnotInt.h
+	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeCollections.c
+
+tclTypeRegisterOps.o: $(GENERIC_DIR)/tclTypeRegisterOps.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclAnnotInt.h
+	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeRegisterOps.c
 
 tclTypedVar.o: $(GENERIC_DIR)/tclTypedVar.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h
 	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypedVar.c

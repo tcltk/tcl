@@ -3041,3 +3041,13 @@ ajouter à la main dans `win/makefile.vc`, sous la ligne `$(TMP_DIR)\tclAnnotNot
 Le fichier s'appelle ensuite `tclTypeCompact.c` (demande de l'utilisateur) :
 `renommage-tclTypeCompact.patch` (dans `ORDRE.txt`). `generic/tclCompact.c` n'est plus
 utilisé : `fossil rm generic/tclCompact.c` s'il a été commité.
+
+Troisième étape (5 décembre, soir) : `tclTypeCollections.c` (le `typeref`, la vue liste des
+valeurs annotées et leurs éléments typés, la fabrication et la normalisation des valeurs
+typées, les étiquettes) et `tclTypeRegisterOps.c` (les spécialisations intégrées) quittent
+`tclAnnotObj.c`. `decoupage-collections.patch` et `decoupage-collections-win.patch` (dans
+`ORDRE.txt`). Pour MSVC, ajouter à la main dans `win/makefile.vc`, sous la ligne
+`$(TMP_DIR)\tclTypeCompact.obj \` :
+
+	$(TMP_DIR)\tclTypeCollections.obj \
+	$(TMP_DIR)\tclTypeRegisterOps.obj \

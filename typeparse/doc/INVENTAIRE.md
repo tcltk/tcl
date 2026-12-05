@@ -269,10 +269,17 @@ Révisé : hors de `tclAnnotObj.c`, l'enveloppe se lit déjà par `TclIsAnnotate
 mêlent plusieurs types d'objet. Les accesseurs se feront donc avec la séparation des
 enveloppes (étape 8), pas avant les déplacements.
 
+Fait (5 décembre, soir) : `tclTypeCollections.c` (1 912 lignes) et `tclTypeRegisterOps.c`
+(180 lignes) sortent de `tclAnnotObj.c`, qui garde 4 115 lignes : l'objet annoté, l'état
+{T, N}, le détecteur de pertes, le déballage, le résolveur, la piste B, `type debug`.
+`TclAnnotIsTypeRef` et `TclAnnotSplitT` passent en ligne dans `tclAnnotInt.h` (sinon +2 %
+d'instructions sur un `foreach` de liste de produits typés ; mesuré ensuite : +0,05 %).
+Vérifié : 152 tests, fuzzers, valgrind ; mesures avant/après dans le bruit.
+
 
 1. Valider cet inventaire (§ 7 validé le 5 décembre à midi).
-2. TIP 1 : `tclAnnotNotes.c` (fait), puis `tclAnnotObj.c` réduit : `tclTypeCompact.c` (fait),
-   `tclTypeCollections.c`.
+2. TIP 1 : `tclAnnotNotes.c`, puis `tclAnnotObj.c` réduit : `tclTypeCompact.c`,
+   `tclTypeCollections.c`, `tclTypeRegisterOps.c` (faits).
 3. TIP 3 : `tclTypeBinary.c` (`tclTypeCompact.c` fait).
 4. TIP 4 : `tclTypeProc.c`.
 5. Optimisations : `tclTypeMap.c`, `tclTypeVectorize.c`, `tclTypeStraight.c`.

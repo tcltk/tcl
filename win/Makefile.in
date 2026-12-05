@@ -382,6 +382,8 @@ GENERIC_OBJS = \
 	tclAnnotObj.$(OBJEXT) \
 	tclAnnotNotes.$(OBJEXT) \
 	tclTypeCompact.$(OBJEXT) \
+	tclTypeCollections.$(OBJEXT) \
+	tclTypeRegisterOps.$(OBJEXT) \
 	tclTypedVar.$(OBJEXT) \
 	tclTypePath.$(OBJEXT) \
 	tclVarRef.$(OBJEXT) \
