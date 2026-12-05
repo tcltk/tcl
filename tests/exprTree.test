@@ -1,0 +1,273 @@
+# Commands covered: ::tcl::unsupported::exprtree
+#
+# This file contains a collection of tests for the canonical trees of
+# expressions: ::tcl::unsupported::exprtree parses an expression, without
+# evaluating it, and returns its tree as nested lists of three elements,
+# the operator in the center. Sourcing this file into Tcl runs the tests
+# and generates output for errors. No output means no errors were found.
+#
+# See the file "license.terms" for information on usage and redistribution of
+# this file, and for a DISCLAIMER OF ALL WARRANTIES.
+
+if {"::tcltest" ni [namespace children]} {
+    package require tcltest 2.5
+    namespace import -force ::tcltest::*
+}
+
+::tcltest::loadTestedCommands
+catch [list package require -exact tcl::test [info patchlevel]]
+
+namespace eval ::exprTreeTest {
+    namespace path ::tcl::unsupported
+
+    # The canonical text of a tree: fully parenthesized, it always begins
+    # with "(". The variant of a subtree is its number of elements: 0
+    # none, 1 leaf, 3 node.
+
+    proc canon {t} {
+	set text [Format $t]
+	if {[string index $text 0] ne "("} {
+	    set text "($text)"
+	}
+	return $text
+    }
+    proc Format {t} {
+	switch -- [llength $t] {
+	    0 {return ""}
+	    1 {return $t}
+	}
+	lassign $t left op right
+	if {$left eq ""} {
+	    switch -regexp -- $op {
+		{^\(\)$} {return "([Args $right])"}
+		{^\{\*\}$} {return "{*}[Format $right]"}
+		{^[-+!~]$|^\\} {return "($op [Format $right])"}
+		default {return "$op\([Args $right])"}
+	    }
+	}
+	if {$op eq "?"} {
+	    lassign $right a - b
+	    return "([Format $left] ? [Format $a] : [Format $b])"
+	}
+	return "([Format $left] $op [Format $right])"
+    }
+    proc Args {t} {
+	if {[llength $t] == 3 && [lindex $t 1] eq ","} {
+	    return "[Args [lindex $t 0]], [Args [lindex $t 2]]"
+	}
+	return [Format $t]
+    }
+}
+
+# Nodes
+
+test exprTree-1.1 {binary operators, operator in the center} {
+    ::tcl::unsupported::exprtree {$a + $b * 2}
+} {{${a}} + {{${b}} * 2}}
+test exprTree-1.2 {left associativity} {
+    ::tcl::unsupported::exprtree {1 - 2 - 3}
+} {{1 - 2} - 3}
+test exprTree-1.3 {right associativity of **} {
+    ::tcl::unsupported::exprtree {2 ** 3 ** 2}
+} {2 ** {3 ** 2}}
+test exprTree-1.4 {parentheses disappear} {
+    ::tcl::unsupported::exprtree {((1 + (2)))}
+} {1 + 2}
+test exprTree-1.5 {unary operators: left side is none} {
+    ::tcl::unsupported::exprtree {-$a + !$b + ~1 + +2}
+} {{{{{} - {${a}}} + {{} ! {${b}}}} + {{} ~ 1}} + {{} + 2}}
+test exprTree-1.6 {ternary: "?" has ":" for right operand} {
+    ::tcl::unsupported::exprtree {$a ? 1 : $b ? 2 : 3}
+} {{${a}} ? {1 : {{${b}} ? {2 : 3}}}}
+test exprTree-1.7 {function call} {
+    ::tcl::unsupported::exprtree {max($a, 3, $b)}
+} {{} max {{{${a}} , 3} , {${b}}}}
+test exprTree-1.8 {function call without argument} {
+    ::tcl::unsupported::exprtree {rand()}
+} {{} rand {}}
+test exprTree-1.9 {function call with one argument} {
+    ::tcl::unsupported::exprtree {abs(-1)}
+} {{} abs {{} - 1}}
+test exprTree-1.10 {string operators} {
+    ::tcl::unsupported::exprtree {$s eq "x" && $l ni {a b}}
+} {{{${s}} eq {"x"}} && {{${l}} ni {{a b}}}}
+
+# Leaves: always one list element
+
+test exprTree-2.1 {numbers are kept as written} {
+    ::tcl::unsupported::exprtree {0x10 + 1e3 + .5 + 0b11}
+} {{{0x10 + 1e3} + .5} + 0b11}
+test exprTree-2.2 {booleans are braced} {
+    ::tcl::unsupported::exprtree {true || off}
+} {{{true}} || {{off}}}
+test exprTree-2.3 {scalar variables: ${name}} {
+    ::tcl::unsupported::exprtree {$a + ${b} + $::ns::c}
+} {{{${a}} + {${b}}} + {${::ns::c}}}
+test exprTree-2.4 {name with a space: quoted} {
+    ::tcl::unsupported::exprtree {${a b}}
+} {"${a b}"}
+test exprTree-2.5 {array elements} {
+    ::tcl::unsupported::exprtree {$a(i) + $a($j k)}
+} {{$a(i)} + {"$a($j k)"}}
+test exprTree-2.6 {braced and quoted words are kept} {
+    ::tcl::unsupported::exprtree {{a b} eq "c $d [e]"}
+} {{{a b}} eq {"c $d [e]"}}
+test exprTree-2.7 {command substitution: "[...]"} {
+    ::tcl::unsupported::exprtree {[llength $l] + 1}
+} {{"[llength $l]"} + 1}
+test exprTree-2.8 {expression substitution: "[(...)]"} {
+    ::tcl::unsupported::exprtree {[(1 + 2)] * 3}
+} {{"[(1 + 2)]"} * 3}
+test exprTree-2.9 {raw command: "[...]"} {
+    ::tcl::unsupported::exprtree {llength $l}
+} {"[llength $l]"}
+test exprTree-2.10 {every leaf is one element} -body {
+    set t [::tcl::unsupported::exprtree {
+	{x y} + "a b" + [f a b] + ${p q} + $r(s t) + 1 + true
+    }]
+    set bad {}
+    while {[llength $t] == 3} {
+	lassign $t t - leaf
+	if {[llength $leaf] != 1} {lappend bad $leaf}
+    }
+    if {[llength $t] != 1} {lappend bad $t}
+    set bad
+} -cleanup {
+    unset -nocomplain t bad leaf
+} -result {}
+test exprTree-2.11 {no canonical form: a double quote in a command} -body {
+    ::tcl::unsupported::exprtree {[string map {"a" "b"} $s] eq "b"}
+} -returnCodes error -result {operand "[string map {"a" "b"} $s]" has no canonical form}
+test exprTree-2.12 {no canonical form: error code} -body {
+    catch {::tcl::unsupported::exprtree {[f "x"]}} -> opts
+    dict get $opts -errorcode
+} -cleanup {
+    unset -nocomplain opts
+} -result {TCL PARSE EXPR NOCANONICAL}
+
+# TIP 759 forms
+
+test exprTree-3.1 {list} {
+    ::tcl::unsupported::exprtree {(1, (2, 3))}
+} {{} () {1 , {{} () {2 , 3}}}}
+test exprTree-3.2 {list outside of parens} {
+    ::tcl::unsupported::exprtree {1, 2}
+} {{} () {1 , 2}}
+test exprTree-3.3 {assignment: the name is bare} {
+    ::tcl::unsupported::exprtree {x = $y + 1}
+} {x = {{${y}} + 1}}
+test exprTree-3.4 {chained assignment} {
+    ::tcl::unsupported::exprtree {x = y = 0}
+} {x = {y = 0}}
+test exprTree-3.5 {tuple assignment} {
+    ::tcl::unsupported::exprtree {(a, b) = (1, 2)}
+} {{{} () {a , b}} = {{} () {1 , 2}}}
+test exprTree-3.6 {separator} {
+    ::tcl::unsupported::exprtree {x = 1; $x + 1}
+} {{x = 1} {;} {{${x}} + 1}}
+test exprTree-3.7 {expansion} {
+    ::tcl::unsupported::exprtree {max({*}$l, 0)}
+} {{} max {{{} {{*}} {${l}}} , 0}}
+test exprTree-3.8 {user operators} {
+    ::tcl::unsupported::exprtree {\neg $a \dot $b}
+} {{{} {\neg} {${a}}} {\dot} {${b}}}
+
+# The expression is parsed, never evaluated
+
+test exprTree-4.1 {no substitution is done} -setup {
+    set n 0
+} -body {
+    ::tcl::unsupported::exprtree {[incr n] + $undefined + [error x]}
+    set n
+} -cleanup {
+    unset n
+} -result 0
+test exprTree-4.2 {syntax error} -body {
+    ::tcl::unsupported::exprtree {1 +}
+} -returnCodes error -match glob -result {missing operand*}
+test exprTree-4.3 {wrong # args} -body {
+    ::tcl::unsupported::exprtree
+} -returnCodes error -result {wrong # args: should be "::tcl::unsupported::exprtree expression"}
+test exprTree-4.4 {deep expression: no recursion in C} -body {
+    set e [join [lrepeat 20000 1] +]
+    set t [::tcl::unsupported::exprtree $e]
+    set depth 0
+    while {[llength $t] == 3} {
+	set t [lindex $t 0]
+	incr depth
+    }
+    set depth
+} -cleanup {
+    unset -nocomplain e t depth
+} -result 19999
+
+# The canonical text: same value, same tree, begins with "("
+
+namespace eval ::exprTreeTest {
+    variable a 5 b 7 x 2 l {3 1 2} s abc
+    variable arr
+    array set arr {i 10 {4 k} 20}
+    variable j 4
+    variable {p q} 1
+    variable ref r1 i 3
+    proc ::tcl::mathop::dot {u v} {
+	set s 0
+	foreach x $u y $v {set s [expr {$s + $x*$y}]}
+	return $s
+    }
+    proc ::tcl::mathop::neg {u} {expr {-$u}}
+    variable n 0
+    foreach e {
+	{$a + max($b, 3) * 2}
+	{$a > 3 ? $a * $b : -$b}
+	{{a b} in $l}
+	{true && !$x}
+	{$arr(i) + $arr($j k) + ${p q}}
+	{(1, 2, (3, 4))}
+	{1, 2}
+	{x = 3; y = $x * 2}
+	{(p, q) = (1, 2)}
+	{p = q = 0x10}
+	{max({*}$l, 0)}
+	{[(1 + 2)] * 3}
+	{"x $a [set b]" ne {}}
+	{1 - (2 - 3)}
+	{-2 ** 2}
+	{~$a & 0xff | 1 << 3}
+	{$a ? $b ? 1 : 2 : 3}
+	{($a ? $b : 0) ? 1 : 2}
+	{hypot($a, $b) / double(3)}
+	{llength $l}
+	{(1,2) \dot (3,4)}
+	{\neg \neg $a}
+	{"a\"b" eq {a"b}}
+	{rand() >= 0}
+	{(1)}
+	{sum = 0; foreach v $l {incr sum $v}; $sum}
+	{{::exprTreeTest::w} = 1}
+	{$ref = 2}
+	{"A($i)" = 3}
+	{(m, (o, r)) = (1, (2, 3)); $m + $o + $r}
+    } {
+	incr n
+	test exprTree-5.$n "round trip: $e" {
+	    set t [exprtree $e]
+	    set c [canon $t]
+	    list [expr {[string index $c 0] eq "("}] \
+		[expr {[exprtree $c] eq $t}] \
+		[expr {[catch {expr $e} v1] == [catch {expr $c} v2]
+		    && $v1 eq $v2}]
+	} {1 1 1}
+    }
+    rename ::tcl::mathop::dot {}
+    rename ::tcl::mathop::neg {}
+}
+namespace delete ::exprTreeTest
+
+# cleanup
+::tcltest::cleanupTests
+return
+
+# Local Variables:
+# mode: tcl
+# End:

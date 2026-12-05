@@ -4084,3 +4084,466 @@ TclNoIdentOpCmd(
  * fill-column: 78
  * End:
  */
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * Canonical expression trees --
+ *
+ *	The command ::tcl::unsupported::exprtree parses an expression and
+ *	returns its tree as nested lists, each node of three elements with
+ *	the operator in the center:
+ *
+ *	    {}			none: the left side of a unary operator, the
+ *				arguments of f()
+ *	    LEAF		a leaf, always one list element: a canonical
+ *				operand form ${x}, {x y}, 16, "[cmd]", or the
+ *				bare name of a variable to assign
+ *	    {LEFT op RIGHT}	a node
+ *
+ *	A unary operator is {{} op X}, a function call {{} name ARGS}, a
+ *	user operator \name, a list {{} () ELEMENTS}, the ternary
+ *	{C ? {A : B}}. ARGS and ELEMENTS are a chain of "," nodes, a single
+ *	operand, or none. Parentheses disappear: the tree gives the order of
+ *	the operations.
+ *
+ *----------------------------------------------------------------------
+ */
+
+/*
+ * The text of an operator, from its lexeme.
+ */
+
+static const char *
+OperatorText(
+    unsigned char lexeme)
+{
+    switch (lexeme) {
+    case UNARY_PLUS:	case BINARY_PLUS:	return "+";
+    case UNARY_MINUS:	case BINARY_MINUS:	return "-";
+    case NOT:		return "!";
+    case BIT_NOT:	return "~";
+    case EXPAND:	return "{*}";
+    case COMMA:		return ",";
+    case MULT:		return "*";
+    case DIVIDE:	return "/";
+    case MOD:		return "%";
+    case LESS:		return "<";
+    case GREATER:	return ">";
+    case BIT_AND:	return "&";
+    case BIT_XOR:	return "^";
+    case BIT_OR:	return "|";
+    case QUESTION:	return "?";
+    case COLON:		return ":";
+    case LEFT_SHIFT:	return "<<";
+    case RIGHT_SHIFT:	return ">>";
+    case LEQ:		return "<=";
+    case GEQ:		return ">=";
+    case EQUAL:		return "==";
+    case NEQ:		return "!=";
+    case AND:		return "&&";
+    case OR:		return "||";
+    case STREQ:		return "eq";
+    case STRNEQ:	return "ne";
+    case EXPON:		return "**";
+    case IN_LIST:	return "in";
+    case NOT_IN_LIST:	return "ni";
+    case STR_LT:	return "lt";
+    case STR_GT:	return "gt";
+    case STR_LEQ:	return "le";
+    case STR_GEQ:	return "ge";
+    case SEPARATOR:	return ";";
+    case ASSIGN:	return "=";
+    default:		return NULL;
+    }
+}
+
+/*
+ * A new string object prefix + bytes + suffix, if that string is exactly
+ * one list element; NULL otherwise.
+ */
+
+static Tcl_Obj *
+SingleElement(
+    const char *prefix,
+    const char *bytes,
+    Tcl_Size length,
+    const char *suffix)
+{
+    Tcl_Obj *objPtr = Tcl_NewStringObj(prefix, TCL_AUTO_LENGTH);
+    Tcl_Obj *testPtr;
+    Tcl_Size count;
+    int code;
+
+    Tcl_AppendToObj(objPtr, bytes, length);
+    Tcl_AppendToObj(objPtr, suffix, TCL_AUTO_LENGTH);
+
+    /*
+     * Test on a copy: the leaf stays a pure string.
+     */
+
+    testPtr = Tcl_DuplicateObj(objPtr);
+    Tcl_IncrRefCount(testPtr);
+    code = TclListObjLength(NULL, testPtr, &count);
+    Tcl_DecrRefCount(testPtr);
+    if ((code == TCL_OK) && (count == 1)) {
+	return objPtr;
+    }
+    Tcl_DecrRefCount(objPtr);
+    return NULL;
+}
+
+/*
+ * The canonical form of a literal leaf. In the target of an assignment, a
+ * literal is the bare name of a variable; elsewhere it is a number, kept
+ * as it is, or a boolean, braced.
+ */
+
+static Tcl_Obj *
+CanonicalLiteral(
+    Tcl_Obj *literal,
+    bool isName)
+{
+    Tcl_Size length;
+    const char *bytes = TclGetStringFromObj(literal, &length);
+    void *cd;
+    int type;
+
+    if (isName || (Tcl_GetNumberFromObj(NULL, literal, &cd, &type) == TCL_OK)) {
+	return SingleElement("", bytes, length, "");
+    }
+    return SingleElement("{", bytes, length, "}");
+}
+
+/*
+ * The canonical form of a leaf made of tokens: the word token and its
+ * components.
+ */
+
+static Tcl_Obj *
+CanonicalTokens(
+    Tcl_Token *tokenPtr)
+{
+    const char *src = tokenPtr->start;
+    Tcl_Size size = tokenPtr->size;
+    Tcl_Token *firstPtr = tokenPtr + 1;
+    Tcl_Obj *objPtr = NULL;
+
+    if ((tokenPtr->numComponents == 1)
+	    && (firstPtr->type == TCL_TOKEN_CMD_IN_EXPR)) {
+	/*
+	 * TIP 759: a raw command: "[cmd]".
+	 */
+
+	return SingleElement("\"[", src, size, "]\"");
+    }
+    switch (src[0]) {
+    case '{':
+	/*
+	 * Braced: no substitution, already one element.
+	 */
+
+	return SingleElement("", src, size, "");
+    case '[':
+	/*
+	 * Command or expression substitution: "[...]", whose value is the
+	 * value of the substitution.
+	 */
+
+	return SingleElement("\"", src, size, "\"");
+    case '$':
+	if ((tokenPtr->numComponents == 2)
+		&& (firstPtr->type == TCL_TOKEN_VARIABLE)
+		&& (firstPtr->numComponents == 1)) {
+	    /*
+	     * A scalar: ${name}, if the name holds no "}".
+	     */
+
+	    Tcl_Token *namePtr = firstPtr + 1;
+
+	    if (memchr(namePtr->start, '}', namePtr->size) == NULL) {
+		objPtr = SingleElement("${", namePtr->start, namePtr->size,
+			"}");
+		if (objPtr == NULL) {
+		    objPtr = SingleElement("\"${", namePtr->start,
+			    namePtr->size, "}\"");
+		}
+		if (objPtr != NULL) {
+		    return objPtr;
+		}
+	    }
+	}
+
+	/*
+	 * An array element, or a name with a "}": the source, quoted if it
+	 * is not one element.
+	 */
+
+	objPtr = SingleElement("", src, size, "");
+	if (objPtr == NULL) {
+	    objPtr = SingleElement("\"", src, size, "\"");
+	}
+	return objPtr;
+    default:
+	/*
+	 * Quoted: "...", one element.
+	 */
+
+	return SingleElement("", src, size, "");
+    }
+}
+
+/*
+ * The stack of the subtrees built.
+ */
+
+typedef struct {
+    Tcl_Obj **items;
+    Tcl_Size used;
+    Tcl_Size avail;
+} TreeStack;
+
+static void
+TreePush(
+    TreeStack *stackPtr,
+    Tcl_Obj *objPtr)
+{
+    if (stackPtr->used == stackPtr->avail) {
+	stackPtr->avail = (stackPtr->avail == 0) ? 16 : 2 * stackPtr->avail;
+	stackPtr->items = (Tcl_Obj **)Tcl_Realloc(stackPtr->items,
+		stackPtr->avail * sizeof(Tcl_Obj *));
+    }
+    Tcl_IncrRefCount(objPtr);
+    stackPtr->items[stackPtr->used++] = objPtr;
+}
+
+/*
+ * Replaces the top count subtrees of the stack by the node made of them:
+ * {left op right} (count 2), or {{} op right} (count 1).
+ */
+
+static void
+TreeReduce(
+    TreeStack *stackPtr,
+    int count,
+    Tcl_Obj *opPtr)
+{
+    Tcl_Obj *objv[3];
+    Tcl_Obj *nodePtr;
+
+    objv[2] = stackPtr->items[--stackPtr->used];
+    if (count == 2) {
+	objv[0] = stackPtr->items[--stackPtr->used];
+    } else {
+	TclNewObj(objv[0]);
+	Tcl_IncrRefCount(objv[0]);
+    }
+    objv[1] = opPtr;
+    nodePtr = Tcl_NewListObj(3, objv);
+    Tcl_DecrRefCount(objv[0]);
+    Tcl_DecrRefCount(objv[2]);
+    TreePush(stackPtr, nodePtr);
+}
+
+static void
+TreeFree(
+    TreeStack *stackPtr)
+{
+    while (stackPtr->used > 0) {
+	Tcl_DecrRefCount(stackPtr->items[--stackPtr->used]);
+    }
+    Tcl_Free(stackPtr->items);
+}
+
+/*
+ * Builds the tree of the parse: nodes, literals, function names and
+ * tokens, as given by ParseExpr(). Like CompileExprTree(), the traversal
+ * is not recursive: an expression of any depth is safe for the C stack.
+ */
+
+static int
+BuildExprTree(
+    Tcl_Interp *interp,
+    OpNode *nodes,
+    Tcl_Obj *const *litObjv,
+    Tcl_Obj *const *funcObjv,
+    Tcl_Token *tokenPtr)
+{
+    OpNode *nodePtr = nodes;
+    TreeStack stack = {NULL, 0, 0};
+    int targetLevel = 0;	/* > 0 in the target of an assignment */
+    Tcl_Size funcIndex = 0;
+
+    while (1) {
+	int next;
+	Tcl_Obj *leafPtr;
+
+	if (nodePtr->mark == MARK_LEFT) {
+	    next = nodePtr->left;
+	    if (nodePtr->lexeme == ASSIGN) {
+		targetLevel++;
+	    }
+	} else if (nodePtr->mark == MARK_RIGHT) {
+	    next = nodePtr->right;
+	    switch (nodePtr->lexeme) {
+	    case ASSIGN:
+		targetLevel--;
+		break;
+	    case FUNCTION:
+	    case UNARY_USER:
+	    case BINARY_USER:
+		/*
+		 * The names are in the order of parsing: keep the index of
+		 * this one in the left field, no longer used.
+		 */
+
+		nodePtr->left = funcIndex++;
+		break;
+	    }
+	} else {
+	    Tcl_Obj *opPtr;
+
+	    switch (nodePtr->lexeme) {
+	    case START:
+	    case OPEN_PAREN:
+	    case NULL_FUNC:
+		/*
+		 * No node: the operand stays as it is.
+		 */
+
+		break;
+	    case START_LIST:
+	    case LIST:
+		TreeReduce(&stack, 1, Tcl_NewStringObj("()", 2));
+		break;
+	    case FUNCTION:
+		TreeReduce(&stack, 1, funcObjv[nodePtr->left]);
+		break;
+	    case UNARY_USER:
+	    case BINARY_USER:
+		opPtr = Tcl_NewStringObj("\\", 1);
+		Tcl_AppendObjToObj(opPtr, funcObjv[nodePtr->left]);
+		TreeReduce(&stack,
+			(nodePtr->lexeme == BINARY_USER) ? 2 : 1, opPtr);
+		break;
+	    default:
+		TreeReduce(&stack, ((nodePtr->lexeme & NODE_TYPE) == BINARY)
+			? 2 : 1, Tcl_NewStringObj(
+			OperatorText(nodePtr->lexeme), TCL_AUTO_LENGTH));
+		break;
+	    }
+	    if (nodePtr == nodes) {
+		break;
+	    }
+	    nodePtr = nodes + nodePtr->parent;
+	    continue;
+	}
+
+	nodePtr->mark++;
+	switch (next) {
+	case OT_EMPTY:
+	    TclNewObj(leafPtr);
+	    TreePush(&stack, leafPtr);
+	    break;
+	case OT_LITERAL:
+	    leafPtr = CanonicalLiteral(*litObjv, targetLevel > 0);
+	    if (leafPtr == NULL) {
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"operand \"%s\" has no canonical form",
+			TclGetString(*litObjv)));
+		goto error;
+	    }
+	    litObjv++;
+	    TreePush(&stack, leafPtr);
+	    break;
+	case OT_TOKENS:
+	    leafPtr = CanonicalTokens(tokenPtr);
+	    if (leafPtr == NULL) {
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"operand \"%.*s\" has no canonical form",
+			(int)tokenPtr->size, tokenPtr->start));
+		goto error;
+	    }
+	    tokenPtr += tokenPtr->numComponents + 1;
+	    TreePush(&stack, leafPtr);
+	    break;
+	default:
+	    nodePtr = nodes + next;
+	}
+    }
+
+    Tcl_SetObjResult(interp, stack.items[0]);
+    TreeFree(&stack);
+    return TCL_OK;
+
+  error:
+    Tcl_SetErrorCode(interp, "TCL", "PARSE", "EXPR", "NOCANONICAL", (char *)NULL);
+    TreeFree(&stack);
+    return TCL_ERROR;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * TclExprTreeObjCmd --
+ *
+ *	Implements ::tcl::unsupported::exprtree expression: the canonical
+ *	tree of an expression, see above.
+ *
+ * Results:
+ *	A standard Tcl result.
+ *
+ * Side effects:
+ *	None: the expression is parsed, never evaluated.
+ *
+ *----------------------------------------------------------------------
+ */
+
+int
+TclExprTreeObjCmd(
+    TCL_UNUSED(void *),
+    Tcl_Interp *interp,
+    Tcl_Size objc,
+    Tcl_Obj *const objv[])
+{
+    OpNode *opTree = NULL;
+    Tcl_Obj *litList, *funcList;
+    Tcl_Parse *parsePtr;
+    const char *bytes;
+    Tcl_Size length;
+    int code;
+
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "expression");
+	return TCL_ERROR;
+    }
+    bytes = TclGetStringFromObj(objv[1], &length);
+    parsePtr = (Tcl_Parse *)TclStackAlloc(interp, sizeof(Tcl_Parse));
+    TclNewObj(litList);
+    TclNewObj(funcList);
+    Tcl_IncrRefCount(litList);
+    Tcl_IncrRefCount(funcList);
+
+    /*
+     * Parse only: braced and quoted words keep their tokens, and so their
+     * source text.
+     */
+
+    code = ParseExpr(interp, bytes, length, &opTree, litList, funcList,
+	    parsePtr, true /* parseOnly */, NULL);
+    if (code == TCL_OK) {
+	Tcl_Size count;
+	Tcl_Obj **litObjv, **funcObjv;
+
+	TclListObjGetElements(NULL, litList, &count, &litObjv);
+	TclListObjGetElements(NULL, funcList, &count, &funcObjv);
+	code = BuildExprTree(interp, opTree, litObjv, funcObjv,
+		parsePtr->tokenPtr);
+    }
+    Tcl_FreeParse(parsePtr);
+    TclStackFree(interp, parsePtr);
+    Tcl_DecrRefCount(funcList);
+    Tcl_DecrRefCount(litList);
+    Tcl_Free(opTree);
+    return code;
+}
