@@ -49,6 +49,46 @@ namespace eval grapheme::test {
         return [encoding convertto utf-32 $s]
     }
 
+    # Wrapper to generate uncompiled, compiled script, and proc cases for a
+    # test. If $args does not contain a -body key, $comment is treated as the
+    # test body.
+    # IMPORTANT: this proc should only be used for simple command sequences.
+    # For loops using while etc. testevalex seems to byte compile the body
+    # and condition in any case so the uncompiled test is actually compiled.
+    proc testdef {id comment args} {
+	if {[dict exists $args -body]} {
+	    set body [dict get $args -body]
+	    dict unset args -body
+	} else {
+	    set body $comment
+	}
+
+	uplevel 1 [list test $id.uncompiled "$comment (uncompiled)" \
+		       -body [list testevalex $body] \
+		       {*}$args]
+
+	uplevel 1 [list test $id.compiled-script "$comment (compiled script)" \
+		       -body [list try $body] \
+		       {*}$args]
+
+	# Need to make namespace variables accessible to test body within proc
+	set procbody [string cat \
+			  "variable intrep\n" \
+			  "variable graphemes\n" \
+			  "variable grEnd\n" \
+			  "variable grList\n" \
+			  "variable grStart\n" \
+			  "variable index\n" \
+			  "variable constindex\n" \
+			  "variable indexvar\n" \
+			  $body]
+
+	dict append args -setup \n[list proc testxproc {} $procbody]
+	dict append args -cleanup "\nrename testxproc {}"
+	uplevel 1 [list test $id.proc "$comment (compiled proc)" \
+		       -body testxproc \
+		       {*}$args]
+    }
     # The -ucd- tests all run off the test vectors from the Unicode Character
     # Database. The test numbering is based on the corresponding line from
     # the GraphemeBreakTest.txt file and may therefore be unstable.
@@ -60,6 +100,7 @@ namespace eval grapheme::test {
     foreach intrep $intrepTypes {
         foreach testCase [list [list 0 "empty string" ""] {*}[getGraphemeData]] {
             lassign $testCase testNum comment graphemes
+            # Cannot use testdef here. See IMPORTANT comment in testdef implementation
             test grapheme-next-ucd-$intrep-$testNum.0 $comment -body {
                 set text [testintrep $intrep [join $graphemes ""]]
                 set l {}
@@ -72,47 +113,47 @@ namespace eval grapheme::test {
         }
 
         # Index value tests. "Normal" integer indices already tested in above loop
-        test grapheme-next-indexvar-$intrep-0 {grapheme indexvar undefined} -setup {
+        testdef grapheme-next-indexvar-$intrep-0 {grapheme indexvar undefined} -setup {
             unset -nocomplain indexvar
         } -body {
             set text [testintrep $intrep A\u0308B]
             list [grapheme next $text indexvar] $indexvar
         } -result [list A\u0308 2]
-        test grapheme-next-indexvar-$intrep-1 {grapheme indexvar negative} -setup {
+        testdef grapheme-next-indexvar-$intrep-1 {grapheme indexvar negative} -setup {
             set indexvar -1
         } -body {
             set text [testintrep $intrep A\u0308B]
             list [grapheme next $text indexvar] $indexvar
         } -result [list A\u0308 2]
-        test grapheme-next-indexvar-$intrep-2 {grapheme indexvar out of bounds} -setup {
+        testdef grapheme-next-indexvar-$intrep-2 {grapheme indexvar out of bounds} -setup {
             set indexvar 100
         } -body {
             set text [testintrep $intrep A\u0308B]
             list [grapheme next $text indexvar] $indexvar
         } -result [list "" 3]
-        test grapheme-next-indexvar-$intrep-3 {grapheme indexvar end} -setup {
+        testdef grapheme-next-indexvar-$intrep-3 {grapheme indexvar end} -setup {
             set indexvar end
         } -body {
             set text [testintrep $intrep A\u0308B]
             list [grapheme next $text indexvar] $indexvar
         } -result [list "" 3]
-        test grapheme-next-indexvar-$intrep-4 {grapheme indexvar expression} -setup {
+        testdef grapheme-next-indexvar-$intrep-4 {grapheme indexvar expression} -setup {
             set indexvar end-3
         } -body {
             set text [testintrep $intrep XA\u0308B]
             list [grapheme next $text indexvar] $indexvar
         } -result [list A\u0308 3]
-        test grapheme-next-indexvar-error-$intrep-0 {grapheme indexvar invalid} -setup {
+        testdef grapheme-next-indexvar-error-$intrep-0 {grapheme indexvar invalid} -setup {
             set indexvar xyz
         } -body {
             set text [testintrep $intrep A\u0308B]
             list [grapheme next $text indexvar] $indexvar
         } -result {bad index "xyz": must be integer?[+-]integer? or end?[+-]integer?} -returnCodes error
-        test grapheme-next-indexvar-error-$intrep-1 {grapheme indexvar const} -body {
+        testdef grapheme-next-indexvar-error-$intrep-1 {grapheme indexvar const} -body {
             set text [testintrep $intrep A\u0308B]
             grapheme next $text constindex
         } -result {can't set "constindex": variable is a constant} -returnCodes error
-        test grapheme-next-indexvar-error-$intrep-2 {grapheme indexvar array} -setup {
+        testdef grapheme-next-indexvar-error-$intrep-2 {grapheme indexvar array} -setup {
             unset -nocomplain indexvar
             array set indexvar {}
         } -cleanup {
@@ -131,6 +172,7 @@ namespace eval grapheme::test {
     foreach intrep $intrepTypes {
         foreach testCase [list [list 0 "empty string" ""] {*}[getGraphemeData]] {
             lassign $testCase testNum comment graphemes
+            # Cannot use testdef here. See IMPORTANT comment in testdef implementation
             test grapheme-prev-ucd-$intrep-$testNum.0 $comment -body {
                 set text [testintrep $intrep [join $graphemes ""]]
                 set l {}
@@ -143,47 +185,47 @@ namespace eval grapheme::test {
         }
 
         # Index value tests. "Normal" integer indices already tested in above loop
-        test grapheme-prev-indexvar-$intrep-0 {grapheme indexvar undefined} -setup {
+        testdef grapheme-prev-indexvar-$intrep-0 {grapheme indexvar undefined} -setup {
             unset -nocomplain indexvar
         } -body {
             set text [testintrep $intrep XA\u0308]
             list [grapheme prev $text indexvar] $indexvar
         } -result [list A\u0308 1]
-        test grapheme-prev-indexvar-$intrep-1 {grapheme indexvar negative} -setup {
+        testdef grapheme-prev-indexvar-$intrep-1 {grapheme indexvar negative} -setup {
             set indexvar -1
         } -body {
             set text [testintrep $intrep A\u0308B]
             list [grapheme prev $text indexvar] $indexvar
         } -result [list {} 0]
-        test grapheme-prev-indexvar-$intrep-2 {grapheme indexvar out of bounds} -setup {
+        testdef grapheme-prev-indexvar-$intrep-2 {grapheme indexvar out of bounds} -setup {
             set indexvar 100
         } -body {
             set text [testintrep $intrep XA\u0308]
             list [grapheme prev $text indexvar] $indexvar
         } -result [list A\u0308 1]
-        test grapheme-prev-indexvar-$intrep-3 {grapheme indexvar end} -setup {
+        testdef grapheme-prev-indexvar-$intrep-3 {grapheme indexvar end} -setup {
             set indexvar end
         } -body {
             set text [testintrep $intrep XA\u0308]
             list [grapheme prev $text indexvar] $indexvar
         } -result [list A\u0308 1]
-        test grapheme-prev-indexvar-$intrep-4 {grapheme indexvar expression} -setup {
+        testdef grapheme-prev-indexvar-$intrep-4 {grapheme indexvar expression} -setup {
             set indexvar end-1
         } -body {
             set text [testintrep $intrep XA\u0308B]
             list [grapheme prev $text indexvar] $indexvar
         } -result [list A\u0308 1]
-        test grapheme-prev-indexvar-error-$intrep-0 {grapheme indexvar invalid} -setup {
+        testdef grapheme-prev-indexvar-error-$intrep-0 {grapheme indexvar invalid} -setup {
             set indexvar xyz
         } -body {
             set text [testintrep $intrep A\u0308B]
             list [grapheme prev $text indexvar] $indexvar
         } -result {bad index "xyz": must be integer?[+-]integer? or end?[+-]integer?} -returnCodes error
-        test grapheme-prev-indexvar-error-$intrep-1 {grapheme indexvar const} -body {
+        testdef grapheme-prev-indexvar-error-$intrep-1 {grapheme indexvar const} -body {
             set text [testintrep $intrep A\u0308B]
             grapheme prev $text constindex
         } -result {can't set "constindex": variable is a constant} -returnCodes error
-        test grapheme-prev-indexvar-error-$intrep-2 {grapheme indexvar array} -setup {
+        testdef grapheme-prev-indexvar-error-$intrep-2 {grapheme indexvar array} -setup {
             unset -nocomplain indexvar
             array set indexvar {}
         } -cleanup {
@@ -201,13 +243,13 @@ namespace eval grapheme::test {
     foreach testCase [getGraphemeData] {
 	lassign $testCase testNum comment graphemes
         foreach intrep $intrepTypes {
-            test grapheme-count-ucd-$intrep-$testNum.0 $comment -body {
+            testdef grapheme-count-ucd-$intrep-$testNum.0 $comment -body {
                 set text [testintrep $intrep [join $graphemes ""]]
                 grapheme count $text
             } -result [llength $graphemes]
         }
     }
-    test grapheme-count-empty-1.0 $comment -body {
+    testdef grapheme-count-empty-1.0 $comment -body {
 	grapheme count ""
     } -result 0
 
@@ -220,13 +262,13 @@ namespace eval grapheme::test {
             lassign $testCase testNum comment graphemes
             set len [llength $graphemes]
             foreach index [list end-[expr {$len+2}] -1 {*}[lseq $len] $len end end-1 end+1] {
-                test grapheme-index-ucd-$intrep-$testNum.$index $comment -body {
+                testdef grapheme-index-ucd-$intrep-$testNum.$index $comment -body {
                     set text [testintrep $intrep [join $graphemes ""]]
                     grapheme index $text $index
                 } -result [lindex $graphemes $index]
             }
         }
-        test grapheme-index-invalid-$intrep-1.0 {bad index} -body {
+        testdef grapheme-index-invalid-$intrep-1.0 {bad index} -body {
             grapheme index abc notanint
         } -result {bad index "notanint": must be integer?[+-]integer? or end?[+-]integer?} -returnCodes error
     }
@@ -240,23 +282,23 @@ namespace eval grapheme::test {
             lassign $testCase testNum comment graphemes
             set len [llength $graphemes]
             set offset 0
-            for {set i 0} {$i < $len} {incr i} {
-                test grapheme-offset-ucd-$intrep-$testNum.$offset $comment -body {
+            for {set index 0} {$index < $len} {incr index} {
+                testdef grapheme-offset-ucd-$intrep-$testNum.$offset $comment -body {
                     set text [testintrep $intrep [join $graphemes ""]]
-                    grapheme offset $text $i
+                    grapheme offset $text $index
                 } -result $offset
-                incr offset [string length [lindex $graphemes $i]]
+                incr offset [string length [lindex $graphemes $index]]
             }
         }
 
         # Invalid index
-        test grapheme-offset-invalid-$intrep-1.0 {bad index} -body {
+        testdef grapheme-offset-invalid-$intrep-1.0 {bad index} -body {
             grapheme offset abc notanint
         } -result {bad index "notanint": must be integer?[+-]integer? or end?[+-]integer?} -returnCodes error
-        test grapheme-offset-oob-$intrep-1.0 {Negative index} -body {
+        testdef grapheme-offset-oob-$intrep-1.0 {Negative index} -body {
             grapheme offset abc -42
         } -result -1
-        test grapheme-offset-oob-$intrep-1.1 {Index too large} -body {
+        testdef grapheme-offset-oob-$intrep-1.1 {Index too large} -body {
             grapheme offset abc 42
         } -result -1
     }
@@ -271,7 +313,7 @@ namespace eval grapheme::test {
         foreach intrep $intrepTypes {
             foreach grStart [list -1 {*}[lseq $len] $len end end-1] {
                 foreach grEnd [list -1 {*}[lseq $len] $len end end-1] {
-                    test grapheme-range-ucd-$intrep-$testNum.$grStart:$grEnd $comment -body {
+                    testdef grapheme-range-ucd-$intrep-$testNum.$grStart:$grEnd $comment -body {
                         set text [testintrep $intrep [join $graphemes ""]]
                         grapheme range $text $grStart $grEnd
                     } -result [join [lrange $graphemes $grStart $grEnd] ""]
@@ -280,11 +322,11 @@ namespace eval grapheme::test {
         }
     }
 
-    test grapheme-range-invalid-$intrep-1.0 {bad index} -body {
+    testdef grapheme-range-invalid-$intrep-1.0 {bad index} -body {
         grapheme range abc notanint 1
     } -result {bad index "notanint": must be integer?[+-]integer? or end?[+-]integer?} -returnCodes error
 
-    test grapheme-range-invalid-$intrep-1.1 {bad index} -body {
+    testdef grapheme-range-invalid-$intrep-1.1 {bad index} -body {
             grapheme range abc 1 notanint
         } -result {bad index "notanint": must be integer?[+-]integer? or end?[+-]integer?} -returnCodes error
 
@@ -296,7 +338,7 @@ namespace eval grapheme::test {
 	lassign $testCase testNum comment graphemes
 	set len [llength $graphemes]
         foreach intrep $intrepTypes {
-            test grapheme-reverse-ucd-$intrep-$testNum $comment -body {
+            testdef grapheme-reverse-ucd-$intrep-$testNum $comment -body {
                 set text [testintrep $intrep [join $graphemes ""]]
                 grapheme reverse $text
             } -result [join [lreverse $graphemes] ""]
@@ -312,84 +354,84 @@ namespace eval grapheme::test {
         foreach testCase [list [list 0 "empty string" ""] {*}[getGraphemeData]] {
             lassign $testCase testNum comment graphemes
             set len [llength $graphemes]
-            test grapheme-split-ucd-$intrep-$testNum $comment -constraints testintrep -body {
+            testdef grapheme-split-ucd-$intrep-$testNum $comment -constraints testintrep -body {
                 set text [testintrep $intrep [join $graphemes ""]]
-                set l [grapheme split $text]
-                list $l [testintrep type $l]
+                set grList [grapheme split $text]
+                list $grList [testintrep type $grList]
             } -result [list $graphemes graphemeList]
         }
 
-        test grapheme-split-listop-$intrep-1.0 {
+        testdef grapheme-split-listop-$intrep-1.0 {
             Verify lappend operation on grapheme lists
         } -constraints testintrep -setup {
             set text [testintrep $intrep A\u0308B]
-            set l [grapheme split $text]
+            set grList [grapheme split $text]
         } -body {
-            list [lappend l X] [testintrep type $l]
+            list [lappend grList X] [testintrep type $grList]
         } -result [list [list A\u0308 B X] list]
 
-        test grapheme-split-listop-$intrep-2.0 {
+        testdef grapheme-split-listop-$intrep-2.0 {
             Verify linsert operation on grapheme lists
         } -constraints testintrep -setup {
             set text [testintrep $intrep A\u0308B]
-            set l [grapheme split $text]
+            set grList [grapheme split $text]
         } -body {
-            set l2 [linsert $l 0 X]
-            list $l2 [testintrep type $l2] [testintrep type $l]
+            set l2 [linsert $grList 0 X]
+            list $l2 [testintrep type $l2] [testintrep type $grList]
         } -result [list [list X A\u0308 B] list graphemeList]
 
-        test grapheme-split-listop-$intrep-3.0 {
+        testdef grapheme-split-listop-$intrep-3.0 {
             Verify lindex operation on grapheme lists
         } -constraints testintrep -setup {
             set text [testintrep $intrep [string repeat Xa\u0308e\u0301Y 100]]
-            set l [grapheme split $text]
+            set grList [grapheme split $text]
         } -body {
             # The abstract list implementation for grapheme split caches the last used
             # index and iterates from the beginning, backward from the cache, forward
             # from the cache based on closeness. The following sequence exercises all
             # those code paths.
             set result [list ]
-            lappend result [lindex $l -1];  # Negative index
-            lappend result [lindex $l 100]; # Initial index (X)
-            lappend result [lindex $l 101]; # Forward one from width 1 grapheme
-            lappend result [lindex $l 102]; # Forward one from width 2 grapheme
-            lappend result [lindex $l 105]; # Forward multiple steps
-            lappend result [lindex $l 104]; # Back one step
-            lappend result [lindex $l 97];  # Backward multiple steps
-            lappend result [lindex $l 6];   # Forward from the start
-            lappend result [lindex $l 400]; # Out of bounds
-            lappend result [testintrep type $l]
+            lappend result [lindex $grList -1];  # Negative index
+            lappend result [lindex $grList 100]; # Initial index (X)
+            lappend result [lindex $grList 101]; # Forward one from width 1 grapheme
+            lappend result [lindex $grList 102]; # Forward one from width 2 grapheme
+            lappend result [lindex $grList 105]; # Forward multiple steps
+            lappend result [lindex $grList 104]; # Back one step
+            lappend result [lindex $grList 97];  # Backward multiple steps
+            lappend result [lindex $grList 6];   # Forward from the start
+            lappend result [lindex $grList 400]; # Out of bounds
+            lappend result [testintrep type $grList]
         } -result [list {} X a\u0308 e\u0301 a\u0308 X a\u0308 e\u0301 {} graphemeList]
 
-        test grapheme-split-listop-$intrep-4.0 {
+        testdef grapheme-split-listop-$intrep-4.0 {
             Verify llength operation on grapheme lists
         } -constraints testintrep -setup {
             set text [testintrep $intrep A\u0308B]
-            set l [grapheme split $text]
+            set grList [grapheme split $text]
         } -body {
-            list [llength $l] [testintrep type $l]
+            list [llength $grList] [testintrep type $grList]
         } -result [list 2 graphemeList]
 
-        test grapheme-split-listop-$intrep-5.0 {
+        testdef grapheme-split-listop-$intrep-5.0 {
             Verify lmap operation on grapheme lists
         } -constraints testintrep -setup {
             set text [testintrep $intrep A\u0308B]
-            set l [grapheme split $text]
+            set grList [grapheme split $text]
         } -body {
-            list [lmap e $l {set e}] [testintrep type $l]
+            list [lmap e $grList {set e}] [testintrep type $grList]
         } -result [list [list A\u308 B] graphemeList]
 
-        test grapheme-split-listop-$intrep-6.0 {
+        testdef grapheme-split-listop-$intrep-6.0 {
             Verify foreach operation on grapheme lists
         } -constraints testintrep -setup {
             set text [testintrep $intrep A\u0308B]
-            set l [grapheme split $text]
+            set grList [grapheme split $text]
         } -body {
             set l2 {}
-            foreach e $l {
+            foreach e $grList {
                 lappend l2 $e
             }
-            list $l2 [testintrep type $l]
+            list $l2 [testintrep type $grList]
         } -result [list [list A\u308 B] graphemeList]
     }
 
@@ -453,7 +495,7 @@ namespace eval grapheme::test {
     } -result [list A\u0301 0 3]
 
     test Tcl_GraphemeNext-null-pointer-1 {GraphemeNext null grWidthPtr, nul terminated} -body {
-        set s [tutf8 A\u0301\0]
+        set s [tutf8 A\u0301]\0
         lassign [testgrapheme Tcl_GraphemeNext $s -2 -nowidthptr] grapheme width consumed
         list $grapheme $width $consumed
     } -result [list A\u0301 0 3]

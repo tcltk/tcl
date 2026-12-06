@@ -4004,6 +4004,14 @@ MODULE_SCOPE CompileProc TclCompileForCmd;
 MODULE_SCOPE CompileProc TclCompileForeachCmd;
 MODULE_SCOPE CompileProc TclCompileFormatCmd;
 MODULE_SCOPE CompileProc TclCompileGlobalCmd;
+MODULE_SCOPE CompileProc TclCompileGraphemeCountCmd;
+MODULE_SCOPE CompileProc TclCompileGraphemeIndexCmd;
+MODULE_SCOPE CompileProc TclCompileGraphemeNextCmd;
+MODULE_SCOPE CompileProc TclCompileGraphemeOffsetCmd;
+MODULE_SCOPE CompileProc TclCompileGraphemePrevCmd;
+MODULE_SCOPE CompileProc TclCompileGraphemeRangeCmd;
+MODULE_SCOPE CompileProc TclCompileGraphemeReverseCmd;
+MODULE_SCOPE CompileProc TclCompileGraphemeSplitCmd;
 MODULE_SCOPE CompileProc TclCompileIfCmd;
 MODULE_SCOPE CompileProc TclCompileInfoCommandsCmd;
 MODULE_SCOPE CompileProc TclCompileInfoCoroutineCmd;
@@ -4278,6 +4286,23 @@ MODULE_SCOPE Tcl_Obj *	TclGetArrayDefault(Var *arrayPtr);
 MODULE_SCOPE int	TclIndexEncode(Tcl_Interp *interp, Tcl_Obj *objPtr,
 			    int before, int after, int *indexPtr);
 MODULE_SCOPE Tcl_Size	TclIndexDecode(int encoded, Tcl_Size endValue);
+
+/*
+ * TIP 756 - grapheme utilities shared with BCC
+ */
+MODULE_SCOPE int	TclGraphemeIndexFromObj(Tcl_Interp *interp,
+			    Tcl_Obj *objPtr, Tcl_Obj *firstIndexObjPtr,
+			    Tcl_Obj *lastIndexObjPtr, Tcl_Size *grCountPtr,
+			    Tcl_Size *firstIndexPtr, Tcl_Size *lastIndexPtr);
+MODULE_SCOPE Tcl_Obj *	TclGraphemeObjNext(Tcl_Interp *interp,
+			    Tcl_Obj *objPtr, Tcl_Obj *idxVarObjPtr);
+MODULE_SCOPE Tcl_Obj *	TclGraphemeObjPrev(Tcl_Interp *interp,
+			    Tcl_Obj *objPtr, Tcl_Obj *idxVarObjPtr);
+MODULE_SCOPE Tcl_Obj *	TclGraphemeObjSplit(Tcl_Obj *objPtr);
+MODULE_SCOPE Tcl_Obj *	TclGraphemeObjRange(Tcl_Interp *interp,
+			    Tcl_Obj *objPtr, Tcl_Obj *firstIndexObjPtr,
+			    Tcl_Obj *lastIndexObjPtr);
+MODULE_SCOPE const char *TclGraphemeOpName(unsigned char opName);
 
 /*
  * Error message utility functions
