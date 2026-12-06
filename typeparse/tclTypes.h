@@ -318,15 +318,28 @@ void	TclAnnotInit(Tcl_Interp *interp);
  */
 extern const Tcl_ObjType *const TclAnnotatedObjTypePtr;
 #define TCL_ANNOT_P(o)	((o)->typePtr == TclAnnotatedObjTypePtr)
+/*
+ * L'enveloppe "annotated" : (V, S). V est le contenu ; S est l'état, soit T
+ * seul (texte brut ou typeref), soit un objet {T, N} (annotState, notes N).
+ * Tout accès à l'enveloppe passe par ces macros (forme objet, et forme
+ * Tcl_ObjInternalRep pour une représentation déjà lue).
+ */
+#define TCL_ANNOT_IR_V(ir)	((Tcl_Obj *) (ir)->twoPtrValue.ptr1)
+#define TCL_ANNOT_IR_S(ir)	((Tcl_Obj *) (ir)->twoPtrValue.ptr2)
+#define TCL_ANNOT_IR_SET(ir, v, st) \
+	((ir)->twoPtrValue.ptr1 = (v), (ir)->twoPtrValue.ptr2 = (st))
+#define TCL_ANNOT_IR_SETV(ir, v)	((ir)->twoPtrValue.ptr1 = (v))
+#define TCL_ANNOT_IR_SETS(ir, st)	((ir)->twoPtrValue.ptr2 = (st))
+#define TCL_ANNOT_V(o)		TCL_ANNOT_IR_V(&(o)->internalRep)
+#define TCL_ANNOT_S(o)		TCL_ANNOT_IR_S(&(o)->internalRep)
 #define TCL_ANNOT_CONTENT(o) \
-	(TCL_ANNOT_P(o) ? (Tcl_Obj *) (o)->internalRep.twoPtrValue.ptr1 : (o))
+	(TCL_ANNOT_P(o) ? TCL_ANNOT_V(o) : (o))
 /* Le contenu à CONVERTIR (chaîne, octets) : pour une forme compacte, une
  * copie en chaîne gardée à côté des cases, pour que la conversion ne la
  * défasse pas. */
 Tcl_Obj *TclCompactConv(Tcl_Obj *v);
 #define TCL_ANNOT_CONV(o) \
-	(TCL_ANNOT_P(o) ? TclCompactConv((Tcl_Obj *) \
-		(o)->internalRep.twoPtrValue.ptr1) : (o))
+	(TCL_ANNOT_P(o) ? TclCompactConv(TCL_ANNOT_V(o)) : (o))
 #define TCL_ANNOT_UNWRAP(interp, o, want) \
 	do { \
 	    if (TCL_ANNOT_P(o)) { \

@@ -2501,7 +2501,7 @@ CompactObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	TclCompactBuf *b;
 
 	if (TclIsAnnotated(v)) {
-	    v = (Tcl_Obj *) v->internalRep.twoPtrValue.ptr1;
+	    v = TCL_ANNOT_V(v);
 	}
 	if (v->typePtr != &tclCompactListType) {
 	    Tcl_ResetResult(interp);
@@ -2693,15 +2693,15 @@ TclCompactIndexInto(Tcl_Obj *v, Tcl_Size index, Tcl_Obj *cur)
 		|| cur->typePtr != &tclAnnotatedObjType) {
 	    return 0;
 	}
-	ct = (Tcl_Obj *) cur->internalRep.twoPtrValue.ptr2;
+	ct = TCL_ANNOT_S(cur);
 	if (ct->typePtr != &tclTypeRefObjType
-		|| (TclType *) ct->internalRep.twoPtrValue.ptr1 != lt->elem
-		|| ct->internalRep.twoPtrValue.ptr2 != NULL
-		|| Tcl_IsShared((Tcl_Obj *) cur->internalRep.twoPtrValue.ptr1)) {
+		|| TYPEREF_TP(ct) != lt->elem
+		|| TYPEREF_VARIANT(ct) != -1
+		|| Tcl_IsShared(TCL_ANNOT_V(cur))) {
 	    return 0;
 	}
 	wrap = cur;
-	cur = (Tcl_Obj *) cur->internalRep.twoPtrValue.ptr1;
+	cur = TCL_ANNOT_V(cur);
 	v = inner;
     } else if (v->typePtr != &tclCompactListType
 	    || cur->typePtr == &tclAnnotatedObjType) {

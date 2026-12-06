@@ -149,7 +149,7 @@ int
 TclAnnotIsPlainTyped(Tcl_Obj *objPtr)
 {
     return objPtr->typePtr == &tclAnnotatedObjType
-	    && ((Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2)->typePtr
+	    && (TCL_ANNOT_S(objPtr))->typePtr
 	    == &tclTypeRefObjType;
 }
 

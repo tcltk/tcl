@@ -19,6 +19,24 @@
 MODULE_SCOPE const Tcl_ObjType tclAnnotStateObjType;
 MODULE_SCOPE const Tcl_ObjType tclTypeRefObjType;
 
+/*
+ * Le T résolu ("typeref") : (TclType *, variante + 1). L'état {T, N}
+ * ("annotState") : (T, N).
+ */
+#define TYPEREF_IR_TP(ir)	((TclType *) (ir)->twoPtrValue.ptr1)
+#define TYPEREF_IR_VARIANT(ir)	((int) (intptr_t) (ir)->twoPtrValue.ptr2 - 1)
+#define TYPEREF_TP(t)		TYPEREF_IR_TP(&(t)->internalRep)
+#define TYPEREF_VARIANT(t)	TYPEREF_IR_VARIANT(&(t)->internalRep)
+#define TYPEREF_IR_SET(ir, tp, variant) \
+	((ir)->twoPtrValue.ptr1 = (void *) (tp), \
+	 (ir)->twoPtrValue.ptr2 = (void *) (intptr_t) ((variant) + 1))
+#define ANNOTSTATE_IR_T(ir)	((Tcl_Obj *) (ir)->twoPtrValue.ptr1)
+#define ANNOTSTATE_IR_N(ir)	((Tcl_Obj *) (ir)->twoPtrValue.ptr2)
+#define ANNOTSTATE_IR_SET(ir, t, n) \
+	((ir)->twoPtrValue.ptr1 = (t), (ir)->twoPtrValue.ptr2 = (n))
+#define ANNOTSTATE_T(st)	ANNOTSTATE_IR_T(&(st)->internalRep)
+#define ANNOTSTATE_N(st)	ANNOTSTATE_IR_N(&(st)->internalRep)
+
 static inline int
 TclAnnotIsTypeRef(Tcl_Obj *tPtr)
 {
@@ -32,8 +50,8 @@ TclAnnotSplitT(Tcl_Obj *p2, Tcl_Obj **tPtrPtr, Tcl_Obj **nPtrPtr)
     Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(p2, &tclAnnotStateObjType);
 
     if (ir != NULL) {
-	*tPtrPtr = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-	*nPtrPtr = (Tcl_Obj *) ir->twoPtrValue.ptr2;
+	*tPtrPtr = ANNOTSTATE_IR_T(ir);
+	*nPtrPtr = ANNOTSTATE_IR_N(ir);
     } else {
 	*tPtrPtr = p2;
 	*nPtrPtr = NULL;

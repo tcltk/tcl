@@ -31,7 +31,7 @@ const Tcl_ObjType tclTypeRefObjType = {
 static void
 FreeTypeRef(Tcl_Obj *objPtr)
 {
-    TclTypeRelease((const TclType *) objPtr->internalRep.twoPtrValue.ptr1);
+    TclTypeRelease(TYPEREF_TP(objPtr));
 }
 
 static void
@@ -39,16 +39,15 @@ DupTypeRef(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
 {
     Tcl_ObjInternalRep ir;
 
-    TclTypeHold((const TclType *) srcPtr->internalRep.twoPtrValue.ptr1);
-    ir.twoPtrValue.ptr1 = srcPtr->internalRep.twoPtrValue.ptr1;
-    ir.twoPtrValue.ptr2 = srcPtr->internalRep.twoPtrValue.ptr2;
+    TclTypeHold(TYPEREF_TP(srcPtr));
+    ir.twoPtrValue = srcPtr->internalRep.twoPtrValue;	/* (type, variante + 1) */
     Tcl_StoreInternalRep(dupPtr, &tclTypeRefObjType, &ir);
 }
 
 static void
 UpdateStringOfTypeRef(Tcl_Obj *objPtr)
 {
-    const TclType *tp = (const TclType *) objPtr->internalRep.twoPtrValue.ptr1;
+    const TclType *tp = TYPEREF_TP(objPtr);
 
     Tcl_InitStringRep(objPtr, tp->name, (Tcl_Size) strlen(tp->name));
 }
@@ -96,8 +95,7 @@ TclAnnotTypeRefObj(Tcl_Interp *interp, TclType *tp, int variant)
     }
     tPtr = Tcl_NewObj();
     TclTypeHold(tp);
-    ir.twoPtrValue.ptr1 = tp;
-    ir.twoPtrValue.ptr2 = (void *) (intptr_t) (variant + 1);
+    TYPEREF_IR_SET(&ir, tp, variant);
     Tcl_StoreInternalRep(tPtr, &tclTypeRefObjType, &ir);
     TclInvalidateStringRep(tPtr);	/* Tcl_NewObj() donne "" : à invalider */
     Tcl_IncrRefCount(tPtr);
@@ -124,7 +122,7 @@ AnnotListView(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj **contentPtr)
     (void) interp;
     if (TclAnnotResolve(NULL, aPtr, NULL, &status, &tp, &variant,
 	    &content) != TCL_OK) {
-	*contentPtr = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr1;
+	*contentPtr = TCL_ANNOT_V(aPtr);
 	return 0;
     }
     *contentPtr = content;
@@ -267,8 +265,7 @@ NewTypeRefNoCache(TclType *tp, int variant)
     tPtr = Tcl_NewObj();
 
     TclTypeHold(tp);
-    ir.twoPtrValue.ptr1 = tp;
-    ir.twoPtrValue.ptr2 = (void *) (intptr_t) (variant + 1);
+    TYPEREF_IR_SET(&ir, tp, variant);
     Tcl_StoreInternalRep(tPtr, &tclTypeRefObjType, &ir);
     TclInvalidateStringRep(tPtr);
     return tPtr;
@@ -453,17 +450,17 @@ AnnotWrapElems(Tcl_Obj *aPtr, Tcl_Obj *v, Tcl_Size from, Tcl_Size to)
 inline TclType *
 TclAnnotFastListType(Tcl_Obj *aPtr, Tcl_Obj **vPtr)
 {
-    Tcl_Obj *t = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2;
+    Tcl_Obj *t = TCL_ANNOT_S(aPtr);
     TclType *lt;
 
     if (t->typePtr != &tclTypeRefObjType) {
 	return NULL;
     }
-    lt = (TclType *) t->internalRep.twoPtrValue.ptr1;
+    lt = TYPEREF_TP(t);
     if (lt->kind != TCLT_LIST || lt->elem == NULL) {
 	return NULL;
     }
-    *vPtr = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr1;
+    *vPtr = TCL_ANNOT_V(aPtr);
     return lt;
 }
 
@@ -475,14 +472,14 @@ TclAnnotFastListType(Tcl_Obj *aPtr, Tcl_Obj **vPtr)
 static inline TclType *
 FastProductType(Tcl_Obj *aPtr, Tcl_Obj **vPtr)
 {
-    Tcl_Obj *t = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2;
-    Tcl_Obj *v = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr1;
+    Tcl_Obj *t = TCL_ANNOT_S(aPtr);
+    Tcl_Obj *v = TCL_ANNOT_V(aPtr);
     TclType *pt;
 
     if (t->typePtr != &tclTypeRefObjType) {
 	return NULL;
     }
-    pt = (TclType *) t->internalRep.twoPtrValue.ptr1;
+    pt = TYPEREF_TP(t);
     if (pt->kind != TCLT_PRODUCT || TclIsCompact(v) || TclIsCompactElem(v)) {
 	return NULL;
     }
@@ -585,7 +582,7 @@ TypeNotesOnly(Tcl_Obj *e, TclType *et)
 	    || TclTypeIsPlainString(et)) {
 	return e;			/* {list}, list.string : texte ordinaire */
     }
-    TclAnnotSplitT((Tcl_Obj *) e->internalRep.twoPtrValue.ptr2, &t0, &n0);
+    TclAnnotSplitT(TCL_ANNOT_S(e), &t0, &n0);
     if (t0 != NULL || n0 == NULL) {
 	return e;
     }
@@ -756,12 +753,12 @@ TclAnnotFastIndex(
     if (aPtr->typePtr != &tclAnnotatedObjType) {
 	return 0;
     }
-    t = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2;
-    v = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr1;
+    t = TCL_ANNOT_S(aPtr);
+    v = TCL_ANNOT_V(aPtr);
     if (t->typePtr != &tclTypeRefObjType || v->typePtr != &tclListType) {
 	return 0;
     }
-    tp = (TclType *) t->internalRep.twoPtrValue.ptr1;
+    tp = TYPEREF_TP(t);
     if (tp->kind != TCLT_PRODUCT && (tp->kind != TCLT_LIST
 	    || tp->elem == NULL)) {
 	return 0;
@@ -777,7 +774,7 @@ TclAnnotFastIndex(
     if (ev[index]->typePtr == &tclAnnotatedObjType) {
 	Tcl_Obj *t0, *n0;
 
-	TclAnnotSplitT((Tcl_Obj *) ev[index]->internalRep.twoPtrValue.ptr2, &t0, &n0);
+	TclAnnotSplitT(TCL_ANNOT_S(ev[index]), &t0, &n0);
 	if (t0 == NULL && n0 != NULL) {
 	    return 0;			/* v17a : élément noté, sans type : à
 					 * envelopper (il gardera ses notes) */
@@ -849,11 +846,11 @@ CollElemType(Tcl_Obj *coll, TclType **ctPtr)
     if (coll == NULL || coll->typePtr != &tclAnnotatedObjType) {
 	return NULL;
     }
-    TclAnnotSplitT((Tcl_Obj *) coll->internalRep.twoPtrValue.ptr2, &t0, &n0);
+    TclAnnotSplitT(TCL_ANNOT_S(coll), &t0, &n0);
     if (!TclAnnotIsTypeRef(t0)) {
 	return NULL;
     }
-    ct = (TclType *) t0->internalRep.twoPtrValue.ptr1;
+    ct = TYPEREF_TP(t0);
     if ((ct->kind != TCLT_LIST && ct->kind != TCLT_DICT) || ct->elem == NULL
 	    || TclTypeIsAny(ct->elem)) {
 	return NULL;
@@ -1055,26 +1052,25 @@ TclAnnotSetContent(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj *wPtr)
 	{
 	    Tcl_Obj *ot, *on;
 
-	    TclAnnotSplitT((Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2, &ot, &on);
+	    TclAnnotSplitT(TCL_ANNOT_S(aPtr), &ot, &on);
 	    if (on != NULL) {
 		keepNotes = on;
 	    }
 	}
     } else {
 	nPtr = TclAnnotMake(Tcl_DuplicateObj(wPtr),
-		(Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2);
+		TCL_ANNOT_S(aPtr));
     }
-    newV = (Tcl_Obj *) nPtr->internalRep.twoPtrValue.ptr1;
-    newT = (Tcl_Obj *) nPtr->internalRep.twoPtrValue.ptr2;
+    newV = TCL_ANNOT_V(nPtr);
+    newT = TCL_ANNOT_S(nPtr);
     if (keepNotes != NULL) {
 	newT = TclAnnotStateObj(newT, keepNotes);	/* les notes suivent la valeur */
     }
-    oldV = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr1;
-    oldT = (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2;
+    oldV = TCL_ANNOT_V(aPtr);
+    oldT = TCL_ANNOT_S(aPtr);
     Tcl_IncrRefCount(newV);
     Tcl_IncrRefCount(newT);
-    aPtr->internalRep.twoPtrValue.ptr1 = newV;
-    aPtr->internalRep.twoPtrValue.ptr2 = newT;
+    TCL_ANNOT_IR_SET(&aPtr->internalRep, newV, newT);
     Tcl_DecrRefCount(oldV);
     Tcl_DecrRefCount(oldT);
     TclInvalidateStringRep(aPtr);
@@ -1187,9 +1183,9 @@ TclAnnotSwapContent(Tcl_Obj *a, Tcl_Obj *v)
     if (a->typePtr != &tclAnnotatedObjType || Tcl_IsShared(a)) {
 	return 0;
     }
-    old = (Tcl_Obj *) a->internalRep.twoPtrValue.ptr1;
+    old = TCL_ANNOT_V(a);
     Tcl_IncrRefCount(v);
-    a->internalRep.twoPtrValue.ptr1 = v;
+    TCL_ANNOT_IR_SETV(&a->internalRep, v);
     if (old != NULL) {
 	Tcl_DecrRefCount(old);
     }
@@ -1625,13 +1621,13 @@ TclTypeNormContent(TclType *tp, int variant, Tcl_Obj *v)
     if (v->typePtr == &tclAnnotatedObjType) {
 	/* v18k : un élément noté (notes seules, ou du même type) prend aussi
 	 * l'écriture canonique ; ses notes restent */
-	Tcl_Obj *st = (Tcl_Obj *) v->internalRep.twoPtrValue.ptr2, *t0, *n0;
-	Tcl_Obj *inner = (Tcl_Obj *) v->internalRep.twoPtrValue.ptr1, *nc, *r;
+	Tcl_Obj *st = TCL_ANNOT_S(v), *t0, *n0;
+	Tcl_Obj *inner = TCL_ANNOT_V(v), *nc, *r;
 	Tcl_ObjInternalRep ir;
 
 	TclAnnotSplitT(st, &t0, &n0);
 	if (n0 == NULL || (t0 != NULL && !(TclAnnotIsTypeRef(t0)
-		&& (TclType *) t0->internalRep.twoPtrValue.ptr1 == tp))
+		&& TYPEREF_TP(t0) == tp))
 		|| inner->typePtr == &tclAnnotatedObjType) {
 	    return NULL;
 	}
@@ -1642,8 +1638,7 @@ TclTypeNormContent(TclType *tp, int variant, Tcl_Obj *v)
 	r = Tcl_NewObj();
 	Tcl_IncrRefCount(nc);
 	Tcl_IncrRefCount(st);
-	ir.twoPtrValue.ptr1 = nc;
-	ir.twoPtrValue.ptr2 = st;
+	TCL_ANNOT_IR_SET(&ir, nc, st);
 	Tcl_StoreInternalRep(r, &tclAnnotatedObjType, &ir);
 	TclInvalidateStringRep(r);
 	return r;
@@ -1822,7 +1817,7 @@ Tcl_Obj *
 TclNewAnnotatedOwn(Tcl_Obj *content, Tcl_Obj *typeRef)
 {
     TclType *tp = TclAnnotIsTypeRef(typeRef)
-	    ? (TclType *) typeRef->internalRep.twoPtrValue.ptr1 : NULL;
+	    ? TYPEREF_TP(typeRef) : NULL;
     Tcl_Obj *cv = (tp != NULL) ? CompactContent(tp, content) : NULL;
 
     if (cv != NULL) {

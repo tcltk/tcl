@@ -79,7 +79,7 @@ DeleteRefData(void *clientData, Tcl_Interp *interp)
     for (hPtr = Tcl_FirstHashEntry(&rd->refs, &search); hPtr != NULL;
 	    hPtr = Tcl_NextHashEntry(&search)) {
 	Tcl_Obj *t = (Tcl_Obj *) Tcl_GetHashValue(hPtr);
-	TclType *tp = (TclType *) t->internalRep.twoPtrValue.ptr1;
+	TclType *tp = TYPEREF_TP(t);
 	int k;
 
 	/* v16u : le type peut survivre à cet interpréteur (sa table est
@@ -186,8 +186,8 @@ const Tcl_ObjType tclAnnotStateObjType = {
 static void
 FreeAnnotState(Tcl_Obj *objPtr)
 {
-    Tcl_Obj *t = (Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr1;
-    Tcl_Obj *n = (Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2;
+    Tcl_Obj *t = ANNOTSTATE_T(objPtr);
+    Tcl_Obj *n = ANNOTSTATE_N(objPtr);
 
     if (t != NULL) {
 	Tcl_DecrRefCount(t);
@@ -202,13 +202,12 @@ DupAnnotState(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
 {
     Tcl_ObjInternalRep ir;
 
-    ir.twoPtrValue.ptr1 = srcPtr->internalRep.twoPtrValue.ptr1;
-    ir.twoPtrValue.ptr2 = srcPtr->internalRep.twoPtrValue.ptr2;
-    if (ir.twoPtrValue.ptr1 != NULL) {
-	Tcl_IncrRefCount((Tcl_Obj *) ir.twoPtrValue.ptr1);
+    ANNOTSTATE_IR_SET(&ir, ANNOTSTATE_T(srcPtr), ANNOTSTATE_N(srcPtr));
+    if (ANNOTSTATE_IR_T(&ir) != NULL) {
+	Tcl_IncrRefCount(ANNOTSTATE_IR_T(&ir));
     }
-    if (ir.twoPtrValue.ptr2 != NULL) {
-	Tcl_IncrRefCount((Tcl_Obj *) ir.twoPtrValue.ptr2);
+    if (ANNOTSTATE_IR_N(&ir) != NULL) {
+	Tcl_IncrRefCount(ANNOTSTATE_IR_N(&ir));
     }
     Tcl_StoreInternalRep(dupPtr, &tclAnnotStateObjType, &ir);
 }
@@ -264,7 +263,7 @@ TclAnnotNotesJoined(Tcl_Obj *notes)
 static void
 UpdateStringOfAnnotState(Tcl_Obj *objPtr)
 {
-    Tcl_Obj *j = TclAnnotNotesJoined((Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2);
+    Tcl_Obj *j = TclAnnotNotesJoined(ANNOTSTATE_N(objPtr));
     Tcl_Size len;
     const char *b;
 
@@ -308,8 +307,7 @@ TclAnnotStateObj(Tcl_Obj *tPtr, Tcl_Obj *nPtr)
 	Tcl_IncrRefCount(tPtr);
     }
     Tcl_IncrRefCount(nPtr);
-    ir.twoPtrValue.ptr1 = tPtr;
-    ir.twoPtrValue.ptr2 = nPtr;
+    ANNOTSTATE_IR_SET(&ir, tPtr, nPtr);
     Tcl_StoreInternalRep(st, &tclAnnotStateObjType, &ir);
     TclInvalidateStringRep(st);
     return st;
@@ -325,7 +323,7 @@ TclAnnotNotes(Tcl_Obj *objPtr)
     if (ir == NULL) {
 	return NULL;
     }
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     return n;
 }
 
@@ -354,7 +352,7 @@ TclAnnotMeta(Tcl_Obj *objPtr)
     if (ir == NULL) {
 	return TCL_META_BARE;
     }
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     if (t != NULL) {
 	if (TclAnnotIsTypeRef(t)) {
 	    typed = 1;
@@ -384,8 +382,8 @@ TclAnnotAddNote(Tcl_Obj *objPtr, Tcl_Obj *note)
     Tcl_Obj *t = NULL, *n = NULL, *nl, *content = objPtr;
 
     if (ir != NULL) {
-	content = Tcl_DuplicateObj((Tcl_Obj *) ir->twoPtrValue.ptr1);
-	TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+	content = Tcl_DuplicateObj(TCL_ANNOT_IR_V(ir));
+	TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     }
     nl = (n != NULL) ? Tcl_DuplicateObj(n) : Tcl_NewListObj(0, NULL);
     Tcl_ListObjAppendElement(NULL, nl, note);
@@ -491,8 +489,8 @@ CarryNotesEx(Tcl_Obj *from, Tcl_Obj *to, int dataOnly)
     }
     ir = Tcl_FetchInternalRep(to, &tclAnnotatedObjType);
     if (ir != NULL) {
-	content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-	TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &old);
+	content = TCL_ANNOT_IR_V(ir);
+	TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &old);
 	if (old != NULL || (t != NULL && !TclAnnotIsTypeRef(t))) {
 	    TclDiscard(n);
 	    return to;
@@ -518,8 +516,8 @@ AnnotAddNote(Tcl_Obj *src, Tcl_Obj *nameObj)
     Tcl_Size len;
 
     if (ir != NULL) {
-	content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-	TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+	content = TCL_ANNOT_IR_V(ir);
+	TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
 	if (t != NULL && !TclAnnotIsTypeRef(t)) {
 	    Tcl_GetStringFromObj(t, &len);
 	    if (len > 0) {
@@ -553,8 +551,8 @@ AnnotClearType(Tcl_Obj *src)
     Tcl_Obj *content = src, *t, *n = NULL;
 
     if (ir != NULL) {
-	content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-	TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+	content = TCL_ANNOT_IR_V(ir);
+	TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     }
     return TclAnnotMake(Tcl_DuplicateObj(content), TclAnnotStateObj(
 	    Tcl_NewStringObj("", 0), n));
@@ -570,12 +568,12 @@ AnnotWithNotes(Tcl_Obj *res, Tcl_Obj *notes)
     if (ir == NULL || notes == NULL) {
 	return res;
     }
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     if (n != NULL) {
 	return res;
     }
     return TclAnnotMake(Tcl_DuplicateObj(
-	    (Tcl_Obj *) ir->twoPtrValue.ptr1), TclAnnotStateObj(t, notes));
+	    TCL_ANNOT_IR_V(ir)), TclAnnotStateObj(t, notes));
 }
 
 /*
@@ -595,7 +593,7 @@ TclAnnotNormalize(Tcl_Interp *interp, Tcl_Obj *objPtr)
     if (ir == NULL) {
 	return objPtr;
     }
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     if (t == NULL || TclAnnotIsTypeRef(t)) {
 	return objPtr;
     }
@@ -774,7 +772,7 @@ LostRecord(Tcl_Obj *objPtr)
     if (!ld->on || ld->busy) {
 	return;
     }
-    TclAnnotSplitT((Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2, &t0, &n0);
+    TclAnnotSplitT(TCL_ANNOT_S(objPtr), &t0, &n0);
     if (n0 != NULL && Tcl_ListObjGetElements(NULL, n0, &nn, &nv) == TCL_OK) {
 	for (i = 0; i < nn; i++) {
 	    if (Tcl_GetCharLength(nv[i]) > 0) {
@@ -787,13 +785,13 @@ LostRecord(Tcl_Obj *objPtr)
     }
     ld->busy = 1;
     if (TclAnnotIsTypeRef(t0)) {
-	TclType *tp = (TclType *) t0->internalRep.twoPtrValue.ptr1;
+	TclType *tp = TYPEREF_TP(t0);
 
 	typeName = Tcl_NewStringObj(tp->name, TCL_AUTO_LENGTH);
     } else {
 	typeName = Tcl_NewObj();
     }
-    content = (Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr1;
+    content = TCL_ANNOT_V(objPtr);
     rec = Tcl_NewListObj(0, NULL);
     Tcl_ListObjAppendElement(NULL, rec, Tcl_NewStringObj("cmd", 3));
     Tcl_ListObjAppendElement(NULL, rec, LostCurrentCmd(ld->interp));
@@ -918,8 +916,8 @@ FreeAnnotated(Tcl_Obj *objPtr)
 static void
 FreeAnnotatedReps(Tcl_Obj *objPtr)
 {
-    Tcl_DecrRefCount((Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr1);
-    Tcl_DecrRefCount((Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2);
+    Tcl_DecrRefCount(TCL_ANNOT_V(objPtr));
+    Tcl_DecrRefCount(TCL_ANNOT_S(objPtr));
 }
 
 /*
@@ -931,14 +929,13 @@ static void
 DupAnnotated(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
 {
     Tcl_ObjInternalRep ir;
-    Tcl_Obj *vPtr, *tPtr = (Tcl_Obj *) srcPtr->internalRep.twoPtrValue.ptr2;
+    Tcl_Obj *vPtr, *tPtr = TCL_ANNOT_S(srcPtr);
 
-    vPtr = Tcl_DuplicateObj((Tcl_Obj *) srcPtr->internalRep.twoPtrValue.ptr1);
+    vPtr = Tcl_DuplicateObj(TCL_ANNOT_V(srcPtr));
 
     Tcl_IncrRefCount(vPtr);
     Tcl_IncrRefCount(tPtr);
-    ir.twoPtrValue.ptr1 = vPtr;
-    ir.twoPtrValue.ptr2 = tPtr;
+    TCL_ANNOT_IR_SET(&ir, vPtr, tPtr);
     Tcl_StoreInternalRep(dupPtr, &tclAnnotatedObjType, &ir);
 }
 
@@ -946,7 +943,7 @@ DupAnnotated(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
 static void
 UpdateStringOfAnnotated(Tcl_Obj *objPtr)
 {
-    Tcl_Obj *vPtr = (Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr1;
+    Tcl_Obj *vPtr = TCL_ANNOT_V(objPtr);
     Tcl_Size len;
     const char *bytes = Tcl_GetStringFromObj(vPtr, &len);
 
@@ -981,9 +978,9 @@ TclAnnotMake(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
     if (TclAnnotIsTypeRef(tPtr) && vPtr->typePtr == &tclAnnotatedObjType) {
 	Tcl_Obj *t0, *n0;
 
-	TclAnnotSplitT((Tcl_Obj *) vPtr->internalRep.twoPtrValue.ptr2, &t0, &n0);
+	TclAnnotSplitT(TCL_ANNOT_S(vPtr), &t0, &n0);
 	if (t0 == NULL && n0 != NULL) {
-	    Tcl_Obj *inner = (Tcl_Obj *) vPtr->internalRep.twoPtrValue.ptr1;
+	    Tcl_Obj *inner = TCL_ANNOT_V(vPtr);
 
 	    keepNotes = n0;
 	    Tcl_IncrRefCount(keepNotes);
@@ -1003,8 +1000,8 @@ TclAnnotMake(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
 	    && vPtr->typePtr != &tclCompactViewType	/* (24/11 : cases) */
 	    && vPtr->typePtr != &tclObjViewType) {	/* (24/11 : vue d'objets) */
 	Tcl_Obj *nc = TclTypeNormContent(
-		(TclType *) tPtr->internalRep.twoPtrValue.ptr1,
-		(int) (intptr_t) tPtr->internalRep.twoPtrValue.ptr2 - 1, vPtr);
+		TYPEREF_TP(tPtr),
+		TYPEREF_VARIANT(tPtr), vPtr);
 
 	if (nc != NULL) {
 	    if (vPtr->refCount == 0) {
@@ -1020,8 +1017,7 @@ TclAnnotMake(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
 
     Tcl_IncrRefCount(vPtr);
     Tcl_IncrRefCount(tPtr);
-    ir.twoPtrValue.ptr1 = vPtr;
-    ir.twoPtrValue.ptr2 = tPtr;
+    TCL_ANNOT_IR_SET(&ir, vPtr, tPtr);
     Tcl_StoreInternalRep(aPtr, &tclAnnotatedObjType, &ir);
     TclInvalidateStringRep(aPtr);
     return aPtr;
@@ -1049,8 +1045,7 @@ int
 int
 (TclAnnotIsSettled)(Tcl_Obj *objPtr)
 {
-    return objPtr->typePtr == &tclAnnotatedObjType && ((Tcl_Obj *)
-	    objPtr->internalRep.twoPtrValue.ptr2)->typePtr == &tclTypeRefObjType;
+    return objPtr->typePtr == &tclAnnotatedObjType && (TCL_ANNOT_S(objPtr))->typePtr == &tclTypeRefObjType;
 }
 
 /*
@@ -1067,15 +1062,15 @@ TclAnnotNumericContent(Tcl_Obj *objPtr)
     if (objPtr->typePtr != &tclAnnotatedObjType) {
 	return NULL;
     }
-    t = (Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr2;
+    t = TCL_ANNOT_S(objPtr);
     if (t->typePtr != &tclTypeRefObjType) {
 	return NULL;
     }
-    tp = (TclType *) t->internalRep.twoPtrValue.ptr1;
+    tp = TYPEREF_TP(t);
     if (tp->kind != TCLT_INT && tp->kind != TCLT_DOUBLE) {
 	return NULL;
     }
-    c = (Tcl_Obj *) objPtr->internalRep.twoPtrValue.ptr1;
+    c = TCL_ANNOT_V(objPtr);
     /* 23/11 : un grand entier aussi (un bitarray de plus de 64 bits) :
      * sinon la comparaison relisait la valeur annotée, et deux grands
      * entiers se confondaient ($d == 2**150 rendait 0) */
@@ -1098,23 +1093,22 @@ TclAnnotInfo(Tcl_Obj *objPtr, Tcl_Obj **contentPtr, TclType **tpPtr,
 	return 0;
     }
     ir = &objPtr->internalRep;
-    tPtr = (Tcl_Obj *) ir->twoPtrValue.ptr2;
+    tPtr = TCL_ANNOT_IR_S(ir);
     if (tPtr->typePtr == &tclTypeRefObjType) {
 	/* Cas courant : valeur typée, sans note (appel par élément). */
 	if (contentPtr != NULL) {
-	    *contentPtr = (Tcl_Obj *) ir->twoPtrValue.ptr1;
+	    *contentPtr = TCL_ANNOT_IR_V(ir);
 	}
 	if (tpPtr != NULL) {
-	    *tpPtr = (TclType *) tPtr->internalRep.twoPtrValue.ptr1;
+	    *tpPtr = TYPEREF_TP(tPtr);
 	}
 	if (variantPtr != NULL) {
-	    *variantPtr = (int) (intptr_t) tPtr->internalRep.twoPtrValue.ptr2
-		    - 1;
+	    *variantPtr = TYPEREF_VARIANT(tPtr);
 	}
 	return 1;
     }
-    vPtr = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &tPtr, &nPtr);
+    vPtr = TCL_ANNOT_IR_V(ir);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &tPtr, &nPtr);
     if (contentPtr != NULL) {
 	*contentPtr = vPtr;
     }
@@ -1128,10 +1122,10 @@ TclAnnotInfo(Tcl_Obj *objPtr, Tcl_Obj **contentPtr, TclType **tpPtr,
     tir = Tcl_FetchInternalRep(tPtr, &tclTypeRefObjType);
     if (tir != NULL) {
 	if (tpPtr != NULL) {
-	    *tpPtr = (TclType *) tir->twoPtrValue.ptr1;
+	    *tpPtr = TYPEREF_IR_TP(tir);
 	}
 	if (variantPtr != NULL) {
-	    *variantPtr = (int) (intptr_t) tir->twoPtrValue.ptr2 - 1;
+	    *variantPtr = TYPEREF_IR_VARIANT(tir);
 	}
 	return 1;
     }
@@ -1447,14 +1441,14 @@ TclAnnotUnwrap(Tcl_Interp *interp, Tcl_Obj *objPtr, int want,
 	Tcl_Obj *t, *n;
 
 	if (ir != NULL) {
-	    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+	    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
 	    if (n == NULL && t != NULL && TclAnnotIsTypeRef(t)) {
-		TclType *ft = (TclType *) Tcl_FetchInternalRep(t,
-			&tclTypeRefObjType)->twoPtrValue.ptr1;
+		TclType *ft = TYPEREF_IR_TP(Tcl_FetchInternalRep(t,
+			&tclTypeRefObjType));
 
 		if ((ft->kind == TCLT_INT || ft->kind == TCLT_DOUBLE
 			|| ft->kind == TCLT_STRING) && KindAllows(ft->kind, want)) {
-		    *contentPtr = (Tcl_Obj *) ir->twoPtrValue.ptr1;
+		    *contentPtr = TCL_ANNOT_IR_V(ir);
 		    return TCL_OK;
 		}
 	    }
@@ -2022,7 +2016,7 @@ TclAnnotIsCleared(Tcl_Obj *objPtr)
     if (ir == NULL) {
 	return 0;
     }
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     if (t == NULL || TclAnnotIsTypeRef(t)) {
 	return 0;
     }
@@ -2078,7 +2072,7 @@ TclAnnotPendingOfEx(Tcl_Obj *objPtr, int withCleared, int all)
     if (ir == NULL) {
 	return res;
     }
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     if (t != NULL && !TclAnnotIsTypeRef(t)) {
 	Tcl_GetStringFromObj(t, &len);
 	if (len == 0 && !withCleared) {
@@ -2276,8 +2270,8 @@ TclAnnotPopTop(Tcl_Obj *src, Tcl_Obj **topPtr)
     if (ir == NULL) {
 	return NULL;
     }
-    content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    content = TCL_ANNOT_IR_V(ir);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     if (n != NULL) {
 	Tcl_ListObjLength(NULL, n, &nn);
     }
@@ -2324,15 +2318,15 @@ TclAnnotKeepExpired(Tcl_Obj *res, Tcl_Obj *src)
     if (sir == NULL) {
 	return res;
     }
-    TclAnnotSplitT((Tcl_Obj *) sir->twoPtrValue.ptr2, &st, &sn);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(sir), &st, &sn);
     fs = FreshStart(sn);
     if (fs <= 1) {
 	return res;			/* aucune note expirée */
     }
     rir = Tcl_FetchInternalRep(res, &tclAnnotatedObjType);
     if (rir != NULL) {
-	content = (Tcl_Obj *) rir->twoPtrValue.ptr1;
-	TclAnnotSplitT((Tcl_Obj *) rir->twoPtrValue.ptr2, &rt, &rn);
+	content = TCL_ANNOT_IR_V(rir);
+	TclAnnotSplitT(TCL_ANNOT_IR_S(rir), &rt, &rn);
 	if (FreshStart(rn) > 0) {
 	    return res;			/* déjà portées */
 	}
@@ -2413,16 +2407,16 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
     if (ir == NULL) {
 	return TCL_OK;
     }
-    content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    content = TCL_ANNOT_IR_V(ir);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     if (n == NULL && t != NULL && TclAnnotIsTypeRef(t) && !(flags & TCLA_SETTLE_KEEP)) {
 	return TCL_OK;		/* type résolu, aucune note : rien à faire */
     }
     if (t != NULL && TclAnnotIsTypeRef(t)) {
 	Tcl_ObjInternalRep *tir = Tcl_FetchInternalRep(t, &tclTypeRefObjType);
 
-	cur = (TclType *) tir->twoPtrValue.ptr1;
-	curVar = (int) (intptr_t) tir->twoPtrValue.ptr2 - 1;
+	cur = TYPEREF_IR_TP(tir);
+	curVar = TYPEREF_IR_VARIANT(tir);
     } else if (t != NULL) {
 	changed = 1;			/* texte brut ou marque {} : à replier */
     }
@@ -2779,8 +2773,8 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	Tcl_ObjInternalRep *vir = Tcl_FetchInternalRep(val, &tclAnnotatedObjType);
 
 	res = (np == 0) ? val : TclAnnotMake(
-		(Tcl_Obj *) vir->twoPtrValue.ptr1,
-		TclAnnotStateObj((Tcl_Obj *) vir->twoPtrValue.ptr2, remaining));
+		TCL_ANNOT_IR_V(vir),
+		TclAnnotStateObj(TCL_ANNOT_IR_S(vir), remaining));
 	if (res != val) {
 	    Tcl_IncrRefCount(res);
 	    Tcl_DecrRefCount(val);
@@ -2914,7 +2908,7 @@ HasFresh(Tcl_Obj *objPtr, Tcl_Obj **tPtr, Tcl_Obj **nPtr)
     if (ir == NULL) {
 	return 0;
     }
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     *tPtr = t;
     *nPtr = n;
     if (t != NULL && !TclAnnotIsTypeRef(t)) {
@@ -2959,11 +2953,10 @@ SetStateInPlace(Tcl_Obj *st, Tcl_Obj *newT, Tcl_Obj *newN)
     }
     Tcl_IncrRefCount(newN);
     if (st->typePtr == &tclAnnotStateObjType) {
-	Tcl_Obj *ot = (Tcl_Obj *) st->internalRep.twoPtrValue.ptr1;
-	Tcl_Obj *on = (Tcl_Obj *) st->internalRep.twoPtrValue.ptr2;
+	Tcl_Obj *ot = ANNOTSTATE_T(st);
+	Tcl_Obj *on = ANNOTSTATE_N(st);
 
-	st->internalRep.twoPtrValue.ptr1 = newT;
-	st->internalRep.twoPtrValue.ptr2 = newN;
+	ANNOTSTATE_IR_SET(&st->internalRep, newT, newN);
 	if (ot != NULL) {
 	    Tcl_DecrRefCount(ot);
 	}
@@ -2973,8 +2966,7 @@ SetStateInPlace(Tcl_Obj *st, Tcl_Obj *newT, Tcl_Obj *newN)
     } else {
 	(void) Tcl_GetString(st);
 	TclFreeInternalRep(st);
-	ir.twoPtrValue.ptr1 = newT;
-	ir.twoPtrValue.ptr2 = newN;
+	ANNOTSTATE_IR_SET(&ir, newT, newN);
 	Tcl_StoreInternalRep(st, &tclAnnotStateObjType, &ir);
     }
     TclInvalidateStringRep(st);
@@ -3061,7 +3053,7 @@ AnnotExpireEx(Tcl_Interp *interp, Tcl_Obj *objPtr, int keepLabels)
 	state = Tcl_SaveInterpState(interp, TCL_OK);
     }
     ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);
-    st = (Tcl_Obj *) ir->twoPtrValue.ptr2;
+    st = TCL_ANNOT_IR_S(ir);
     Tcl_IncrRefCount(st);
     newN = Tcl_NewListObj(0, NULL);
     Tcl_IncrRefCount(newN);
@@ -3111,7 +3103,7 @@ AnnotExpireEx(Tcl_Interp *interp, Tcl_Obj *objPtr, int keepLabels)
 	    (void) Tcl_GetString(objPtr);
 	    TclFreeInternalRep(objPtr);
 	} else {
-	    ir->twoPtrValue.ptr2 = newT;
+	    TCL_ANNOT_IR_SETS(ir, newT);
 	    Tcl_IncrRefCount(newT);
 	    Tcl_DecrRefCount(st);
 	}
@@ -3312,7 +3304,7 @@ TclAnnotExpireFrom(Tcl_Interp *interp, Tcl_Size mark)
 	/* Rien d'autre ne le tient, ni lui ni son état (une copie le
 	 * partagerait) : il part sans expirer. */
 	if (o->refCount > 1 || o->typePtr != &tclAnnotatedObjType
-		|| ((Tcl_Obj *) o->internalRep.twoPtrValue.ptr2)->refCount > 1) {
+		|| (TCL_ANNOT_S(o))->refCount > 1) {
 	    TclAnnotExpire(interp, o);
 	}
 	Tcl_DecrRefCount(o);
@@ -3511,7 +3503,7 @@ TclAnnotIsSourceRaw(Tcl_Obj *objPtr)
     if (ir == NULL) {
 	return 0;
     }
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     return t != NULL && !TclAnnotIsTypeRef(t);
 }
 
@@ -3526,7 +3518,7 @@ TclAnnotRawText(Tcl_Obj *objPtr)
     if (ir == NULL) {
 	return NULL;
     }
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     return (t != NULL && n == NULL && !TclAnnotIsTypeRef(t)) ? t : NULL;
 }
 
@@ -3540,7 +3532,7 @@ TclAnnotIsNoteOnly(Tcl_Obj *objPtr)
     if (ir == NULL) {
 	return 0;
     }
-    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
     return t == NULL && n != NULL;
 }
 
@@ -3563,7 +3555,7 @@ TclAnnotDisplay(Tcl_Interp *interp, Tcl_Obj *objPtr, int withNotes)
     Tcl_IncrRefCount(norm);
     ir = Tcl_FetchInternalRep(norm, &tclAnnotatedObjType);
     if (ir != NULL) {
-	TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
+	TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &n);
 	kind = TclAnnotInfo(norm, &content, &tp, &variant, &raw);
 	if (kind == 1) {
 	    Tcl_AppendToObj(res, tp->name, TCL_AUTO_LENGTH);

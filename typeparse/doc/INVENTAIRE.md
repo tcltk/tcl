@@ -321,4 +321,15 @@ coût fixe au démarrage, ~25 000 instructions).
    aucun changement de comportement.
 8. Étape à part : les deux enveloppes (§ 7), les accesseurs (annotation, type, contenu) et
    l'API de la forêt.
+   **Temps 1 fait (5 décembre, nuit)** : tous les accès à l'enveloppe passent par des
+   macros — `TCL_ANNOT_V/S`, `TCL_ANNOT_IR_V/S/SET/SETV/SETS` (dans `tclTypes.h`, car
+   `TCL_ANNOT_CONTENT` et `TCL_ANNOT_CONV` du noyau s'en servent), `TYPEREF_TP/VARIANT/
+   IR_SET`, `ANNOTSTATE_T/N/IR_SET` (dans `tclAnnotInt.h`). Code machine identique avant
+   et après pour `tclAnnotObj.c`, `tclAnnotNotes.c`, `tclTypeRegisterOps.c`,
+   `tclTypeCollections.c` ; dans `tclTypeCompact.c`, un test écrit « pas de variante »
+   (`TYPEREF_VARIANT(ct) != -1`) au lieu de « ptr2 non nul » (3 instructions). Il reste
+   43 fonctions qui lisent l'enveloppe : 27 y cherchent le type résolu (elles iront à
+   l'enveloppe de type), 16 n'y cherchent que le contenu, l'état ou les notes. Les sources
+   maîtresses du découpage (`split/tout.sh`) ne correspondent plus : le découpage est
+   clos, on édite désormais les fichiers découpés.
 9. Portage sur 9.1 + lot 759, série par série ; l'arbre canonique dans le patch 9.

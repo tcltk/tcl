@@ -504,11 +504,11 @@ ValueWithNotes(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *newN)
     Tcl_Size k = 0;
 
     if (ir != NULL) {
-	TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &nl);
+	TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &nl);
 	if (t != NULL && !TclAnnotIsTypeRef(t)) {
 	    t = NULL;
 	}
-	content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
+	content = TCL_ANNOT_IR_V(ir);
     }
     Tcl_ListObjLength(NULL, newN, &k);
     if (k == 0) {
@@ -1130,11 +1130,11 @@ TclNoteObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	if (ir == NULL || pn == 0) {
 	    Tcl_SetObjResult(interp, objv[2]);	/* rien à retirer */
 	} else {
-	    TclAnnotSplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &nl);
+	    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &nl);
 	    if (t != NULL && !TclAnnotIsTypeRef(t)) {
 		t = NULL;			/* texte brut : il est dans la pile */
 	    }
-	    content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
+	    content = TCL_ANNOT_IR_V(ir);
 	    newN = Tcl_NewListObj(0, NULL);
 	    if (objc == 4) {
 		Tcl_ListObjGetElements(NULL, notes, &n, &elv);
