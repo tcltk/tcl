@@ -3087,3 +3087,16 @@ version 3 de `Tcl_ObjType` (`contentProc`, `setContentProc`) dans `tcl.h`, et la
 générique dans `tclObj.c` et `tclDictObj.c`. `tcl.h` change : **tout** se recompile
 (`maj.sh` fait `make clean`). Les extensions compilées contre l'ancien `tcl.h` restent
 compatibles (leurs types sont plus courts : sans enveloppe).
+
+API des annotations (6 décembre) : `testannotation.patch` (dans `ORDRE.txt`) ajoute la
+commande de test `testannotation` à `tclTest.c` et `tests/annotation.test`. Lancer :
+`make tcltest` puis `make test TESTFLAGS="-file annotation.test"`. L'API elle-même est
+dans `tclAnnot.h` et `tclAnnotNotes.c` (copiés par `maj.sh`).
+
+Le setter des enveloppes (6 décembre) : `enveloppe-setcontent.patch` (dans `ORDRE.txt`).
+`tclObj.c` : `TclEnvelopeSetContent` (remplace le contenu d'une enveloppe non partagée par
+son `setContentProc` ; l'enveloppe garde sa forme ou refuse). `tclExecute.c` : `incr` sur
+une enveloppe passe par la descente générique (`TCL_ENVELOPE_P`), le résultat reste un
+calcul (valeur ordinaire). `tclTest.c` : `testannotation setvalue` ; `tclTestObj.c` : les
+deux champs V3 du type de test V1 (avertissement `-Wmissing-field-initializers`) ;
+`tests/annotation.test` : 7 tests de plus (30). Rien à faire pour Windows ni MSVC.

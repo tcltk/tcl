@@ -1,0 +1,169 @@
+diff -ruN a/generic/tclExecute.c b/generic/tclExecute.c
+--- a/generic/tclExecute.c	2026-12-06 10:11:37.381483577 +0100
++++ b/generic/tclExecute.c	2026-12-06 10:11:37.383169560 +0100
+@@ -1783,19 +1783,19 @@
+     }
+ 
+     /*
+-     * An annotated value is incremented on a private copy of its content,
+-     * and the result is revalidated against the type and put back, so the
+-     * annotation survives (and an int-typed value never becomes a double).
++     * An envelope (Tcl_ObjType version 3) is incremented on a private copy
++     * of its content. The result is a computed value: the object becomes
++     * that plain value (a typed variable retypes it when it is stored).
+      */
+ 
+-    if (TCL_ANNOT_P(valuePtr)) {
++    if (TCL_ENVELOPE_P(valuePtr)) {
+ 	Tcl_Obj *workPtr = Tcl_DuplicateObj(TCL_ANNOT_CONTENT(valuePtr));
+ 	int code;
+ 
+ 	Tcl_IncrRefCount(workPtr);
+ 	code = TclIncrObj(interp, workPtr, incrPtr);
+ 	if (code == TCL_OK) {
+-	    code = TclAnnotSetContent(interp, valuePtr, workPtr);
++	    TclSetDuplicateObj(valuePtr, workPtr);
+ 	}
+ 	Tcl_DecrRefCount(workPtr);
+ 	return code;
+diff -ruN a/generic/tclObj.c b/generic/tclObj.c
+--- a/generic/tclObj.c	2026-12-06 10:11:37.371540929 +0100
++++ b/generic/tclObj.c	2026-12-06 10:11:37.373727857 +0100
+@@ -957,6 +957,41 @@
+ /*
+  *----------------------------------------------------------------------
+  *
++ * TclEnvelopeSetContent --
++ *
++ *	Replace the content of an unshared envelope through its
++ *	setContentProc, keeping the encapsulation; the envelope may refuse
++ *	(TCL_ERROR, message in interp, object unchanged). An object that is
++ *	not an envelope, or an envelope without a setter, is its own content:
++ *	it becomes a copy of contentPtr.
++ *
++ *----------------------------------------------------------------------
++ */
++
++int
++TclEnvelopeSetContent(
++    Tcl_Interp *interp,
++    Tcl_Obj *objPtr,
++    Tcl_Obj *contentPtr)
++{
++    Tcl_ObjTypeSetContentProc *proc =
++	    TclObjTypeHasProc(objPtr, setContentProc);
++
++    if (Tcl_IsShared(objPtr)) {
++	Tcl_Panic("%s called with shared object", "TclEnvelopeSetContent");
++    }
++    if (proc == NULL) {
++	if (contentPtr != objPtr) {
++	    TclSetDuplicateObj(objPtr, contentPtr);
++	}
++	return TCL_OK;
++    }
++    return proc(interp, objPtr, contentPtr);
++}
++
++/*
++ *----------------------------------------------------------------------
++ *
+  * Tcl_ConvertToType --
+  *
+  *	Convert the Tcl object "objPtr" to have type "typePtr" if possible.
+diff -ruN a/generic/tclTest.c b/generic/tclTest.c
+--- a/generic/tclTest.c	2026-12-06 10:11:37.627208413 +0100
++++ b/generic/tclTest.c	2026-12-06 10:11:37.633220158 +0100
+@@ -9007,6 +9007,7 @@
+  *	testannotation lappend VALUE FOREST
+  *	testannotation put VALUE LEAFVALUE|-none KEY ...
+  *	testannotation merge VALUE PARENT
++ *	testannotation setvalue VALUE NEWVALUE
+  *
+  *----------------------------------------------------------------------
+  */
+@@ -9020,10 +9021,12 @@
+ {
+     static const char *const subs[] = {
+ 	"get", "getpath", "has", "isannotated", "kind", "lappend", "leaves",
+-	"merge", "new", "option", "put", "remove", "set", "value", NULL
++	"merge", "new", "option", "put", "remove", "set", "setvalue", "value",
++	NULL
+     };
+     enum { A_GET, A_GETPATH, A_HAS, A_ISANN, A_KIND, A_LAPPEND, A_LEAVES,
+-	A_MERGE, A_NEW, A_OPTION, A_PUT, A_REMOVE, A_SET, A_VALUE };
++	A_MERGE, A_NEW, A_OPTION, A_PUT, A_REMOVE, A_SET, A_SETVALUE,
++	A_VALUE };
+     static const char *const kinds[] = {"none", "option", "note", NULL};
+     int sub, kind, rc = TCL_OK;
+     Tcl_Obj *v, *r = NULL;
+@@ -9135,6 +9138,10 @@
+ 	rc = (objc == 4) ? Tcl_AnnotationMerge(interp, v, objv[3])
+ 		: (Tcl_WrongNumArgs(interp, 2, objv, "value parent"), TCL_ERROR);
+ 	break;
++    case A_SETVALUE:
++	rc = (objc == 4) ? Tcl_SetAnnotatedValue(interp, v, objv[3])
++		: (Tcl_WrongNumArgs(interp, 2, objv, "value newvalue"), TCL_ERROR);
++	break;
+     }
+     if (rc == TCL_OK) {
+ 	Tcl_SetObjResult(interp, v);
+diff -ruN a/generic/tclTestObj.c b/generic/tclTestObj.c
+--- a/generic/tclTestObj.c	2026-12-06 10:11:37.755208417 +0100
++++ b/generic/tclTestObj.c	2026-12-06 10:11:37.761191084 +0100
+@@ -1084,7 +1084,8 @@
+     offsetof(Tcl_ObjType, indexProc),			/* This is a V1 objType, which doesn't have an indexProc */
+     V1TestListObjLength, /* always return 100, doesn't really matter */
+     V1TestListObjIndex, /* should never be accessed, because this objType = V1*/
+-    NULL, NULL, NULL, NULL, NULL, NULL
++    NULL, NULL, NULL, NULL, NULL, NULL,
++    NULL, NULL			/* contentProc, setContentProc (V3) */
+ };
+ 
+ 
+diff -ruN a/tests/annotation.test b/tests/annotation.test
+--- a/tests/annotation.test	2026-12-06 10:11:37.767227266 +0100
++++ b/tests/annotation.test	2026-12-06 10:11:37.768568846 +0100
+@@ -125,6 +125,42 @@
+     testannotation value [testannotation new hello a note]
+ } hello
+ 
++# --- the setter: the value under the annotation (setContentProc) ---------
++
++test annotation-5.1 {a typed value takes a new content of its type} testannotation {
++    set {list.int}L 1 2 3
++    set r [testannotation setvalue $L {4 5}]
++    list $r [type get $r] $L
++} {{4 5} list<int> {1 2 3}}
++test annotation-5.2 {the type refuses a content that is not of the type} testannotation {
++    set {list.int}L 1 2 3
++    list [catch {testannotation setvalue $L {4 x}} m] $m $L
++} {1 {expected integer but got "x"} {1 2 3}}
++test annotation-5.3 {notes over a typed value: the type checks, the notes stay} testannotation {
++    set {list.int}L 1 2 3
++    set a [testannotation lappend $L hello]
++    set r [testannotation setvalue $a {7 8 9}]
++    list $r [type get $r] [testannotation get $r] \
++	[catch {testannotation setvalue $a {7 y}}]
++} {{7 8 9} list<int> hello 1}
++test annotation-5.4 {a typed value given replaces the typed value} testannotation {
++    set {list.int}L 1 2 3
++    set {double}d 2.5
++    set r [testannotation setvalue [testannotation lappend $L hello] $d]
++    list $r [type get $r] [testannotation get $r]
++} {2.5 double hello}
++test annotation-5.5 {notes over a word: the word is replaced} testannotation {
++    set r [testannotation setvalue [testannotation new abc n1 note] def]
++    list $r [testannotation get $r]
++} {def n1}
++test annotation-5.6 {an annotated value cannot go under an annotation} testannotation {
++    list [catch {testannotation setvalue [testannotation new abc n1 note] \
++	[testannotation new x n2 note]} m] $m
++} {1 {the value under an annotation cannot be annotated}}
++test annotation-5.7 {a plain value is its own content} testannotation {
++    testannotation setvalue plain xyz
++} xyz
++
+ # cleanup
+ ::tcltest::cleanupTests
+ return

@@ -150,11 +150,12 @@ static Tcl_SetFromAnyProc	SetAnnotatedFromAny;
 /* Enveloppes transparentes (Tcl_ObjType version 3) : le contenu pour un
  * usage du noyau. */
 static Tcl_ObjTypeContentProc AnnotContentProc;
+static Tcl_ObjTypeSetContentProc AnnotSetContentProc;
 
 #define ANNOT_LIST_PROCS TCL_OBJTYPE_V3(TclAnnotListLength, TclAnnotListIndex, \
 	TclAnnotListSlice, TclAnnotListReverse, TclAnnotListGetElements, \
 	TclAnnotListSetElement, TclAnnotListReplace, TclAnnotListIn, \
-	AnnotContentProc, NULL)
+	AnnotContentProc, AnnotSetContentProc)
 
 /*
  * L'enveloppe d'annotation (6 décembre, temps 2c) : sur une valeur typée et
@@ -169,7 +170,7 @@ static Tcl_ObjTypeInOperatorProc AnnotEnvIn;
 #define ANNOT_ENV_LIST_PROCS TCL_OBJTYPE_V3(AnnotEnvLength, AnnotEnvIndex, \
 	TclAnnotListSlice, TclAnnotListReverse, AnnotEnvGetElements, \
 	TclAnnotListSetElement, TclAnnotListReplace, AnnotEnvIn, \
-	AnnotContentProc, NULL)
+	AnnotContentProc, AnnotSetContentProc)
 #else
 #define ANNOT_LIST_PROCS TCL_OBJTYPE_V0
 #define ANNOT_ENV_LIST_PROCS TCL_OBJTYPE_V0
@@ -1130,6 +1131,85 @@ AnnotContentProc(Tcl_Interp *interp, Tcl_Obj *o, int want, Tcl_Obj **cPtr)
 }
 
 #ifdef TCL_OBJTYPE_V2
+static Tcl_Obj *AnnotTypedInner(Tcl_Obj *a);
+
+/*
+ * Remplacer le contenu (setContentProc, Tcl_ObjType version 3), en gardant
+ * l'enveloppe ; l'objet n'est pas partagé.
+ *   - Typé(V) : le nouveau contenu est validé contre le type (une somme
+ *     garde sa variante si elle convient), puis mis dans la forme du type
+ *     (cases) ; refus sinon, l'objet reste intact ;
+ *   - Annot(Typé(V)) : l'écriture passe à l'enveloppe intérieure (copiée si
+ *     elle est partagée), les notes restent ;
+ *   - Annot(V) : le contenu est remplacé, l'annotation reste (elle n'est pas
+ *     un contrat).
+ * Une valeur annotée ne peut pas être le contenu (l'annotation est dehors).
+ */
+static int
+AnnotSetContentProc(Tcl_Interp *interp, Tcl_Obj *o, Tcl_Obj *content)
+{
+    Tcl_Obj *inner;
+
+    if (Tcl_IsShared(o)) {
+	Tcl_Panic("%s called with shared object", "AnnotSetContentProc");
+    }
+    if (content->typePtr == &tclAnnotatedObjType) {
+	if (interp != NULL) {
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		    "the content of an envelope cannot be annotated", -1));
+	    Tcl_SetErrorCode(interp, "TCL", "VALUE", "ENVELOPE", (char *) NULL);
+	}
+	return TCL_ERROR;
+    }
+    if (o->typePtr == &tclTypedObjType) {
+	Tcl_Obj *ref = TCL_ANNOT_S(o), *n;
+	TclType *tp;
+	int cur, variant = -1;
+
+	if (!TclAnnotIsTypeRef(ref)) {
+	    return TclAnnotSwapContent(o, content) ? TCL_OK : TCL_ERROR;
+	}
+	tp = TYPEREF_TP(ref);
+	cur = TYPEREF_VARIANT(ref);
+	Tcl_IncrRefCount(content);
+	if (TclTypeValidate(interp, tp, content, cur >= 0 ? -2 - cur : -1,
+		&variant) != TCL_OK) {
+	    Tcl_DecrRefCount(content);
+	    return TCL_ERROR;
+	}
+	n = TclNewAnnotated(interp, tp, variant, content);
+	Tcl_DecrRefCount(content);
+	Tcl_IncrRefCount(n);
+	TclSetDuplicateObj(o, n);	/* même objet, nouvelle valeur typée */
+	Tcl_DecrRefCount(n);
+	return TCL_OK;
+    }
+    inner = AnnotTypedInner(o);
+    if (inner != NULL) {
+	int rc;
+
+	if (Tcl_IsShared(inner)) {
+	    Tcl_Obj *copy = Tcl_DuplicateObj(inner);
+
+	    Tcl_IncrRefCount(copy);
+	    rc = AnnotSetContentProc(interp, copy, content);
+	    if (rc == TCL_OK) {	/* o seul la tient : l'intérieure remplacée */
+		Tcl_IncrRefCount(copy);
+		TCL_ANNOT_IR_SETV(&o->internalRep, copy);
+		Tcl_DecrRefCount(inner);
+	    }
+	    Tcl_DecrRefCount(copy);
+	} else {
+	    rc = AnnotSetContentProc(interp, inner, content);
+	}
+	if (rc == TCL_OK) {
+	    TclInvalidateStringRep(o);
+	}
+	return rc;
+    }
+    return TclAnnotSwapContent(o, content) ? TCL_OK : TCL_ERROR;
+}
+
 /* L'enveloppe typée sous une annotation qui ne porte que des notes (ou
  * NULL) : la forme Annot(Typé(V)) que la vue fusionne. */
 static Tcl_Obj *

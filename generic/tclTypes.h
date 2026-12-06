@@ -351,6 +351,8 @@ Tcl_Obj *TclCompactConv(Tcl_Obj *v);
 int	TclEnvelopeUnwrap(Tcl_Interp *interp, Tcl_Obj *objPtr, int want,
 	    Tcl_Obj **contentPtr);
 Tcl_Obj *TclEnvelopeContent(Tcl_Obj *objPtr, int want);
+int	TclEnvelopeSetContent(Tcl_Interp *interp, Tcl_Obj *objPtr,
+	    Tcl_Obj *contentPtr);
 #define TCL_ANNOT_CONTENT(o) \
 	((o)->typePtr == TclTypedObjTypePtr ? TCL_ANNOT_V(o) \
 	: TCL_ENVELOPE_P(o) ? TclEnvelopeContent((o), TCL_CONTENT_ANY) : (o))

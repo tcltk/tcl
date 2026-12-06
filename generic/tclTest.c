@@ -9007,6 +9007,7 @@ TestAppVerifierPresentCmd(
  *	testannotation lappend VALUE FOREST
  *	testannotation put VALUE LEAFVALUE|-none KEY ...
  *	testannotation merge VALUE PARENT
+ *	testannotation setvalue VALUE NEWVALUE
  *
  *----------------------------------------------------------------------
  */
@@ -9020,10 +9021,12 @@ TestannotationCmd(
 {
     static const char *const subs[] = {
 	"get", "getpath", "has", "isannotated", "kind", "lappend", "leaves",
-	"merge", "new", "option", "put", "remove", "set", "value", NULL
+	"merge", "new", "option", "put", "remove", "set", "setvalue", "value",
+	NULL
     };
     enum { A_GET, A_GETPATH, A_HAS, A_ISANN, A_KIND, A_LAPPEND, A_LEAVES,
-	A_MERGE, A_NEW, A_OPTION, A_PUT, A_REMOVE, A_SET, A_VALUE };
+	A_MERGE, A_NEW, A_OPTION, A_PUT, A_REMOVE, A_SET, A_SETVALUE,
+	A_VALUE };
     static const char *const kinds[] = {"none", "option", "note", NULL};
     int sub, kind, rc = TCL_OK;
     Tcl_Obj *v, *r = NULL;
@@ -9134,6 +9137,10 @@ TestannotationCmd(
     case A_MERGE:
 	rc = (objc == 4) ? Tcl_AnnotationMerge(interp, v, objv[3])
 		: (Tcl_WrongNumArgs(interp, 2, objv, "value parent"), TCL_ERROR);
+	break;
+    case A_SETVALUE:
+	rc = (objc == 4) ? Tcl_SetAnnotatedValue(interp, v, objv[3])
+		: (Tcl_WrongNumArgs(interp, 2, objv, "value newvalue"), TCL_ERROR);
 	break;
     }
     if (rc == TCL_OK) {

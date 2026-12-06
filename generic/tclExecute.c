@@ -1783,19 +1783,19 @@ TclIncrObj(
     }
 
     /*
-     * An annotated value is incremented on a private copy of its content,
-     * and the result is revalidated against the type and put back, so the
-     * annotation survives (and an int-typed value never becomes a double).
+     * An envelope (Tcl_ObjType version 3) is incremented on a private copy
+     * of its content. The result is a computed value: the object becomes
+     * that plain value (a typed variable retypes it when it is stored).
      */
 
-    if (TCL_ANNOT_P(valuePtr)) {
+    if (TCL_ENVELOPE_P(valuePtr)) {
 	Tcl_Obj *workPtr = Tcl_DuplicateObj(TCL_ANNOT_CONTENT(valuePtr));
 	int code;
 
 	Tcl_IncrRefCount(workPtr);
 	code = TclIncrObj(interp, workPtr, incrPtr);
 	if (code == TCL_OK) {
-	    code = TclAnnotSetContent(interp, valuePtr, workPtr);
+	    TclSetDuplicateObj(valuePtr, workPtr);
 	}
 	Tcl_DecrRefCount(workPtr);
 	return code;

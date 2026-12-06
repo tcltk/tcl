@@ -433,8 +433,44 @@ coût fixe au démarrage, ~25 000 instructions).
    toute la suite du cœur (51 095 tests, 8 échecs, tous `httpProxy.test`, sans
    réseau, comme avant). Coût : +0,06 % à +0,08 %, +0,6 % sur `t160_voie_complexe`.
 
-   Suite (temps 2c) : la commande de test et l'API de la forêt ; les écritures de
-   l'enveloppe d'annotation ; l'enveloppe transparente
-   (registre, puis `Tcl_ObjType` V3) ; renommer côté API (`TclIsAnnotated` →
-   « enveloppe ») ; l'API de la forêt.
+   **Temps 2c, troisième pas : l'API de la forêt (6 décembre, matin).** En-tête
+   public `tclAnnot.h` ; les fonctions à la fin de `tclAnnotNotes.c` (exportées par la
+   bibliothèque ; la table des stubs viendra avec la TIP). Écarts avec l'esquisse du § 7 :
+   `Tcl_NewAnnotatedObj` prend un `interp` (une option de mot s'inscrit pour expirer
+   avec la commande) ; `Tcl_GetAnnotatedValue` rend la valeur sans l'annotation (la
+   valeur typée s'il y en a une) ; `Tcl_GetAnnotationFromObj` veut une seule racine
+   (sinon « more than one annotation ») ; un texte écrit `{a,b}mot` est lu comme une
+   forêt. Les écritures passent par `note`/`annotate` et prennent le résultat sur
+   place (même chaîne). Commande `testannotation` (dans `tclTest.c`) et
+   `tests/annotation.test` (23 tests, tcltest) : patch `testannotation`. Vérifié :
+   23/23, valgrind propre, 152 tests du paquet.
+
+   **Temps 2c, quatrième pas : le setter (6 décembre, fin de matinée).** Deux sortes
+   d'écriture, deux règles :
+   - *une modification est un calcul* (règle déjà en place) : `lset`, `lreplace`,
+     `linsert`, `incr`, `dict set` rendent une valeur ordinaire ; une variable sous
+     contrat la retype au rangement. Les procédures d'écriture de liste de l'enveloppe
+     d'annotation n'ont donc rien à transmettre à l'intérieure : elles passent par le
+     même chemin. `incr` passe par la descente générique (`TCL_ENVELOPE_P`).
+   - *remplacer le contenu en gardant l'enveloppe* : c'est le `setContentProc`, comme le
+     dit le commentaire de `tcl.h`. `Typé(V)` valide le nouveau contenu contre le type
+     (une somme garde sa variante si elle convient), le met dans la forme du type
+     (cases), ou refuse ; `Annot(Typé(V))` passe l'écriture à l'intérieure, les notes
+     restent ; `Annot(V)` remplace le mot, l'annotation reste. Un contenu annoté est
+     refusé (l'annotation est dehors).
+   Noyau (`enveloppe-setcontent.patch`) : `TclEnvelopeSetContent` (`tclObj.c`) ; un
+   objet qui n'est pas une enveloppe est son propre contenu (il devient une copie du
+   nouveau). API : `Tcl_SetAnnotatedValue` (pendant de `Tcl_GetAnnotatedValue` ; une
+   valeur typée donnée remplace la valeur typée), `testannotation setvalue`,
+   7 tests de plus dans `tests/annotation.test` (30). Les écritures internes sur place
+   (bits, `lset` rapide) gardent `TclAnnotSwapContent` : l'élément y est déjà vérifié,
+   une revalidation de toute la liste coûterait O(n) par écriture.
+   Vérifié : 152 tests, 30/30, fuzzers sans écart, valgrind propre, suites du cœur
+   `incr`, `dict`, `lset`, `listObj`, `obj`, `lindex`, `lreplace`, `linsert` (4 398,
+   0 échec).
+
+   Suite : renommer côté API (`TclIsAnnotated` → « enveloppe ») ; le sens des annotations
+   sur les valeurs reçues, régi par le contrat de la variable (discussion du 6 décembre :
+   un seul préfixe, des règles par sorte de type, opération `accept` du descripteur de
+   type, TIP 2).
 9. Portage sur 9.1 + lot 759, série par série ; l'arbre canonique dans le patch 9.

@@ -11,6 +11,7 @@
 
 #include "tclTypes.h"
 #include "tclAnnotInt.h"
+#include "tclAnnot.h"
 
 /* --------------------------------------------------------------------
  * v18h : le texte des notes (la syntaxe de exemples/texte_enrichi,
@@ -1178,4 +1179,416 @@ TclNoteObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
     Tcl_DecrRefCount(notes);
     Tcl_DecrRefCount(norm);
     return rc;
+}
+
+/* --------------------------------------------------------------------
+ * L'API C des annotations (tclAnnot.h, TIP « Annotations »). Les
+ * écritures passent par les commandes note et annotate, puis la valeur
+ * obtenue remplace la représentation interne de l'objet, SUR PLACE.
+ * -------------------------------------------------------------------- */
+
+/* Le texte d'un chemin de clés : a.b."c d" */
+static Tcl_Obj *
+ApiPathText(Tcl_Size keyc, Tcl_Obj *const keyv[])
+{
+    Tcl_Obj *res = Tcl_NewObj();
+    Tcl_Size i;
+
+    for (i = 0; i < keyc; i++) {
+	if (i > 0) {
+	    Tcl_AppendToObj(res, ".", 1);
+	}
+	NoteAppendWord(res, keyv[i]);
+    }
+    return res;
+}
+
+/* Les feuilles de la forêt d'une valeur : chaque note, et le texte brut
+ * d'une annotation littérale ({a,b}mot), lus comme des forêts (une note
+ * qui ne se lit pas : son texte entier, une feuille). Liste neuve. */
+static Tcl_Obj *
+ApiLeaves(Tcl_Obj *objPtr)
+{
+    Tcl_Obj *notes = NotesOf(objPtr), **nv, *res = Tcl_NewListObj(0, NULL);
+    Tcl_Size n, i;
+
+    Tcl_IncrRefCount(notes);
+    Tcl_ListObjGetElements(NULL, notes, &n, &nv);
+    for (i = 0; i < n; i++) {
+	Tcl_Obj *l = TclAnnotNotesParse(NULL, nv[i]), **lv;
+	Tcl_Size ln, k;
+
+	if (l == NULL) {
+	    NoteLeafAdd(res, NoteLeafOf(nv[i]));
+	    continue;
+	}
+	Tcl_IncrRefCount(l);
+	Tcl_ListObjGetElements(NULL, l, &ln, &lv);
+	for (k = 0; k < ln; k++) {
+	    NoteLeafAdd(res, lv[k]);
+	}
+	Tcl_DecrRefCount(l);
+    }
+    Tcl_DecrRefCount(notes);
+    return res;
+}
+
+/* objPtr prend, sur place, la représentation de resPtr (même chaîne). */
+static void
+ApiTakeValue(Tcl_Obj *objPtr, Tcl_Obj *resPtr)
+{
+    Tcl_IncrRefCount(resPtr);
+    if (resPtr != objPtr) {
+	(void) Tcl_GetString(objPtr);
+	TclFreeInternalRep(objPtr);
+	if (resPtr->typePtr != NULL && resPtr->typePtr->dupIntRepProc != NULL) {
+	    resPtr->typePtr->dupIntRepProc(resPtr, objPtr);
+	} else if (resPtr->typePtr != NULL) {
+	    objPtr->internalRep = resPtr->internalRep;
+	    objPtr->typePtr = resPtr->typePtr;
+	}
+    }
+    Tcl_DecrRefCount(resPtr);
+}
+
+/* Une commande note/annotate sur une valeur : le résultat (compte 0, tenu
+ * par le résultat de l'interprète), ou NULL. */
+static Tcl_Obj *
+ApiRun(Tcl_Interp *interp, Tcl_ObjCmdProc2 *proc, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    if (proc(NULL, interp, objc, objv) != TCL_OK) {
+	return NULL;
+    }
+    return Tcl_GetObjResult(interp);
+}
+
+static void
+ApiUnshared(Tcl_Obj *objPtr, const char *fn)
+{
+    if (Tcl_IsShared(objPtr)) {
+	Tcl_Panic("%s called with shared object", fn);
+    }
+}
+
+int
+Tcl_IsAnnotated(Tcl_Obj *objPtr)
+{
+    Tcl_Obj *notes;
+    Tcl_Size n = 0;
+
+    if (!TclIsAnnotated(objPtr)) {
+	return 0;
+    }
+    notes = NotesOf(objPtr);
+    Tcl_IncrRefCount(notes);
+    Tcl_ListObjLength(NULL, notes, &n);
+    Tcl_DecrRefCount(notes);
+    return n > 0;
+}
+
+int
+Tcl_GetAnnotationKind(Tcl_Obj *objPtr)
+{
+    TclAnnotView v_[1], *v;
+
+    if (!Tcl_IsAnnotated(objPtr)) {
+	return TCL_ANNOT_NONE;
+    }
+    v = TclAnnotGetView(objPtr, v_);
+    if (TclAnnotHasFresh(objPtr)
+	    || (v->t != NULL && !TclAnnotIsTypeRef(v->t))) {
+	return TCL_ANNOT_OPTION;	/* en attente : expire avec la commande */
+    }
+    return TCL_ANNOT_NOTE;
+}
+
+Tcl_Obj *
+Tcl_GetAnnotatedValue(Tcl_Obj *objPtr)
+{
+    /* sans l'annotation : la valeur typée s'il y en a une, sinon le mot nu */
+    return (objPtr->typePtr == &tclAnnotatedObjType)
+	    ? TCL_ANNOT_V(objPtr) : objPtr;
+}
+
+/*
+ * Le pendant de Tcl_GetAnnotatedValue : remplacer la valeur sous
+ * l'annotation (objet non partagé), l'annotation reste. Une valeur typée
+ * donnée remplace la valeur typée ; un mot est validé contre le type de la
+ * valeur (setContentProc), refus sinon. Une valeur annotée est refusée.
+ */
+int
+Tcl_SetAnnotatedValue(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Obj *valuePtr)
+{
+    if (valuePtr->typePtr == &tclAnnotatedObjType) {
+	if (interp != NULL) {
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		    "the value under an annotation cannot be annotated", -1));
+	    Tcl_SetErrorCode(interp, "TCL", "VALUE", "ENVELOPE", (char *) NULL);
+	}
+	return TCL_ERROR;
+    }
+    if (objPtr->typePtr == &tclAnnotatedObjType
+	    && valuePtr->typePtr == &tclTypedObjType) {
+	Tcl_Obj *old = TCL_ANNOT_V(objPtr), *t, *n;
+
+	if (Tcl_IsShared(objPtr)) {
+	    Tcl_Panic("%s called with shared object", "Tcl_SetAnnotatedValue");
+	}
+	TclAnnotSplitT(TCL_ANNOT_S(objPtr), &t, &n);
+	if (t == NULL) {		/* Annot(Typé(V)) : des notes dehors */
+	    Tcl_IncrRefCount(valuePtr);
+	    TCL_ANNOT_IR_SETV(&objPtr->internalRep, valuePtr);
+	    Tcl_DecrRefCount(old);
+	    TclInvalidateStringRep(objPtr);
+	    return TCL_OK;
+	}
+    }
+    return TclEnvelopeSetContent(interp, objPtr, valuePtr);
+}
+
+Tcl_Obj *
+Tcl_GetAnnotation(Tcl_Obj *objPtr)
+{
+    Tcl_Obj *leaves, *out;
+
+    if (!Tcl_IsAnnotated(objPtr)) {
+	return NULL;
+    }
+    leaves = ApiLeaves(objPtr);
+    out = Tcl_NewObj();
+    Tcl_IncrRefCount(leaves);
+    GroupText(leaves, out);
+    Tcl_DecrRefCount(leaves);
+    return out;
+}
+
+int
+Tcl_AnnotationHas(Tcl_Obj *objPtr, Tcl_Size keyc, Tcl_Obj *const keyv[])
+{
+    Tcl_Obj *leaves = ApiLeaves(objPtr), **lv;
+    Tcl_Size n, i, k;
+    int found = 0;
+
+    Tcl_IncrRefCount(leaves);
+    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
+    for (i = 0; i < n && !found; i++) {
+	Tcl_Obj *path, **pv;
+	Tcl_Size pn;
+
+	Tcl_ListObjIndex(NULL, lv[i], 0, &path);
+	Tcl_ListObjGetElements(NULL, path, &pn, &pv);
+	if (pn < keyc) {
+	    continue;
+	}
+	for (k = 0; k < keyc; k++) {
+	    if (strcmp(Tcl_GetString(pv[k]), Tcl_GetString(keyv[k])) != 0) {
+		break;
+	    }
+	}
+	found = (k == keyc);
+    }
+    Tcl_DecrRefCount(leaves);
+    return found;
+}
+
+int
+Tcl_AnnotationGet(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Size keyc,
+	Tcl_Obj *const keyv[], Tcl_Obj **resultPtr)
+{
+    Tcl_Obj *path = ApiPathText(keyc, keyv);
+    int rc;
+
+    Tcl_IncrRefCount(path);
+    rc = NoteGetCmd(interp, objPtr, keyc > 0 ? path : NULL);
+    Tcl_DecrRefCount(path);
+    if (rc == TCL_OK) {
+	*resultPtr = Tcl_GetObjResult(interp);
+    }
+    return rc;
+}
+
+int
+Tcl_AnnotationGetLeaves(Tcl_Interp *interp, Tcl_Obj *objPtr,
+	Tcl_Obj **leavesPtr)
+{
+    (void) interp;
+    *leavesPtr = ApiLeaves(objPtr);	/* {chemin aValeur valeur} ... */
+    return TCL_OK;
+}
+
+int
+Tcl_GetAnnotationFromObj(Tcl_Interp *interp, Tcl_Obj *objPtr,
+	const char *const *tablePtr, const char *msg, int flags,
+	int *indexPtr)
+{
+    Tcl_Obj *leaves = ApiLeaves(objPtr), **lv, *root = NULL;
+    Tcl_Size n, i;
+    int rc;
+
+    Tcl_IncrRefCount(leaves);
+    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
+    for (i = 0; i < n; i++) {
+	Tcl_Obj *path, *first;
+
+	Tcl_ListObjIndex(NULL, lv[i], 0, &path);
+	Tcl_ListObjIndex(NULL, path, 0, &first);
+	if (root == NULL) {
+	    root = first;
+	} else if (strcmp(Tcl_GetString(root), Tcl_GetString(first)) != 0) {
+	    root = NULL;		/* plusieurs racines */
+	    break;
+	}
+    }
+    if (root == NULL) {
+	if (interp != NULL) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    n == 0 ? "no annotation on \"%s\""
+		    : "more than one annotation on \"%s\"",
+		    Tcl_GetString(objPtr)));
+	    Tcl_SetErrorCode(interp, "TCL", "ANNOT", "OPTION", (char *) NULL);
+	}
+	Tcl_DecrRefCount(leaves);
+	return TCL_ERROR;
+    }
+    rc = Tcl_GetIndexFromObj(interp, root, tablePtr, msg, flags, indexPtr);
+    Tcl_DecrRefCount(leaves);
+    return rc;
+}
+
+Tcl_Obj *
+Tcl_NewAnnotatedObj(Tcl_Interp *interp, Tcl_Obj *valuePtr,
+	Tcl_Obj *forestPtr, int kind)
+{
+    Tcl_Obj *empty = Tcl_NewListObj(0, NULL), *base, *res, *objv[3];
+
+    Tcl_IncrRefCount(empty);
+    base = ValueWithNotes(interp, valuePtr, empty);	/* sans annotation */
+    Tcl_DecrRefCount(empty);
+    if (forestPtr == NULL || Tcl_GetCharLength(forestPtr) == 0) {
+	return base;
+    }
+    Tcl_IncrRefCount(base);
+    objv[0] = Tcl_NewStringObj(kind == TCL_ANNOT_OPTION ? "annotate" : "note",
+	    -1);
+    Tcl_IncrRefCount(objv[0]);
+    if (kind == TCL_ANNOT_OPTION) {
+	objv[1] = forestPtr;
+	objv[2] = base;
+	res = ApiRun(interp, TclAnnotatePublicObjCmd, 3, objv);
+    } else {
+	Tcl_Obj *nv[4];
+
+	nv[0] = objv[0];
+	nv[1] = Tcl_NewStringObj("set", -1);
+	nv[2] = forestPtr;
+	nv[3] = base;
+	Tcl_IncrRefCount(nv[1]);
+	res = ApiRun(interp, TclNoteObjCmd, 4, nv);
+	Tcl_DecrRefCount(nv[1]);
+    }
+    if (res != NULL) {
+	Tcl_IncrRefCount(res);
+	Tcl_ResetResult(interp);
+	res->refCount--;		/* rendu avec un compte 0 */
+    }
+    Tcl_DecrRefCount(objv[0]);
+    Tcl_DecrRefCount(base);
+    return res;
+}
+
+int
+Tcl_SetAnnotation(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Obj *forestPtr,
+	int kind)
+{
+    Tcl_Obj *res;
+
+    ApiUnshared(objPtr, "Tcl_SetAnnotation");
+    res = Tcl_NewAnnotatedObj(interp, objPtr, forestPtr, kind);
+    if (res == NULL) {
+	return TCL_ERROR;
+    }
+    ApiTakeValue(objPtr, res);
+    return TCL_OK;
+}
+
+/* note SUB ARG objPtr (ou note SUB objPtr ARG), résultat pris sur place. */
+static int
+ApiNote(Tcl_Interp *interp, Tcl_Obj *objPtr, const char *sub, Tcl_Obj *arg,
+	int argFirst)
+{
+    Tcl_Obj *nv[4], *res;
+    Tcl_Size nc = 3;
+
+    nv[0] = Tcl_NewStringObj("note", -1);
+    nv[1] = Tcl_NewStringObj(sub, -1);
+    Tcl_IncrRefCount(nv[0]);
+    Tcl_IncrRefCount(nv[1]);
+    if (arg == NULL) {
+	nv[2] = objPtr;
+    } else if (argFirst) {
+	nv[2] = arg;
+	nv[3] = objPtr;
+	nc = 4;
+    } else {
+	nv[2] = objPtr;
+	nv[3] = arg;
+	nc = 4;
+    }
+    res = ApiRun(interp, TclNoteObjCmd, nc, nv);
+    if (res != NULL) {
+	Tcl_IncrRefCount(res);
+	Tcl_ResetResult(interp);
+	ApiTakeValue(objPtr, res);
+	Tcl_DecrRefCount(res);
+    }
+    Tcl_DecrRefCount(nv[1]);
+    Tcl_DecrRefCount(nv[0]);
+    return res != NULL ? TCL_OK : TCL_ERROR;
+}
+
+int
+Tcl_LappendAnnotation(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Obj *forestPtr)
+{
+    ApiUnshared(objPtr, "Tcl_LappendAnnotation");
+    return ApiNote(interp, objPtr, "add", forestPtr, 1);
+}
+
+int
+Tcl_AnnotationPut(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Size keyc,
+	Tcl_Obj *const keyv[], Tcl_Obj *valuePtr)
+{
+    Tcl_Obj *leaf = ApiPathText(keyc, keyv);
+    int rc;
+
+    ApiUnshared(objPtr, "Tcl_AnnotationPut");
+    if (valuePtr != NULL) {
+	Tcl_AppendToObj(leaf, "=", 1);
+	NoteAppendWord(leaf, valuePtr);
+    }
+    Tcl_IncrRefCount(leaf);
+    rc = ApiNote(interp, objPtr, "add", leaf, 1);
+    Tcl_DecrRefCount(leaf);
+    return rc;
+}
+
+int
+Tcl_AnnotationRemove(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Size keyc,
+	Tcl_Obj *const keyv[])
+{
+    Tcl_Obj *path = ApiPathText(keyc, keyv);
+    int rc;
+
+    ApiUnshared(objPtr, "Tcl_AnnotationRemove");
+    Tcl_IncrRefCount(path);
+    rc = ApiNote(interp, objPtr, "delete", keyc > 0 ? path : NULL, 0);
+    Tcl_DecrRefCount(path);
+    return rc;
+}
+
+int
+Tcl_AnnotationMerge(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Obj *parentPtr)
+{
+    ApiUnshared(objPtr, "Tcl_AnnotationMerge");
+    return ApiNote(interp, objPtr, "merge", parentPtr, 1);
 }

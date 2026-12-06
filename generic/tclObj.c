@@ -957,6 +957,41 @@ TclEnvelopeContent(
 /*
  *----------------------------------------------------------------------
  *
+ * TclEnvelopeSetContent --
+ *
+ *	Replace the content of an unshared envelope through its
+ *	setContentProc, keeping the encapsulation; the envelope may refuse
+ *	(TCL_ERROR, message in interp, object unchanged). An object that is
+ *	not an envelope, or an envelope without a setter, is its own content:
+ *	it becomes a copy of contentPtr.
+ *
+ *----------------------------------------------------------------------
+ */
+
+int
+TclEnvelopeSetContent(
+    Tcl_Interp *interp,
+    Tcl_Obj *objPtr,
+    Tcl_Obj *contentPtr)
+{
+    Tcl_ObjTypeSetContentProc *proc =
+	    TclObjTypeHasProc(objPtr, setContentProc);
+
+    if (Tcl_IsShared(objPtr)) {
+	Tcl_Panic("%s called with shared object", "TclEnvelopeSetContent");
+    }
+    if (proc == NULL) {
+	if (contentPtr != objPtr) {
+	    TclSetDuplicateObj(objPtr, contentPtr);
+	}
+	return TCL_OK;
+    }
+    return proc(interp, objPtr, contentPtr);
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
  * Tcl_ConvertToType --
  *
  *	Convert the Tcl object "objPtr" to have type "typePtr" if possible.

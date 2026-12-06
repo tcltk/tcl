@@ -125,6 +125,42 @@ test annotation-4.3 {value: without the annotation, the bare word} testannotatio
     testannotation value [testannotation new hello a note]
 } hello
 
+# --- the setter: the value under the annotation (setContentProc) ---------
+
+test annotation-5.1 {a typed value takes a new content of its type} testannotation {
+    set {list.int}L 1 2 3
+    set r [testannotation setvalue $L {4 5}]
+    list $r [type get $r] $L
+} {{4 5} list<int> {1 2 3}}
+test annotation-5.2 {the type refuses a content that is not of the type} testannotation {
+    set {list.int}L 1 2 3
+    list [catch {testannotation setvalue $L {4 x}} m] $m $L
+} {1 {expected integer but got "x"} {1 2 3}}
+test annotation-5.3 {notes over a typed value: the type checks, the notes stay} testannotation {
+    set {list.int}L 1 2 3
+    set a [testannotation lappend $L hello]
+    set r [testannotation setvalue $a {7 8 9}]
+    list $r [type get $r] [testannotation get $r] \
+	[catch {testannotation setvalue $a {7 y}}]
+} {{7 8 9} list<int> hello 1}
+test annotation-5.4 {a typed value given replaces the typed value} testannotation {
+    set {list.int}L 1 2 3
+    set {double}d 2.5
+    set r [testannotation setvalue [testannotation lappend $L hello] $d]
+    list $r [type get $r] [testannotation get $r]
+} {2.5 double hello}
+test annotation-5.5 {notes over a word: the word is replaced} testannotation {
+    set r [testannotation setvalue [testannotation new abc n1 note] def]
+    list $r [testannotation get $r]
+} {def n1}
+test annotation-5.6 {an annotated value cannot go under an annotation} testannotation {
+    list [catch {testannotation setvalue [testannotation new abc n1 note] \
+	[testannotation new x n2 note]} m] $m
+} {1 {the value under an annotation cannot be annotated}}
+test annotation-5.7 {a plain value is its own content} testannotation {
+    testannotation setvalue plain xyz
+} xyz
+
 # cleanup
 ::tcltest::cleanupTests
 return
