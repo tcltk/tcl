@@ -218,7 +218,13 @@ chaîne (limite EIAS ; le détecteur de pertes la signale).
 Quatre formes : `V` ; `Typé(V)` (le cas courant : valeur d'une variable typée, élément
 d'une liste typée, argument typé) ; `Annot(V)` ; `Annot(Typé(V))`. L'enveloppe
 d'annotation n'existe que s'il y a quelque chose à annoter ; l'enveloppe de type ne
-contient jamais d'annotation (son contenu est V ou des cases). L'ordre
+contient jamais d'annotation : son contenu est V, des cases, ou — pour la charge d'une
+somme qui est elle-même une valeur d'une somme — une valeur typée :
+`mesure/some/celsius` est `Typé_mesure(Typé_temp/celsius(V))` (relevé du 6 décembre :
+19 cas, t140 et t94 ; aucune annotation sous un typé). Une chaîne d'étiquettes
+`{/some/celsius}` ne laisse pas de reste en attente : elle est résolue d'un coup
+(`SettleLabelChain`, `TclTypeMember`), et la charge reçoit son propre type à la
+validation. L'ordre
 `Annot(Typé(V))` est retenu contre `Typé(Annot(V))` : l'option expire dehors sans toucher
 l'objet typé (partagé), la TIP 1 ignore les types, le contenu d'un typé est toujours nu
 (chemins rapides, cases).
@@ -373,11 +379,15 @@ coût fixe au démarrage, ~25 000 instructions).
    **Temps 2b fait (6 décembre, nuit)** : l'objet **`typed`** (Typé(V)) existe. Même
    disposition que `annotated` (ptr1 = V, ptr2 = typeref) et mêmes procédures pour
    l'instant (libérer, dupliquer, chaîne, liste abstraite). `TclAnnotMake` choisit la
-   forme : un T résolu fait `Typé(V)` ; avec des notes, `Annot(Typé(V))`, dont l'état
-   **répète le typeref** de l'enveloppe intérieure ({T, N}). Cette répétition distingue
-   « valeur typée et notée » (la vue fusionne : V, T, N) d'« annotation en attente posée
-   sur une valeur typée » (état sans T, ex. l'étiquette `/celsius` d'une charge de
-   `mesure/some/celsius` : la vue ne fusionne pas, comme avant). `TclIsAnnotated`,
+   forme : un T résolu fait `Typé(V)` ; avec des notes, `Annot(Typé(V))`, état {NULL, N}
+   (la vue fusionne : V, T, N). Relevé du 6 décembre (152 tests, 3 318 constructions) :
+   aucune annotation sans type n'est posée par `TclAnnotMake` au-dessus d'une valeur
+   typée ; les notes d'une valeur typée sont des données (`ok`, `n1=v1`, `src=capteur` :
+   ~1 900) ou des options de mot en attente qui portent sur la valeur entière (textes de
+   type pour `cast`, `match`, `convert` : `mm`, `list`, `temp/celsius` ; étiquettes de
+   variante `/some`, `/tEXt`, `/p` : ~1 400). Une première version répétait le typeref
+   dans l'état pour distinguer ces cas : inutile (l'échec de t140 venait d'une condition
+   ajoutée à la fusion v17a), retirée. `TclIsAnnotated`,
    `TCL_ANNOT_P` reconnaissent les deux ; `TCL_ANNOT_CONTENT/CONV` rendent le contenu
    d'**un niveau logique** (`TclAnnotContent` : celui de la vue ; un chemin direct pour
    `Typé(V)`). L'expiration (piste B) ne touche que l'enveloppe d'annotation ; quand
@@ -390,8 +400,15 @@ coût fixe au démarrage, ~25 000 instructions).
    **Attention** : `tclTypes.h` change ; les fichiers du noyau qui l'incluent doivent
    être recompilés (`maj.sh` fait `make clean`).
 
-   Suite (temps 2c) : séparer les procédures de liste (l'annotation délègue à son
-   contenu, l'objet typé garde les éléments typés) ; l'enveloppe transparente
+   **Temps 2c, premier pas (6 décembre, matin)** : les deux types d'objet ont leurs
+   procédures de liste. Sur `Annot(Typé(V))`, les lectures (longueur, élément, éléments,
+   `in`) passent à l'enveloppe intérieure, qui a les éléments typés et ses chemins
+   rapides ; les écritures (`lset`, `lreplace`…), la tranche et l'inversion gardent le
+   chemin général. Constaté en route (avant comme après) : `lset` ou `lreplace` sur une
+   liste typée tenue par une variable NON typée rend une liste nue (type et notes
+   perdus).
+
+   Suite (temps 2c) : les écritures de l'enveloppe d'annotation ; l'enveloppe transparente
    (registre, puis `Tcl_ObjType` V3) ; renommer côté API (`TclIsAnnotated` →
    « enveloppe ») ; l'API de la forêt.
 9. Portage sur 9.1 + lot 759, série par série ; l'arbre canonique dans le patch 9.

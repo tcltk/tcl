@@ -150,13 +150,28 @@ static Tcl_SetFromAnyProc	SetAnnotatedFromAny;
 #define ANNOT_LIST_PROCS TCL_OBJTYPE_V2(TclAnnotListLength, TclAnnotListIndex, \
 	TclAnnotListSlice, TclAnnotListReverse, TclAnnotListGetElements, \
 	TclAnnotListSetElement, TclAnnotListReplace, TclAnnotListIn)
+
+/*
+ * L'enveloppe d'annotation (6 décembre, temps 2c) : sur une valeur typée et
+ * notée, Annot(Typé(V)), les lectures passent à l'enveloppe intérieure, qui
+ * a les éléments typés (et ses chemins rapides). Les autres cas, et les
+ * écritures, gardent pour l'instant le chemin général.
+ */
+static Tcl_ObjTypeLengthProc AnnotEnvLength;
+static Tcl_ObjTypeIndexProc AnnotEnvIndex;
+static Tcl_ObjTypeGetElements AnnotEnvGetElements;
+static Tcl_ObjTypeInOperatorProc AnnotEnvIn;
+#define ANNOT_ENV_LIST_PROCS TCL_OBJTYPE_V2(AnnotEnvLength, AnnotEnvIndex, \
+	TclAnnotListSlice, TclAnnotListReverse, AnnotEnvGetElements, \
+	TclAnnotListSetElement, TclAnnotListReplace, AnnotEnvIn)
 #else
 #define ANNOT_LIST_PROCS TCL_OBJTYPE_V0
+#define ANNOT_ENV_LIST_PROCS TCL_OBJTYPE_V0
 #endif
 
 const Tcl_ObjType tclAnnotatedObjType = {
     "annotated", FreeAnnotated, DupAnnotated, UpdateStringOfAnnotated,
-    SetAnnotatedFromAny, ANNOT_LIST_PROCS
+    SetAnnotatedFromAny, ANNOT_ENV_LIST_PROCS
 };
 
 const Tcl_ObjType *const TclAnnotatedObjTypePtr = &tclAnnotatedObjType;
@@ -987,7 +1002,9 @@ TclAnnotMake(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
     /*
      * tPtr est T seul (texte brut ou typeref) ou un état {T, N}. Un T résolu
      * fait une enveloppe de type, Typé(V) ; ses notes, s'il y en a, une
-     * enveloppe d'annotation autour : Annot(Typé(V)), état {NULL, N}.
+     * enveloppe d'annotation autour : Annot(Typé(V)), état {NULL, N}. (Les
+     * notes sont des données, ou des options de mot en attente : elles
+     * portent sur la valeur entière.)
      */
     Tcl_IncrRefCount(tPtr);
     TclAnnotSplitT(tPtr, &t, &n);
@@ -1058,7 +1075,7 @@ TclAnnotMake(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
 	    Tcl_DecrRefCount(keepNotes);
 	    return aPtr;			/* (liste de notes vide) */
 	}
-	st = TclAnnotStateObj(t, keepNotes);	/* (la tient ; T répété) */
+	st = TclAnnotStateObj(NULL, keepNotes);	/* (la tient) */
 	Tcl_DecrRefCount(keepNotes);
 	outer = Tcl_NewObj();
 	Tcl_IncrRefCount(aPtr);
@@ -1083,6 +1100,59 @@ TclAnnotContent(Tcl_Obj *o)
 
     return (v != NULL) ? v->v : o;
 }
+
+#ifdef TCL_OBJTYPE_V2
+/* L'enveloppe typée sous une annotation qui ne porte que des notes (ou
+ * NULL) : la forme Annot(Typé(V)) que la vue fusionne. */
+static Tcl_Obj *
+AnnotTypedInner(Tcl_Obj *a)
+{
+    Tcl_Obj *inner = TCL_ANNOT_V(a), *t, *n;
+
+    if (inner->typePtr != &tclTypedObjType) {
+	return NULL;
+    }
+    TclAnnotSplitT(TCL_ANNOT_S(a), &t, &n);
+    return (t == NULL || TclAnnotIsTypeRef(t)) ? inner : NULL;
+}
+
+static Tcl_Size
+AnnotEnvLength(Tcl_Obj *a)
+{
+    Tcl_Obj *inner = AnnotTypedInner(a);
+
+    return TclAnnotListLength(inner != NULL ? inner : a);
+}
+
+static int
+AnnotEnvIndex(Tcl_Interp *interp, Tcl_Obj *a, Tcl_Size index,
+	Tcl_Obj **elemPtr)
+{
+    Tcl_Obj *inner = AnnotTypedInner(a);
+
+    return TclAnnotListIndex(interp, inner != NULL ? inner : a, index,
+	    elemPtr);
+}
+
+static int
+AnnotEnvGetElements(Tcl_Interp *interp, Tcl_Obj *a, Tcl_Size *objcPtr,
+	Tcl_Obj ***objvPtr)
+{
+    Tcl_Obj *inner = AnnotTypedInner(a);
+
+    return TclAnnotListGetElements(interp, inner != NULL ? inner : a,
+	    objcPtr, objvPtr);
+}
+
+static int
+AnnotEnvIn(Tcl_Interp *interp, Tcl_Obj *valuePtr, Tcl_Obj *a, int *resPtr)
+{
+    Tcl_Obj *inner = AnnotTypedInner(a);
+
+    return TclAnnotListIn(interp, valuePtr, inner != NULL ? inner : a,
+	    resPtr);
+}
+#endif /* TCL_OBJTYPE_V2 */
 
 /* Annotation du parseur : T brut = copie privée du texte du type. */
 Tcl_Obj *
@@ -3113,8 +3183,8 @@ AnnotExpireEx(Tcl_Interp *interp, Tcl_Obj *objPtr, int keepLabels)
     }
     ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);	/* écriture */
     st = TCL_ANNOT_IR_S(ir);
-    /* l'état de CETTE enveloppe (sur Annot(Typé(V)), son T répète le
-     * typeref de l'enveloppe intérieure, qui n'expire pas) */
+    /* l'état de CETTE enveloppe (sur Annot(Typé(V)), son T est NULL : le
+     * type est celui de l'enveloppe intérieure, qui n'expire pas) */
     TclAnnotSplitT(st, &t, &n);
     Tcl_IncrRefCount(st);
     newN = Tcl_NewListObj(0, NULL);

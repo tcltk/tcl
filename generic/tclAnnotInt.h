@@ -85,12 +85,11 @@ TclAnnotGetView(Tcl_Obj *o, TclAnnotView *view)
     }
     view->v = TCL_ANNOT_V(o);
     TclAnnotSplitT(TCL_ANNOT_S(o), &view->t, &view->n);
-    if (view->v->typePtr == &tclTypedObjType && view->t != NULL
-	    && view->t->typePtr == &tclTypeRefObjType) {
-	/* Annot(Typé(V)) : une valeur typée et notée ; l'état de
-	 * l'annotation répète le typeref de l'enveloppe intérieure. (Un état
-	 * sans T au-dessus d'une valeur typée, lui, porte des notes ou des
-	 * étiquettes EN ATTENTE sur cette valeur : on ne fusionne pas.) */
+    if (view->v->typePtr == &tclTypedObjType && (view->t == NULL
+	    || view->t->typePtr == &tclTypeRefObjType)) {
+	view->t = TCL_ANNOT_S(view->v);
+	/* Annot(Typé(V)) : une valeur typée et notée (notes, ou options de
+	 * mot en attente : elles portent sur la valeur entière) */
 	view->v = TCL_ANNOT_V(view->v);
     }
     return view;
