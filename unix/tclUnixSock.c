@@ -649,7 +649,16 @@ TcpClose2Proc(
     if ((flags & (TCL_CLOSE_READ|TCL_CLOSE_WRITE)) == 0) {
 	return TcpCloseProc(instanceData, NULL);
     }
-    if ((flags & TCL_CLOSE_READ) && (shutdown(statePtr->fds.fd, SHUT_RD) < 0)) {
+
+    /*
+     * Don't shut down the read side while an async connect is in progress:
+     * on Linux this aborts the connection attempt, and Tcl_Close() does it
+     * before flushing the pending output. Nothing can have been read yet.
+     */
+
+    if ((flags & TCL_CLOSE_READ)
+	    && !GOT_BITS(statePtr->flags, TCP_ASYNC_PENDING)
+	    && (shutdown(statePtr->fds.fd, SHUT_RD) < 0)) {
 	readError = errno;
     }
     if ((flags & TCL_CLOSE_WRITE) && (shutdown(statePtr->fds.fd, SHUT_WR) < 0)) {
@@ -677,7 +686,7 @@ TcpClose2Proc(
  */
 
 #ifndef NEED_FAKE_RFC2553
-#if defined (__clang__) || ((__GNUC__)  && ((__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ > 5))))
+#if defined (__clang__) || ((__GNUC__) && ((__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ > 5))))
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wstrict-aliasing"
 #endif
@@ -701,7 +710,7 @@ IPv6AddressNeedsNumericRendering(
     return (addr.s6_addr[12] == 0 && addr.s6_addr[13] == 0
 	    && addr.s6_addr[14] == 0 && addr.s6_addr[15] == 0);
 }
-#if defined (__clang__) || ((__GNUC__)  && ((__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ > 5))))
+#if defined (__clang__) || ((__GNUC__) && ((__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ > 5))))
 #pragma GCC diagnostic pop
 #endif
 #endif /* NEED_FAKE_RFC2553 */

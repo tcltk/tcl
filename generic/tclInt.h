@@ -2489,7 +2489,7 @@ enum InterpFlags {
 				 * replacing and uses different intermediate
 				 * text. */
     ERR_LEGACY_COPY = 0x800,
-    CANCELED = 0x1000		/* The script in progress should be canceled
+    CANCELED = 0x1000,		/* The script in progress should be canceled
 				 * as soon as possible. This can be checked by
 				 * extensions (and the core itself) by calling
 				 * Tcl_Canceled and checking if TCL_ERROR is
@@ -2500,6 +2500,10 @@ enum InterpFlags {
 				 * that the script in progress has been
 				 * canceled thereby allowing the evaluation
 				 * stack for the interp to be fully unwound. */
+    ERR_STACK_LOGGED = 0x2000	/* The errorStack already describes the
+				 * current command (an error in its execution
+				 * trace), so TclLogCommandInfo only adds to
+				 * errorInfo. */
 };
 
 /*
@@ -3581,6 +3585,7 @@ MODULE_SCOPE void	TclInitNotifier(void);
 MODULE_SCOPE void	TclInitObjSubsystem(void);
 MODULE_SCOPE int	TclInitStaticPackages(Tcl_Interp *interp, void *);
 MODULE_SCOPE int	TclInterpReady(Tcl_Interp *interp);
+MODULE_SCOPE void	TclInterpInfoDelete(Tcl_Interp *interp);
 MODULE_SCOPE bool	TclIsBareword(int byte);
 MODULE_SCOPE Tcl_Obj *	TclJoinPath(Tcl_Size elements, Tcl_Obj * const *objv,
 			    bool forceRelative);
@@ -3792,7 +3797,7 @@ MODULE_SCOPE int	TclpUtime(Tcl_Obj *pathPtr, struct utimbuf *tval);
 #ifdef TCL_LOAD_FROM_MEMORY
 MODULE_SCOPE void *	TclpLoadMemoryGetBuffer(size_t size);
 MODULE_SCOPE int	TclpLoadMemory(void *buffer, size_t size,
-			    Tcl_Size codeSize,  const char *path, Tcl_LoadHandle *loadHandle,
+			    Tcl_Size codeSize, const char *path, Tcl_LoadHandle *loadHandle,
 			    Tcl_FSUnloadFileProc **unloadProcPtr, int flags);
 #endif
 MODULE_SCOPE void	TclInitThreadStorage(void);
