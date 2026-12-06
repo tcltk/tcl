@@ -44,10 +44,9 @@ nog steeds aanvaard.
 * **Volgorde.** Een product heeft geordende velden; het kan ook
   **positioneel** worden opgebouwd (`set {pt}b Jean 12`, zoals de
   initialisatie van een C-struct). Een dict heeft geen positionele vorm.
-* **Eén enkel veld.** Een product aanvaardt het voorvoegsel `{T/veld}`:
-  `set {pt}c {pt/nom}Jean` zet `nom`, de andere velden krijgen hun
-  standaardwaarde (`Jean 0`). Het is dezelfde schrijfwijze als `{Val/i}5`
-  voor een som.
+* **Eén enkel veld.** Een product aanvaardt het label `{/veld}`:
+  `set {pt}c {/nom}Jean` zet `nom`, de andere velden krijgen hun
+  standaardwaarde (`Jean 0`).
 * **Veldtypen.** Elk veld van een product heeft zijn eigen type
   (`{string}nom; {int}age`); een `dict(...)` heeft er één voor alle waarden
   (`.string`).

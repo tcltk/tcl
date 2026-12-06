@@ -42,10 +42,9 @@ accettato.
 * **Ordine.** Un prodotto ha campi ordinati; si costruisce anche in modo
   **posizionale** (`set {pt}b Jean 12`, come l'inizializzazione di uno
   struct C). Un dict non ha forma posizionale.
-* **Un solo campo.** Un prodotto accetta il prefisso `{T/campo}`:
-  `set {pt}c {pt/nom}Jean` imposta `nom`, gli altri campi prendono il loro
-  valore predefinito (`Jean 0`). È la stessa scrittura di `{Val/i}5` per una
-  somma.
+* **Un solo campo.** Un prodotto accetta l'etichetta `{/campo}`:
+  `set {pt}c {/nom}Jean` imposta `nom`, gli altri campi prendono il loro
+  valore predefinito (`Jean 0`).
 * **Tipi dei campi.** Ogni campo di un prodotto ha il suo tipo
   (`{string}nom; {int}age`); un `dict(...)` ne ha uno solo per tutti i
   valori (`.string`).

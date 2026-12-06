@@ -82,7 +82,7 @@ VeutEntier [type cast int $d]    2 int
 VeutF $c                         ERREUR argument "f": type mismatch: expected Fahrenheit but got Celsius (use an explicit cast)
 VeutF {Fahrenheit}$c             ERREUR argument "f": type mismatch: the value is Celsius, the annotation says Fahrenheit (an annotation does not convert: use type cast Fahrenheit)
 set {Fahrenheit}f $c             ERREUR type mismatch: expected Fahrenheit but got Celsius (use an explicit cast)
-set f {Fahrenheit}$c             ERREUR type mismatch: the value is Celsius, the annotation says Fahrenheit (an annotation does not convert: use type cast Fahrenheit)
+set f {Fahrenheit{}}$c           ERREUR type mismatch: the value is Celsius, the annotation says Fahrenheit (an annotation does not convert: use type cast Fahrenheit)
 == set : un seul argument pour un produit
 {1.0 2.0} Pt
 {3.0 4.0} Pt

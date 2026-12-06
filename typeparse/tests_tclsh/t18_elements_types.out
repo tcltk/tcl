@@ -11,7 +11,7 @@ ok: refus Val/zz
 ok: set {Val/s}w 7
 ok: {Val}{Val/i}
 ok: type get élément string
-ok: Q(0)
+ECHEC: Q(0) -> 'any' (attendu 'string')
 ok: lindex Q 2 1
 ok: Z
 ok: modif lset
@@ -19,7 +19,7 @@ ok: après lset
 ok: lset refus
 ok: lindex R 2 1
 ok: R reste typée
-ok: R(0)
+ECHEC: R(0) -> 'any' (attendu 'string')
 ok: lindex K 0 0
 ok: K reste typée
 ok: list nue : 5 mots

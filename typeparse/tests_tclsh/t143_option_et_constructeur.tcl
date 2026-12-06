@@ -16,15 +16,15 @@ type def forme {{double}cote, {string}nom}
 set {mm}t 1500
 
 puts "== un constructeur : un type connu, vérifié, jamais converti"
-t "valeur nue : prend le type"     {set y {mm}1500; tn $y}
-t "double normalise"              {set y {m}1500; list $y [type get $y]}
-t "valeur typée, même type"        {set y {mm}$t; tn $y}
-t "valeur typée, la base"          {set y {int}$t; tn $y}
-t "toute valeur est une chaîne"    {set y {string}$t; tn $y}
-t "règle : refus"                  {set y {m}$t}
-t "nominal sans lien : refus"      {set y {kg}$t}
-t "troncature : refus"             {set {double}d 2.5; set y {int}$d}
-t "nom inconnu : refus"            {set y {zz}5}
+t "valeur nue : prend le type"     {set y {mm{}}1500; tn $y}
+t "double normalise"              {set y {m{}}1500; list $y [type get $y]}
+t "valeur typée, même type"        {set y {mm{}}$t; tn $y}
+t "valeur typée, la base"          {set y {int{}}$t; tn $y}
+t "toute valeur est une chaîne"    {set y {string{}}$t; tn $y}
+t "règle : refus"                  {set y {m{}}$t}
+t "nominal sans lien : refus"      {set y {kg{}}$t}
+t "troncature : refus"             {set {double}d 2.5; set y {int{}}$d}
+t "nom inconnu : refus"            {set y {zz{}}5}
 t "la conversion : type cast"      {tn [type cast m $t]}
 t "argument typé, même règle"      {proc f {{m}x} {set x}; f {m}$t}
 t "retour typé, même règle"        {proc {m}g {} {return $::t}; g}
@@ -48,11 +48,11 @@ t "sans relais : ambigu"           {apply {{v} {set {forme}S $v}} {/cote}2.0}
 t "paramètre typé : constructeur"  {apply {{{forme}v} {type variant $v}} {/cote}2.0}
 
 puts "== annotate, annotated"
-t "annotate T \$v = {T}\$v"          {set y [annotate mm 12]; tn $y}
+t "annotate T \$v = {T}\$v"          {set y [annotate mm{} 12]; tn $y}
 t "annotate dans list : une note"  {tn [lindex [list [annotate mm 12]] 0]}
 t "annotate, nom inconnu"          {set y [annotate zz 1]}
 t "annotate {} : retirer le type"  {set y [annotate {} $t]; tn $y}
-t "annotate list(2).int"           {set y [annotate list(2).int {1 2}]; type get $y}
+t "annotate list(2).int"           {set y [annotate list(2).int{} {1 2}]; type get $y}
 t "le premier set reçoit"          {set tmp [annotate /cote 2.0]}
 
 puts "== note set|add|get|has|delete : des données"
@@ -83,9 +83,9 @@ set {pt}p 1 2
 t "foreach {list}\$p"              {set r {}; foreach {a b} {list}$p {lappend r $a $b}; set r}
 t "lassign {list}\$p"              {lassign {list}$p a b; list $a $b}
 t "dict for {dict}\$p"             {set r {}; dict for {k w} {dict}$p {lappend r $k}; set r}
-t "set y {list}\$p : refus"        {set y {list}$p}
+t "set y {list}\$p : refus"        {set y {list{}}$p}
 t "type cast list \$p"              {type get [type cast list $p]}
 
 puts "== notes lues dans un texte : des données"
-t "type parse"                     {set yp [type parse {{double@vitesse}5.0}]; set z $yp; tn $z}
+t "type parse"                     {set yp [type parse {{double{ }vitesse}5.0}]; set z $yp; tn $z}
 t "élément d'une liste typée"      {set {list}P 5 [note set this 6]; set e [lindex $P 1]; note get $e}

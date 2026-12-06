@@ -115,10 +115,23 @@ NoteSubstValue(NoteParse *np)
     }
 }
 
+/* 6 décembre : les blancs (espaces, tabulations, sauts de ligne) autour des
+ * jetons sont ignorés hors guillemets ; ils n'avaient aucun sens. */
+static void
+NoteSkipWs(NoteParse *np)
+{
+    while (np->i < np->len && (np->s[np->i] == ' ' || np->s[np->i] == '\t'
+	    || np->s[np->i] == '\n' || np->s[np->i] == '\r')) {
+	np->i++;
+    }
+}
+
 static Tcl_Obj *
 NoteToken(NoteParse *np)
 {
     const char *s = np->s;
+
+    NoteSkipWs(np);
 
     if (np->i < np->len && s[np->i] == '"') {
 	Tcl_DString ds;
@@ -217,20 +230,24 @@ NoteOne(NoteParse *np, Tcl_Obj *prefix)
 	return 0;
     }
     Tcl_ListObjAppendElement(NULL, path, tok);
+    NoteSkipWs(np);
     while (np->i < np->len && np->s[np->i] == '.') {
 	np->i++;
+	NoteSkipWs(np);
 	if (np->i < np->len && np->s[np->i] == '(') {
 	    np->i++;
 	    if (!NoteSuite(np, path)) {
 		Tcl_DecrRefCount(path);
 		return 0;
 	    }
+	    NoteSkipWs(np);
 	    if (np->i >= np->len || np->s[np->i] != ')') {
 		np->err = "missing \")\"";
 		Tcl_DecrRefCount(path);
 		return 0;
 	    }
 	    np->i++;
+	    NoteSkipWs(np);
 	    Tcl_DecrRefCount(path);
 	    return 1;
 	}
@@ -240,9 +257,11 @@ NoteOne(NoteParse *np, Tcl_Obj *prefix)
 	    return 0;
 	}
 	Tcl_ListObjAppendElement(NULL, path, tok);
+	NoteSkipWs(np);
     }
     if (np->i < np->len && np->s[np->i] == '=') {
 	np->i++;
+	NoteSkipWs(np);
 	val = (np->subst != NULL && np->i < np->len
 		&& (np->s[np->i] == '$' || np->s[np->i] == '['))
 		? NoteSubstValue(np) : NoteToken(np);
@@ -250,6 +269,7 @@ NoteOne(NoteParse *np, Tcl_Obj *prefix)
 	    Tcl_DecrRefCount(path);
 	    return 0;
 	}
+	NoteSkipWs(np);
     }
     leaf = Tcl_NewListObj(0, NULL);
     Tcl_ListObjAppendElement(NULL, leaf, path);
@@ -269,6 +289,7 @@ NoteSuite(NoteParse *np, Tcl_Obj *prefix)
 	if (!NoteOne(np, prefix)) {
 	    return 0;
 	}
+	NoteSkipWs(np);
 	if (np->i >= np->len || np->s[np->i] != ',') {
 	    return 1;
 	}
@@ -301,7 +322,8 @@ NotesParseEx(Tcl_Interp *interp, Tcl_Obj *textObj, Tcl_Interp *subst)
     np.failed = 0;
     np.leaves = Tcl_NewListObj(0, NULL);
     Tcl_IncrRefCount(np.leaves);
-    if (np.len == 0) {
+    NoteSkipWs(&np);
+    if (np.i == np.len) {		/* vide, ou seulement des blancs */
 	np.leaves->refCount--;
 	return np.leaves;
     }
@@ -456,23 +478,36 @@ NoteMatches(Tcl_Obj *note, Tcl_Obj *name)
 Tcl_Obj *
 TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text)
 {
-    Tcl_Size len, at = -1, k;
+    Tcl_Size len, hl;
     const char *s = Tcl_GetStringFromObj(text, &len);
     Tcl_Obj *notesPart, *leaves, **lv, *res;
     Tcl_Size n, i;
+    int r;
 
-    if ((strstr(s, "=$") == NULL && strstr(s, "=[") == NULL)
-	    || interp == NULL) {
+    if (interp == NULL) {
 	return text;
     }
-    /* {T@notes} : seules les notes (après le premier @ qui précède tout =) */
-    for (k = 0; k < len && s[k] != '='; k++) {
-	if (s[k] == '@') {
-	    at = k;
-	    break;
-	}
+    /* 6 décembre : {T{ }notes} : la section des notes est vérifiée, et ses
+     * valeurs =$nom, =[script] substituées */
+    r = TclAnnotSections(interp, s, len, &hl, &notesPart);
+    if (r < 0) {
+	return NULL;
     }
-    notesPart = Tcl_NewStringObj(s + at + 1, len - at - 1);
+    if (r == 0) {
+	Tcl_Size at = TclAnnotLegacyAt(s, len);
+
+	if (at > 0) {
+	    TclAnnotLegacyAtError(interp, s, len, at);	/* {T@notes} */
+	    return NULL;
+	}
+	if (strstr(s, "=$") == NULL && strstr(s, "=[") == NULL) {
+	    return text;
+	}
+	notesPart = text;		/* {a=$x}v : des notes seules */
+	hl = -1;
+    } else if (notesPart == NULL) {
+	return text;			/* {T{ }} : rien à lire */
+    }
     Tcl_IncrRefCount(notesPart);
     leaves = NotesParseEx(interp, notesPart, interp);
     Tcl_DecrRefCount(notesPart);
@@ -480,7 +515,10 @@ TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text)
 	return NULL;
     }
     Tcl_IncrRefCount(leaves);
-    res = Tcl_NewStringObj(s, at + 1);		/* "T@" ou "" */
+    res = (hl >= 0) ? Tcl_NewStringObj(s, hl) : Tcl_NewObj();
+    if (hl >= 0) {
+	Tcl_AppendToObj(res, "{}", 2);
+    }
     Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
     for (i = 0; i < n; i++) {
 	Tcl_Obj *lt = TclAnnotNoteLeafText(lv[i]);
@@ -542,6 +580,224 @@ NotesOf(Tcl_Obj *v)
     }
     Tcl_DecrRefCount(all);
     return res;
+}
+
+/* --------------------------------------------------------------------
+ * 6 décembre : les sections d'un préfixe d'annotation.
+ *
+ *	{T{ }couleur=rouge}x	T, puis les notes
+ *	{T{notes}a{notes}b}x	des sections nommées par leur genre
+ *	{{ }a,b}x		des notes seules (jamais lues comme un type)
+ *	{T{ }}x			le type seul, explicitement
+ *
+ * Une section s'ouvre par un groupe d'accolades du premier niveau (hors
+ * parenthèses, crochets et guillemets) : blanc
+ * (vide, espaces, tabulations, sauts de ligne), ou un nom de genre collé à
+ * ce qui précède (le type, ou la section précédente). Dans un type, un
+ * groupe blanc est toujours une erreur (« empty group ») et un groupe collé
+ * à un opérande aussi ; dans les notes, les accolades ne servent pas (on
+ * cite par guillemets ; =[…] et =${…} sont sautés) : aucun texte valide
+ * ne change de sens. Le seul genre connu aujourd'hui est « notes » (le
+ * blanc) ; un autre nom est réservé (refusé).
+ * -------------------------------------------------------------------- */
+
+static int
+SectBlank(const char *s, Tcl_Size n)
+{
+    Tcl_Size i;
+
+    for (i = 0; i < n; i++) {
+	if (s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r') {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+/* Fin (indice de l'accolade fermante) du groupe qui s'ouvre en s[i], ou
+ * -1. Les guillemets et les crochets sont sautés. */
+static Tcl_Size
+SectGroupEnd(const char *s, Tcl_Size len, Tcl_Size i)
+{
+    int depth = 0, quote = 0;
+
+    for (; i < len; i++) {
+	char c = s[i];
+
+	if (c == '\\' && i + 1 < len) {
+	    i++;
+	} else if (quote) {
+	    quote = (c != '"');
+	} else if (c == '"') {
+	    quote = 1;
+	} else if (c == '{') {
+	    depth++;
+	} else if (c == '}' && --depth == 0) {
+	    return i;
+	}
+    }
+    return -1;
+}
+
+/* Le caractère c termine-t-il un opérande (une section peut s'y coller) ? */
+static int
+SectGlued(char c)
+{
+    return isalnum(UCHAR(c)) || c == '_' || c == ')' || c == '>'
+	    || c == '"' || c == '}' || c == ':' || (c & 0x80);
+}
+
+/* Le contenu d'un groupe est-il un nom de genre ? */
+static int
+SectName(const char *s, Tcl_Size n)
+{
+    Tcl_Size i;
+
+    if (n == 0 || !(isalpha(UCHAR(s[0])) || s[0] == '_')) {
+	return 0;
+    }
+    for (i = 1; i < n; i++) {
+	if (!(isalnum(UCHAR(s[i])) || s[i] == '_' || s[i] == ':')) {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+/*
+ * Coupe le texte d'un préfixe : *headLenPtr reçoit la longueur de la tête
+ * (le type, l'étiquette…), *notesPtr le texte des notes (sections jointes
+ * par des virgules ; NULL s'il n'y en a pas ; compte 0). Rend 0 sans
+ * section, 1 avec, -1 en cas d'erreur (message dans interp s'il n'est pas
+ * NULL).
+ */
+int
+TclAnnotSections(Tcl_Interp *interp, const char *s, Tcl_Size len,
+	Tcl_Size *headLenPtr, Tcl_Obj **notesPtr)
+{
+    Tcl_Size i, head = -1, start = 0, e = -1;
+    int quote = 0, brack = 0, paren = 0, inSect = 0;
+    Tcl_Obj *notes = NULL;
+
+    *notesPtr = NULL;
+    *headLenPtr = len;
+    if (memchr(s, '{', len) == NULL) {
+	return 0;
+    }
+    for (i = 0; i <= len; i++) {
+	char c = (i < len) ? s[i] : '\0';
+	int open = 0, blank = 0;
+
+	if (i < len && c == '\\' && i + 1 < len) {
+	    i++;
+	    continue;
+	}
+	if (i < len && quote) {
+	    quote = (c != '"');
+	    continue;
+	}
+	if (i < len && c == '"') {
+	    quote = 1;
+	    continue;
+	}
+	if (i < len && c == '[') {
+	    brack++;
+	    continue;
+	}
+	if (i < len && c == ']' && brack > 0) {
+	    brack--;
+	    continue;
+	}
+	if (i < len && c == '(') {
+	    paren++;		/* un prédicat ((… {} …)) : pas du premier niveau */
+	    continue;
+	}
+	if (i < len && c == ')' && paren > 0) {
+	    paren--;
+	    continue;
+	}
+	if (i < len && (brack > 0 || paren > 0 || c != '{')) {
+	    if (inSect && c == '$' && i + 1 < len && s[i + 1] == '{') {
+		e = SectGroupEnd(s, len, i + 1);	/* =${nom} */
+		if (e > 0) {
+		    i = e;
+		}
+	    }
+	    continue;
+	}
+	if (i < len) {
+	    e = SectGroupEnd(s, len, i);
+	    if (e < 0) {
+		break;			/* mal formé : la tête dira l'erreur */
+	    }
+	    blank = SectBlank(s + i + 1, e - i - 1);
+	    open = blank || ((inSect || (i > 0 && SectGlued(s[i - 1])))
+		    && SectName(s + i + 1, e - i - 1));
+	    if (!open && inSect) {
+		if (interp != NULL) {
+		    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			    "bad annotation \"%.*s\": braces in a section of "
+			    "notes (quote the value)", (int) len, s));
+		    Tcl_SetErrorCode(interp, "TCL", "NOTE", "SYNTAX",
+			    (char *) NULL);
+		}
+		if (notes != NULL) {
+		    Tcl_DecrRefCount(notes);
+		}
+		return -1;
+	    }
+	    if (!open) {
+		i = e;			/* un groupe du type : opaque */
+		continue;
+	    }
+	    if (!blank && !((e - i - 1) == 5
+		    && memcmp(s + i + 1, "notes", 5) == 0)) {
+		if (interp != NULL) {
+		    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			    "unknown kind of metadata \"%.*s\" in annotation "
+			    "\"%.*s\": a section is {} (notes) or {notes}",
+			    (int) (e - i - 1), s + i + 1, (int) len, s));
+		    Tcl_SetErrorCode(interp, "TCL", "NOTE", "KIND",
+			    (char *) NULL);
+		}
+		if (notes != NULL) {
+		    Tcl_DecrRefCount(notes);
+		}
+		return -1;
+	    }
+	}
+	/* fin d'une section (ou du texte) */
+	if (inSect && !SectBlank(s + start, i - start)) {
+	    if (notes == NULL) {
+		notes = Tcl_NewObj();
+		Tcl_IncrRefCount(notes);
+	    } else {
+		Tcl_AppendToObj(notes, ",", 1);
+	    }
+	    Tcl_AppendToObj(notes, s + start, i - start);
+	}
+	if (i == len) {
+	    break;
+	}
+	if (head < 0) {
+	    head = i;
+	}
+	inSect = 1;
+	i = e;
+	start = e + 1;
+    }
+    if (head < 0) {
+	if (notes != NULL) {
+	    Tcl_DecrRefCount(notes);
+	}
+	return 0;
+    }
+    *headLenPtr = head;
+    if (notes != NULL) {
+	notes->refCount--;
+	*notesPtr = notes;
+    }
+    return 1;
 }
 
 /*

@@ -46,7 +46,7 @@ au niveau global: int string
 --- notes expirées : des métadonnées
 note posée, passée par concat: 5 {} mm
 type def ensuite: 5 {} mm2
-rangée par set: ERREUR unknown type "mm3": an annotation on a value received by a constructor must be a known type
+rangée par set: 5 {} mm3
 note delete: 5 {} b
 --- boucles compilées : {T}mot casté une fois (annotCast)
-castes: ERREUR unknown type "mm": an annotation on a value received by a constructor must be a known type
+castes: {} 1 {expected integer but got "a"} 1 {list(3)<int> needs exactly 3 elements but got 2} 1 {unmatched open brace in list} {a {} b {}} 1 2 30.0

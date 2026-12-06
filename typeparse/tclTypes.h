@@ -389,6 +389,8 @@ void	TclAnnotExpireFrom(Tcl_Interp *interp, Tcl_Size mark);
 void	TclAnnotExpire(Tcl_Interp *interp, Tcl_Obj *objPtr);
 void	TclAnnotExpireArg(Tcl_Interp *interp, Tcl_Obj *objPtr);
 Tcl_Obj *	TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text);
+int	TclAnnotSections(Tcl_Interp *interp, const char *s, Tcl_Size len,
+	    Tcl_Size *headLenPtr, Tcl_Obj **notesPtr);
 /* v18k : texte canonique, ses modalités (type canonic / type parse) */
 #ifndef TCL_CANON_VALUE
 #define TCL_CANON_VALUE	1	/* la valeur */
@@ -452,6 +454,13 @@ int	TclAnnotateValue(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
 /* v18h : TCLA_SETTLE_VIEW : une commande qui consomme une valeur (foreach,
  * lassign...) lit {list} ou {dict} comme une vue d'un produit. */
 #define TCLA_SETTLE_VIEW	4
+/* 6 décembre : TCLA_SETTLE_NOTES : un rangement SANS type (une variable non
+ * typée, les éléments d'une collection sans type d'élément) ne lit pas
+ * l'annotation d'une valeur comme un type : comme pour toute commande qui
+ * ne la consomme pas, elle reste en attente et expire en notes ({mm}1500,
+ * {note}a). Le type déjà résolu de la valeur est gardé. Avec un type
+ * (contrat, élément typé), le constructeur la lit comme avant. */
+#define TCLA_SETTLE_NOTES	8
 Tcl_Obj	*TclAnnotPush(Tcl_Obj *value, Tcl_Obj *typeText);
 int	TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	    int flags, Tcl_Obj **resultPtr);

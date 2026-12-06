@@ -2,8 +2,8 @@
 champ {/x}                           1.0 2.0
 variante {/celsius}                  50.0 temp/celsius
 variante inconnue                    ERREUR: label {/kelvin} names no variant of temp
-ancienne étiquette refusée           ERREUR: label {celsius:} is now written {/celsius}
-ancienne, champ                      ERREUR: label {x:} is now written {/x}
+ancienne étiquette refusée           ERREUR: value "50" fits variants celsius and fahrenheit of temp: write {/celsius}50, or set {temp}t(celsius) 50
+ancienne, champ                      1.0 2.0
 ancienne, en retour                  ERREUR: label {celsius:} is now written {/celsius}
 retour étiqueté                      temp/fahrenheit
 argument nommé                       9
@@ -21,7 +21,7 @@ champ inconnu                        ERREUR: point has no field "z"
 pas un produit                       ERREUR: int is neither a product nor a sum: "/z" names nothing in it
 ancien S.v refusé                    ERREUR: a variant of a type is now written with "/": temp/celsius
 ancien P.f refusé                    ERREUR: a field of a type is now written with "/": point/x
-étiquette qualifiée {point/x}        1.0 2.0
+étiquette qualifiée (retirée)        ERREUR: annotation "point/x": the qualified label {P/field} is no longer supported, write {/x}
 == expr is
 tc is temp                           1
 tc is temp/celsius                   1

@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include <math.h>
 #include "tclTypesLocal.h"
+#include "tclAnnotInt.h"
 
 static Tcl_Obj *TypeTextObj(const TclType *tp, int top);
 static Tcl_Obj *SigRecord(Tcl_Interp *interp, Proc *procPtr, int call,
@@ -305,17 +306,40 @@ CanonContent(const TclType *tp, int variant, Tcl_Obj *v, int depth,
 static void
 CanonNote(const char *s, Tcl_DString *ds)
 {
-    const unsigned char *p;
-    char buf[4];
+    /* 6 décembre : les notes s'écrivent dans leur syntaxe (section
+     * {T{ }notes}) ; une note qui ne s'y relit pas telle quelle est citée */
+    Tcl_Obj *so = Tcl_NewStringObj(s, TCL_AUTO_LENGTH), *lv, *one;
+    Tcl_Size n = 0;
+    int same = 0;
+    const char *p;
 
-    for (p = (const unsigned char *) s; *p; p++) {
-	if (isalnum(*p) || *p == '_' || *p == '.' || *p >= 0x80) {
-	    Tcl_DStringAppend(ds, (const char *) p, 1);
-	} else {
-	    snprintf(buf, sizeof(buf), "%%%02X", *p);
-	    Tcl_DStringAppend(ds, buf, 3);
+    Tcl_IncrRefCount(so);
+    lv = TclAnnotNotesParse(NULL, so);
+    if (lv != NULL) {
+	Tcl_IncrRefCount(lv);
+	if (Tcl_ListObjLength(NULL, lv, &n) == TCL_OK && n == 1
+		&& Tcl_ListObjIndex(NULL, lv, 0, &one) == TCL_OK) {
+	    Tcl_Obj *lt = TclAnnotNoteLeafText(one);
+
+	    Tcl_IncrRefCount(lt);
+	    same = (strcmp(Tcl_GetString(lt), s) == 0);
+	    Tcl_DecrRefCount(lt);
 	}
+	Tcl_DecrRefCount(lv);
     }
+    Tcl_DecrRefCount(so);
+    if (same) {
+	Tcl_DStringAppend(ds, s, TCL_AUTO_LENGTH);
+	return;
+    }
+    Tcl_DStringAppend(ds, "\"", 1);
+    for (p = s; *p; p++) {
+	if (*p == '"' || *p == '\\') {
+	    Tcl_DStringAppend(ds, "\\", 1);
+	}
+	Tcl_DStringAppend(ds, p, 1);
+    }
+    Tcl_DStringAppend(ds, "\"", 1);
 }
 
 static int
@@ -371,9 +395,17 @@ CanonPrefixForm(const char *t, const char **closePtr)
     if (t[0] != '{') {
 	return 0;
     }
-    for (c = t + 1; *c != '\0' && *c != '}'; c++) {
-	if (*c == '{' || *c == '\\') {
-	    return 0;
+    {
+	int depth = 0;		/* 6 décembre : {T{ }notes} a des accolades */
+
+	for (c = t + 1; *c != '\0' && (*c != '}' || depth > 0); c++) {
+	    if (*c == '\\') {
+		return 0;
+	    } else if (*c == '{') {
+		depth++;
+	    } else if (*c == '}') {
+		depth--;
+	    }
 	}
     }
     if (*c != '}' || c[1] == '\0' || isspace((unsigned char) c[1])) {
@@ -455,11 +487,11 @@ CanonElem(const TclType *et, Tcl_Obj *e, int depth, int flags)
 	return s;
     }
     if (isLabel && own == NULL) {
-	/* {/celsius}1.0 noté : {/celsius@n}1.0 */
+	/* {/celsius}1.0 noté : {/celsius{ }n}1.0 */
 	const char *c = strchr(st, '}');
 
 	Tcl_DStringAppend(&ds, st, c - st);
-	Tcl_DStringAppend(&ds, "@", 1);
+	Tcl_DStringAppend(&ds, "{ }", 3);
 	Tcl_DStringAppend(&ds, Tcl_DStringValue(&nd), Tcl_DStringLength(&nd));
 	Tcl_DStringAppend(&ds, c, TCL_AUTO_LENGTH);
     } else {
@@ -471,7 +503,7 @@ CanonElem(const TclType *et, Tcl_Obj *e, int depth, int flags)
 	    Tcl_DecrRefCount(tt);
 	}
 	if (nn > 0) {
-	    Tcl_DStringAppend(&ds, "@", 1);
+	    Tcl_DStringAppend(&ds, "{ }", 3);
 	    Tcl_DStringAppend(&ds, Tcl_DStringValue(&nd),
 		    Tcl_DStringLength(&nd));
 	}
@@ -620,7 +652,7 @@ TclTypeCanonicObj(Tcl_Interp *interp, Tcl_Obj *val, int flags)
     }
     if (nn > 0) {
 	if (wantT || wantV) {
-	    Tcl_DStringAppend(&ds, "@", 1);
+	    Tcl_DStringAppend(&ds, "{ }", 3);
 	}
 	Tcl_DStringAppend(&ds, Tcl_DStringValue(&nd), Tcl_DStringLength(&nd));
     }
@@ -785,13 +817,22 @@ ParseList(Tcl_Interp *interp, Tcl_Obj *text, int flags, Tcl_Obj **resPtr)
 
     if (!CanonSplitTop(s, len, &pre, &word)) {
 	ERR(interp, "PARSE", "type parse: \"%s\" is not {TYPE}content, "
-		"{TYPE@notes}content or {@notes}content", s);
+		"{TYPE{ }notes}content or {{ }notes}content", s);
 	return TCL_ERROR;
     }
     Tcl_IncrRefCount(pre);
     Tcl_IncrRefCount(word);
     ps = Tcl_GetString(pre);
-    at = strrchr(ps, '@');
+    at = NULL;
+    {
+	Tcl_Size hl, pl = (Tcl_Size) strlen(ps);
+	Tcl_Obj *sn = NULL;
+
+	if (TclAnnotSections(NULL, ps, pl, &hl, &sn) == 1) {
+	    at = ps + hl;		/* {T{ }notes} : la section */
+	}
+	TclDiscard(sn);
+    }
     t = Tcl_NewStringObj(ps, at != NULL ? at - ps : TCL_AUTO_LENGTH);
     if (strcmp(Tcl_GetString(t), "bare") == 0) {
 	Tcl_BounceRefCount(t);
@@ -893,12 +934,6 @@ TclTypeCanonicCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-static int
-HexVal(int c)
-{
-    return (c >= '0' && c <= '9') ? c - '0' : (c >= 'A' && c <= 'F')
-	    ? c - 'A' + 10 : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : -1;
-}
 
 /*
  * v17z : type parse relit les étiquettes que type canonic écrit dans une
@@ -1085,11 +1120,15 @@ ParseElem(Tcl_Interp *interp, TclType *et, Tcl_Obj *ev, int depth,
     if (t[1] == '/') {
 	Tcl_DString ds, in;
 
-	at = (const char *) memchr(t, '@', c - t);
-	if (at == NULL) {
+	Tcl_Size hl;
+	Tcl_Obj *sn = NULL;
+
+	if (TclAnnotSections(NULL, t + 1, c - t - 1, &hl, &sn) != 1) {
 	    return ParseLabels(interp, et, ev, depth, errPtr, flags);
 	}
-	/* {/v@n}x : les notes {@n} d'une valeur {/v}x */
+	TclDiscard(sn);
+	at = t + 1 + hl;
+	/* {/v{ }n}x : les notes {{ }n} d'une valeur {/v}x */
 	Tcl_DStringInit(&ds);
 	Tcl_DStringInit(&in);
 	Tcl_DStringAppend(&ds, "{", 1);
@@ -1235,15 +1274,17 @@ TclTypeParseCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * flags : sans TCL_CANON_TYPE, un type inconnu n'est pas une erreur (le
  * contenu est relu nu).
  */
+#define SECT_RELEASE() \
+    do { if (sectNotes != NULL) { Tcl_DecrRefCount(sectNotes); } } while (0)
 static int
 TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
 	int depth0)
 {
-    Tcl_Size len, i, close = -1, at = -1, nc;
+    Tcl_Size len, i, close = -1, at = -1, nc, tEnd, hl;
     const char *text;
     int depth = 0, rc;
     Tcl_Obj *rest, **cv, *val, *pushed, *res = NULL, *hold = NULL;
-    Tcl_Obj *noteTexts = NULL;
+    Tcl_Obj *noteTexts = NULL, *sectNotes = NULL;
 
     text = Tcl_GetStringFromObj(textObj, &len);
     if (len < 2 || text[0] != '{') {
@@ -1257,12 +1298,23 @@ TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
 	} else if (text[i] == '}' && --depth == 0) {
 	    close = i;
 	    break;
-	} else if (text[i] == '@' && depth == 1) {
-	    at = i;			/* le dernier @ du premier niveau */
 	}
     }
     if (close < 0) {
 	goto bad;
+    }
+    /* 6 décembre : {T{ }notes}contenu (les notes dans une section) */
+    tEnd = close;
+    switch (TclAnnotSections(interp, text + 1, close - 1, &hl, &sectNotes)) {
+    case -1:
+	SECT_RELEASE(); return TCL_ERROR;
+    case 1:
+	tEnd = 1 + hl;
+	if (sectNotes != NULL) {
+	    Tcl_IncrRefCount(sectNotes);
+	    at = tEnd;			/* il y a des notes */
+	}
+	break;
     }
     rest = Tcl_NewStringObj(text + close + 1, len - close - 1);
     Tcl_IncrRefCount(rest);
@@ -1273,9 +1325,9 @@ TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
     val = Tcl_DuplicateObj(cv[0]);	/* le contenu, sans le type */
     Tcl_DecrRefCount(rest);
     pushed = val;
-    if ((at < 0 ? close : at) > 1) {
+    if (tEnd > 1) {
 	/* le type d'abord : il doit exister, et le contenu y entrer */
-	Tcl_Size tl = (at < 0 ? close : at) - 1;
+	Tcl_Size tl = tEnd - 1;
 	Tcl_Obj *typed = NULL, *lv;
 	TclType *ptp = NULL;
 	int perr = 0, pvar = -1;
@@ -1304,14 +1356,14 @@ TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
 	}
 	if (ptp == NULL && (ptp = TclTypeParse(interp, text + 1, tl)) == NULL) {
 	    Tcl_BounceRefCount(val);
-	    return TCL_ERROR;
+	    SECT_RELEASE(); return TCL_ERROR;
 	}
 	if (pvar >= 0 && ptp->fields[pvar].type != NULL) {
 	    lv = ParseLabels(interp, ptp->fields[pvar].type, val, 1, &perr,
 		    flags);
 	    if (perr) {
 		Tcl_BounceRefCount(val);
-		return TCL_ERROR;
+		SECT_RELEASE(); return TCL_ERROR;
 	    }
 	    if (lv != NULL) {
 		Tcl_BounceRefCount(val);
@@ -1320,7 +1372,7 @@ TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
 	    Tcl_IncrRefCount(val);
 	    if (TclTypeComplete(interp, ptp, val, pvar, NULL) != TCL_OK) {
 		Tcl_DecrRefCount(val);
-		return TCL_ERROR;
+		SECT_RELEASE(); return TCL_ERROR;
 	    }
 	    typed = TclNewAnnotated(interp, ptp, pvar, val);
 	    Tcl_DecrRefCount(val);
@@ -1337,7 +1389,7 @@ TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
 	lv = ParseLabels(interp, ptp, val, depth0, &perr, flags);	/* v17z */
 	if (perr) {
 	    Tcl_BounceRefCount(val);
-	    return TCL_ERROR;
+	    SECT_RELEASE(); return TCL_ERROR;
 	}
 	if (lv != NULL) {
 	    Tcl_BounceRefCount(val);
@@ -1359,7 +1411,7 @@ TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
 	Tcl_DecrRefCount(pushed);
 	Tcl_DecrRefCount(val);
 	if (rc != TCL_OK) {
-	    return rc;
+	    SECT_RELEASE(); return rc;
 	}
 	pushed = typed;
 	if (at < 0) {
@@ -1377,7 +1429,7 @@ TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
 
 	if (perr) {
 	    Tcl_BounceRefCount(val);
-	    return TCL_ERROR;
+	    SECT_RELEASE(); return TCL_ERROR;
 	}
 	if (lv != NULL) {
 	    Tcl_BounceRefCount(val);
@@ -1391,73 +1443,17 @@ TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
     }
   notes:
     if (at >= 0) {
-	/* les notes, décodées, empilées dans l'ordre */
-	Tcl_DString nd;
-	const char *p = text + at + 1, *end = text + close;
+	/* les notes de la section, lues en syntaxe de notes */
+	Tcl_Obj *pair[2];
 
-	Tcl_DStringInit(&nd);
 	Tcl_IncrRefCount(pushed);	/* (une référence à nous, v17z) */
-	noteTexts = Tcl_NewListObj(0, NULL);
+	pair[0] = Tcl_NewBooleanObj(1);
+	pair[1] = sectNotes;
+	noteTexts = Tcl_NewListObj(1, NULL);
+	Tcl_ListObjAppendElement(NULL, noteTexts, Tcl_NewListObj(2, pair));
 	Tcl_IncrRefCount(noteTexts);
-	int ndepth = 0, quoted = 0, tree = 0;
-
-	while (p <= end) {
-	    if (p < end && *p == '"') {
-		quoted = !quoted;
-		tree = 1;
-	    } else if (p < end && !quoted && *p == '(') {
-		ndepth++;
-		tree = 1;
-	    } else if (p < end && !quoted && *p == ')' && ndepth > 0) {
-		ndepth--;
-	    }
-	    if (p == end || (*p == ',' && ndepth == 0 && !quoted)) {
-		Tcl_Obj *nt, *np, *pair[2];
-
-		if (Tcl_DStringLength(&nd) == 0) {
-		    Tcl_DStringFree(&nd);
-		    Tcl_DecrRefCount(noteTexts);
-		    Tcl_DecrRefCount(pushed);
-		    if (hold != NULL) {
-			Tcl_DecrRefCount(hold);
-		    }
-		    goto bad;
-		}
-		nt = Tcl_NewStringObj(Tcl_DStringValue(&nd),
-			Tcl_DStringLength(&nd));
-		/* v18k : un morceau écrit avec des groupes ou des guillemets
-		 * est relu en syntaxe de notes (a.(b,c)) ; une virgule n'y
-		 * coupe qu'au niveau 0 */
-		pair[0] = Tcl_NewBooleanObj(tree);
-		pair[1] = nt;
-		Tcl_ListObjAppendElement(NULL, noteTexts,
-			Tcl_NewListObj(2, pair));
-		tree = 0;
-		(void) np;
-		Tcl_DStringSetLength(&nd, 0);
-	    } else if (*p == '%') {
-		int h1 = (p + 2 < end) ? HexVal(p[1]) : -1;
-		int h2 = (h1 >= 0) ? HexVal(p[2]) : -1;
-		char ch;
-
-		if (h2 < 0) {
-		    Tcl_DStringFree(&nd);
-		    Tcl_DecrRefCount(noteTexts);
-		    Tcl_DecrRefCount(pushed);
-		    if (hold != NULL) {
-			Tcl_DecrRefCount(hold);
-		    }
-		    goto bad;
-		}
-		ch = (char) (h1 * 16 + h2);
-		Tcl_DStringAppend(&nd, &ch, 1);
-		p += 2;
-	    } else {
-		Tcl_DStringAppend(&nd, p, 1);
-	    }
-	    p++;
-	}
-	Tcl_DStringFree(&nd);
+	Tcl_DecrRefCount(sectNotes);
+	sectNotes = NULL;
 	/* v18k : les notes du texte sont des données (src=capteur n'est pas
 	 * un type à résoudre) : posées comme note add, jamais en attente */
 	res = TclAnnotAddNotes(interp, pushed, noteTexts);
@@ -1487,8 +1483,11 @@ TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
     return rc;
 
   bad:
+    if (sectNotes != NULL) {
+	Tcl_DecrRefCount(sectNotes);
+    }
     ERR(interp, "PARSE", "type parse: \"%s\" is not {TYPE}content, "
-	    "{TYPE@notes}content or {@notes}content", text);
+	    "{TYPE{ }notes}content or {{ }notes}content", text);
     return TCL_ERROR;
 }
 

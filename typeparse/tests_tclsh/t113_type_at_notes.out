@@ -1,16 +1,23 @@
-set v {int@this}5                int this 5
-deux notes                       {double alpha,zeta 5.0} {{double@alpha,zeta}5.0}
-note encodée                     "a,b"
+set v {int{ }this}5              int this 5
+deux notes                       {double alpha,zeta 5.0} {{double{ }alpha,zeta}5.0}
+note citée                       "a,b"
 note imbriquée (point)           aspect.pente
-aucune note : {int@}             int {} 5
+aucune note : {int{ }}           int {} 5
 list.typednoted                  {int this 5} {double that 2.5}
 list.int : la note suit          a {}
 argument {typednoted}            int this 5
 le cast se fait                  int n 16
-type canonic reçoit le mot       {double@vitesse}5.0
-aller-retour (produit)           {{pt113@a}{1 2}} {pt113 a {1 2}}
-canonique relu                   {{double@a,b}5.0} {{double@a,b}5.0}
+type canonic reçoit le mot       {double{ }vitesse}5.0
+aller-retour (produit)           {{pt113{ }a}{1 2}} {pt113 a {1 2}}
+canonique relu                   {{double{ }a,b}5.0} {{double{ }a,b}5.0}
 note d'instrument {@step}        @step
-type inconnu                     ERREUR unknown type "intt"
+type inconnu                     ERREUR unknown type "intt": {intt{}} names a type (a note is written {{}intt})
 contenu refusé                   ERREUR expected integer but got "abc"
-pas sur un nom de variable       ERREUR local annotation {int@a} cannot declare a variable: a variable name takes a type
+pas sur un nom de variable       ERREUR notes cannot be written on a variable name: a variable name takes a type
+ancienne forme {int@a}           ERREUR annotation "int@a": the form {T@notes} is no longer supported, write {int{ }a}
+section nommée {notes}           int a,b 5
+genre inconnu                    ERREUR unknown kind of metadata "zz" in annotation "int{zz}a": a section is {} (notes) or {notes}
+sur plusieurs lignes             int a=1,b.(c,d=2) 5
+note seule, jamais un type       {} int 5
+un @ dans une note               a@b.c
+notes vides                      int {} 5

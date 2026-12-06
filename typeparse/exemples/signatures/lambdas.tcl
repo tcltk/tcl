@@ -53,7 +53,7 @@ type def kelvin double
 type convert celsius kelvin {{{celsius}c} {expr {$c + 273.15}}}
 set {celsius}t 20
 montre {set k [type cast kelvin $t]}
-montre {set k {kelvin}$t}       ;# v18h : une annotation ne convertit pas
+montre {set k {kelvin{}}$t}     ;# un type explicite ne convertit pas
 
 puts "\n--- dans un espace de noms : les types de la lambda"
 namespace eval geo { type def vec {{double}dx; {double}dy} }

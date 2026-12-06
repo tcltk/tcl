@@ -2564,6 +2564,7 @@ void
 TclTypesInit(Tcl_Interp *interp)
 {
     TypeData *d = (TypeData *) Tcl_Alloc(sizeof(TypeData));
+    TclType *anyT;
     int isNew;
 
     memset(d, 0, sizeof(*d));
@@ -2594,7 +2595,8 @@ TclTypesInit(Tcl_Interp *interp)
 	ix->nominal = 1;
 	ix->under = d->tDouble;
     }
-    Builtin(d, TCLT_STRING, "any")->metaMask = TCL_META_ANY;
+    anyT = Builtin(d, TCLT_STRING, "any");
+    anyT->metaMask = TCL_META_ANY;
     Builtin(d, TCLT_STRING, "bare")->metaMask = TCL_META_BARE;	/* v17e */
     Builtin(d, TCLT_STRING, "typed")->metaMask = TCL_META_TYPED;
     Builtin(d, TCLT_STRING, "noted")->metaMask = TCL_META_NOTED;
@@ -2602,7 +2604,8 @@ TclTypesInit(Tcl_Interp *interp)
     Builtin(d, TCLT_INT, "flag");		/* v16q : option sans valeur, 0/1 */
     d->tList = Builtin(d, TCLT_LIST, "list");
     d->tList->arity = -1;			/* liste extensible */
-    d->tList->elem = d->tString;
+    d->tList->elem = anyT;		/* 6 décembre : {list} reçoit des
+					 * éléments typés ou annotés */
     d->tDict = Builtin(d, TCLT_DICT, "dict");
     d->tDict->key = d->tDict->elem = d->tString;
     d->tVar = Builtin(d, TCLT_VAR, "var");

@@ -43,9 +43,9 @@ défaut peut être un littéral, `[script]` (calculé à chaque construction) ou
 * **Ordre.** Un produit a des champs ordonnés ; il se construit aussi en
   **positionnel** (`set {pt}b Jean 12`, comme l'initialisation d'une struct
   C). Un dict n'a pas de forme positionnelle.
-* **Un seul champ.** Un produit accepte le préfixe `{T/champ}` : 
-  `set {pt}c {pt/nom}Jean` fixe `nom`, les autres champs prennent leur
-  défaut (`Jean 0`). C'est la même écriture que `{Val/i}5` pour une somme.
+* **Un seul champ.** Un produit accepte l'étiquette `{/champ}` :
+  `set {pt}c {/nom}Jean` fixe `nom`, les autres champs prennent leur
+  défaut (`Jean 0`).
 * **Types des champs.** Chaque champ d'un produit a son propre type
   (`{string}nom; {int}age`) ; un `dict(...)` en a un seul pour toutes les
   valeurs (`.string`).
@@ -338,7 +338,6 @@ s'écrivent tous avec la barre `/`, qu'on parle d'une valeur ou d'un type :
 | `{/nom}valeur` | étiquette : la valeur va au champ ou à la variante `nom` du constructeur qui la lit |
 | `P/f` | le type du champ `f` du produit `P` (`type def point/x` → `double`) |
 | `S/v` | la variante `v` de la somme `S` : `{temp/celsius}4`, `type cast temp/fahrenheit $t`, `type get` |
-| `{P/f}valeur` | étiquette qualifiée, vérifiée contre `P` (`set {pt}a {pt/nom}Jean`) |
 | `x is S/v` | dans `expr` : la variable `x` est une valeur de `S`, de variante `v` |
 | `(r = val) is S/v` | (v18c) l'affectation désigne sa variable : `r` reçoit la valeur, puis est testée |
 | `((a,b) = $Z) is T` | (v18d) une affectation par tuple : la valeur affectée est testée |
@@ -629,12 +628,43 @@ son sens : `list($n).f64le` désigne toujours un champ.
     set c "bleu,gras"
     list {style.couleur=$c}5             ;# une note : style.couleur="bleu,gras"
     list {lien.cible=[url $page]}$x      ;# le résultat de la commande
-    set y {int@unite=$u}5                ;# les notes de {T@notes}
+    set y {int{}unite=$u}5               ;# un type, puis ses notes (section)
     list {a,b}5                          ;# écrit dans le source : deux notes, a et b
 
 Une note ne devient jamais un type, même après un `type def` de son nom ; les notes lues dans un
 texte (`type parse`) ou portées par un élément sont des données. Les proto-types de
 `type debug` se posent donc par `note set` (`exemples/mise_au_point/proto_types.tcl`).
+
+**Un préfixe, des sections (6 décembre).** Le sens d'une annotation sur une valeur dépend de
+celui qui la reçoit : le contrat de la variable, les paramètres d'une procédure, son type de
+retour. Un même préfixe porte donc la tête, lue par le receveur, puis des sections ouvertes
+chacune par un groupe d'accolades :
+
+| écriture | sens |
+|---|---|
+| `{/nom}v` | nomme une partie du receveur : un champ, une variante, un paramètre |
+| `{X}v` | lu par le contrat : un type sous un scalaire, un élément typé sous `any`… |
+| `{X{}}v` | X est un type, explicite (validé, jamais converti) |
+| `{{}X}v` | X est une note, jamais lue comme un type |
+| `{T{}couleur=rouge}v` | un type, puis des notes |
+| `{T{notes}a{}b}v` | les sections nommées par leur genre (`{}` vaut `{notes}`) |
+
+Le groupe qui ouvre une section est vide ou blanc (`{}`, `{ }`, un saut de ligne : tous
+équivalents), ou un nom de genre collé à ce qui précède. Seul le genre `notes` existe ; un
+autre nom est réservé (refusé). Dans les notes, les blancs et les sauts de ligne autour des
+`,` `.` `(` `)` `=` sont ignorés, ce qui permet d'écrire sur plusieurs lignes :
+
+    set {commande}c {commande{
+            }client=Dupont,
+             livraison.(ville=Lyon, delai=3)}$donnees
+
+**Sans contrat** (`set x …`, un élément de `list`), `{X}` est une note quand X n'est pas un
+type ; quand X est un type connu, rien ne dit si c'est un type ou une note : l'écriture est
+refusée, `{X{}}` ou `{{}X}` la précisent. `{list}` sans paramètre reçoit des éléments typés ou
+annotés (c'est `list<any>`). Convertir reste `type cast T $v`.
+
+Retirées : `{T@notes}` (écrire `{T{}notes}`), l'étiquette qualifiée `{P/champ}` (écrire
+`{/champ}`) et l'ancienne étiquette `{champ:}`.
 
 **`{list}` et `{dict}`** sont des options des commandes qui consomment une valeur (`foreach`,
 `lmap`, `lassign`, `dict for`, `dict map`) : elles lisent un produit comme une liste ou un
@@ -646,7 +676,7 @@ dictionnaire. Ailleurs : `type cast list $p`.
 `set P(y) $n`, `set LP(1.x) $n`), placée dans un champ à la construction (`set {pt}P $n 2`), lue
 par un chemin (`$P(x)`, `$P(x,y)`, `$P(*)`), une valeur garde ses notes comme dans une liste
 (`lset`, `lappend`). Seules les notes-données suivent : une annotation encore en attente
-(`{point/x}1`, l'étiquette d'un champ) est pour le constructeur. Un élément noté prend
+(`{/x}1`, l'étiquette d'un champ) est pour le constructeur. Un élément noté prend
 l'écriture canonique des nombres (`1.0`) comme les autres.
 
 **Ce qui sort d'une collection typée garde son type.** Le type d'élément est porté une fois par
@@ -673,15 +703,15 @@ tout, à toute profondeur.
 
 | `type canonic …` sur `mm` noté `ok`, valeur 5 | rend |
 |---|---|
-| (rien) | `{mm@ok}5` |
+| (rien) | `{mm{ }ok}5` |
 | `-value` | `5` (la chaîne ordinaire) |
-| `-type` / `-notes` / `-type -notes` | `mm` / `ok` / `mm@ok` (le préfixe seul) |
+| `-type` / `-notes` / `-type -notes` | `mm` / `ok` / `mm{ }ok` (le préfixe seul) |
 | `-type -value` | `{mm}5` (sans `-deep` : les éléments restent nus) |
 | `-list` | `mm ok 5` : type, notes (forme de `note get`), valeur |
 
 Dans une structure, un élément écrit en préfixe ce que la structure ne dit pas : ses notes
-(`{list.mm}{{{@ok}5} 7}`), son propre type sous `any` (`{list.any}{{{mm}3} x}`), les notes d'une
-variante (`{/fahrenheit@q}2.0`) ; un scalaire qui aurait la forme d'un préfixe s'écrit
+(`{list.mm}{{{{ }ok}5} 7}`), son propre type sous `any` (`{list.any}{{{mm}3} x}`), les notes d'une
+variante (`{/fahrenheit{ }q}2.0`) ; un scalaire qui aurait la forme d'un préfixe s'écrit
 `{}texte`. Une liste sans type dont des éléments sont annotés s'écrit `{list}`. Sans `-type`,
 une structure s'écrit `{list}` ou `{dict}`, connus de tous. `type parse` relit tout cela
 exactement (aller-retour vérifié au hasard, t148) ; ses options disent ce que la valeur relue
@@ -696,7 +726,7 @@ inconnu du destinataire, qui décide) :
     lassign [type canonic -list $v] t n val      ;# mm ok,src=capteur 5
     expr {(t, n, val) = [type canonic -list $v]}
     note set $n [type cast $t $val]             ;# la valeur refaite
-    type parse -list {{inconnu@a}5}             ;# inconnu a 5
+    type parse -list {{inconnu{ }a}5}           ;# inconnu a 5
 
 La chaîne d'une valeur typée reste sa valeur nue partout (EIAS) ; le texte canonique est le
 format déclaré des échanges entre deux mondes typés (interpréteurs, threads, fichiers). Côté C :

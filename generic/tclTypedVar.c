@@ -19,6 +19,7 @@
  */
 
 #include "tclTypes.h"
+#include "tclAnnotInt.h"
 
 static void
 Mismatch(Tcl_Interp *interp, const TclType *expected, const TclType *got)
@@ -64,6 +65,9 @@ ImplicitTo(Tcl_Interp *interp, TclType *tp, TclType *at, Tcl_Obj *arg)
  */
 typedef struct {
     int suspended;
+    int declaring;	/* 6 décembre : une déclaration range une valeur
+			 * sur laquelle elle a empilé son type : il est à
+			 * lire (ce n'est pas un rangement sans type) */
 } SettleState;
 static Tcl_ThreadDataKey settleKey;
 
@@ -83,6 +87,16 @@ SettleSuspend(int delta)
 	    sizeof(SettleState));
 
     st->suspended += delta;
+}
+
+static int
+SettleDeclaring(int delta)
+{
+    SettleState *st = (SettleState *) Tcl_GetThreadData(&settleKey,
+	    sizeof(SettleState));
+
+    st->declaring += delta;
+    return st->declaring > 0;
 }
 
 /*
@@ -379,7 +393,9 @@ TclTypedVarPrepareWrite(Tcl_Interp *interp, Var *varPtr,
 	    && !SettleSuspended()) {
 	Tcl_Obj *settled;
 
-	if (TclAnnotSettle(interp, value, contract, 0, &settled) != TCL_OK) {
+	if (TclAnnotSettle(interp, value, contract,
+		(contract == NULL && !SettleDeclaring(0)) ? TCLA_SETTLE_NOTES : 0,
+		&settled) != TCL_OK) {
 	    return TCL_ERROR;
 	}
 	if (settled != value) {
@@ -918,8 +934,12 @@ BuildList(Tcl_Interp *interp, TclType *tp, Tcl_Size n, Tcl_Obj *const a[],
 		&content) != TCL_OK) {
 	    goto done;
 	}
-	if (TclTypeIsAny(tp->elem)) {
-	    /* list.any : l'élément garde son annotation, sans dépliage. */
+	if (TclTypeIsAny(tp->elem)
+		&& !((status == TCLA_TYPED || status == TCLA_RAW)
+		&& at->kind == TCLT_LIST && strcmp(tp->name, "list") == 0)) {
+	    /* list.any : l'élément garde son annotation, sans dépliage.
+	     * (6 décembre : {list} sans paramètre est list<any>, mais une
+	     * liste typée reçue s'y déplie, comme avant.) */
 	    if (TclTypeMetaMask(tp->elem) != TCL_META_ANY) {
 		/* v17e : list.typed, list.bare... : l'élément tel quel, son
 		 * état vérifié */
@@ -1194,17 +1214,8 @@ ForeignFieldTag(Tcl_Interp *interp, TclType *tp, const char *text,
     if (other == NULL || other == tp || other->kind != TCLT_PRODUCT) {
 	return 0;
     }
-    if (TclTypeFieldIndex(other, dot + 1) >= 0) {
-	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
-		"%.*s names a field of %s, not of %s", (int) len, text,
-		other->name, tp->name));
-    } else {
-	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
-		"%.*s: %s has no field \"%s\", and the value being built is a %s",
-		(int) len, text, other->name, dot + 1, tp->name));
-    }
-    Tcl_SetErrorCode(interp, "TCL", "TYPE", "FIELD", (char *) NULL);
-    return 1;
+    TclAnnotLegacyQualifiedError(interp, text, len, dot - text);
+    return 1;			/* 6 décembre : {P/f} retirée */
 }
 
 static int
@@ -1213,7 +1224,7 @@ ProductFieldTag(Tcl_Interp *interp, TclType *tp, Tcl_Obj *arg,
 {
     Tcl_Obj *content, *raw = NULL;
     const char *text, *dot, *p;
-    Tcl_Size len, idx;
+    Tcl_Size len;
     TclType *named;
 
     if (TclAnnotInfo(arg, &content, NULL, NULL, &raw) != 2 || raw == NULL) {
@@ -1241,16 +1252,12 @@ ProductFieldTag(Tcl_Interp *interp, TclType *tp, Tcl_Obj *arg,
     if (named != tp) {
 	return ForeignFieldTag(interp, tp, text, len) ? -1 : 0;
     }
-    idx = TclTypeFieldIndex(tp, dot + 1);
-    if (idx < 0) {
-	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
-		"unknown field \"%s\" in %s", dot + 1, tp->name));
-	Tcl_SetErrorCode(interp, "TCL", "TYPE", "FIELD", (char *) NULL);
-	return -1;
-    }
-    *idxPtr = idx;
-    *valuePtr = content;
-    return 1;
+    /* 6 décembre : {P/f} retirée ; {/f} nomme le champ */
+    (void) valuePtr;
+    (void) idxPtr;
+    (void) content;
+    TclAnnotLegacyQualifiedError(interp, text, len, dot - text);
+    return -1;
 }
 
 /*
@@ -1855,6 +1862,27 @@ TclSetAnnotatedCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     TclType *sumTp = NULL;		/* v16o : set {S/v}x {/f}a {/g}b */
     int sumVar = -1;
 
+    if (TclIsAnnotated(objv[1])) {
+	/* 6 décembre : {T{ }notes}x : des notes sur un nom de variable n'ont
+	 * pas de sens (le nom prend un type) */
+	Tcl_Obj *all = TclAnnotPendingOfEx(objv[1], 0, 1);
+	Tcl_Obj *pd = TclAnnotPending(objv[1]);
+	Tcl_Size na = 0, npd = 0;
+
+	Tcl_IncrRefCount(all);
+	Tcl_IncrRefCount(pd);
+	Tcl_ListObjLength(NULL, all, &na);
+	Tcl_ListObjLength(NULL, pd, &npd);
+	Tcl_DecrRefCount(all);
+	Tcl_DecrRefCount(pd);
+	if (na > npd) {
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj("notes cannot be "
+		    "written on a variable name: a variable name takes a type",
+		    -1));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "NAMENOTES", (char *) NULL);
+	    return TCL_ERROR;
+	}
+    }
     if (TclAnnotResolve(interp, objv[1], NULL, &status, &tp, &avar, &nameObj)
 	    != TCL_OK) {
 	return TCL_ERROR;
@@ -2287,7 +2315,11 @@ TclSetAnnotatedCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 			Tcl_GetString(tagNames[i]))].type;
 	    }
 	    if (TclAnnotSettle(interp, fieldTags ? tagVals[i] : objv[2 + i],
-		    ctx, 0, &one) != TCL_OK) {
+		    ctx, (!(nargs > 1 && tp->kind == TCLT_LIST)
+		    && (ctx == NULL || TclTypeIsPlainString(ctx)))
+		    ? TCLA_SETTLE_NOTES : 0, &one) != TCL_OK) {
+		/* 6 décembre : {list} sans paramètre reçoit des éléments
+		 * typés ou annotés (comme list.any) */
 		nargs = i;		/* libérer seulement les précédents */
 		goto done;
 	    }
@@ -2642,8 +2674,10 @@ TclTypedVarDeclareVar(Tcl_Interp *interp, Var *varPtr, Var *arrayPtr,
 	return typed;
     }
     /* la variable est déjà trouvée : pas de seconde recherche par nom */
+    (void) SettleDeclaring(1);
     res = TclPtrSetVar(interp, (Tcl_Var) varPtr, (Tcl_Var) arrayPtr, nameObj,
 	    NULL, typed, TCL_LEAVE_ERR_MSG);
+    (void) SettleDeclaring(-1);
     if (res == NULL) {
 	if (hadBit) {
 	    /* la variable a pu disparaître pendant l'échec (créée par la

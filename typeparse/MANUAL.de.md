@@ -42,10 +42,9 @@ Vorgabe kann ein Literal, `[script]` (bei jedem Aufbau berechnet) oder
 * **Reihenfolge.** Ein Produkt hat geordnete Felder; es lässt sich auch
   **positionell** aufbauen (`set {pt}b Jean 12`, wie die Initialisierung
   eines C-struct). Ein Dict hat keine positionelle Form.
-* **Ein einzelnes Feld.** Ein Produkt akzeptiert das Präfix `{T/feld}`:
-  `set {pt}c {pt/nom}Jean` setzt `nom`, die anderen Felder erhalten ihre
-  Vorgabe (`Jean 0`). Das ist dieselbe Schreibweise wie `{Val/i}5` für eine
-  Summe.
+* **Ein einzelnes Feld.** Ein Produkt akzeptiert die Feldmarke `{/feld}`:
+  `set {pt}c {/nom}Jean` setzt `nom`, die anderen Felder erhalten ihre
+  Vorgabe (`Jean 0`).
 * **Feldtypen.** Jedes Feld eines Produkts hat seinen eigenen Typ
   (`{string}nom; {int}age`); ein `dict(...)` hat einen einzigen für alle
   Werte (`.string`).

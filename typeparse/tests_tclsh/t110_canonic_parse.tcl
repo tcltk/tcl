@@ -54,7 +54,7 @@ t "-type -notes"              {type canonic -type -notes {vitesse}[type cast dou
 t "-type -notes sans note"    {type canonic -type -notes [type cast pt110 {1 2}]}
 t "-notes (v18k)"             {type canonic -notes {vitesse}[type cast double 5]}
 t "-notes sans note (v18k)"   {type canonic -notes [type cast pt110 {1 2}]}
-t "note encodée"              {set c [type canonic [type parse {{@a%2Cb}x}]]; list $c [note get [type parse $c]]}
+t "note citée"                {set c [type canonic [type parse {{{ }"a,b"}x}]]; list $c [note get [type parse $c]]}
 t "élément noté normalisé"    {type canonic [type cast list.double [list {vitesse}5 6]]}
 
 puts "== refus"
@@ -64,6 +64,6 @@ t "sans contenu"              {type parse {{int}}}
 t "deux mots"                 {type parse {{int}x y}}
 t "type inconnu"              {type parse {{intt}5}}
 t "contenu refusé"            {type parse {{int}abc}}
-t "note vide"                 {type parse {{int@a,,b}5}}
-t "encodage incomplet"        {type parse {{int@%4}5}}
+t "note vide"                 {type parse {{int{ }a,,b}5}}
+t "genre inconnu"             {type parse {{int{zz}a}5}}
 t "arguments"                 {type canonic}

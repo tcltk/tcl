@@ -15,4 +15,4 @@ trace : {7.0 8.0} point A
 qualifié : {1.0 1.0} point compilé 0
 global : 2.0 2.0 point
 boucle : {2.0 1.0} point
-type inconnu : 1 unknown type "inconnu": an annotation on a value received by a constructor must be a known type
+type inconnu : 0 1

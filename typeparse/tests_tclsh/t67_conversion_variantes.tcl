@@ -13,7 +13,7 @@ t "t(fahrenheit)"         {list $t(fahrenheit) [type get $t(fahrenheit)]}
 t "t(celsius)"            {set t(celsius)}
 t "cast"                  {set u [type cast temp/fahrenheit $t]; list $u [type get $u]}
 t "cast retour"           {set w [type cast temp/celsius $u]; list $w [type get $w]}
-t "cast même variante"    {set w {temp/celsius}$t; list $w [type get $w]}
+t "cast même variante"    {set w {temp/celsius{}}$t; list $w [type get $w]}
 t "type cast"             {set u [type cast temp/fahrenheit $t]; list $u [type get $u]}
 t "t inchangé"            {list $t [type get $t]}
 t "écrire changer"        {set {temp}x {/celsius}10; set x {temp/fahrenheit}50; list $x [type get $x]}

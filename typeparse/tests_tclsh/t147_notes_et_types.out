@@ -9,19 +9,19 @@ constructeur nom/valeur              {} src=capteur
 écriture d'un champ                  {1 5} src=capteur {}
 lecture multiple P(x,y)              ok src=capteur
 lecture P(*)                         ok {}
-étiquette qualifiée, pas une note    {1.0 2.0} {}
+étiquette qualifiée, pas une note    ERREUR annotation "point/x": the qualified label {P/field} is no longer supported, write {/x}
 dans un proc                         ok src=capteur
 == écriture canonique des éléments notés
 list.double                          {1.0 2.0} a
 list.int                             {16 2} a
 point                                {1.0 3.0} a b
 == type parse : les notes sont des données
-{mm@src=capteur}                     1500 mm src=capteur
-{mm@ok,src%3Dcapteur}                mm ok,src=capteur
-{@src%3Dcapteur} (sans type)         {} src=capteur
-arbre {mm@a.b,c}                     a.(b,c)
-aller-retour canonic                 {{mm@ok}1500} ok {{mm@ok}1500}
-aller-retour, valeur avec virgule    {{@%22a%2Cb%22}x} {"a,b"}
+{mm{ }src=capteur}                   1500 mm src=capteur
+{mm{ }ok,src=capteur}                mm ok,src=capteur
+{{ }src=capteur} (sans type)         {} src=capteur
+arbre {mm{ }a.(b,c)}                 a.(b,c)
+aller-retour canonic                 {{mm{ }ok}1500} ok {{mm{ }ok}1500}
+aller-retour, valeur avec virgule    {{{ }"a,b"}x} {"a,b"}
 == conversions du noyau : le type et les notes restent (annotlost)
 global                               23 commandes, rien de perdu
 dans un proc                         23 commandes, rien de perdu

@@ -35,7 +35,7 @@ t "champ inconnu"                    {type def point/z}
 t "pas un produit"                   {type def int/z}
 t "ancien S.v refusé"                {type cast temp.celsius 4}
 t "ancien P.f refusé"                {type def point.x}
-t "étiquette qualifiée {point/x}"    {set {point}q {point/x}1 {point/y}2; set q}
+t "étiquette qualifiée (retirée)"    {set {point}q {point/x}1 {point/y}2; set q}
 
 puts "== expr is"
 set {temp}tc {/celsius}4

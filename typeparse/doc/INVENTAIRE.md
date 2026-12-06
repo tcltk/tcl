@@ -283,6 +283,57 @@ delete/has/get/dict/merge`, `annotate`, `annotated`) restent fonctionnelles et s
 sur cette API. `tclAnnotatedApi.h` (aujourd'hui centré sur le type) se scinde : cette API en
 TIP 1, `Tcl_AnnotatedGetType`/`Create`/`Cells` en TIP 2 et 3.
 
+### Les annotations sur les valeurs reçues (6 décembre, matin)
+
+Constat du relevé (tests et exemples) : on avait cherché une règle générale pour tous les
+`set`, d'où des syntaxes qui disent elles-mêmes ce qu'elles sont (`{champ:}`, `{/v}`,
+`{P/f}`, `{T@notes}`). Le sens d'une annotation sur une valeur dépend en fait du
+**receveur** : contrat de la variable, paramètres d'une proc (un produit), type de retour,
+constructeur. Décidé :
+
+- **`{/nom}`** nomme une partie du receveur (champ, variante, paramètre) ; le `/` est gardé
+  pour son côté visuel.
+- **`{X}`** est interprété par le contrat du receveur : nominal converti ou vérifié sous un
+  scalaire, élément typé sous `any`, confirmation sous une liste de produits ; un nom
+  inconnu est une note.
+- **Sans contrat**, `{X}` est toujours une note, même quand X est un nom de type (fin du
+  « cast » par `set`). À surveiller.
+- **`{list}`** sans paramètre est `list<any>` : ses éléments peuvent être typés ou annotés.
+- **Sections.** Un préfixe est une tête lue par le receveur, suivie de sections ouvertes
+  chacune par un groupe d'accolades au premier niveau : `{T{ }couleur=rouge}`,
+  `{T{notes}couleur=rouge{genre}…}`. Un groupe blanc (`{}`, `{ }`, `{\n}`, `{\r\n}`…)
+  ouvre les notes ; un nom ouvre la section de ce genre (aujourd'hui seulement `notes` ;
+  un nom inconnu est refusé). `{{ }mm}` est une note sûre, jamais lue comme un type.
+  Pas de collision : dans un type, une accolade après un opérande est une erreur ; dans
+  les notes, les accolades ne servent pas (on cite par guillemets). Écartées :
+  `{{int}color=red}` et `{{color=red}int}` (déjà des champs de produit), `{color=red{int}}`
+  (ordre inversé, frontière invisible quand il n'y a qu'une partie).
+- **Blancs dans les notes** : espaces, tabulations, sauts de ligne sont ignorés autour des
+  jetons hors guillemets (ils étaient toujours une erreur). Forme canonique sur une ligne.
+- **Retirés** : `{T@notes}`, `{P/f}` sur les valeurs, `{f:}`.
+- **Genres de métadonnées (plus tard, TIP 1).** Un genre diffère des notes par qui le lit,
+  sa durée de vie, son effet, sa grammaire ou ce qu'il devient quand la valeur est
+  modifiée. Pistes : `repr` (TIP 3), `opt` (options de mot), `trace` (la note
+  d'instrument `{@nom}`), genres d'extension (`geo`, `tk`…). Rangement : la forêt, les
+  genres en racines. Registre `Tcl_RegisterAnnotationKind` ; unifier avec la sorte
+  option/note de l'API.
+- **Sans contrat, l'ambiguïté est refusée (midi).** `{X}` avec X type connu : erreur
+  « ambiguous: write {X{}} for the type, {{}X} for a note ». `{X{}}` : un type explicite
+  (validé, jamais converti ; posé à la lecture du mot pour `{X{}}$v`, au rangement pour un
+  littéral) ; un X inconnu y est une erreur. Un texte qui n'est pas un type mais se lit en
+  notes (`{b=1}x`) est une note. Piste notée : le genre `to`, `{fahrenheit{to}celsius}$T`
+  = `type cast celsius {fahrenheit{}}$T` (premier candidat du registre des genres).
+
+**Fait (6 décembre, après-midi).** `TclAnnotSections` (`tclAnnotNotes.c`) coupe un préfixe ;
+les mots annotés (littéraux par `TclNewRawAnnotation`, substitués par `TclAnnotateValue`)
+posent les notes en données et gardent la tête en attente ; un littéral à sections porte la
+marque des données (type explicite). `type canonic`/`type parse` écrivent et lisent
+`{T{ }notes}` (plus de `%XX` : une note qui ne se relit pas est citée). Messages pour les
+formes retirées. `list` = `list<any>` (une liste typée reçue s'y déplie). Tests : 18 sorties
+réécrites (t110, t111, t113, t139, t143, t146, t147, t148, t18, t24, t25, t45, t47, t49, t55,
+t65, t82, t92, t93), scripts passés à la forme nouvelle ; exemple `signatures/lambdas.tcl`.
+Aucun fichier du noyau touché.
+
 ## 8. Ordre du découpage
 
 Fait (5 décembre, après-midi) : `tclAnnotNotes.c` (1 133 lignes : v18h et v18i) sort de

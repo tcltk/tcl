@@ -12,12 +12,12 @@ N8    ok: Shape/circle
 V1    ok: 
 V2    ok: mm
 V3    ERREUR: expected floating-point number but got "abc"
-V4    ERREUR: unknown type "zz": an annotation on a value received by a constructor must be a known type
+V4    ok: @zz
 V5    ok: {} 5
 V6    ok: {} abc
-V7    ERREUR: unknown type "hello": an annotation on a value received by a constructor must be a known type
-V8    ERREUR: unknown type "circle": an annotation on a value received by a constructor must be a known type
-V9    ERREUR: unknown type "mm9": an annotation on a value received by a constructor must be a known type
+V7    ok: mm@hello
+V8    ok: @circle
+V9    ok: @mm9 @mm9,stop px@mm9,stop
 V10   ok: @mm10
 V11   ok: @dist11,mm11
 V11b  ok: @mm,px,stop
@@ -25,7 +25,7 @@ V12   ok: @px,qq
 V12b  ok: 100
 V13   ERREUR: type mismatch: the value is mm, the annotation says px (an annotation does not convert: use type cast px)
 -- côté valeur, variable typée : le contrat
-C1    ERREUR: unknown type "zzpx": an annotation on a value received by a constructor must be a known type
+C1    ok: int@zzpx
 C2    ok: int
 C3    ok: int
 C4    ok: double
@@ -35,7 +35,7 @@ C7    ERREUR: type mismatch: expected dist but got mm (use an explicit cast)
 C8    ERREUR: type mismatch: expected mm but got px (use an explicit cast)
 C9    ERREUR: type mismatch: expected mm but got double (use an explicit cast)
 C10   ok: mm
-C11   ERREUR: unknown type "zz": an annotation on a value received by a constructor must be a known type
+C11   ok: mm@zz
 C12   ERREUR: type mismatch: expected mm but got px (use an explicit cast)
 C13   ok: Shape/circle
 C14   ERREUR: type mismatch: expected int(u,8) but got int (use an explicit cast)
@@ -54,7 +54,7 @@ H4b   ok: @mm
 H5    ok: mm@zz
 H6    ok: @mm
 H7    ok: mm
-H8    ERREUR: unknown type "zz": an annotation on a value received by a constructor must be a known type
+H8    ok: 6
 -- l'annotation vide {}
 E-nu  ok: nom= libre= typée=mm hors=
 E-mm@ ok: nom= libre= typée=mm hors=

@@ -37,10 +37,10 @@ t "tout"                    {set r [type parse $c]; list [type get [lindex $r 0]
 t "-value"                  {type parse -value $c}
 t "-type (sans notes)"      {type canonic [type parse -type $c]}
 t "-notes (sans types)"     {set r [type parse -notes $c]; list [type get $r] [type get [lindex $r 0]] [note get [lindex $r 3]]}
-t "type inconnu"            {type parse {{inconnu@a}{{{@b}1} 2}}}
-t "type inconnu, -value"    {type parse -value {{inconnu@a}5}}
-t "type inconnu, -notes"    {set r [type parse -notes {{inconnu@a}5}]; list $r [note get $r]}
-t "rien n'est exécuté"      {proc boom {} {error BOOM}; note get [type parse {{@a=[boom],b=$tcl_version}x}]}
+t "type inconnu"            {type parse {{inconnu{ }a}{{{{ }b}1} 2}}}
+t "type inconnu, -value"    {type parse -value {{inconnu{ }a}5}}
+t "type inconnu, -notes"    {set r [type parse -notes {{inconnu{ }a}5}]; list $r [note get $r]}
+t "rien n'est exécuté"      {proc boom {} {error BOOM}; note get [type parse {{{ }a=[boom],b=$tcl_version}x}]}
 
 puts "== -list : {type notes valeur}"
 set on [note set {src=capteur,ok} [type cast mm 5]]
@@ -53,7 +53,7 @@ t "-list -type -value"      {type canonic -list -type -value $M}
 t "-list valeur nue"        {type canonic -list x}
 t "-list variante"          {type canonic -list [type cast temp/fahrenheit 3]}
 t "parse -list"             {type parse -list [type canonic $on]}
-t "parse -list, type inconnu" {type parse -list {{inconnu@a,b%3D1}5}}
+t "parse -list, type inconnu" {type parse -list {{inconnu{ }a,b=1}5}}
 t "parse -list -deep"       {type parse -list -deep [type canonic $M]}
 t "parse -list nue"         {type parse -list {{bare}x}}
 t "parse -list, pas canonique" {type parse -list zz}
@@ -70,7 +70,7 @@ proc scal {} {
 	0 {return [note? [type cast mm [tire 100]]]}
 	1 {return [note? [type cast temp/celsius [tire 50]]]}
 	2 {return [note? [type cast pt [list [tire 9] [tire 9]]]]}
-	3 {return [note? [lindex {a {b c} {{x}y} {} {{@q}r}} [tire 5]]]}
+	3 {return [note? [lindex {a {b c} {{x}y} {} {{{ }q}r}} [tire 5]]]}
 	4 {return [note? [type cast double [tire 9]]]}
     }
 }

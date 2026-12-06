@@ -41,9 +41,9 @@ construcción) o `$variable`. En un producto, el antiguo `=` sigue aceptado.
 * **Orden.** Un producto tiene campos ordenados; también se construye de
   forma **posicional** (`set {pt}b Jean 12`, como la inicialización de un
   struct de C). Un dict no tiene forma posicional.
-* **Un solo campo.** Un producto acepta el prefijo `{T/campo}`:
-  `set {pt}c {pt/nom}Jean` fija `nom`, los demás campos toman su valor por
-  defecto (`Jean 0`). Es la misma escritura que `{Val/i}5` para una suma.
+* **Un solo campo.** Un producto acepta la etiqueta `{/campo}`:
+  `set {pt}c {/nom}Jean` fija `nom`, los demás campos toman su valor por
+  defecto (`Jean 0`).
 * **Tipos de los campos.** Cada campo de un producto tiene su propio tipo
   (`{string}nom; {int}age`); un `dict(...)` tiene uno solo para todos los
   valores (`.string`).

@@ -45,21 +45,21 @@ puts "-- côté valeur, variable libre : set y {A}\$x"
 # V8, V9 : erreur) ; sur une valeur typée, il vérifie sans convertir (V13,
 # K1, K2, K5, F9 : type cast). Une note se pose par note set.
 T V1  {set y 5; show $y}
-T V2  {set x 5; set y {mm}$x; show $y}
-T V3  {set x abc; set y {mm}$x}
+T V2  {set x 5; set y {mm{}}$x; show $y}
+T V3  {set x abc; set y {mm{}}$x}
 T V4  {set x 5; set y {zz}$x; show $y}
 T V5  {set x 5; set y [lindex [list {-v}$x] 0]; list [show $y] $y}
 T V6  {set {mm}x 5; set y {}$x; list [show $y] [set y abc]}
 T V7  {set {mm}x 5; set h {hello}$x; set y $h; show $y}
 T V8  {set x 3.0; set y {circle}$x; show $y}
-T V9  {set x {mm9}10; set y {stop}$x; set z {px}$y; list [show $x] [show $y] [show $z]}
+T V9  {set x {mm9}10; set y {stop}$x; set z {px{}}$y; list [show $x] [show $y] [show $z]}
 type def mm9 double
 T V10 {set x [list {mm10}1]; type def mm10 double; set w [lindex $x 0]; show $w}
 T V11 {set x [list {dist11}[id {mm11}2.5]]; type def mm11 double; type def dist11 mm11; set y [lindex $x 0]; show $y}
 T V11b {set x [list {stop}[id {px}[id {mm}5]]]; set y [lindex $x 0]; show $y}
 T V12 {set x [list {px}[id {qq}100]]; type def qq double; set v [lindex $x 0]; show $v}
 T V12b {set x [list {qq2}[id {px}100]]; type def qq2 double; set v [lindex $x 0]}
-T V13 {set {mm}x 10.5; set z {px}$x; list [show $z] $z}
+T V13 {set {mm}x 10.5; set z {px{}}$x; list [show $z] $z}
 
 puts "-- côté valeur, variable typée : le contrat"
 T C1  {set {int}Position {zzpx}100; show $Position}
@@ -78,12 +78,12 @@ T C13 {set x 3.0; set {Shape}y {/circle}$x; show $y}
 T C14 {set {int(u,8)}w 5; set {int}n 7; set w $n}
 
 puts "-- casts"
-T K1  {set {mm}m 5.5; set y {kg}$m; list [show $y] $y}
-T K2  {set {mm}m 5.5; set y {int}$m; list [show $y] $y}
-T K3  {set x 70000; set y {port}$x}
+T K1  {set {mm}m 5.5; set y {kg{}}$m; list [show $y] $y}
+T K2  {set {mm}m 5.5; set y {int{}}$m; list [show $y] $y}
+T K3  {set x 70000; set y {port{}}$x}
 T K4  {set x {a b}; set {list.int}y {mm}$x}
 type convert px mm {x {expr {$x * 0.2645}}}
-T K5  {set {px}p 100; set y {mm}$p; list [show $y] $y}
+T K5  {set {px}p 100; set y {mm{}}$p; list [show $y] $y}
 
 puts "-- hors constructeur"
 # show est une proc : sa liaison d'argument est un constructeur. Hors
@@ -142,10 +142,10 @@ type def couple  {grandeur(M.L2.T-2)}
 type def energie {grandeur(M.L2.T-2)}
 T F2  {set {mmF}a 1500; list [show $a] $a [expr {$a * 2}]}
 T F3  {set {mmF}a 1500; set {m}b 1; set b $a}
-T F4  {set {mmF}a 1500; set c {kgF}$a}
+T F4  {set {mmF}a 1500; set c {kgF{}}$a}
 T F5  {set {couple}t 3; set {energie}u $t}
 T F6  {set {mmF}a 1500; set {double}d $a; show $d}
 T F7  {set {grandeur(L)}x 1; set {grandeur(L,1.0,0.0)}y 2; set x $y; show $x}
 T F8  {type alias {ga({string}u)} double}
 type convert mmF m {x {expr {$x / 1000.}}}
-T F9  {set {mmF}a 1500; set z {m}$a; list [show $z] $z}
+T F9  {set {mmF}a 1500; set z {m{}}$a; list [show $z] $z}

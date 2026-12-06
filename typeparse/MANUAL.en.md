@@ -40,9 +40,9 @@ can be a literal, `[script]` (evaluated at each construction) or
 * **Order.** A product has ordered fields; it can also be built
   **positionally** (`set {pt}b Jean 12`, like initializing a C struct). A
   dict has no positional form.
-* **A single field.** A product accepts the `{T/field}` prefix:
-  `set {pt}c {pt/nom}Jean` sets `nom`, the other fields take their default
-  (`Jean 0`). It is the same notation as `{Val/i}5` for a sum.
+* **A single field.** A product accepts the `{/field}` label:
+  `set {pt}c {/nom}Jean` sets `nom`, the other fields take their default
+  (`Jean 0`).
 * **Field types.** Each field of a product has its own type
   (`{string}nom; {int}age`); a `dict(...)` has a single one for all its
   values (`.string`).

@@ -7,7 +7,7 @@ toute valeur est une chaîne        string {}
 règle : refus                      ERREUR type mismatch: the value is mm, the annotation says m (an annotation does not convert: use type cast m)
 nominal sans lien : refus          ERREUR type mismatch: the value is mm, the annotation says kg (an annotation does not convert: use type cast kg)
 troncature : refus                 ERREUR type mismatch: the value is double, the annotation says int (an annotation does not convert: use type cast int)
-nom inconnu : refus                ERREUR unknown type "zz": an annotation on a value received by a constructor must be a known type
+nom inconnu : refus                ERREUR unknown type "zz": {zz{}} names a type (a note is written {{}zz})
 la conversion : type cast          m {}
 argument typé, même règle          ERREUR argument "x": type mismatch: the value is mm, the annotation says m (an annotation does not convert: use type cast m)
 retour typé, même règle            ERREUR return value {m}: type mismatch: the value is mm, the annotation says m (an annotation does not convert: use type cast m)
@@ -29,7 +29,7 @@ paramètre typé : constructeur      cote
 == annotate, annotated
 annotate T $v = {T}$v              mm {}
 annotate dans list : une note      {} mm
-annotate, nom inconnu              ERREUR unknown type "zz": an annotation on a value received by a constructor must be a known type
+annotate, nom inconnu              1
 annotate {} : retirer le type      {} {}
 annotate list(2).int               list(2)<int>
 le premier set reçoit              ERREUR local annotation {/cote} cannot be stored by "set": it only applies between a caller and the command it calls

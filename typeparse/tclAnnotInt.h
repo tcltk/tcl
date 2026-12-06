@@ -247,6 +247,11 @@ MODULE_SCOPE Tcl_Obj *
 TclAnnotNotesParse(Tcl_Interp *interp, Tcl_Obj *textObj);
 MODULE_SCOPE Tcl_Obj *
 TclAnnotNoteLeafText(Tcl_Obj *leaf);
+MODULE_SCOPE Tcl_Size	TclAnnotLegacyAt(const char *text, Tcl_Size len);
+MODULE_SCOPE void	TclAnnotLegacyQualifiedError(Tcl_Interp *interp,
+			    const char *text, Tcl_Size len, Tcl_Size slash);
+MODULE_SCOPE void	TclAnnotLegacyAtError(Tcl_Interp *interp, const char *text,
+			    Tcl_Size len, Tcl_Size at);
 MODULE_SCOPE int
 TclAnnotatePublicObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_Obj *const objv[]);

@@ -68,7 +68,7 @@ set {Celsius}c 10
 foreach s {
     {VeutEntier 2.5} {VeutEntier $d} {VeutEntier {int}$d}
     {VeutEntier [type cast int $d]} {VeutF $c} {VeutF {Fahrenheit}$c}
-    {set {Fahrenheit}f $c} {set f {Fahrenheit}$c}
+    {set {Fahrenheit}f $c} {set f {Fahrenheit{}}$c}
 } {
     puts [format "%-32s %s" $s [expr {[catch $s v] ? "ERREUR $v" : $v}]]
 }

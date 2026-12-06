@@ -30,12 +30,12 @@ t "list.int"                        {set {list.int}L [note set a 0x10] 2; list $
 t "point"                           {set {point}q [note set a 1] 2; set q(y) [note set b 3]; list $q [note get $q(x)] [note get $q(y)]}
 
 puts "== type parse : les notes sont des données"
-t "{mm@src=capteur}"                {set v [type parse {{mm@src=capteur}1500}]; list $v [type get $v] [note get $v]}
-t "{mm@ok,src%3Dcapteur}"           {set v [type parse {{mm@ok,src%3Dcapteur}1500}]; list [type get $v] [note get $v]}
-t "{@src%3Dcapteur} (sans type)"    {set v [type parse {{@src%3Dcapteur}x}]; list [type get $v] [note get $v]}
-t "arbre {mm@a.b,c}"                {note get [type parse {{mm@a.(b,c)}1}]}
+t "{mm{ }src=capteur}"              {set v [type parse {{mm{ }src=capteur}1500}]; list $v [type get $v] [note get $v]}
+t "{mm{ }ok,src=capteur}"           {set v [type parse {{mm{ }ok,src=capteur}1500}]; list [type get $v] [note get $v]}
+t "{{ }src=capteur} (sans type)"    {set v [type parse {{{ }src=capteur}x}]; list [type get $v] [note get $v]}
+t "arbre {mm{ }a.(b,c)}"            {note get [type parse {{mm{ }a.(b,c)}1}]}
 t "aller-retour canonic"            {set c [type canonic $o]; list $c [note get [type parse $c]] [type canonic [type parse $c]]}
-t "aller-retour, valeur avec virgule" {set c [type canonic [type parse {{@%22a%2Cb%22}x}]]; list $c [note get [type parse $c]]}
+t "aller-retour, valeur avec virgule" {set c [type canonic [type parse {{{ }"a,b"}x}]]; list $c [note get [type parse $c]]}
 
 puts "== conversions du noyau : le type et les notes restent (annotlost)"
 ::tcl::unsupported::annotlost on

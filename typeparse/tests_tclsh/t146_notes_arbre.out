@@ -30,7 +30,7 @@ variable absente               ERREUR can't read "nulle": no such variable
 script en erreur               ERREUR boum
 portée de l'auteur             k=local
 vers un paramètre non typé     bleu,gras
-{T@notes}                      int bleu,gras
+{T{ }notes}                    int bleu,gras
 un champ dépendant intact      1 2
 $ cité : littéral              $c
 relayé sans resubstituer       $c

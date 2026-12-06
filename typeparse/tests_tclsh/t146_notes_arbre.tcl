@@ -50,7 +50,7 @@ t "variable absente"             {list {k=$nulle}5}
 t "script en erreur"             {list {k=[error boum]}5}
 t "portée de l'auteur"           {apply {{} {set c local; note get [lindex [list {k=$c}5] 0]}}}
 t "vers un paramètre non typé"   {apply {{v} {note get $v k}} {k=$c}5}
-t "{T@notes}"                    {set y {int@unite=$c}5; list [type get $y] [note get $y unite]}
+t "{T{ }notes}"                  {set y {int{ }unite=$c}5; list [type get $y] [note get $y unite]}
 t "un champ dépendant intact"    {type def P146 {{int}n; {list($n).int}v}; set {P146}p 2 {1 2}; set p(v)}
 t "\$ cité : littéral"            {note get [note set {a="$c"} 1] a}
 t "relayé sans resubstituer"     {set v [note set {a="$c"} 1]; note get [lindex [list [annotated $v]] 0] a}

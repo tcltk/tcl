@@ -21,22 +21,22 @@ littéral                       {{opt110}none} ≡
 union : lue du contenu         {{num110}31} ≡
 list.num110                    {{list.num110}{1 2.0 16}} ≡
 == notes
-une note                       {{double@vitesse}5.0} ≡
-un ensemble trié               {double@alpha,zeta}5.0
-seulement notée                {{@vitesse}5} ≡
--type -notes                   double@vitesse
+une note                       {{double{ }vitesse}5.0} ≡
+un ensemble trié               {double{ }alpha,zeta}5.0
+seulement notée                {{{ }vitesse}5} ≡
+-type -notes                   double{ }vitesse
 -type -notes sans note         pt110
 -notes (v18k)                  vitesse
 -notes sans note (v18k)        
-note encodée                   {{@%22a%2Cb%22}x} {"a,b"}
-élément noté normalisé         {list.double}{{{@vitesse}5.0} 6.0}
+note citée                     {{{ }"a,b"}x} {"a,b"}
+élément noté normalisé         {list.double}{{{{ }vitesse}5.0} 6.0}
 == refus
 valeur nue                     {bare}5
-pas d'accolade                 ERREUR type parse: "5" is not {TYPE}content, {TYPE@notes}content or {@notes}content
-sans contenu                   ERREUR type parse: "{int}" is not {TYPE}content, {TYPE@notes}content or {@notes}content
-deux mots                      ERREUR type parse: "{int}x y" is not {TYPE}content, {TYPE@notes}content or {@notes}content
+pas d'accolade                 ERREUR type parse: "5" is not {TYPE}content, {TYPE{ }notes}content or {{ }notes}content
+sans contenu                   ERREUR type parse: "{int}" is not {TYPE}content, {TYPE{ }notes}content or {{ }notes}content
+deux mots                      ERREUR type parse: "{int}x y" is not {TYPE}content, {TYPE{ }notes}content or {{ }notes}content
 type inconnu                   ERREUR unknown type "intt"
 contenu refusé                 ERREUR expected integer but got "abc"
-note vide                      ERREUR type parse: "{int@a,,b}5" is not {TYPE}content, {TYPE@notes}content or {@notes}content
-encodage incomplet             ERREUR type parse: "{int@%4}5" is not {TYPE}content, {TYPE@notes}content or {@notes}content
+note vide                      5
+genre inconnu                  ERREUR unknown kind of metadata "zz" in annotation "int{zz}a": a section is {} (notes) or {notes}
 arguments                      ERREUR wrong # args: should be "type canonic ?-type? ?-notes? ?-value? ?-deep? ?-list? value"
