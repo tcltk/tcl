@@ -4544,7 +4544,7 @@ TEBCresume(
 	if (b) {
 	    if ((*pc == INST_JUMP_TRUE)
 #ifndef REMOVE_DEPRECATED_OPCODES
-		    ||  (*pc == INST_JUMP_TRUE1)
+		    || (*pc == INST_JUMP_TRUE1)
 #endif
 		    ) {
 		TRACE_APPEND("%.20s true, new pc %" SIZEd "\n", O2S(valuePtr),
@@ -5081,7 +5081,7 @@ TEBCresume(
 		/* Condition (b) met */
 		if (TclListObjLength(NULL, valuePtr, &valueLen) == TCL_OK
 			&& TclGetIntForIndexM(NULL, value2Ptr, valueLen - 1,
-				   &index) == TCL_OK) {
+				&index) == TCL_OK) {
 		    /* Valid scalar index */
 		    if (TclListObjIsNative(valuePtr)) {
 			ListObjGetElements(valuePtr, objc, objv);
@@ -5092,8 +5092,7 @@ TEBCresume(
 			goto lindexFastPath;
 		    } else if (TclObjTypeHasProc(valuePtr, indexProc)) {
 			if (TclObjTypeIndex(NULL, valuePtr, index,
-				    &objResultPtr)
-				== TCL_OK) {
+				&objResultPtr) == TCL_OK) {
 			    CACHE_STACK_INFO();
 			    if (objResultPtr == NULL) {
 				/* Index out of range, return empty result. */
@@ -8121,7 +8120,7 @@ TEBCresume(
 		    bytes ? xxx1length : 0, pcBeg, tosPtr);
 	    CACHE_STACK_INFO();
 	}
-	iPtr->flags &= ~ERR_ALREADY_LOGGED;
+	iPtr->flags &= ~(ERR_ALREADY_LOGGED | ERR_STACK_LOGGED);
 
 	/*
 	 * Clear all expansions that may have started after the last
@@ -9477,13 +9476,13 @@ GenerateArithSeries(
     void *ptr;
 
     // Hold explicit references.
-    if (from)  {
+    if (from) {
 	Tcl_IncrRefCount(from);
     }
-    if (to)    {
+    if (to) {
 	Tcl_IncrRefCount(to);
     }
-    if (step)  {
+    if (step) {
 	Tcl_IncrRefCount(step);
     }
     if (count) {
@@ -9557,7 +9556,17 @@ GenerateArithSeries(
 	switch (type) {
 	case TCL_NUMBER_DOUBLE: {
 	    double dCount = *((const double *) ptr);
-	    Tcl_WideInt wCount = (Tcl_WideInt) dCount;
+
+	    /*
+	     * Casting an out of range double (including Inf) to an integer
+	     * is undefined behavior, and compilers may fold the check below
+	     * into a plain "is integral" test, so do the range check first.
+	     */
+	    if (!(dCount > (double)WIDE_MIN && dCount < (double)WIDE_MAX)) {
+		break;
+	    }
+
+	    Tcl_WideInt wCount = (Tcl_WideInt)dCount;
 	    if (dCount - wCount == 0.0) {
 		Tcl_DecrRefCount(count);
 		// Switch to the object holding integer version of the count.
@@ -9584,13 +9593,13 @@ GenerateArithSeries(
     if (count) {
 	Tcl_DecrRefCount(count);
     }
-    if (step)  {
+    if (step) {
 	Tcl_DecrRefCount(step);
     }
-    if (to)    {
+    if (to) {
 	Tcl_DecrRefCount(to);
     }
-    if (from)  {
+    if (from) {
 	Tcl_DecrRefCount(from);
     }
     return result;

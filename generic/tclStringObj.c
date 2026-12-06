@@ -3955,7 +3955,7 @@ TclStringFirst(
     for (checkStr = uh + start; checkStr + ln <= endStr; checkStr++) {
 	if ((*checkStr == *un) && (0 ==
 		memcmp(checkStr + 1, un + 1, (ln-1) * sizeof(Tcl_UniChar)))) {
-	    value =  (checkStr - uh);
+	    value = (checkStr - uh);
 	    goto firstEnd;
 	}
     }
@@ -4671,7 +4671,7 @@ ExtendStringRepWithUnicode(
   copyBytes:
     dst = objPtr->bytes + origLength;
     for (i = 0; i < numChars; i++) {
-	dst += Tcl_UniCharToUtf(unicode[i], dst);
+	dst += Tcl_UniCharToUtf(((unsigned)unicode[i] < 0x110000) ? unicode[i] : 0xFFFD, dst);
     }
     *dst = '\0';
     objPtr->length = dst - objPtr->bytes;

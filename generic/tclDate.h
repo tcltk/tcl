@@ -194,8 +194,8 @@ typedef struct {
     int dayOfWeek;		/* Day of the week */
     int hour;			/* Hours of day (in-between time only calculation) */
     int minutes;		/* Minutes of hour (in-between time only calculation) */
-    Tcl_WideInt secondOfMin;	/* Seconds of minute (in-between time only calculation) */
-    Tcl_WideInt secondOfDay;	/* Seconds of day (in-between time only calculation) */
+    int secondOfMin;	/* Seconds of minute (in-between time only calculation) */
+    int secondOfDay;	/* Seconds of day (in-between time only calculation) */
 
     int flags;			/* 0 or some of TclDateFieldsFlags */
 
@@ -407,8 +407,8 @@ typedef int (ClockScanTokenProc)(ClockFmtScnCmdArgs *opts,
 	DateInfo *info, const ClockScanToken *tok);
 
 typedef enum {
-   CTOKT_INT = 1, CTOKT_WIDE, CTOKT_PARSER, CTOKT_SPACE, CTOKT_WORD, CTOKT_CHAR,
-   CFMTT_PROC
+    CTOKT_INT = 1, CTOKT_WIDE, CTOKT_PARSER, CTOKT_SPACE, CTOKT_WORD, CTOKT_CHAR,
+    CFMTT_PROC
 } CLCKTOK_TYPE;
 
 typedef struct ClockScanTokenMap {
