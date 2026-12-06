@@ -1,0 +1,194 @@
+diff -ru a/generic/tcl.h b/generic/tcl.h
+--- a/generic/tcl.h	2026-12-06 08:23:22.143375827 +0100
++++ b/generic/tcl.h	2026-12-06 08:23:22.144844079 +0100
+@@ -641,6 +641,27 @@
+ 	Tcl_Size numToInsert, struct Tcl_Obj *const insertObjs[]);
+ typedef int (Tcl_ObjTypeInOperatorProc) (Tcl_Interp *interp,
+ 	struct Tcl_Obj *valueObj, struct Tcl_Obj *listObj, int *boolResult);
++
++/* Transparent envelopes (ObjType Version 3): an object whose value is that of
++ * another object, its content. The content for a given use (TCL_CONTENT_*),
++ * or a refusal (TCL_ERROR, message in interp); and the replacement of the
++ * content keeping the envelope (or a refusal). */
++typedef int (Tcl_ObjTypeContentProc) (Tcl_Interp *interp,
++	struct Tcl_Obj *objPtr, int want, struct Tcl_Obj **contentPtr);
++typedef int (Tcl_ObjTypeSetContentProc) (Tcl_Interp *interp,
++	struct Tcl_Obj *objPtr, struct Tcl_Obj *contentPtr);
++
++/* What the caller is about to do with the content. */
++#define TCL_CONTENT_ANY		0	/* any use: the content itself */
++#define TCL_CONTENT_NUMBER	1
++#define TCL_CONTENT_INT		2
++#define TCL_CONTENT_DOUBLE	3
++#define TCL_CONTENT_BOOLEAN	4
++#define TCL_CONTENT_LIST	5
++#define TCL_CONTENT_DICT	6
++#define TCL_CONTENT_STRING	7
++#define TCL_CONTENT_CACHE	8	/* the object that is to carry an
++					 * internal representation */
+ #endif
+ 
+ #ifndef TCL_NO_DEPRECATED
+@@ -695,16 +716,26 @@
+ 				/* "in" and "ni" expr list operation.
+ 				 * Determine if the given string value matches
+ 				 * an element in the list. */
++
++    /* Transparent envelopes - ObjType Version 3 */
++    Tcl_ObjTypeContentProc *contentProc;
++				/* The content, for a use; or a refusal. */
++    Tcl_ObjTypeSetContentProc *setContentProc;
++				/* Replace the content, keeping the envelope;
++				 * or a refusal. */
+ #endif
+ } Tcl_ObjType;
+ 
+ #if TCL_MAJOR_VERSION > 8
+ #   define TCL_OBJTYPE_V0 0, \
+-	   0,0,0,0,0,0,0,0	/* Pre-Tcl 9 */
++	   0,0,0,0,0,0,0,0,0,0	/* Pre-Tcl 9 */
+ #   define TCL_OBJTYPE_V1(a) offsetof(Tcl_ObjType, indexProc), \
+-	   a,0,0,0,0,0,0,0	/* Tcl 9 Version 1 */
+-#   define TCL_OBJTYPE_V2(a,b,c,d,e,f,g,h) sizeof(Tcl_ObjType),  \
+-	   a,b,c,d,e,f,g,h	/* Tcl 9 - AbstractLists */
++	   a,0,0,0,0,0,0,0,0,0	/* Tcl 9 Version 1 */
++#   define TCL_OBJTYPE_V2(a,b,c,d,e,f,g,h) \
++	   offsetof(Tcl_ObjType, contentProc), \
++	   a,b,c,d,e,f,g,h,0,0	/* Tcl 9 - AbstractLists */
++#   define TCL_OBJTYPE_V3(a,b,c,d,e,f,g,h,i,j) sizeof(Tcl_ObjType),  \
++	   a,b,c,d,e,f,g,h,i,j	/* Tcl 9 - Transparent envelopes */
+ #endif
+ 
+ /*
+diff -ru a/generic/tclDictObj.c b/generic/tclDictObj.c
+--- a/generic/tclDictObj.c	2026-12-06 08:23:22.148696977 +0100
++++ b/generic/tclDictObj.c	2026-12-06 08:23:22.149913558 +0100
+@@ -739,10 +739,10 @@
+     Tcl_Interp *interp,
+     Tcl_Obj *dictPtr)
+ {
+-    if (TCL_ANNOT_P(dictPtr)) {
++    if (TCL_ENVELOPE_P(dictPtr)) {
+ 	Tcl_Obj *content;
+ 
+-	if (TclAnnotUnwrap(interp, dictPtr, TCLWANT_DICT, &content)
++	if (TclEnvelopeUnwrap(interp, dictPtr, TCL_CONTENT_DICT, &content)
+ 		!= TCL_OK) {
+ 	    return NULL;
+ 	}
+@@ -752,7 +752,7 @@
+ }
+ 
+ #define DictNeedsCopy(dictPtr) \
+-    (Tcl_IsShared(dictPtr) || TCL_ANNOT_P(dictPtr))
++    (Tcl_IsShared(dictPtr) || TCL_ENVELOPE_P(dictPtr))
+ 
+ 
+ /*
+@@ -789,10 +789,10 @@
+ {
+     Dict *dict;
+ 
+-    if (TCL_ANNOT_P(dictPtr)) {
++    if (TCL_ENVELOPE_P(dictPtr)) {
+ 	Tcl_Obj *content;
+ 
+-	if (TclAnnotUnwrap(interp, dictPtr, TCLWANT_DICT, &content)
++	if (TclEnvelopeUnwrap(interp, dictPtr, TCL_CONTENT_DICT, &content)
+ 		!= TCL_OK) {
+ 	    return NULL;
+ 	}
+@@ -851,10 +851,10 @@
+     Dict *dict, *newDict;
+     Tcl_Size i;
+ 
+-    if (TCL_ANNOT_P(dictPtr)) {
++    if (TCL_ENVELOPE_P(dictPtr)) {
+ 	Tcl_Obj *content;
+ 
+-	if (TclAnnotUnwrap(interp, dictPtr, TCLWANT_DICT, &content)
++	if (TclEnvelopeUnwrap(interp, dictPtr, TCL_CONTENT_DICT, &content)
+ 		!= TCL_OK) {
+ 	    return NULL;
+ 	}
+@@ -2336,10 +2336,10 @@
+     Tcl_Obj *result;
+     Dict    *dict;
+ 
+-    if (TCL_ANNOT_P(dictPtr)) {
++    if (TCL_ENVELOPE_P(dictPtr)) {
+ 	Tcl_Obj *content;
+ 
+-	if (TclAnnotUnwrap(interp, dictPtr, TCLWANT_DICT, &content)
++	if (TclEnvelopeUnwrap(interp, dictPtr, TCL_CONTENT_DICT, &content)
+ 		!= TCL_OK) {
+ 	    return NULL;
+ 	}
+diff -ru a/generic/tclObj.c b/generic/tclObj.c
+--- a/generic/tclObj.c	2026-12-06 08:23:22.146209923 +0100
++++ b/generic/tclObj.c	2026-12-06 08:23:22.147482480 +0100
+@@ -912,6 +912,51 @@
+ /*
+  *----------------------------------------------------------------------
+  *
++ * TclEnvelopeUnwrap, TclEnvelopeContent --
++ *
++ *	Transparent envelopes (Tcl_ObjType version 3): the content of an
++ *	envelope for a given use (TCL_CONTENT_*), through its contentProc.
++ *	TclEnvelopeUnwrap may fail (the envelope refuses the use, message in
++ *	interp); TclEnvelopeContent never does (TCL_CONTENT_ANY, _CACHE: on a
++ *	refusal, the object itself). An object that is not an envelope is its
++ *	own content.
++ *
++ *----------------------------------------------------------------------
++ */
++
++int
++TclEnvelopeUnwrap(
++    Tcl_Interp *interp,
++    Tcl_Obj *objPtr,
++    int want,
++    Tcl_Obj **contentPtr)
++{
++    Tcl_ObjTypeContentProc *proc = TclObjTypeHasProc(objPtr, contentProc);
++
++    if (proc == NULL) {
++	*contentPtr = objPtr;
++	return TCL_OK;
++    }
++    return proc(interp, objPtr, want, contentPtr);
++}
++
++Tcl_Obj *
++TclEnvelopeContent(
++    Tcl_Obj *objPtr,
++    int want)
++{
++    Tcl_ObjTypeContentProc *proc = TclObjTypeHasProc(objPtr, contentProc);
++    Tcl_Obj *contentPtr;
++
++    if (proc == NULL || proc(NULL, objPtr, want, &contentPtr) != TCL_OK) {
++	return objPtr;
++    }
++    return contentPtr;
++}
++
++/*
++ *----------------------------------------------------------------------
++ *
+  * Tcl_ConvertToType --
+  *
+  *	Convert the Tcl object "objPtr" to have type "typePtr" if possible.
+@@ -2019,10 +2064,10 @@
+ 	}
+ 	return TCL_ERROR;
+     }
+-    if (TCL_ANNOT_P(objPtr)) {
++    if (TCL_ENVELOPE_P(objPtr)) {
+ 	Tcl_Obj *annotContent;
+ 
+-	if (TclAnnotUnwrap(interp, objPtr, TCLWANT_BOOL, &annotContent)
++	if (TclEnvelopeUnwrap(interp, objPtr, TCL_CONTENT_BOOLEAN, &annotContent)
+ 		!= TCL_OK) {
+ 	    return TCL_ERROR;
+ 	}

@@ -82,3 +82,5 @@ decoupage-types-win.patch
 decoupage-types-tronc.patch
 decoupage-types-tronc-win.patch
 decoupage-registerops.patch
+enveloppe-v3.patch
+enveloppe-v3-commentaires.patch

@@ -3081,3 +3081,9 @@ Sixième étape (5 décembre, soir) : l'entrée des bibliothèques externes
 (`TclTypesRegisterOps`, `Ext*`) passe de `tclTypeFamily.c` à `tclTypeRegisterOps.c`.
 `decoupage-registerops.patch` (dépendance de `tclTypeRegisterOps.o` sur `tclTypesLocal.h`,
 `unix/Makefile.in` seulement). Rien à faire pour Windows ni MSVC.
+
+Enveloppes transparentes (6 décembre) : `enveloppe-v3.patch` (dans `ORDRE.txt`) ajoute la
+version 3 de `Tcl_ObjType` (`contentProc`, `setContentProc`) dans `tcl.h`, et la descente
+générique dans `tclObj.c` et `tclDictObj.c`. `tcl.h` change : **tout** se recompile
+(`maj.sh` fait `make clean`). Les extensions compilées contre l'ancien `tcl.h` restent
+compatibles (leurs types sont plus courts : sans enveloppe).

@@ -147,9 +147,14 @@ static Tcl_SetFromAnyProc	SetAnnotatedFromAny;
  * Ici la liste modifiée est REVALIDÉE contre le type, et l'objet garde son
  * annotation ; en cas d'échec il reste inchangé.
  */
-#define ANNOT_LIST_PROCS TCL_OBJTYPE_V2(TclAnnotListLength, TclAnnotListIndex, \
+/* Enveloppes transparentes (Tcl_ObjType version 3) : le contenu pour un
+ * usage du noyau. */
+static Tcl_ObjTypeContentProc AnnotContentProc;
+
+#define ANNOT_LIST_PROCS TCL_OBJTYPE_V3(TclAnnotListLength, TclAnnotListIndex, \
 	TclAnnotListSlice, TclAnnotListReverse, TclAnnotListGetElements, \
-	TclAnnotListSetElement, TclAnnotListReplace, TclAnnotListIn)
+	TclAnnotListSetElement, TclAnnotListReplace, TclAnnotListIn, \
+	AnnotContentProc, NULL)
 
 /*
  * L'enveloppe d'annotation (6 décembre, temps 2c) : sur une valeur typée et
@@ -161,9 +166,10 @@ static Tcl_ObjTypeLengthProc AnnotEnvLength;
 static Tcl_ObjTypeIndexProc AnnotEnvIndex;
 static Tcl_ObjTypeGetElements AnnotEnvGetElements;
 static Tcl_ObjTypeInOperatorProc AnnotEnvIn;
-#define ANNOT_ENV_LIST_PROCS TCL_OBJTYPE_V2(AnnotEnvLength, AnnotEnvIndex, \
+#define ANNOT_ENV_LIST_PROCS TCL_OBJTYPE_V3(AnnotEnvLength, AnnotEnvIndex, \
 	TclAnnotListSlice, TclAnnotListReverse, AnnotEnvGetElements, \
-	TclAnnotListSetElement, TclAnnotListReplace, AnnotEnvIn)
+	TclAnnotListSetElement, TclAnnotListReplace, AnnotEnvIn, \
+	AnnotContentProc, NULL)
 #else
 #define ANNOT_LIST_PROCS TCL_OBJTYPE_V0
 #define ANNOT_ENV_LIST_PROCS TCL_OBJTYPE_V0
@@ -1099,6 +1105,28 @@ TclAnnotContent(Tcl_Obj *o)
     TclAnnotView v_[1], *v = TclAnnotGetView(o, v_);
 
     return (v != NULL) ? v->v : o;
+}
+
+/*
+ * Le contenu, pour un usage du noyau (contentProc, Tcl_ObjType version 3) :
+ * un niveau logique (celui de la vue) ; pour porter une représentation
+ * interne, l'objet que TclCompactConv désigne ; pour une conversion, les
+ * règles strictes des types (TclAnnotUnwrap : un int typé ne se lit pas
+ * comme booléen, etc.).
+ */
+static int
+AnnotContentProc(Tcl_Interp *interp, Tcl_Obj *o, int want, Tcl_Obj **cPtr)
+{
+    switch (want) {
+    case TCL_CONTENT_ANY:
+	*cPtr = TclAnnotContent(o);
+	return TCL_OK;
+    case TCL_CONTENT_CACHE:
+	*cPtr = TclCompactConv(TclAnnotContent(o));
+	return TCL_OK;
+    default:
+	return TclAnnotUnwrap(interp, o, want, cPtr);
+    }
 }
 
 #ifdef TCL_OBJTYPE_V2

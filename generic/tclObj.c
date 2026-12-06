@@ -912,6 +912,51 @@ Tcl_GetObjType(
 /*
  *----------------------------------------------------------------------
  *
+ * TclEnvelopeUnwrap, TclEnvelopeContent --
+ *
+ *	Transparent envelopes (Tcl_ObjType version 3): the content of an
+ *	envelope for a given use (TCL_CONTENT_*), through its contentProc.
+ *	TclEnvelopeUnwrap may fail (the envelope refuses the use, message in
+ *	interp); TclEnvelopeContent never does (TCL_CONTENT_ANY, _CACHE: on a
+ *	refusal, the object itself). An object that is not an envelope is its
+ *	own content.
+ *
+ *----------------------------------------------------------------------
+ */
+
+int
+TclEnvelopeUnwrap(
+    Tcl_Interp *interp,
+    Tcl_Obj *objPtr,
+    int want,
+    Tcl_Obj **contentPtr)
+{
+    Tcl_ObjTypeContentProc *proc = TclObjTypeHasProc(objPtr, contentProc);
+
+    if (proc == NULL) {
+	*contentPtr = objPtr;
+	return TCL_OK;
+    }
+    return proc(interp, objPtr, want, contentPtr);
+}
+
+Tcl_Obj *
+TclEnvelopeContent(
+    Tcl_Obj *objPtr,
+    int want)
+{
+    Tcl_ObjTypeContentProc *proc = TclObjTypeHasProc(objPtr, contentProc);
+    Tcl_Obj *contentPtr;
+
+    if (proc == NULL || proc(NULL, objPtr, want, &contentPtr) != TCL_OK) {
+	return objPtr;
+    }
+    return contentPtr;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
  * Tcl_ConvertToType --
  *
  *	Convert the Tcl object "objPtr" to have type "typePtr" if possible.
@@ -2019,10 +2064,10 @@ Tcl_GetBoolFromObj(
 	}
 	return TCL_ERROR;
     }
-    if (TCL_ANNOT_P(objPtr)) {
+    if (TCL_ENVELOPE_P(objPtr)) {
 	Tcl_Obj *annotContent;
 
-	if (TclAnnotUnwrap(interp, objPtr, TCLWANT_BOOL, &annotContent)
+	if (TclEnvelopeUnwrap(interp, objPtr, TCL_CONTENT_BOOLEAN, &annotContent)
 		!= TCL_OK) {
 	    return TCL_ERROR;
 	}

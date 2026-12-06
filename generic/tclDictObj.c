@@ -739,10 +739,10 @@ DictCopyForWrite(
     Tcl_Interp *interp,
     Tcl_Obj *dictPtr)
 {
-    if (TCL_ANNOT_P(dictPtr)) {
+    if (TCL_ENVELOPE_P(dictPtr)) {
 	Tcl_Obj *content;
 
-	if (TclAnnotUnwrap(interp, dictPtr, TCLWANT_DICT, &content)
+	if (TclEnvelopeUnwrap(interp, dictPtr, TCL_CONTENT_DICT, &content)
 		!= TCL_OK) {
 	    return NULL;
 	}
@@ -752,7 +752,7 @@ DictCopyForWrite(
 }
 
 #define DictNeedsCopy(dictPtr) \
-    (Tcl_IsShared(dictPtr) || TCL_ANNOT_P(dictPtr))
+    (Tcl_IsShared(dictPtr) || TCL_ENVELOPE_P(dictPtr))
 
 
 /*
@@ -789,10 +789,10 @@ GetDictFromObj(
 {
     Dict *dict;
 
-    if (TCL_ANNOT_P(dictPtr)) {
+    if (TCL_ENVELOPE_P(dictPtr)) {
 	Tcl_Obj *content;
 
-	if (TclAnnotUnwrap(interp, dictPtr, TCLWANT_DICT, &content)
+	if (TclEnvelopeUnwrap(interp, dictPtr, TCL_CONTENT_DICT, &content)
 		!= TCL_OK) {
 	    return NULL;
 	}
@@ -851,10 +851,10 @@ TclTraceDictPath(
     Dict *dict, *newDict;
     Tcl_Size i;
 
-    if (TCL_ANNOT_P(dictPtr)) {
+    if (TCL_ENVELOPE_P(dictPtr)) {
 	Tcl_Obj *content;
 
-	if (TclAnnotUnwrap(interp, dictPtr, TCLWANT_DICT, &content)
+	if (TclEnvelopeUnwrap(interp, dictPtr, TCL_CONTENT_DICT, &content)
 		!= TCL_OK) {
 	    return NULL;
 	}
@@ -2336,10 +2336,10 @@ TclDictObjSmartRef(
     Tcl_Obj *result;
     Dict    *dict;
 
-    if (TCL_ANNOT_P(dictPtr)) {
+    if (TCL_ENVELOPE_P(dictPtr)) {
 	Tcl_Obj *content;
 
-	if (TclAnnotUnwrap(interp, dictPtr, TCLWANT_DICT, &content)
+	if (TclEnvelopeUnwrap(interp, dictPtr, TCL_CONTENT_DICT, &content)
 		!= TCL_OK) {
 	    return NULL;
 	}

@@ -1,0 +1,37 @@
+diff -ru a/generic/tcl.h b/generic/tcl.h
+--- a/generic/tcl.h	2026-12-06 08:30:34.541901318 +0100
++++ b/generic/tcl.h	2026-12-06 08:30:34.543469371 +0100
+@@ -642,10 +642,11 @@
+ typedef int (Tcl_ObjTypeInOperatorProc) (Tcl_Interp *interp,
+ 	struct Tcl_Obj *valueObj, struct Tcl_Obj *listObj, int *boolResult);
+ 
+-/* Transparent envelopes (ObjType Version 3): an object whose value is that of
+- * another object, its content. The content for a given use (TCL_CONTENT_*),
+- * or a refusal (TCL_ERROR, message in interp); and the replacement of the
+- * content keeping the envelope (or a refusal). */
++/* Abstract getter and setter for encapsulated values (ObjType Version 3): an
++ * object whose value is that of another object, its content. The getter
++ * gives the content for a given use (TCL_CONTENT_*), or refuses it
++ * (TCL_ERROR, message in interp); the setter replaces the content, keeping
++ * the encapsulation, or refuses. */
+ typedef int (Tcl_ObjTypeContentProc) (Tcl_Interp *interp,
+ 	struct Tcl_Obj *objPtr, int want, struct Tcl_Obj **contentPtr);
+ typedef int (Tcl_ObjTypeSetContentProc) (Tcl_Interp *interp,
+@@ -717,7 +718,7 @@
+ 				 * Determine if the given string value matches
+ 				 * an element in the list. */
+ 
+-    /* Transparent envelopes - ObjType Version 3 */
++    /* Abstract getter and setter for encapsulated values - ObjType Version 3 */
+     Tcl_ObjTypeContentProc *contentProc;
+ 				/* The content, for a use; or a refusal. */
+     Tcl_ObjTypeSetContentProc *setContentProc;
+@@ -735,7 +736,7 @@
+ 	   offsetof(Tcl_ObjType, contentProc), \
+ 	   a,b,c,d,e,f,g,h,0,0	/* Tcl 9 - AbstractLists */
+ #   define TCL_OBJTYPE_V3(a,b,c,d,e,f,g,h,i,j) sizeof(Tcl_ObjType),  \
+-	   a,b,c,d,e,f,g,h,i,j	/* Tcl 9 - Transparent envelopes */
++	   a,b,c,d,e,f,g,h,i,j	/* Tcl 9 - Encapsulated values */
+ #endif
+ 
+ /*

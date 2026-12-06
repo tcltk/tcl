@@ -279,8 +279,10 @@ enum {
 
 /* Ce qu'une fonction de conversion du noyau demande à l'objet. */
 enum {
-    TCLWANT_NUMBER, TCLWANT_INT, TCLWANT_DOUBLE, TCLWANT_BOOL,
-    TCLWANT_LIST, TCLWANT_DICT, TCLWANT_STRING
+    TCLWANT_NUMBER = TCL_CONTENT_NUMBER, TCLWANT_INT = TCL_CONTENT_INT,
+    TCLWANT_DOUBLE = TCL_CONTENT_DOUBLE, TCLWANT_BOOL = TCL_CONTENT_BOOLEAN,
+    TCLWANT_LIST = TCL_CONTENT_LIST, TCLWANT_DICT = TCL_CONTENT_DICT,
+    TCLWANT_STRING = TCL_CONTENT_STRING
 };
 
 /* Petit vecteur d'objets, qui tient une référence sur chacun. */
@@ -337,20 +339,31 @@ extern const Tcl_ObjType *const TclTypedObjTypePtr;
 #define TCL_ANNOT_S(o)		TCL_ANNOT_IR_S(&(o)->internalRep)
 /* Le contenu : un niveau logique (Annot(Typé(V)) rend V). */
 Tcl_Obj *TclAnnotContent(Tcl_Obj *o);
+Tcl_Obj *TclCompactConv(Tcl_Obj *v);
+
+/*
+ * Les enveloppes transparentes (Tcl_ObjType version 3, contentProc) : la
+ * valeur est celle du contenu. Les conversions du noyau prennent le contenu
+ * pour leur usage (TCL_CONTENT_*), ou échouent si l'enveloppe le refuse.
+ * TCL_ANNOT_P, lui, ne reconnaît que nos deux enveloppes (annotation, type).
+ */
+#define TCL_ENVELOPE_P(o)	(TclObjTypeHasProc((o), contentProc) != NULL)
+int	TclEnvelopeUnwrap(Tcl_Interp *interp, Tcl_Obj *objPtr, int want,
+	    Tcl_Obj **contentPtr);
+Tcl_Obj *TclEnvelopeContent(Tcl_Obj *objPtr, int want);
 #define TCL_ANNOT_CONTENT(o) \
 	((o)->typePtr == TclTypedObjTypePtr ? TCL_ANNOT_V(o) \
-	: (o)->typePtr == TclAnnotatedObjTypePtr ? TclAnnotContent(o) : (o))
-/* Le contenu à CONVERTIR (chaîne, octets) : pour une forme compacte, une
- * copie en chaîne gardée à côté des cases, pour que la conversion ne la
- * défasse pas. */
-Tcl_Obj *TclCompactConv(Tcl_Obj *v);
+	: TCL_ENVELOPE_P(o) ? TclEnvelopeContent((o), TCL_CONTENT_ANY) : (o))
+/* Le contenu à CONVERTIR (chaîne, octets) : l'objet qui portera la
+ * représentation interne (pour une forme compacte, une copie en chaîne
+ * gardée à côté des cases, pour que la conversion ne la défasse pas). */
 #define TCL_ANNOT_CONV(o) \
-	(TCL_ANNOT_P(o) ? TclCompactConv(TclAnnotContent(o)) : (o))
+	(TCL_ENVELOPE_P(o) ? TclEnvelopeContent((o), TCL_CONTENT_CACHE) : (o))
 #define TCL_ANNOT_UNWRAP(interp, o, want) \
 	do { \
-	    if (TCL_ANNOT_P(o)) { \
+	    if (TCL_ENVELOPE_P(o)) { \
 		Tcl_Obj *annotContent_; \
-		if (TclAnnotUnwrap((interp), (o), (want), &annotContent_) \
+		if (TclEnvelopeUnwrap((interp), (o), (want), &annotContent_) \
 			!= TCL_OK) { \
 		    return TCL_ERROR; \
 		} \

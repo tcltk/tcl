@@ -641,6 +641,28 @@ typedef int (Tcl_ObjTypeReplaceProc) (Tcl_Interp *interp,
 	Tcl_Size numToInsert, struct Tcl_Obj *const insertObjs[]);
 typedef int (Tcl_ObjTypeInOperatorProc) (Tcl_Interp *interp,
 	struct Tcl_Obj *valueObj, struct Tcl_Obj *listObj, int *boolResult);
+
+/* Abstract getter and setter for encapsulated values (ObjType Version 3): an
+ * object whose value is that of another object, its content. The getter
+ * gives the content for a given use (TCL_CONTENT_*), or refuses it
+ * (TCL_ERROR, message in interp); the setter replaces the content, keeping
+ * the encapsulation, or refuses. */
+typedef int (Tcl_ObjTypeContentProc) (Tcl_Interp *interp,
+	struct Tcl_Obj *objPtr, int want, struct Tcl_Obj **contentPtr);
+typedef int (Tcl_ObjTypeSetContentProc) (Tcl_Interp *interp,
+	struct Tcl_Obj *objPtr, struct Tcl_Obj *contentPtr);
+
+/* What the caller is about to do with the content. */
+#define TCL_CONTENT_ANY		0	/* any use: the content itself */
+#define TCL_CONTENT_NUMBER	1
+#define TCL_CONTENT_INT		2
+#define TCL_CONTENT_DOUBLE	3
+#define TCL_CONTENT_BOOLEAN	4
+#define TCL_CONTENT_LIST	5
+#define TCL_CONTENT_DICT	6
+#define TCL_CONTENT_STRING	7
+#define TCL_CONTENT_CACHE	8	/* the object that is to carry an
+					 * internal representation */
 #endif
 
 #ifndef TCL_NO_DEPRECATED
@@ -695,16 +717,26 @@ typedef struct Tcl_ObjType {
 				/* "in" and "ni" expr list operation.
 				 * Determine if the given string value matches
 				 * an element in the list. */
+
+    /* Abstract getter and setter for encapsulated values - ObjType Version 3 */
+    Tcl_ObjTypeContentProc *contentProc;
+				/* The content, for a use; or a refusal. */
+    Tcl_ObjTypeSetContentProc *setContentProc;
+				/* Replace the content, keeping the envelope;
+				 * or a refusal. */
 #endif
 } Tcl_ObjType;
 
 #if TCL_MAJOR_VERSION > 8
 #   define TCL_OBJTYPE_V0 0, \
-	   0,0,0,0,0,0,0,0	/* Pre-Tcl 9 */
+	   0,0,0,0,0,0,0,0,0,0	/* Pre-Tcl 9 */
 #   define TCL_OBJTYPE_V1(a) offsetof(Tcl_ObjType, indexProc), \
-	   a,0,0,0,0,0,0,0	/* Tcl 9 Version 1 */
-#   define TCL_OBJTYPE_V2(a,b,c,d,e,f,g,h) sizeof(Tcl_ObjType),  \
-	   a,b,c,d,e,f,g,h	/* Tcl 9 - AbstractLists */
+	   a,0,0,0,0,0,0,0,0,0	/* Tcl 9 Version 1 */
+#   define TCL_OBJTYPE_V2(a,b,c,d,e,f,g,h) \
+	   offsetof(Tcl_ObjType, contentProc), \
+	   a,b,c,d,e,f,g,h,0,0	/* Tcl 9 - AbstractLists */
+#   define TCL_OBJTYPE_V3(a,b,c,d,e,f,g,h,i,j) sizeof(Tcl_ObjType),  \
+	   a,b,c,d,e,f,g,h,i,j	/* Tcl 9 - Encapsulated values */
 #endif
 
 /*

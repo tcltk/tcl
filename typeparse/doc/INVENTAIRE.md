@@ -408,7 +408,33 @@ coût fixe au démarrage, ~25 000 instructions).
    liste typée tenue par une variable NON typée rend une liste nue (type et notes
    perdus).
 
-   Suite (temps 2c) : les écritures de l'enveloppe d'annotation ; l'enveloppe transparente
+   **Temps 2c, deuxième pas : la V3 de `Tcl_ObjType` (6 décembre, matin).** Patch
+   `enveloppe-v3` (`tcl.h`, `tclObj.c`, `tclDictObj.c`) :
+   - `tcl.h` : `Tcl_ObjTypeContentProc`, `Tcl_ObjTypeSetContentProc`, les cases
+     `contentProc` et `setContentProc` à la fin de `Tcl_ObjType`, `TCL_OBJTYPE_V3`, les
+     usages `TCL_CONTENT_ANY/NUMBER/INT/DOUBLE/BOOLEAN/LIST/DICT/STRING/CACHE`. Les
+     macros V0, V1, V2 complètent les cases (zéros) ; `TCL_OBJTYPE_V2` met `version` à
+     `offsetof(Tcl_ObjType, contentProc)` : un type V2 garde exactement la taille et le
+     comportement d'avant, `TclObjTypeHasProc(o, contentProc)` y rend NULL sans lire
+     la case.
+   - `tclObj.c` : `TclEnvelopeUnwrap` (peut refuser), `TclEnvelopeContent` (jamais) ;
+     le booléen descend par eux.
+   - `tclDictObj.c` : les lectures et la copie pour écriture descendent par eux
+     (`TCL_ENVELOPE_P`) ; ce qui est propre aux dict typés garde `TCL_ANNOT_P`.
+   - `tclTypes.h` : `TCL_ENVELOPE_P` ; `TCL_ANNOT_UNWRAP`, `TCL_ANNOT_CONV`,
+     `TCL_ANNOT_CONTENT` descendent par `contentProc` (tous les points de conversion du
+     noyau, sans les toucher) ; `TCLWANT_*` = `TCL_CONTENT_*`.
+   - `tclAnnotObj.c` : nos deux types sont V3 ; `AnnotContentProc` rend le contenu
+     logique (`ANY`), l'objet qui portera un cache (`CACHE`, `TclCompactConv`), ou
+     applique les règles strictes des types (`TclAnnotUnwrap`). `setContentProc` : NULL
+     pour l'instant (les écritures de dict passent par une copie, revalidée par la
+     variable typée).
+   Vérifié : construction complète sans avertissement, 152 tests, fuzzers, valgrind,
+   toute la suite du cœur (51 095 tests, 8 échecs, tous `httpProxy.test`, sans
+   réseau, comme avant). Coût : +0,06 % à +0,08 %, +0,6 % sur `t160_voie_complexe`.
+
+   Suite (temps 2c) : la commande de test et l'API de la forêt ; les écritures de
+   l'enveloppe d'annotation ; l'enveloppe transparente
    (registre, puis `Tcl_ObjType` V3) ; renommer côté API (`TclIsAnnotated` →
    « enveloppe ») ; l'API de la forêt.
 9. Portage sur 9.1 + lot 759, série par série ; l'arbre canonique dans le patch 9.
