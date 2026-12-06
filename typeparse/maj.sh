@@ -130,7 +130,7 @@ main() {
 
     echo "== 2. Sources de types -> generic/"
     local applied_now=0 p line
-    local TYPEFILES="tclAnnotObj.c tclAnnotNotes.c tclTypeCompact.c tclTypeCollections.c tclTypeRegisterOps.c tclTypeBinary.c tclTypeProc.c tclTypeMap.c tclTypeVectorize.c tclTypeStraight.c tclTypeExprTree.c tclTypeAlgebraic.c tclTypeFamily.c tclTypeCmd.c tclTypeCompile.c tclTypesLocal.h tclAnnotInt.h tclTypes.c tclTypeParse.c tclTypeGeneric.c tclTypedVar.c tclTypePath.c tclVarRef.c tclTypes.h tclTypesInt.h tclTypesOps.h tclTypeDebug.h"
+    local TYPEFILES="tclAnnotObj.c tclAnnotNotes.c tclTypeCompact.c tclTypeCollections.c tclTypeRegisterOps.c tclTypeBinary.c tclTypeProc.c tclTypeMap.c tclTypeVectorize.c tclTypeStraight.c tclTypeExprTree.c tclTypeAlgebraic.c tclTypeFamily.c tclTypeCmd.c tclTypeCompile.c tclTypesLocal.h tclAnnotInt.h tclAnnot.h tclTypes.c tclTypeParse.c tclTypeGeneric.c tclTypedVar.c tclTypePath.c tclVarRef.c tclTypes.h tclTypesInt.h tclTypesOps.h tclTypeDebug.h"
     for f in $TYPEFILES; do
         [ -f "typeparse/$f" ] || { echo "   MANQUE   typeparse/$f"; return 1; }
         if [ ! -f "generic/$f" ] || ! same "typeparse/$f" "generic/$f"; then
@@ -170,7 +170,7 @@ main() {
     echo "== 3. Patchs C (partie noyau, sans fuzz)"
     if [ -f typeparse/noyau/ORDRE.txt ]; then
         # FR : parties noyau, dans l'ordre (les patchs « types seuls » sont écartés)
-        local PDIR names=() n=0 k m f missing
+        local PDIR names=() n=0 k m f missing created
         PDIR="$(mktemp -d)"
         while IFS= read -r line; do
             p="${line%%#*}"; p="${p//$'\r'/}"
@@ -183,8 +183,14 @@ main() {
                 continue
             fi
             missing=""
+            # FR : un fichier CRÉÉ par le patch (côté --- daté de 1970 ou /dev/null)
+            #      n'a pas à exister dans l'arbre (6 décembre : testannotation).
+            # EN : a file CREATED by the patch (--- side dated 1970 or /dev/null)
+            #      need not exist in the tree.
+            created=" $(awk '/^--- /{c = ($0 ~ /\/dev\/null/ || $0 ~ /1970-01-01/); next}
+                         /^\+\+\+ /{ if (c) { f=$2; sub(/^[ab]\//,"",f); printf "%s ", f } }' "$PDIR/core.$n")"
             for f in $(grep -E '^\+\+\+ ' "$PDIR/core.$n" | sed -E 's/^\+\+\+ [ab]\///; s/[[:space:]].*//'); do
-                [ -f "$f" ] || missing="$missing $f"
+                case "$created" in *" $f "*) ;; *) [ -f "$f" ] || missing="$missing $f" ;; esac
                 echo "$f" >> "$PDIR/files"
             done
             if [ -n "$missing" ]; then
@@ -210,7 +216,7 @@ main() {
             rm -rf "$COPY"; mkdir -p "$COPY"
             if [ -f "$PDIR/files" ]; then
                 sort -u "$PDIR/files" | while IFS= read -r f; do
-                    mkdir -p "$COPY/$(dirname "$f")"; cp "$f" "$COPY/$f"
+                    mkdir -p "$COPY/$(dirname "$f")"; [ -f "$f" ] && cp "$f" "$COPY/$f"
                 done
             fi
             local ok=1

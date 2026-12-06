@@ -1,0 +1,134 @@
+# Commands covered: testannotation (the C API of annotations, tclAnnot.h)
+#
+# An annotation is an option carried by an object (no slot in objv); its
+# value is a forest of paths (a.b.c), each leaf with or without a value.
+#
+# See the file "license.terms" for information on usage and redistribution
+# of this file, and for a DISCLAIMER OF ALL WARRANTIES.
+
+if {"::tcltest" ni [namespace children]} {
+    package require tcltest 2.5
+    namespace import -force ::tcltest::*
+}
+
+::tcltest::loadTestedCommands
+catch [list package require -exact tcl::test [info patchlevel]]
+
+testConstraint testannotation [llength [info commands testannotation]]
+
+# --- reading -------------------------------------------------------------
+
+test annotation-1.1 {a bare value is not annotated} testannotation {
+    list [testannotation isannotated hello] [testannotation kind hello] \
+	[testannotation get hello]
+} {0 none {}}
+test annotation-1.2 {notes: a forest, grouped and sorted} testannotation {
+    set a [testannotation new hello {style.(gras,couleur=rouge)} note]
+    list $a [testannotation isannotated $a] [testannotation kind $a] \
+	[testannotation get $a]
+} {hello 1 note style.(couleur=rouge,gras)}
+test annotation-1.3 {the leaves: {path hasValue value}} testannotation {
+    testannotation leaves [testannotation new x {style.(gras,couleur=rouge)} note]
+} {{{style gras} 0 {}} {{style couleur} 1 rouge}}
+test annotation-1.4 {has: a path prefix} testannotation {
+    set a [testannotation new x {style.(gras,couleur=rouge)} note]
+    list [testannotation has $a style] [testannotation has $a style gras] \
+	[testannotation has $a style italique] [testannotation has $a autre]
+} {1 1 0 0}
+test annotation-1.5 {getpath: a value, or a branch} testannotation {
+    set a [testannotation new x {style.(gras,couleur=rouge)} note]
+    list [testannotation getpath $a style couleur] \
+	[testannotation getpath $a style] [testannotation getpath $a]
+} {rouge couleur=rouge,gras style.(couleur=rouge,gras)}
+test annotation-1.6 {getpath: no such path} -constraints testannotation -body {
+    testannotation getpath [testannotation new x a.b note] c
+} -returnCodes error -result {no note "c"}
+test annotation-1.7 {a written annotation {…}word is a forest too} testannotation {
+    list [testannotation get {gras,couleur=rouge}x] [testannotation get {int}5]
+} {couleur=rouge,gras int}
+test annotation-1.8 {keys are quoted when needed} testannotation {
+    testannotation get [testannotation put x "a b" k x.y]
+} {k."x.y"="a b"}
+
+# --- kinds ---------------------------------------------------------------
+
+test annotation-2.1 {a word annotation is an option} testannotation {
+    list [testannotation kind {nocase}5] \
+	[testannotation kind [testannotation new 5 nocase option]] \
+	[testannotation kind [testannotation new 5 nocase note]]
+} {option option note}
+test annotation-2.2 {an option read against a table} testannotation {
+    list [testannotation option {nocase}5 exact nocase] \
+	[testannotation option [testannotation new 5 exact option] exact nocase]
+} {1 0}
+test annotation-2.3 {option: none} -constraints testannotation -body {
+    testannotation option 5 exact nocase
+} -returnCodes error -result {no annotation on "5"}
+test annotation-2.4 {option: more than one root} -constraints testannotation -body {
+    testannotation option {exact,nocase}5 exact nocase
+} -returnCodes error -result {more than one annotation on "5"}
+test annotation-2.5 {option: not in the table} -constraints testannotation -body {
+    testannotation option {regexp}5 exact nocase
+} -returnCodes error -result {bad option "regexp": must be exact or nocase}
+
+# --- writing (in place, on a private copy) --------------------------------
+
+test annotation-3.1 {lappend: leaves added, the original untouched} testannotation {
+    set a [testannotation new x {style.(gras,couleur=rouge)} note]
+    set b [testannotation lappend $a lien.cible=x]
+    list $b [testannotation get $b] [testannotation get $a]
+} {x lien.cible=x,style.(couleur=rouge,gras) style.(couleur=rouge,gras)}
+test annotation-3.2 {lappend: an existing path takes the new value} testannotation {
+    testannotation get [testannotation lappend \
+	[testannotation new x a=1,b=2 note] a=3]
+} {a=3,b=2}
+test annotation-3.3 {put: a leaf, with or without a value} testannotation {
+    set a [testannotation put x 1 a b]
+    list [testannotation get $a] \
+	[testannotation get [testannotation put $a -none c]]
+} {a.b=1 a.b=1,c}
+test annotation-3.4 {remove: a branch, or all} testannotation {
+    set a [testannotation new x {style.(gras,couleur=rouge),lien=x} note]
+    list [testannotation get [testannotation remove $a style]] \
+	[testannotation isannotated [testannotation remove $a]]
+} {lien=x 0}
+test annotation-3.5 {set: replaces the forest, or removes it} testannotation {
+    set a [testannotation new x a=1 note]
+    list [testannotation get [testannotation set $a b=2 note]] \
+	[testannotation isannotated [testannotation set $a {} none]]
+} {b=2 0}
+test annotation-3.6 {merge: the parent below, the value wins} testannotation {
+    set p [testannotation new x a=1,b=1 note]
+    set v [testannotation new x b=2 note]
+    testannotation get [testannotation merge $v $p]
+} {a=1,b=2}
+test annotation-3.7 {the string never changes} testannotation {
+    set v {1 2 3}
+    set a [testannotation put [testannotation lappend $v k] 9 x]
+    list $a [llength $a] [testannotation get $a]
+} {{1 2 3} 3 k,x=9}
+
+# --- annotation and type -------------------------------------------------
+
+test annotation-4.1 {a typed value keeps its type under its notes} testannotation {
+    set {int}i 7
+    set n [testannotation lappend $i ok]
+    list [type get $n] [testannotation get $n] \
+	[type get [testannotation value $n]] [testannotation isannotated $i]
+} {int ok int 0}
+test annotation-4.2 {removing the forest leaves the typed value} testannotation {
+    set {int}i 7
+    set n [testannotation set [testannotation lappend $i ok] {} none]
+    list $n [testannotation isannotated $n] [type get $n]
+} {7 0 int}
+test annotation-4.3 {value: without the annotation, the bare word} testannotation {
+    testannotation value [testannotation new hello a note]
+} hello
+
+# cleanup
+::tcltest::cleanupTests
+return
+
+# Local Variables:
+# mode: tcl
+# End:

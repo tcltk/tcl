@@ -37,6 +37,7 @@
 #include "tclIO.h"
 
 #include "tclUuid.h"
+#include "tclAnnot.h"
 
 /*
  * Declare external functions used in Windows tests.
@@ -215,6 +216,7 @@ static int		StaticInitProc(Tcl_Interp *interp);
 static Tcl_ObjCmdProc	TestasyncCmd;
 static Tcl_ObjCmdProc	TestbumpinterpepochCmd;
 static Tcl_ObjCmdProc	TestbytestringCmd;
+static Tcl_ObjCmdProc2	TestannotationCmd;
 static Tcl_ObjCmdProc	TestsetbytearraylengthCmd;
 static Tcl_ObjCmdProc	TestpurebytesobjCmd;
 static Tcl_ObjCmdProc	TeststringbytesCmd;
@@ -570,6 +572,7 @@ Tcltest_Init(
     Tcl_CreateObjCommand(interp, "testpurebytesobj", TestpurebytesobjCmd, NULL, NULL);
     Tcl_CreateObjCommand(interp, "testsetbytearraylength", TestsetbytearraylengthCmd, NULL, NULL);
     Tcl_CreateObjCommand(interp, "testbytestring", TestbytestringCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "testannotation", TestannotationCmd, NULL, NULL);
     Tcl_CreateObjCommand(interp, "teststringbytes", TeststringbytesCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "testwrongnumargs", TestWrongNumArgsCmd,
 	    NULL, NULL);
@@ -8988,3 +8991,154 @@ TestAppVerifierPresentCmd(
  * indent-tabs-mode: nil
  * End:
  */
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * TestannotationCmd --
+ *
+ *	The C API of annotations (tclAnnot.h). Writers work on a private copy
+ *	of the value (unshared, as the API requires) and return it.
+ *
+ *	testannotation isannotated|kind|value|get|leaves VALUE
+ *	testannotation has|getpath|remove VALUE ?KEY ...?
+ *	testannotation option VALUE NAME ...
+ *	testannotation new|set VALUE FOREST none|option|note
+ *	testannotation lappend VALUE FOREST
+ *	testannotation put VALUE LEAFVALUE|-none KEY ...
+ *	testannotation merge VALUE PARENT
+ *
+ *----------------------------------------------------------------------
+ */
+
+static int
+TestannotationCmd(
+    TCL_UNUSED(void *),
+    Tcl_Interp *interp,
+    Tcl_Size objc,
+    Tcl_Obj *const objv[])
+{
+    static const char *const subs[] = {
+	"get", "getpath", "has", "isannotated", "kind", "lappend", "leaves",
+	"merge", "new", "option", "put", "remove", "set", "value", NULL
+    };
+    enum { A_GET, A_GETPATH, A_HAS, A_ISANN, A_KIND, A_LAPPEND, A_LEAVES,
+	A_MERGE, A_NEW, A_OPTION, A_PUT, A_REMOVE, A_SET, A_VALUE };
+    static const char *const kinds[] = {"none", "option", "note", NULL};
+    int sub, kind, rc = TCL_OK;
+    Tcl_Obj *v, *r = NULL;
+
+    if (objc < 3) {
+	Tcl_WrongNumArgs(interp, 1, objv, "subcommand value ?arg ...?");
+	return TCL_ERROR;
+    }
+    if (Tcl_GetIndexFromObj(interp, objv[1], subs, "subcommand", 0, &sub)
+	    != TCL_OK) {
+	return TCL_ERROR;
+    }
+    switch (sub) {
+    case A_ISANN:
+	Tcl_SetObjResult(interp, Tcl_NewBooleanObj(Tcl_IsAnnotated(objv[2])));
+	return TCL_OK;
+    case A_KIND:
+	Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		kinds[Tcl_GetAnnotationKind(objv[2])], -1));
+	return TCL_OK;
+    case A_VALUE:
+	Tcl_SetObjResult(interp, Tcl_GetAnnotatedValue(objv[2]));
+	return TCL_OK;
+    case A_GET:
+	r = Tcl_GetAnnotation(objv[2]);
+	Tcl_SetObjResult(interp, r != NULL ? r : Tcl_NewObj());
+	return TCL_OK;
+    case A_LEAVES:
+	if (Tcl_AnnotationGetLeaves(interp, objv[2], &r) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	Tcl_SetObjResult(interp, r);
+	return TCL_OK;
+    case A_HAS:
+	Tcl_SetObjResult(interp, Tcl_NewBooleanObj(
+		Tcl_AnnotationHas(objv[2], objc - 3, objv + 3)));
+	return TCL_OK;
+    case A_GETPATH:
+	if (Tcl_AnnotationGet(interp, objv[2], objc - 3, objv + 3, &r)
+		!= TCL_OK) {
+	    return TCL_ERROR;
+	}
+	Tcl_SetObjResult(interp, r);
+	return TCL_OK;
+    case A_OPTION: {
+	const char **table;
+	Tcl_Size i;
+	int index;
+
+	table = (const char **) Tcl_Alloc((objc - 2) * sizeof(char *));
+	for (i = 3; i < objc; i++) {
+	    table[i - 3] = Tcl_GetString(objv[i]);
+	}
+	table[objc - 3] = NULL;
+	rc = Tcl_GetAnnotationFromObj(interp, objv[2], table, "option", 0,
+		&index);
+	Tcl_Free((void *) table);
+	if (rc == TCL_OK) {
+	    Tcl_SetObjResult(interp, Tcl_NewWideIntObj(index));
+	}
+	return rc;
+    }
+    case A_NEW:
+	if (objc != 5 || Tcl_GetIndexFromObj(interp, objv[4], kinds, "kind",
+		0, &kind) != TCL_OK) {
+	    Tcl_WrongNumArgs(interp, 2, objv, "value forest kind");
+	    return TCL_ERROR;
+	}
+	r = Tcl_NewAnnotatedObj(interp, objv[2], objv[3], kind);
+	if (r == NULL) {
+	    return TCL_ERROR;
+	}
+	Tcl_SetObjResult(interp, r);
+	return TCL_OK;
+    default:
+	break;
+    }
+
+    /* the writers: on a private copy */
+    v = Tcl_DuplicateObj(objv[2]);
+    Tcl_IncrRefCount(v);
+    switch (sub) {
+    case A_SET:
+	if (objc != 5 || Tcl_GetIndexFromObj(interp, objv[4], kinds, "kind",
+		0, &kind) != TCL_OK) {
+	    Tcl_WrongNumArgs(interp, 2, objv, "value forest kind");
+	    rc = TCL_ERROR;
+	} else {
+	    rc = Tcl_SetAnnotation(interp, v, objv[3], kind);
+	}
+	break;
+    case A_LAPPEND:
+	rc = (objc == 4) ? Tcl_LappendAnnotation(interp, v, objv[3])
+		: (Tcl_WrongNumArgs(interp, 2, objv, "value forest"), TCL_ERROR);
+	break;
+    case A_PUT:
+	if (objc < 5) {
+	    Tcl_WrongNumArgs(interp, 2, objv, "value leafvalue|-none key ?key ...?");
+	    rc = TCL_ERROR;
+	} else {
+	    rc = Tcl_AnnotationPut(interp, v, objc - 4, objv + 4,
+		    strcmp(Tcl_GetString(objv[3]), "-none") == 0 ? NULL : objv[3]);
+	}
+	break;
+    case A_REMOVE:
+	rc = Tcl_AnnotationRemove(interp, v, objc - 3, objv + 3);
+	break;
+    case A_MERGE:
+	rc = (objc == 4) ? Tcl_AnnotationMerge(interp, v, objv[3])
+		: (Tcl_WrongNumArgs(interp, 2, objv, "value parent"), TCL_ERROR);
+	break;
+    }
+    if (rc == TCL_OK) {
+	Tcl_SetObjResult(interp, v);
+    }
+    Tcl_DecrRefCount(v);
+    return rc;
+}
