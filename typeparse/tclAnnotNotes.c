@@ -1160,7 +1160,7 @@ TclNoteObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 			TclAnnotStateObj(t, newN));
 	    }
 	    TclDiscard(newN);
-	    if (Tcl_FetchInternalRep(res, &tclAnnotatedObjType)
+	    if (TclIsAnnotated(res)
 		    && TclAnnotNotes(res) != NULL) {
 		Tcl_IncrRefCount(res);
 		TclAnnotExpire(interp, res);	/* métadonnées (v16m) */

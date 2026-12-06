@@ -370,10 +370,28 @@ coût fixe au démarrage, ~25 000 instructions).
    `TclAnnotExpireFrom` (plus `SetStateInPlace` sur l'objet {T, N}). C'est la surface du
    temps 2b. Vérifié : 152 tests, fuzzers, valgrind ; +0,01 % à +0,20 % d'instructions.
 
-   Temps 2b (à faire) : l'objet `typed` (V, typeref) ; la vue logique lit les trois
-   formes (`Typé(V)` ; `Annot(V)` ; `Annot(Typé(V))` quand l'annotation n'a pas de T) ;
-   `TclAnnotMake` choisit la forme ; `TclIsAnnotated`, `TCL_ANNOT_P`,
-   `TCL_ANNOT_CONTENT/CONV/UNWRAP` reconnaissent les deux enveloppes et descendent
-   jusqu'à la valeur nue ; les deux types partagent d'abord les procédures de liste
-   (qui passent par la vue), séparées ensuite.
+   **Temps 2b fait (6 décembre, nuit)** : l'objet **`typed`** (Typé(V)) existe. Même
+   disposition que `annotated` (ptr1 = V, ptr2 = typeref) et mêmes procédures pour
+   l'instant (libérer, dupliquer, chaîne, liste abstraite). `TclAnnotMake` choisit la
+   forme : un T résolu fait `Typé(V)` ; avec des notes, `Annot(Typé(V))`, dont l'état
+   **répète le typeref** de l'enveloppe intérieure ({T, N}). Cette répétition distingue
+   « valeur typée et notée » (la vue fusionne : V, T, N) d'« annotation en attente posée
+   sur une valeur typée » (état sans T, ex. l'étiquette `/celsius` d'une charge de
+   `mesure/some/celsius` : la vue ne fusionne pas, comme avant). `TclIsAnnotated`,
+   `TCL_ANNOT_P` reconnaissent les deux ; `TCL_ANNOT_CONTENT/CONV` rendent le contenu
+   d'**un niveau logique** (`TclAnnotContent` : celui de la vue ; un chemin direct pour
+   `Typé(V)`). L'expiration (piste B) ne touche que l'enveloppe d'annotation ; quand
+   plus rien n'est écrit, `Annot(Typé(V))` redevient `Typé(V)` sur place.
+   `tclCompact.h` (en-tête public) traverse les deux enveloppes.
+   Vérifié : 152 tests, cinq fuzzers, valgrind sur douze tests (notes, piste B,
+   variantes, éléments typés, cases, écritures sur place), tests du cœur (6 684, 0
+   échec), exemples C (cproc). Coût : +0,07 % à +0,11 % ; +0,8 % sur
+   `t160_voie_complexe` (conversions du noyau : deux comparaisons au lieu d'une).
+   **Attention** : `tclTypes.h` change ; les fichiers du noyau qui l'incluent doivent
+   être recompilés (`maj.sh` fait `make clean`).
+
+   Suite (temps 2c) : séparer les procédures de liste (l'annotation délègue à son
+   contenu, l'objet typé garde les éléments typés) ; l'enveloppe transparente
+   (registre, puis `Tcl_ObjType` V3) ; renommer côté API (`TclIsAnnotated` →
+   « enveloppe ») ; l'API de la forêt.
 9. Portage sur 9.1 + lot 759, série par série ; l'arbre canonique dans le patch 9.

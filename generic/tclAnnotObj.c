@@ -161,6 +161,19 @@ const Tcl_ObjType tclAnnotatedObjType = {
 
 const Tcl_ObjType *const TclAnnotatedObjTypePtr = &tclAnnotatedObjType;
 
+/*
+ * L'enveloppe de type, Typé(V) : une valeur typée sans annotation. Même
+ * disposition que l'enveloppe d'annotation (ptr1 = V, ptr2 = typeref), mêmes
+ * procédures ; une valeur typée ET annotée est Annot(Typé(V)), l'annotation
+ * dehors (ses notes dans l'état {NULL, N}).
+ */
+const Tcl_ObjType tclTypedObjType = {
+    "typed", FreeAnnotated, DupAnnotated, UpdateStringOfAnnotated,
+    SetAnnotatedFromAny, ANNOT_LIST_PROCS
+};
+
+const Tcl_ObjType *const TclTypedObjTypePtr = &tclTypedObjType;
+
 /* --------------------------------------------------------------------
  * État {T, N} : le T résolu et les NOTES (nominaux en attente)
  * --------------------------------------------------------------------
@@ -937,7 +950,7 @@ DupAnnotated(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
     Tcl_IncrRefCount(vPtr);
     Tcl_IncrRefCount(tPtr);
     TCL_ANNOT_IR_SET(&ir, vPtr, tPtr);
-    Tcl_StoreInternalRep(dupPtr, &tclAnnotatedObjType, &ir);
+    Tcl_StoreInternalRep(dupPtr, srcPtr->typePtr, &ir);	/* annotée ou typée */
 }
 
 /* L'annotation est une MÉTA-DONNÉE : chaîne de A = chaîne de V. */
@@ -968,15 +981,33 @@ SetAnnotatedFromAny(Tcl_Interp *interp, Tcl_Obj *objPtr)
 Tcl_Obj *
 TclAnnotMake(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
 {
-    Tcl_Obj *aPtr = Tcl_NewObj();
+    Tcl_Obj *aPtr, *t, *n, *keepNotes = NULL;
     Tcl_ObjInternalRep ir;
 
-    Tcl_Obj *keepNotes = NULL;
+    /*
+     * tPtr est T seul (texte brut ou typeref) ou un état {T, N}. Un T résolu
+     * fait une enveloppe de type, Typé(V) ; ses notes, s'il y en a, une
+     * enveloppe d'annotation autour : Annot(Typé(V)), état {NULL, N}.
+     */
+    Tcl_IncrRefCount(tPtr);
+    TclAnnotSplitT(tPtr, &t, &n);
+    if (!TclAnnotIsTypeRef(t)) {
+	aPtr = Tcl_NewObj();
+	Tcl_IncrRefCount(vPtr);
+	TCL_ANNOT_IR_SET(&ir, vPtr, tPtr);	/* la référence prise plus haut */
+	Tcl_StoreInternalRep(aPtr, &tclAnnotatedObjType, &ir);
+	TclInvalidateStringRep(aPtr);
+	return aPtr;
+    }
+    if (n != NULL) {
+	keepNotes = n;
+	Tcl_IncrRefCount(keepNotes);
+    }
 
     /* v17a : un contenu qui ne porte que des notes (une valeur notée, sans
      * type) devient une valeur typée ET notée : on prend son contenu, et ses
      * notes passent dans l'état de la nouvelle valeur. */
-    if (TclAnnotIsTypeRef(tPtr) && vPtr->typePtr == &tclAnnotatedObjType) {
+    if (keepNotes == NULL && vPtr->typePtr == &tclAnnotatedObjType) {
 	Tcl_Obj *t0, *n0;
 
 	TclAnnotSplitT(TCL_ANNOT_S(vPtr), &t0, &n0);
@@ -997,12 +1028,11 @@ TclAnnotMake(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
     /* v17a : les nombres prennent leur écriture canonique. Un contenu sans
      * propriétaire (compte 0 : copie ou neuf) est remplacé ; un contenu
      * partagé reste intact, la valeur typée en reçoit un autre. */
-    if (TclAnnotIsTypeRef(tPtr) && vPtr->typePtr != &tclCompactListType
+    if (vPtr->typePtr != &tclCompactListType
 	    && vPtr->typePtr != &tclCompactViewType	/* (24/11 : cases) */
 	    && vPtr->typePtr != &tclObjViewType) {	/* (24/11 : vue d'objets) */
-	Tcl_Obj *nc = TclTypeNormContent(
-		TYPEREF_TP(tPtr),
-		TYPEREF_VARIANT(tPtr), vPtr);
+	Tcl_Obj *nc = TclTypeNormContent(TYPEREF_TP(t), TYPEREF_VARIANT(t),
+		vPtr);
 
 	if (nc != NULL) {
 	    if (vPtr->refCount == 0) {
@@ -1011,17 +1041,47 @@ TclAnnotMake(Tcl_Obj *vPtr, Tcl_Obj *tPtr)
 	    vPtr = nc;
 	}
     }
-    if (keepNotes != NULL) {
-	tPtr = TclAnnotStateObj(tPtr, Tcl_DuplicateObj(keepNotes));
-	Tcl_DecrRefCount(keepNotes);
-    }
 
+    aPtr = Tcl_NewObj();
     Tcl_IncrRefCount(vPtr);
-    Tcl_IncrRefCount(tPtr);
-    TCL_ANNOT_IR_SET(&ir, vPtr, tPtr);
-    Tcl_StoreInternalRep(aPtr, &tclAnnotatedObjType, &ir);
+    Tcl_IncrRefCount(t);
+    TCL_ANNOT_IR_SET(&ir, vPtr, t);
+    Tcl_StoreInternalRep(aPtr, &tclTypedObjType, &ir);
     TclInvalidateStringRep(aPtr);
+    Tcl_DecrRefCount(tPtr);
+    if (keepNotes != NULL) {
+	Tcl_Obj *st, *outer;
+	Tcl_Size kn = 0;
+
+	Tcl_ListObjLength(NULL, keepNotes, &kn);
+	if (kn == 0) {
+	    Tcl_DecrRefCount(keepNotes);
+	    return aPtr;			/* (liste de notes vide) */
+	}
+	st = TclAnnotStateObj(t, keepNotes);	/* (la tient ; T répété) */
+	Tcl_DecrRefCount(keepNotes);
+	outer = Tcl_NewObj();
+	Tcl_IncrRefCount(aPtr);
+	Tcl_IncrRefCount(st);
+	TCL_ANNOT_IR_SET(&ir, aPtr, st);
+	Tcl_StoreInternalRep(outer, &tclAnnotatedObjType, &ir);
+	TclInvalidateStringRep(outer);
+	return outer;
+    }
     return aPtr;
+}
+
+/*
+ * Le contenu d'une valeur annotée : un niveau LOGIQUE (celui de la vue). Une
+ * valeur typée et notée, Annot(Typé(V)), rend V ; une annotation posée sur
+ * une valeur typée (étiquettes en attente) rend la valeur typée.
+ */
+Tcl_Obj *
+TclAnnotContent(Tcl_Obj *o)
+{
+    TclAnnotView v_[1], *v = TclAnnotGetView(o, v_);
+
+    return (v != NULL) ? v->v : o;
 }
 
 /* Annotation du parseur : T brut = copie privée du texte du type. */
@@ -1038,7 +1098,7 @@ TclNewRawAnnotation(Tcl_Obj *typeText, Tcl_Obj *content)
 int
 (TclIsAnnotated)(Tcl_Obj *objPtr)
 {
-    return Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType) != NULL;
+    return TclIsAnnotated(objPtr);
 }
 
 /* Valeur typée par une référence de type, sans note : TclAnnotSettle n'a
@@ -3044,7 +3104,8 @@ AnnotExpireEx(Tcl_Interp *interp, Tcl_Obj *objPtr, int keepLabels)
     Tcl_Size nn = 0, fs, i, len, kept = 0;
     Tcl_InterpState state = NULL;
 
-    if (!HasFresh(objPtr, &t, &n)) {
+    if (!HasFresh(objPtr, &t, &n)
+	    || objPtr->typePtr != &tclAnnotatedObjType) {
 	return;
     }
     if (interp != NULL) {
@@ -3052,6 +3113,9 @@ AnnotExpireEx(Tcl_Interp *interp, Tcl_Obj *objPtr, int keepLabels)
     }
     ir = Tcl_FetchInternalRep(objPtr, &tclAnnotatedObjType);	/* écriture */
     st = TCL_ANNOT_IR_S(ir);
+    /* l'état de CETTE enveloppe (sur Annot(Typé(V)), son T répète le
+     * typeref de l'enveloppe intérieure, qui n'expire pas) */
+    TclAnnotSplitT(st, &t, &n);
     Tcl_IncrRefCount(st);
     newN = Tcl_NewListObj(0, NULL);
     Tcl_IncrRefCount(newN);
@@ -3097,13 +3161,32 @@ AnnotExpireEx(Tcl_Interp *interp, Tcl_Obj *objPtr, int keepLabels)
 	/* Plus rien d'écrit sur cet objet : il redevient une valeur
 	 * ordinaire (sa chaîne), ou garde son seul type résolu. Ses copies
 	 * gardent l'état marqué, sans note. */
-	if (newT == NULL) {
+	Tcl_Obj *inner = TCL_ANNOT_IR_V(ir);
+
+	if (inner->typePtr == &tclTypedObjType
+		&& (newT == NULL || TclAnnotIsTypeRef(newT))) {
+	    /* Annot(Typé(V)) : il redevient Typé(V), sur place. V n'est
+	     * jamais partagé entre deux enveloppes : copié si l'intérieure
+	     * a d'autres détenteurs. */
+	    Tcl_Obj *iv = TCL_ANNOT_V(inner), *it = TCL_ANNOT_S(inner);
+	    Tcl_ObjInternalRep nir;
+
+	    iv = (inner->refCount > 1) ? Tcl_DuplicateObj(iv) : iv;
+	    Tcl_IncrRefCount(iv);
+	    Tcl_IncrRefCount(it);
+	    (void) Tcl_GetString(objPtr);
+	    TCL_ANNOT_IR_SET(&nir, iv, it);
+	    Tcl_StoreInternalRep(objPtr, &tclTypedObjType, &nir);
+	} else if (newT == NULL) {
 	    (void) Tcl_GetString(objPtr);
 	    TclFreeInternalRep(objPtr);
 	} else {
 	    TCL_ANNOT_IR_SETS(ir, newT);
 	    Tcl_IncrRefCount(newT);
 	    Tcl_DecrRefCount(st);
+	    if (TclAnnotIsTypeRef(newT)) {
+		objPtr->typePtr = &tclTypedObjType;	/* même disposition */
+	    }
 	}
     }
     if (newT != NULL) {
@@ -3329,7 +3412,7 @@ TclAnnotExpireFromRet(Tcl_Interp *interp, Tcl_Size mark, int code)
 	    && iPtr->framePtr->procPtr->typedSig != NULL
 	    && iPtr->returnLevel == 1 && iPtr->returnCode == TCL_OK) {
 	res = Tcl_GetObjResult(interp);
-	if (res->typePtr == &tclAnnotatedObjType
+	if (TclIsAnnotated(res)
 		&& ((lab = TclAnnotLabelOf(res)) != NULL
 		|| TclAnnotHasOldLabel(res))) {
 	    if (lab != NULL) {
@@ -3910,7 +3993,7 @@ TypeDebugTrace(void *clientData, Tcl_Interp *interp, Tcl_Size level,
 	}
     }
     for (i = 1; i < objc && rc == TCL_OK; i++) {
-	if (objv[i]->typePtr != &tclAnnotatedObjType) {
+	if (!TclIsAnnotated(objv[i])) {
 	    continue;
 	}
 	notes = TclAnnotPendingOfEx(objv[i], 0, 1);

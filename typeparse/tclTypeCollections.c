@@ -502,7 +502,7 @@ TclAnnotIterList(Tcl_Obj *aPtr)
     Tcl_Size n, i;
     int pass;
 
-    if (aPtr->typePtr != &tclAnnotatedObjType
+    if (!TclIsAnnotated(aPtr)
 	    || TclAnnotFastListType(aPtr, &v) == NULL
 	    || AnnotListElemType(aPtr) == NULL) {
 	return NULL;
@@ -579,7 +579,7 @@ TypeNotesOnly(Tcl_Obj *e, TclType *et)
     if (et == NULL || TclTypeIsAny(et)) {
 	return e;			/* v17e : any, méta-type */
     }
-    if (e == NULL || et == NULL || e->typePtr != &tclAnnotatedObjType
+    if (e == NULL || et == NULL || !TclIsAnnotated(e)
 	    || TclTypeIsPlainString(et)) {
 	return e;			/* {list}, list.string : texte ordinaire */
     }
@@ -772,7 +772,7 @@ TclAnnotFastIndex(
 	TclNewObj(*elemPtr);
 	return 1;
     }
-    if (ev[index]->typePtr == &tclAnnotatedObjType) {
+    if (TclIsAnnotated(ev[index])) {
 	Tcl_Obj *t0, *n0;
 	TclAnnotView ev_[1];
 
@@ -846,7 +846,7 @@ CollElemType(Tcl_Obj *coll, TclType **ctPtr)
     TclType *ct;
     TclAnnotView cv_[1];
 
-    if (coll == NULL || coll->typePtr != &tclAnnotatedObjType) {
+    if (coll == NULL || !TclIsAnnotated(coll)) {
 	return NULL;
     }
     TclAnnotViewTN(TclAnnotGetView(coll, cv_), &t0, &n0);
@@ -1182,9 +1182,23 @@ int
 TclAnnotSwapContent(Tcl_Obj *a, Tcl_Obj *v)
 {
     Tcl_Obj *old;
+    TclAnnotView av_[1];
 
-    if (a->typePtr != &tclAnnotatedObjType || Tcl_IsShared(a)) {
+    if (!TclIsAnnotated(a) || Tcl_IsShared(a)) {
 	return 0;
+    }
+    if (a->typePtr == &tclAnnotatedObjType
+	    && TCL_ANNOT_V(a)->typePtr == &tclTypedObjType
+	    && TclAnnotGetView(a, av_)->v != TCL_ANNOT_V(a)) {
+	/* Annot(Typé(V)), typée et notée : le contenu est celui de
+	 * l'enveloppe intérieure */
+	Tcl_Obj *inner = TCL_ANNOT_V(a);
+
+	if (Tcl_IsShared(inner) || !TclAnnotSwapContent(inner, v)) {
+	    return 0;
+	}
+	TclInvalidateStringRep(a);
+	return 1;
     }
     old = TCL_ANNOT_V(a);
     Tcl_IncrRefCount(v);
@@ -1218,7 +1232,7 @@ TclAnnotListSetElement(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size indexCount,
      * boucle).
      */
     if (valueObj != NULL && indexCount == 1 && !Tcl_IsShared(aPtr)
-	    && aPtr->typePtr == &tclAnnotatedObjType && !TclIsAnnotated(valueObj)
+	    && TclIsAnnotated(aPtr) && !TclIsAnnotated(valueObj)
 	    && TclAnnotIsSettled(aPtr)
 	    && TclAnnotInfo(aPtr, &w, &ltp, NULL, NULL) == 1
 	    && ltp->kind == TCLT_LIST && ltp->elem != NULL
@@ -1621,30 +1635,22 @@ TclTypeNormContent(TclType *tp, int variant, Tcl_Obj *v)
     if (tp == NULL || v == NULL) {
 	return NULL;
     }
-    if (v->typePtr == &tclAnnotatedObjType) {
+    if (TclIsAnnotated(v)) {
 	/* v18k : un élément noté (notes seules, ou du même type) prend aussi
 	 * l'écriture canonique ; ses notes restent */
-	Tcl_Obj *st = TCL_ANNOT_S(v), *t0, *n0;
-	Tcl_Obj *inner = TCL_ANNOT_V(v), *nc, *r;
-	Tcl_ObjInternalRep ir;
+	TclAnnotView vv_[1], *vv = TclAnnotGetView(v, vv_);
+	Tcl_Obj *nc;
 
-	TclAnnotSplitT(st, &t0, &n0);
-	if (n0 == NULL || (t0 != NULL && !(TclAnnotIsTypeRef(t0)
-		&& TYPEREF_TP(t0) == tp))
-		|| inner->typePtr == &tclAnnotatedObjType) {
+	if (vv->n == NULL || (vv->t != NULL && !(TclAnnotIsTypeRef(vv->t)
+		&& TYPEREF_TP(vv->t) == tp))
+		|| TclIsAnnotated(vv->v)) {
 	    return NULL;
 	}
-	nc = TclTypeNormContent(tp, variant, inner);
+	nc = TclTypeNormContent(tp, variant, vv->v);
 	if (nc == NULL) {
 	    return NULL;
 	}
-	r = Tcl_NewObj();
-	Tcl_IncrRefCount(nc);
-	Tcl_IncrRefCount(st);
-	TCL_ANNOT_IR_SET(&ir, nc, st);
-	Tcl_StoreInternalRep(r, &tclAnnotatedObjType, &ir);
-	TclInvalidateStringRep(r);
-	return r;
+	return TclAnnotMake(nc, TclAnnotStateObj(vv->t, vv->n));
     }
     switch (tp->kind) {
     case TCLT_INT: {

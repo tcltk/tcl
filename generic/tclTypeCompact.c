@@ -1553,7 +1553,7 @@ TclCompactRepeat(TclType *ltp, Tcl_Obj *value, Tcl_Size n)
      * masse : comme les résultats de type map) */
     wanted = ltp->compactWanted || ltp->elem->compactWanted;
     if ((lay = TclCompactLayoutOf(ltp->elem)) == NULL
-	    || (value->typePtr == &tclAnnotatedObjType
+	    || (TclIsAnnotated(value)
 		&& TclAnnotNotes(value) != NULL)) {
 	return NULL;
     }
@@ -1654,7 +1654,7 @@ TclCompactFrom(TclType *ltp, Tcl_Obj *content)
 	if (k > 0 && ev[k] == ev[k - 1]) {
 	    continue;
 	}
-	if (ev[k]->typePtr == &tclAnnotatedObjType && TclAnnotNotes(ev[k]) != NULL) {
+	if (TclIsAnnotated(ev[k]) && TclAnnotNotes(ev[k]) != NULL) {
 	    return NULL;		/* v17a : un élément noté garde ses notes */
 	}
     }
@@ -2500,7 +2500,7 @@ CompactObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_Obj *v = objv[2], *r;
 	TclCompactBuf *b;
 
-	v = TCL_ANNOT_CONTENT(v);	/* la valeur nue, sous les enveloppes */
+	v = TCL_ANNOT_CONTENT(v);	/* son contenu */
 	if (v->typePtr != &tclCompactListType) {
 	    Tcl_ResetResult(interp);
 	    return TCL_OK;
@@ -2650,6 +2650,7 @@ TclCompactInit(Tcl_Interp *interp)
     Tcl_RegisterObjType(&tclCompactListType);
     Tcl_RegisterObjType(&tclCompactElemType);
     Tcl_RegisterObjType(&tclAnnotatedObjType);	/* pour tclCompact.h */
+    Tcl_RegisterObjType(&tclTypedObjType);
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::compact", CompactObjCmd,
 	    NULL, NULL);
 }
@@ -2681,7 +2682,7 @@ TclCompactIndexInto(Tcl_Obj *v, Tcl_Size index, Tcl_Obj *cur)
     if (cur == NULL || Tcl_IsShared(cur)) {
 	return 0;
     }
-    if (v->typePtr == &tclAnnotatedObjType) {
+    if (TclIsAnnotated(v)) {
 	/* éléments typés : la valeur typée et son contenu, tous deux à la
 	 * seule variable, du type des éléments */
 	Tcl_Obj *inner, *ct;
@@ -2700,7 +2701,7 @@ TclCompactIndexInto(Tcl_Obj *v, Tcl_Size index, Tcl_Obj *cur)
 	cur = TclTypedContent(cur);
 	v = inner;
     } else if (v->typePtr != &tclCompactListType
-	    || cur->typePtr == &tclAnnotatedObjType) {
+	    || TclIsAnnotated(cur)) {
 	return 0;
     }
     b = COMPACT_BUF(v);

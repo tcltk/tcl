@@ -65,6 +65,7 @@ TclAnnotSplitT(Tcl_Obj *p2, Tcl_Obj **tPtrPtr, Tcl_Obj **nPtrPtr)
  * enveloppes (annotation, type). NULL si la valeur n'est pas annotée.
  */
 MODULE_SCOPE const Tcl_ObjType tclAnnotatedObjType;
+MODULE_SCOPE const Tcl_ObjType tclTypedObjType;
 
 typedef struct TclAnnotView {
     Tcl_Obj *v, *t, *n;
@@ -73,11 +74,25 @@ typedef struct TclAnnotView {
 static inline TclAnnotView *
 TclAnnotGetView(Tcl_Obj *o, TclAnnotView *view)
 {
+    if (o->typePtr == &tclTypedObjType) {		/* Typé(V) */
+	view->v = TCL_ANNOT_V(o);
+	view->t = TCL_ANNOT_S(o);
+	view->n = NULL;
+	return view;
+    }
     if (o->typePtr != &tclAnnotatedObjType) {
 	return NULL;
     }
     view->v = TCL_ANNOT_V(o);
     TclAnnotSplitT(TCL_ANNOT_S(o), &view->t, &view->n);
+    if (view->v->typePtr == &tclTypedObjType && view->t != NULL
+	    && view->t->typePtr == &tclTypeRefObjType) {
+	/* Annot(Typé(V)) : une valeur typée et notée ; l'état de
+	 * l'annotation répète le typeref de l'enveloppe intérieure. (Un état
+	 * sans T au-dessus d'une valeur typée, lui, porte des notes ou des
+	 * étiquettes EN ATTENTE sur cette valeur : on ne fusionne pas.) */
+	view->v = TCL_ANNOT_V(view->v);
+    }
     return view;
 }
 
@@ -95,13 +110,7 @@ TclAnnotViewTN(const TclAnnotView *view, Tcl_Obj **tPtr, Tcl_Obj **nPtr)
 static inline Tcl_Obj *
 TclTypedRef(Tcl_Obj *o)
 {
-    Tcl_Obj *s;
-
-    if (o->typePtr != &tclAnnotatedObjType) {
-	return NULL;
-    }
-    s = TCL_ANNOT_S(o);
-    return (s->typePtr == &tclTypeRefObjType) ? s : NULL;
+    return (o->typePtr == &tclTypedObjType) ? TCL_ANNOT_S(o) : NULL;
 }
 #define TclTypedContent(o)	TCL_ANNOT_V(o)
 
@@ -129,11 +138,11 @@ typedef struct RefData {
 
 #define TclIsCompactElem(v) ((v) != NULL && (v)->typePtr == &tclCompactElemType)
 
-#define TclIsAnnotated(o) ((o)->typePtr == &tclAnnotatedObjType)
+/* Une valeur annotée : une enveloppe d'annotation ou de type (Typé(V)). */
+#define TclIsAnnotated(o) ((o)->typePtr == &tclAnnotatedObjType \
+	|| (o)->typePtr == &tclTypedObjType)
 
-#define TclAnnotIsSettled(o) ((o)->typePtr == &tclAnnotatedObjType \
-	&& ((Tcl_Obj *) (o)->internalRep.twoPtrValue.ptr2)->typePtr \
-	== &tclTypeRefObjType)
+#define TclAnnotIsSettled(o) ((o)->typePtr == &tclTypedObjType)
 
 enum { ANN_TYPE, ANN_VARIANT, ANN_UNKNOWN, ANN_LOCAL, ANN_BAD };
 

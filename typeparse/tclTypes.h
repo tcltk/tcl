@@ -317,7 +317,10 @@ void	TclAnnotInit(Tcl_Interp *interp);
  *   TCL_ANNOT_CONTENT : la vue chaîne est toujours permise ; on prend V.
  */
 extern const Tcl_ObjType *const TclAnnotatedObjTypePtr;
-#define TCL_ANNOT_P(o)	((o)->typePtr == TclAnnotatedObjTypePtr)
+extern const Tcl_ObjType *const TclTypedObjTypePtr;
+/* Une enveloppe : d'annotation, ou de type (Typé(V)). */
+#define TCL_ANNOT_P(o)	((o)->typePtr == TclAnnotatedObjTypePtr \
+	|| (o)->typePtr == TclTypedObjTypePtr)
 /*
  * L'enveloppe "annotated" : (V, S). V est le contenu ; S est l'état, soit T
  * seul (texte brut ou typeref), soit un objet {T, N} (annotState, notes N).
@@ -332,14 +335,17 @@ extern const Tcl_ObjType *const TclAnnotatedObjTypePtr;
 #define TCL_ANNOT_IR_SETS(ir, st)	((ir)->twoPtrValue.ptr2 = (st))
 #define TCL_ANNOT_V(o)		TCL_ANNOT_IR_V(&(o)->internalRep)
 #define TCL_ANNOT_S(o)		TCL_ANNOT_IR_S(&(o)->internalRep)
+/* Le contenu : un niveau logique (Annot(Typé(V)) rend V). */
+Tcl_Obj *TclAnnotContent(Tcl_Obj *o);
 #define TCL_ANNOT_CONTENT(o) \
-	(TCL_ANNOT_P(o) ? TCL_ANNOT_V(o) : (o))
+	((o)->typePtr == TclTypedObjTypePtr ? TCL_ANNOT_V(o) \
+	: (o)->typePtr == TclAnnotatedObjTypePtr ? TclAnnotContent(o) : (o))
 /* Le contenu à CONVERTIR (chaîne, octets) : pour une forme compacte, une
  * copie en chaîne gardée à côté des cases, pour que la conversion ne la
  * défasse pas. */
 Tcl_Obj *TclCompactConv(Tcl_Obj *v);
 #define TCL_ANNOT_CONV(o) \
-	(TCL_ANNOT_P(o) ? TclCompactConv(TCL_ANNOT_V(o)) : (o))
+	(TCL_ANNOT_P(o) ? TclCompactConv(TclAnnotContent(o)) : (o))
 #define TCL_ANNOT_UNWRAP(interp, o, want) \
 	do { \
 	    if (TCL_ANNOT_P(o)) { \

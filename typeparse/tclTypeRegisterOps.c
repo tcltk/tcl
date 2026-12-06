@@ -162,7 +162,7 @@ TclAnnotWrapType(Tcl_Obj *c, const TclType *tp)
     if (c == NULL || tp == NULL) {
 	return NULL;
     }
-    if (c->typePtr == &tclAnnotatedObjType) {
+    if (TclIsAnnotated(c)) {
 	return (TclAnnotInfo(c, NULL, &t, NULL, NULL) == 1 && t == tp)
 		? c : NULL;
     }

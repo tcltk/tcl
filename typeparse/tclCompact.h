@@ -40,16 +40,22 @@ typedef struct TclCompactView {
 static inline const TclCompactView *
 TclCompactViewOf(Tcl_Obj *obj)
 {
-    static const Tcl_ObjType *annotatedType = NULL, *compactType = NULL;
+    static const Tcl_ObjType *annotatedType = NULL, *typedType = NULL;
+    static const Tcl_ObjType *compactType = NULL;
 
     if (compactType == NULL) {
 	compactType = Tcl_GetObjType("compactlist");
 	annotatedType = Tcl_GetObjType("annotated");
+	typedType = Tcl_GetObjType("typed");
     }
     if (compactType == NULL) {
 	return NULL;			/* Tcl sans forme compacte */
     }
+    /* sous les enveloppes : Annot(Typé(cases)), Typé(cases) */
     if (annotatedType != NULL && obj->typePtr == annotatedType) {
+	obj = (Tcl_Obj *) obj->internalRep.twoPtrValue.ptr1;
+    }
+    if (typedType != NULL && obj->typePtr == typedType) {
 	obj = (Tcl_Obj *) obj->internalRep.twoPtrValue.ptr1;	/* le contenu V */
     }
     if (obj->typePtr != compactType) {
