@@ -213,6 +213,34 @@ chaîne (limite EIAS ; le détecteur de pertes la signale).
   `tclTypePath.c`, 6 dans le noyau). Au découpage, ils passent derrière trois accesseurs
   (annotation, type, contenu) ; la séparation des enveloppes est une étape à part, ensuite.
 
+### Les formes et l'enveloppe transparente (5 décembre, nuit)
+
+Quatre formes : `V` ; `Typé(V)` (le cas courant : valeur d'une variable typée, élément
+d'une liste typée, argument typé) ; `Annot(V)` ; `Annot(Typé(V))`. L'enveloppe
+d'annotation n'existe que s'il y a quelque chose à annoter ; l'enveloppe de type ne
+contient jamais d'annotation (son contenu est V ou des cases). L'ordre
+`Annot(Typé(V))` est retenu contre `Typé(Annot(V))` : l'option expire dehors sans toucher
+l'objet typé (partagé), la TIP 1 ignore les types, le contenu d'un typé est toujours nu
+(chemins rapides, cases).
+
+**Enveloppe transparente** (TIP 1) : un objet dont la valeur est celle de son contenu et
+qui lui délègue ce qu'il ne traite pas. L'annotation en est la première, l'objet typé la
+seconde ; d'autres sont possibles (unités, provenance). La chaîne est celle du contenu ;
+les opérations de liste passent par les listes abstraites ; les conversions du noyau
+descendent d'enveloppe en enveloppe ; une enveloppe peut refuser un usage (règles
+strictes du type). Dans le noyau, une version 3 de `Tcl_ObjType` (le champ `version` est
+la taille de la structure, comme pour V2) :
+
+    Tcl_ObjTypeContentProc    *contentProc;     /* contenu pour l'usage want ; peut refuser */
+    Tcl_ObjTypeSetContentProc *setContentProc;  /* remplace le contenu ; peut refuser */
+
+`want` : nombre, entier, double, booléen, liste, dict, chaîne, ou « cache » (l'objet qui
+doit porter une représentation interne). Le noyau descend par
+`while ((proc = TclObjTypeHasProc(o, contentProc)))` là où sont aujourd'hui
+`TCL_ANNOT_UNWRAP` et `TCL_ANNOT_CONV` ; `setContentProc` sert aux dictionnaires (pas de
+dictionnaire abstrait ; aujourd'hui `TclAnnotSetContent`). En extension sur 9.1 : un
+registre des types d'enveloppe, mêmes points d'appel.
+
 ### L'API C
 
     /* Test et lecture */
@@ -332,4 +360,20 @@ coût fixe au démarrage, ~25 000 instructions).
    l'enveloppe de type), 16 n'y cherchent que le contenu, l'état ou les notes. Les sources
    maîtresses du découpage (`split/tout.sh`) ne correspondent plus : le découpage est
    clos, on édite désormais les fichiers découpés.
+
+   **Temps 2a fait (6 décembre, nuit)** : les lecteurs passent par une **vue logique**
+   (`TclAnnotGetView` : contenu V, T, notes N ; `TclAnnotViewTN`) et les chemins rapides
+   par le **typé pur** (`TclTypedRef` : le typeref d'une valeur typée sans annotation, ou
+   NULL ; `TclTypedContent`). Ne lisent plus la représentation que les procédures du type
+   d'objet (libérer, dupliquer, chaîne) et six écrivains : `TclAnnotMake`,
+   `TclAnnotSetContent`, `TclAnnotSwapContent`, `TclTypeNormContent`, `AnnotExpireEx`,
+   `TclAnnotExpireFrom` (plus `SetStateInPlace` sur l'objet {T, N}). C'est la surface du
+   temps 2b. Vérifié : 152 tests, fuzzers, valgrind ; +0,01 % à +0,20 % d'instructions.
+
+   Temps 2b (à faire) : l'objet `typed` (V, typeref) ; la vue logique lit les trois
+   formes (`Typé(V)` ; `Annot(V)` ; `Annot(Typé(V))` quand l'annotation n'a pas de T) ;
+   `TclAnnotMake` choisit la forme ; `TclIsAnnotated`, `TCL_ANNOT_P`,
+   `TCL_ANNOT_CONTENT/CONV/UNWRAP` reconnaissent les deux enveloppes et descendent
+   jusqu'à la valeur nue ; les deux types partagent d'abord les procédures de liste
+   (qui passent par la vue), séparées ensuite.
 9. Portage sur 9.1 + lot 759, série par série ; l'arbre canonique dans le patch 9.

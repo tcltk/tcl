@@ -58,6 +58,53 @@ TclAnnotSplitT(Tcl_Obj *p2, Tcl_Obj **tPtrPtr, Tcl_Obj **nPtrPtr)
     }
 }
 
+/*
+ * La vue logique d'une valeur annotée : contenu V, T (texte brut ou
+ * typeref), notes N. Les lecteurs passent par elle, jamais par la
+ * représentation : elle restera la même quand la valeur sera faite de deux
+ * enveloppes (annotation, type). NULL si la valeur n'est pas annotée.
+ */
+MODULE_SCOPE const Tcl_ObjType tclAnnotatedObjType;
+
+typedef struct TclAnnotView {
+    Tcl_Obj *v, *t, *n;
+} TclAnnotView;
+
+static inline TclAnnotView *
+TclAnnotGetView(Tcl_Obj *o, TclAnnotView *view)
+{
+    if (o->typePtr != &tclAnnotatedObjType) {
+	return NULL;
+    }
+    view->v = TCL_ANNOT_V(o);
+    TclAnnotSplitT(TCL_ANNOT_S(o), &view->t, &view->n);
+    return view;
+}
+
+static inline void
+TclAnnotViewTN(const TclAnnotView *view, Tcl_Obj **tPtr, Tcl_Obj **nPtr)
+{
+    *tPtr = view->t;
+    *nPtr = view->n;
+}
+
+/*
+ * Une valeur typée sans annotation (Typé(V)) : son typeref, ou NULL ; et son
+ * contenu V. Les chemins rapides passent par là.
+ */
+static inline Tcl_Obj *
+TclTypedRef(Tcl_Obj *o)
+{
+    Tcl_Obj *s;
+
+    if (o->typePtr != &tclAnnotatedObjType) {
+	return NULL;
+    }
+    s = TCL_ANNOT_S(o);
+    return (s->typePtr == &tclTypeRefObjType) ? s : NULL;
+}
+#define TclTypedContent(o)	TCL_ANNOT_V(o)
+
 /* Variables propres au thread sans Tcl_GetThreadData (cases des valeurs
  * annotées, chemins gardés des cases). */
 #if defined(_MSC_VER)

@@ -499,16 +499,16 @@ TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text)
 static Tcl_Obj *
 ValueWithNotes(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *newN)
 {
-    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(v, &tclAnnotatedObjType);
+    TclAnnotView ir_[1], *ir = TclAnnotGetView(v, ir_);
     Tcl_Obj *t = NULL, *nl, *content = v, *res;
     Tcl_Size k = 0;
 
     if (ir != NULL) {
-	TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &nl);
+	TclAnnotViewTN(ir, &t, &nl);
 	if (t != NULL && !TclAnnotIsTypeRef(t)) {
 	    t = NULL;
 	}
-	content = TCL_ANNOT_IR_V(ir);
+	content = ir->v;
     }
     Tcl_ListObjLength(NULL, newN, &k);
     if (k == 0) {
@@ -1121,7 +1121,7 @@ TclNoteObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	}
 	Tcl_SetObjResult(interp, Tcl_NewBooleanObj(found));
     } else if (strcmp(sub, "delete") == 0 && (objc == 3 || objc == 4)) {
-	Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(norm, &tclAnnotatedObjType);
+	TclAnnotView ir_[1], *ir = TclAnnotGetView(norm, ir_);
 	Tcl_Obj *t, *nl, *newN, *content, *res;
 
 	Tcl_Size pn = 0;
@@ -1130,11 +1130,11 @@ TclNoteObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	if (ir == NULL || pn == 0) {
 	    Tcl_SetObjResult(interp, objv[2]);	/* rien à retirer */
 	} else {
-	    TclAnnotSplitT(TCL_ANNOT_IR_S(ir), &t, &nl);
+	    TclAnnotViewTN(ir, &t, &nl);
 	    if (t != NULL && !TclAnnotIsTypeRef(t)) {
 		t = NULL;			/* texte brut : il est dans la pile */
 	    }
-	    content = TCL_ANNOT_IR_V(ir);
+	    content = ir->v;
 	    newN = Tcl_NewListObj(0, NULL);
 	    if (objc == 4) {
 		Tcl_ListObjGetElements(NULL, notes, &n, &elv);

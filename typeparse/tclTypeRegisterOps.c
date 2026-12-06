@@ -148,9 +148,7 @@ const int tclBuiltinTypeSpecCount =
 int
 TclAnnotIsPlainTyped(Tcl_Obj *objPtr)
 {
-    return objPtr->typePtr == &tclAnnotatedObjType
-	    && (TCL_ANNOT_S(objPtr))->typePtr
-	    == &tclTypeRefObjType;
+    return TclTypedRef(objPtr) != NULL;
 }
 
 /* 23/11 : une valeur typée neuve de type TP autour de C, sans

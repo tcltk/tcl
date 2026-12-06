@@ -450,17 +450,17 @@ AnnotWrapElems(Tcl_Obj *aPtr, Tcl_Obj *v, Tcl_Size from, Tcl_Size to)
 inline TclType *
 TclAnnotFastListType(Tcl_Obj *aPtr, Tcl_Obj **vPtr)
 {
-    Tcl_Obj *t = TCL_ANNOT_S(aPtr);
+    Tcl_Obj *t = TclTypedRef(aPtr);
     TclType *lt;
 
-    if (t->typePtr != &tclTypeRefObjType) {
+    if (t == NULL) {
 	return NULL;
     }
     lt = TYPEREF_TP(t);
     if (lt->kind != TCLT_LIST || lt->elem == NULL) {
 	return NULL;
     }
-    *vPtr = TCL_ANNOT_V(aPtr);
+    *vPtr = TclTypedContent(aPtr);
     return lt;
 }
 
@@ -472,13 +472,13 @@ TclAnnotFastListType(Tcl_Obj *aPtr, Tcl_Obj **vPtr)
 static inline TclType *
 FastProductType(Tcl_Obj *aPtr, Tcl_Obj **vPtr)
 {
-    Tcl_Obj *t = TCL_ANNOT_S(aPtr);
-    Tcl_Obj *v = TCL_ANNOT_V(aPtr);
+    Tcl_Obj *t = TclTypedRef(aPtr), *v;
     TclType *pt;
 
-    if (t->typePtr != &tclTypeRefObjType) {
+    if (t == NULL) {
 	return NULL;
     }
+    v = TclTypedContent(aPtr);
     pt = TYPEREF_TP(t);
     if (pt->kind != TCLT_PRODUCT || TclIsCompact(v) || TclIsCompactElem(v)) {
 	return NULL;
@@ -574,6 +574,7 @@ static Tcl_Obj *
 TypeNotesOnly(Tcl_Obj *e, TclType *et)
 {
     Tcl_Obj *t0, *n0;
+    TclAnnotView ev_[1];
 
     if (et == NULL || TclTypeIsAny(et)) {
 	return e;			/* v17e : any, méta-type */
@@ -582,7 +583,7 @@ TypeNotesOnly(Tcl_Obj *e, TclType *et)
 	    || TclTypeIsPlainString(et)) {
 	return e;			/* {list}, list.string : texte ordinaire */
     }
-    TclAnnotSplitT(TCL_ANNOT_S(e), &t0, &n0);
+    TclAnnotViewTN(TclAnnotGetView(e, ev_), &t0, &n0);
     if (t0 != NULL || n0 == NULL) {
 	return e;
     }
@@ -750,12 +751,12 @@ TclAnnotFastIndex(
     TclType *tp, *et;
     Tcl_Size n, index;
 
-    if (aPtr->typePtr != &tclAnnotatedObjType) {
+    t = TclTypedRef(aPtr);
+    if (t == NULL) {
 	return 0;
     }
-    t = TCL_ANNOT_S(aPtr);
-    v = TCL_ANNOT_V(aPtr);
-    if (t->typePtr != &tclTypeRefObjType || v->typePtr != &tclListType) {
+    v = TclTypedContent(aPtr);
+    if (v->typePtr != &tclListType) {
 	return 0;
     }
     tp = TYPEREF_TP(t);
@@ -773,8 +774,9 @@ TclAnnotFastIndex(
     }
     if (ev[index]->typePtr == &tclAnnotatedObjType) {
 	Tcl_Obj *t0, *n0;
+	TclAnnotView ev_[1];
 
-	TclAnnotSplitT(TCL_ANNOT_S(ev[index]), &t0, &n0);
+	TclAnnotViewTN(TclAnnotGetView(ev[index], ev_), &t0, &n0);
 	if (t0 == NULL && n0 != NULL) {
 	    return 0;			/* v17a : élément noté, sans type : à
 					 * envelopper (il gardera ses notes) */
@@ -842,11 +844,12 @@ CollElemType(Tcl_Obj *coll, TclType **ctPtr)
 {
     Tcl_Obj *t0, *n0;
     TclType *ct;
+    TclAnnotView cv_[1];
 
     if (coll == NULL || coll->typePtr != &tclAnnotatedObjType) {
 	return NULL;
     }
-    TclAnnotSplitT(TCL_ANNOT_S(coll), &t0, &n0);
+    TclAnnotViewTN(TclAnnotGetView(coll, cv_), &t0, &n0);
     if (!TclAnnotIsTypeRef(t0)) {
 	return NULL;
     }
