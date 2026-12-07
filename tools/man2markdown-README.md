@@ -327,7 +327,7 @@ section | number of documents | initial conversion | final conversion
 --------|---------------------|--------------------|-----------------
 1       | 1                   | 0                  | 0
 3       | 87                  | 0                  | 0
-n       | 93                  | 93                 | 36
+n       | 93                  | 93                 | 46
 
 Final conversion of these files in the n section is currently done:
 
@@ -367,6 +367,16 @@ Final conversion of these files in the n section is currently done:
 34. listbox
 35. loadTk
 36. lower
+37. menu
+38. menubutton
+39. message
+40. messageBox
+41. nsimage
+42. option
+43. optionMenu
+44. options
+45. pack
+46. palette (has a DISAPLY section which needs manual work)
 
 
 
