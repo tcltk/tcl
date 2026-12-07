@@ -38,8 +38,8 @@
  * this range keeps working for %s (see clock-61.3).
  */
 
-#define JDAY_MIN			(-0x7F000000LL)
-#define JDAY_MAX			0x7F000000LL
+#define JDAY_MIN			(-(Tcl_WideInt) 0x7F000000)
+#define JDAY_MAX			((Tcl_WideInt) 0x7F000000)
 #define JULIAN_SEC_POSIX_EPOCH	      (((Tcl_WideInt)JULIAN_DAY_POSIX_EPOCH) \
 					* SECONDS_PER_DAY)
 #define FOUR_CENTURIES			146097	/* days */

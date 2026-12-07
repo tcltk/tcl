@@ -474,7 +474,7 @@ struct guts {
 #ifndef TCL_NOINLINE		/* defined in tcl.h in Tcl 9 */
 #   if defined(__GNUC__) && (__GNUC__ > 2)
 #	define TCL_NOINLINE __attribute__ ((__noinline__))
-#   elif defined(_MSC_VER)
+#   elif defined(_MSC_VER) && (_MSC_VER >= 1300)
 #	define TCL_NOINLINE __declspec(noinline)
 #   else
 #	define TCL_NOINLINE /* nothing */
@@ -488,8 +488,8 @@ stackdepthlimit(
     const char *limit = TclpGetCStackLimit();
     size_t depth = REG_MAX_STACK_DEPTH;
 
-    if (limit != NULL && (uintptr_t) base > (uintptr_t) limit) {
-	size_t room = (size_t) ((uintptr_t) base - (uintptr_t) limit);
+    if (limit != NULL && (size_t) base > (size_t) limit) {
+	size_t room = (size_t) base - (size_t) limit;
 
 	room = (room > REG_STACK_MARGIN) ? room - REG_STACK_MARGIN : 0;
 	if (room < depth) {
@@ -506,9 +506,9 @@ stacktoodeep(
 {
     char here;
     const char *addr = REG_STACK_ADDR(here);
-    size_t depth = ((uintptr_t) base > (uintptr_t) addr)
-	    ? (size_t) ((uintptr_t) base - (uintptr_t) addr)
-	    : (size_t) ((uintptr_t) addr - (uintptr_t) base);
+    size_t depth = ((size_t) base > (size_t) addr)
+	    ? (size_t) base - (size_t) addr
+	    : (size_t) addr - (size_t) base;
 
     if (*maxdepthPtr == 0) {
 	*maxdepthPtr = stackdepthlimit(base) + 1;
