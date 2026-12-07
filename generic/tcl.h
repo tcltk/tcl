@@ -1299,8 +1299,10 @@ struct Tcl_Event {
  */
 
 typedef enum {
-    TCL_QUEUE_TAIL, TCL_QUEUE_HEAD, TCL_QUEUE_MARK,
-    TCL_QUEUE_ALERT_IF_EMPTY=4
+    TCL_QUEUE_TAIL, TCL_QUEUE_HEAD, TCL_QUEUE_MARK
+#if TCL_MAJOR_VERSION > 8
+    ,TCL_QUEUE_ALERT_IF_EMPTY=4
+#endif
 } Tcl_QueuePosition;
 
 /*
