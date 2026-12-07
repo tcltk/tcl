@@ -815,6 +815,8 @@ Tcl_Obj *TclPathIndexNew(Tcl_Obj *const parts[], Tcl_Size n,
 int	TclTypePathConstruct(Tcl_Interp *interp, TclType *tp,
 	    const char *path, Tcl_Size nvals, Tcl_Obj *const vals[],
 	    Tcl_Obj **contentPtr, int *variantPtr);
+int	TclTypedBuildArgs(Tcl_Interp *interp, TclType *tp, Tcl_Size n,
+	    Tcl_Obj *const objv[], Tcl_Obj **resultPtr);
 int	TclBuildProductNamed(Tcl_Interp *interp, TclType *tp, Tcl_Size n,
 	    Tcl_Obj *const a[], Tcl_Obj **contentPtr);
 int	TclTypePathWrite(Tcl_Interp *interp, Tcl_Obj *containerPtr,

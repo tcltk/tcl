@@ -1841,6 +1841,53 @@ BuildValue(Tcl_Interp *interp, TclType *tp, int forced, Tcl_Size n,
     return TCL_ERROR;
 }
 
+/*
+ * 7 décembre : construire une valeur de collection de type tp à partir de
+ * mots d'arguments, comme set {tp}x a b c : chaque mot lit son étiquette
+ * dans le contexte de l'élément (args variadique d'une procédure typée).
+ * *resultPtr : la valeur typée (compte 0).
+ */
+int
+TclTypedBuildArgs(Tcl_Interp *interp, TclType *tp, Tcl_Size n,
+	Tcl_Obj *const objv[], Tcl_Obj **resultPtr)
+{
+    Tcl_Obj **sa, *c = NULL;
+    Tcl_Size i, k = 0;
+    int variant = -1, rc = TCL_ERROR;
+    const TclType *lt = (tp->kind == TCLT_LIST) ? tp : NULL;
+
+    if (lt == NULL) {
+	*resultPtr = NULL;
+	return TCL_ERROR;
+    }
+    sa = (Tcl_Obj **) Tcl_Alloc((n > 0 ? n : 1) * sizeof(Tcl_Obj *));
+    for (k = 0; k < n; k++) {
+	Tcl_Obj *one;
+
+	if (TclAnnotSettle(interp, objv[k], lt->elem, 0, &one) != TCL_OK) {
+	    goto done;
+	}
+	Tcl_IncrRefCount(one);
+	sa[k] = one;
+    }
+    if (BuildValue(interp, tp, 0, n, sa, &c, &variant) != TCL_OK) {
+	goto done;
+    }
+    if (TclTypeComplete(interp, tp, c, -1, NULL) != TCL_OK) {
+	TclDiscard(c);
+	goto done;
+    }
+    *resultPtr = TclNewAnnotated(interp, tp, variant, c);
+    TclDiscard(c);
+    rc = TCL_OK;
+  done:
+    for (i = 0; i < k; i++) {
+	Tcl_DecrRefCount(sa[i]);
+    }
+    Tcl_Free(sa);
+    return rc;
+}
+
 /* --------------------------------------------------------------------
  * set {T}nom args...  (appelée par Tcl_SetObjCmd quand objv[1] est
  * une annotation)

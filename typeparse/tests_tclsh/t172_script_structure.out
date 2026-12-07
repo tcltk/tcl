@@ -1,0 +1,6 @@
+constructeur : variantes             script {l e s}
+le mot annoté reste dans /l          annotated
+set {script}s : même chose           l s
+sans étiquette : ambigu              ERREUR argument "args": value "set a 1" fits variants l, s and e of commande: write {/l}{set a 1}
+args en list.commande : variantes    l s
+list.commande vers script : cast     ERREUR type mismatch: expected script but got list<commande> (use an explicit cast)

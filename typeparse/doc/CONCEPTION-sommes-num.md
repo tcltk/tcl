@@ -283,7 +283,7 @@ syntaxe groupée et sa relation avec les chemins de valeurs seront l'objet de ce
 | S9 | variante collante | `set t 50.0` refusé | idem (ambiguïté = erreur) |
 | S10 | introspection | `type variant`, `type is {union?}` | + `type eq`, `type include` ; `type is` sur une valeur reste à faire |
 | S11 | produit à un champ | réglé | inchangé |
-| S12 | régimes | deux constructions | une règle (déduite ou étiquetée) ; `|` selon la question 1 |
+| S12 | régimes | deux constructions | une règle (déduite ou étiquetée) ; `\|` selon la question 1 |
 
 ## 8. Ce que ça touche
 

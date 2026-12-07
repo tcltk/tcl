@@ -3382,10 +3382,35 @@ TclTypedProcBind(Tcl_Interp *interp, void *sigv, Tcl_Size skip)
     }
     if (restList != NULL) {
 	TypedArg *a = &sig->a[restField];
+	Tcl_Obj *restVal = restList, **rv;
+	Tcl_Size rn, ri;
 
-	if (DeclareField(interp, a, restList) != TCL_OK) {
+	/* 7 décembre : les mots de args variadique sont des arguments de
+	 * constructeur (chacun lit son étiquette, {/l}[list …] pour une liste
+	 * de sommes), comme dans set {list.T}x a b c. */
+	Tcl_ListObjGetElements(NULL, restList, &rn, &rv);
+	for (ri = 0; ri < rn && !TclIsAnnotated(rv[ri]); ri++) {
+	}
+	if (ri < rn) {
+	    TclType *rt = TclAnnotTypeOf(interp, a->typeText);
+
+	    if (rt != NULL && UnderKind(rt, TCLT_LIST) != NULL) {
+		if (TclTypedBuildArgs(interp, rt, rn, rv, &restVal) != TCL_OK) {
+		    TypedArgError(interp, a);
+		    goto done;
+		}
+		Tcl_IncrRefCount(restVal);
+	    }
+	}
+	if (DeclareField(interp, a, restVal) != TCL_OK) {
+	    if (restVal != restList) {
+		Tcl_DecrRefCount(restVal);
+	    }
 	    TypedArgError(interp, a);
 	    goto done;
+	}
+	if (restVal != restList) {
+	    Tcl_DecrRefCount(restVal);
 	}
     }
     for (j = 0; j < sig->n; j++) {
