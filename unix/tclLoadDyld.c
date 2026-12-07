@@ -625,7 +625,7 @@ TclpLoadMemory(
 		fa = NXFindBestFatArch(arch->cputype | arch_abi,
 			arch->cpusubtype, (struct fat_arch *)fatarchs, fh_nfat_arch);
 		if (fa) {
-		    mh = (const struct mach_header_64 *)((char *) buffer + fa->offset);
+		    mh = (const void *)((char *)buffer + fa->offset);
 		    ms = fa->size;
 		} else {
 		    err = NSObjectFileImageInappropriateFile;
@@ -641,7 +641,7 @@ TclpLoadMemory(
 	     * Thin binary
 	     */
 
-	    mh = (const struct mach_header_64 *)buffer;
+	    mh = (const void *)buffer;
 	    ms = codeSize;
 	}
 	if (ms && !(ms >= mh_size && mh->magic == mh_magic &&
