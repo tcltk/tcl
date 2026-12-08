@@ -21,7 +21,7 @@ namespace eval tcltest {
     # When the version number changes, be sure to update the pkgIndex.tcl file,
     # and the install directory in the Makefiles.  When the minor version
     # changes (new feature) be sure to update the man page as well.
-    variable Version 2.6.1
+    variable Version 2.6.2
 
     # Compatibility support for dumb variables defined in tcltest 1
     # Do not use these.  Call [package require] and [info patchlevel]
@@ -2304,18 +2304,6 @@ proc tcltest::TestOnce {name description args} {
 	if {$scriptCompare} {
 	    puts [outputChannel] "---- Error testing result: $scriptMatch"
 	} else {
-	    if {[string length $actualAnswer] > 1000} {
-		set actualAnswer [string cat \
-				      [string range $actualAnswer 0 499] \
-				      "(long output elided)" \
-				      [string range $actualAnswer end-499 end]]
-	    }
-	    if {[string length $result] > 1000} {
-		set result [string cat \
-				      [string range $result 0 499] \
-				      "(long output elided)" \
-				      [string range $result end-499 end]]
-	    }
 	    if {[catch {
 		puts [outputChannel] "---- Result was:\n[Asciify $actualAnswer]"
 	    } errMsg]} {
