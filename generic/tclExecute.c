@@ -5399,7 +5399,6 @@ TEBCresume(
 
     case INST_LIST_RANGE: {	/* lrange with objc==4 and at least one index
 				 * not known at compile time */
-	Tcl_Size listLen, first, last;
 
 	/*
 	 * Stack: ... list first last. Mirrors Tcl_LrangeObjCmd, including the
@@ -5414,13 +5413,7 @@ TEBCresume(
 		O2S(valuePtr), O2S(value2Ptr), O2S(tmpPtr));
 
 	DECACHE_STACK_INFO();
-	if (TclListObjLength(interp, valuePtr, &listLen) != TCL_OK
-		|| TclGetIntForIndexM(interp, value2Ptr, listLen - 1,
-			&first) != TCL_OK
-		|| TclGetIntForIndexM(interp, tmpPtr, listLen - 1,
-			&last) != TCL_OK
-		|| Tcl_ListObjRange(interp, valuePtr, first, last,
-			&objResultPtr) != TCL_OK) {
+	if (TclListObjRangeFromIndexObjs(interp, valuePtr, value2Ptr, tmpPtr, &objResultPtr) != TCL_OK) {
 	    CACHE_STACK_INFO();
 	    TRACE_ERROR(interp);
 	    goto gotError;
