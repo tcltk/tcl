@@ -649,7 +649,16 @@ TcpClose2Proc(
     if ((flags & (TCL_CLOSE_READ|TCL_CLOSE_WRITE)) == 0) {
 	return TcpCloseProc(instanceData, NULL);
     }
-    if ((flags & TCL_CLOSE_READ) && (shutdown(statePtr->fds.fd, SHUT_RD) < 0)) {
+
+    /*
+     * Don't shut down the read side while an async connect is in progress:
+     * on Linux this aborts the connection attempt, and Tcl_Close() does it
+     * before flushing the pending output. Nothing can have been read yet.
+     */
+
+    if ((flags & TCL_CLOSE_READ)
+	    && !GOT_BITS(statePtr->flags, TCP_ASYNC_PENDING)
+	    && (shutdown(statePtr->fds.fd, SHUT_RD) < 0)) {
 	readError = errno;
     }
     if ((flags & TCL_CLOSE_WRITE) && (shutdown(statePtr->fds.fd, SHUT_WR) < 0)) {
@@ -677,7 +686,7 @@ TcpClose2Proc(
  */
 
 #ifndef NEED_FAKE_RFC2553
-#if defined (__clang__) || ((__GNUC__)  && ((__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ > 5))))
+#if defined (__clang__) || ((__GNUC__) && ((__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ > 5))))
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wstrict-aliasing"
 #endif
@@ -701,7 +710,7 @@ IPv6AddressNeedsNumericRendering(
     return (addr.s6_addr[12] == 0 && addr.s6_addr[13] == 0
 	    && addr.s6_addr[14] == 0 && addr.s6_addr[15] == 0);
 }
-#if defined (__clang__) || ((__GNUC__)  && ((__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ > 5))))
+#if defined (__clang__) || ((__GNUC__) && ((__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ > 5))))
 #pragma GCC diagnostic pop
 #endif
 #endif /* NEED_FAKE_RFC2553 */
@@ -1287,9 +1296,10 @@ TcpConnect(
     TcpState *statePtr)
 {
     socklen_t optlen;
-    int async_callback = GOT_BITS(statePtr->flags, TCP_ASYNC_PENDING);
     int ret = -1, error = EHOSTUNREACH;
-    int async = GOT_BITS(statePtr->flags, TCP_ASYNC_CONNECT);
+    bool async_callback = GOT_BITS(statePtr->flags, TCP_ASYNC_PENDING) != 0;
+    bool async = GOT_BITS(statePtr->flags, TCP_ASYNC_CONNECT) != 0;
+    bool triedConnect = false;
     static const int reuseaddr = 1;
 
     if (async_callback) {
@@ -1373,6 +1383,7 @@ TcpConnect(
 
 	    ret = connect(statePtr->fds.fd, statePtr->addr->ai_addr,
 		    statePtr->addr->ai_addrlen);
+	    triedConnect = true;
 	    if (ret < 0) {
 		error = errno;
 	    }
@@ -1434,6 +1445,25 @@ TcpConnect(
 	if (statePtr->cachedBlocking == TCL_MODE_NONBLOCKING) {
 	    Tcl_NotifyChannel(statePtr->channel, TCL_WRITABLE);
 	}
+    }
+    if (error != 0 && async && !async_callback && triedConnect) {
+	/*
+	 * An async connect failed at once, e.g. because some systems refuse
+	 * a connection to a local port without a listener without returning
+	 * EINPROGRESS first.  Report it like a failure in the background.
+	 */
+
+	TclUnixSetBlockingMode(statePtr->fds.fd, statePtr->cachedBlocking);
+	SET_BITS(statePtr->flags, TCP_ASYNC_FAILED);
+	return TCL_OK;
+    } else if (async) {
+	/*
+	 * An async connect finished at once, e.g. because some systems
+	 * connect to a local listener without returning EINPROGRESS first.
+	 * Restore the blocking mode, as when it finishes in the background.
+	 */
+
+	TclUnixSetBlockingMode(statePtr->fds.fd, statePtr->cachedBlocking);
     }
     if (error != 0) {
 	/*

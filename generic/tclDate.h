@@ -79,6 +79,17 @@ enum DateInfoFlags {
 #define TCL_INV_SECONDS		(TCL_MIN_SECONDS - 1)
 
 /*
+ * Relative counts (months, days, seconds and day ordinals) are clamped to
+ * +-REL_MAX, so that adding them up and the calculations in
+ * ClockCalcRelTime() cannot overflow. Any count that large gives a date out
+ * of range anyway. [f894a85b9a]
+ */
+
+#define REL_MAX			((Tcl_WideInt)1 << 60)
+#define RelClamp(n) \
+    ((n) > REL_MAX ? REL_MAX : (n) < -REL_MAX ? -REL_MAX : (n))
+
+/*
  * Enumeration of the string literals used in [clock]
  */
 
@@ -183,8 +194,8 @@ typedef struct {
     int dayOfWeek;		/* Day of the week */
     int hour;			/* Hours of day (in-between time only calculation) */
     int minutes;		/* Minutes of hour (in-between time only calculation) */
-    Tcl_WideInt secondOfMin;	/* Seconds of minute (in-between time only calculation) */
-    Tcl_WideInt secondOfDay;	/* Seconds of day (in-between time only calculation) */
+    int secondOfMin;	/* Seconds of minute (in-between time only calculation) */
+    int secondOfDay;	/* Seconds of day (in-between time only calculation) */
 
     int flags;			/* 0 or some of TclDateFieldsFlags */
 
@@ -231,7 +242,10 @@ typedef struct DateInfo {
     int dateMonthOrdinalIncr;
     int dateMonthOrdinal;
 
-    int dateDayOrdinal;
+    Tcl_WideInt dateDayOrdinal;
+
+    Tcl_WideInt dateYear;	/* Year as parsed by the free-form parser,
+				 * until it is checked to fit into date.year */
 
     Tcl_WideInt *dateRelPointer;
 
@@ -287,7 +301,8 @@ enum ClockFmtScnCmdArgsFlags {
     CLF_VALIDATE = (CLF_VALIDATE_S1|CLF_VALIDATE_S2),
     CLF_EXTENDED = (1 << 4),
     CLF_STRICT = (1 << 8),
-    CLF_LOCALE_USED = (1 << 15)
+    CLF_LOCALE_USED = (1 << 15),
+    CLF_CLOCK_ADD = (1 << 16)	/* Doing [clock add] */
 };
 
 /* Last-period cache for fast UTC to local and backwards conversion */
@@ -392,8 +407,8 @@ typedef int (ClockScanTokenProc)(ClockFmtScnCmdArgs *opts,
 	DateInfo *info, const ClockScanToken *tok);
 
 typedef enum {
-   CTOKT_INT = 1, CTOKT_WIDE, CTOKT_PARSER, CTOKT_SPACE, CTOKT_WORD, CTOKT_CHAR,
-   CFMTT_PROC
+    CTOKT_INT = 1, CTOKT_WIDE, CTOKT_PARSER, CTOKT_SPACE, CTOKT_WORD, CTOKT_CHAR,
+    CFMTT_PROC
 } CLCKTOK_TYPE;
 
 typedef struct ClockScanTokenMap {
@@ -510,7 +525,7 @@ typedef struct ClockFmtScnStorage {
  * Prototypes of module functions.
  */
 
-MODULE_SCOPE int	TclToSeconds(int Hours, int Minutes,
+MODULE_SCOPE Tcl_WideInt TclToSeconds(int Hours, int Minutes,
 			    int Seconds, MERIDIAN Meridian);
 MODULE_SCOPE int	TclIsGregorianLeapYear(TclDateFields *);
 MODULE_SCOPE void	TclGetJulianDayFromEraYearDay(

@@ -688,18 +688,14 @@ static int
 DoCreateDirectory(
     const char *path)		/* Pathname of directory to create (native). */
 {
-    mode_t mode;
-
-    mode = umask(0);
-    umask(mode);
-
     /*
-     * umask return value is actually the inverse of the permissions.
+     * Leave applying the umask to mkdir(). Masking the mode here as well
+     * made it override a default ACL of the parent directory [Bug 623585],
+     * and umask(0) + umask(mode) changed the umask for the whole process,
+     * so that threads could leave it at 0 [Bug cd609219f5].
      */
 
-    mode = (0777 & ~mode) | S_IRUSR | S_IWUSR | S_IXUSR;
-
-    if (mkdir(path, mode) != 0) {			/* INTL: Native. */
+    if (mkdir(path, 0777) != 0) {			/* INTL: Native. */
 	return TCL_ERROR;
     }
     return TCL_OK;
@@ -1296,9 +1292,16 @@ CopyFileAtts(
      * isn't currently handled. It would require another lstat(), or getuid().
      */
 
+    /*
+     * The target has just been created by us, so EPERM means that the
+     * filesystem cannot store the mode or the times (e.g. VFAT, or CIFS
+     * with a fixed owner). Keep the copy then, as cp(1) does.
+     * [Bug 1523045] [Bug 731062]
+     */
+
     if (chmod(dst, newMode)) {				/* INTL: Native. */
 	newMode &= ~(S_ISUID | S_ISGID);
-	if (chmod(dst, newMode)) {			/* INTL: Native. */
+	if (chmod(dst, newMode) && (errno != EPERM)) {	/* INTL: Native. */
 	    return TCL_ERROR;
 	}
     }
@@ -1306,7 +1309,7 @@ CopyFileAtts(
     tval.actime = Tcl_GetAccessTimeFromStat(statBufPtr);
     tval.modtime = Tcl_GetModificationTimeFromStat(statBufPtr);
 
-    if (utime(dst, &tval)) {				/* INTL: Native. */
+    if (utime(dst, &tval) && (errno != EPERM)) {		/* INTL: Native. */
 	return TCL_ERROR;
     }
 #ifdef MAC_OSX_TCL

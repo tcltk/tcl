@@ -10,12 +10,31 @@ Tcl patch releases have the primary purpose of delivering bug fixes
 to the userbase.
 
 # Bug fixes
+ - All bugfixes released in Tcl 9.0.5
+ - [compiled [clock clicks -mi] should give "ambiguous option" error](https://core.tcl-lang.org/tcl/tktview/1ae976)
+ - [use an acquire load for the unlocked check and a release store](https://core.tcl-lang.org/tcl/tktview/112af7)
+ - [lseq: out of range double count](https://core.tcl-lang.org/tcl/tktview/97dbd7)
+ - [Transchan loses input data when written to](https://core.tcl-lang.org/tcl/tktview/6141c1)
+ - [execing command that starts with 2 fails](https://core.tcl-lang.org/tcl/tktview/233990)
+ - [arguments to TclCreatePipeline cannot start with '|'](https://core.tcl-lang.org/tcl/tktview/186235)
+ - [Tcl_GetInterpPath() and Tcl_GetParent() used freed memory](https://core.tcl-lang.org/tcl/tktview/257742)
+ - [an error in an execution trace lost the frame of the traced command](https://core.tcl-lang.org/tcl/tktview/afa8c9)
+ - ["binary format" with huge counts or offsets](https://core.tcl-lang.org/tcl/tktview/278858)
+ - [directory creation temporarily changes the umask](https://core.tcl-lang.org/tcl/tktview/cd6092)
+ - [directory creation does not use default acl](https://core.tcl-lang.org/tcl/tktview/623585)
+ - [Windows: "file readlink" failed on symbolic links](https://core.tcl-lang.org/tcl/tktview/c8d4f0)
+ - [Clock format fails on NetBSD 11.1 on Sparc64](https://core.tcl-lang.org/tcl/tktview/8afd93)
+ - [close of a pending socket -async fails and loses the buffered output](https://core.tcl-lang.org/tcl/tktview/251f46)
 
 # Updated bundled packages, libraries, standards, data
+ - http 2.10.3
+ - itcl 4.3.9
  - msgcat 1.7.2
- - tzcode 2026e
-
-# Updated bundled packages, libraries, standards, data
+ - sqlite3 3.54.1
+ - tcltest 2.6.1
+ - tcl::idna 1.0.2
+ - tzdata 2026f
+ - zlib 1.4.0
 
 Release Tcl 9.1.0 arises from the check-in with tag `core-9-1-0`.
 
@@ -79,4 +98,4 @@ for list operations on large lists.
 
 # Updated bundled packages, libraries, standards, data
  - Unicode 18.0.0
- - platorm 1.2.0: Add support for musl C runtime
+ - platform 1.2.0: Add support for musl C runtime

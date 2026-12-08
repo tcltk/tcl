@@ -26,7 +26,7 @@
 #include <dlfcn.h>
 
 #if defined(TCL_LOAD_FROM_MEMORY)
-#if defined (__clang__) || ((__GNUC__)  && ((__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ > 5))))
+#if defined (__clang__) || ((__GNUC__) && ((__GNUC__ > 4) || ((__GNUC__ == 4) && (__GNUC_MINOR__ > 5))))
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
 #include <mach-o/dyld.h>
@@ -414,13 +414,12 @@ TclpLoadMemory(
 	NSObjectFileImageReturnCode err = NSObjectFileImageSuccess;
 	const struct fat_header *fh = (const struct fat_header *)buffer;
 	uint32_t ms = 0;
-#ifndef __LP64__
 	const struct mach_header *mh = NULL;
+#ifndef __LP64__
 #	define mh_size  sizeof(struct mach_header)
 #	define mh_magic MH_MAGIC
 #	define arch_abi 0
 #else
-	const struct mach_header_64 *mh = NULL;
 #	define mh_size  sizeof(struct mach_header_64)
 #	define mh_magic MH_MAGIC_64
 #	define arch_abi CPU_ARCH_ABI64
@@ -446,7 +445,7 @@ TclpLoadMemory(
 		fa = NXFindBestFatArch(arch->cputype | arch_abi,
 			arch->cpusubtype, (struct fat_arch *)fatarchs, fh_nfat_arch);
 		if (fa) {
-		    mh = (const struct mach_header_64 *)((char *) buffer + fa->offset);
+		    mh = (const struct mach_header *)((char *) buffer + fa->offset);
 		    ms = fa->size;
 		} else {
 		    err = NSObjectFileImageInappropriateFile;
@@ -462,7 +461,7 @@ TclpLoadMemory(
 	     * Thin binary
 	     */
 
-	    mh = (const struct mach_header_64 *)buffer;
+	    mh = (const struct mach_header *)buffer;
 	    ms = codeSize;
 	}
 	if (ms && !(ms >= mh_size && mh->magic == mh_magic &&
