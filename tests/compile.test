@@ -1115,22 +1115,25 @@ test compile-21.4 {stack balance management} {
 
 test compile-22.1 {lrange with non-literal index compiles to listRange} -body {
     proc lrcomp {l i j} {lrange $l $i $j}
-    tcl::unsupported::disassemble proc lrcomp
+    set insts [dict get [tcl::unsupported::getbytecode proc lrcomp] instructions]
+    expr {"listRange" in [lmap {pc inst} $insts {lindex $inst 0}]}
 } -cleanup {
     rename lrcomp {}
-} -match glob -result {*listRange *}
+} -result 1
 test compile-22.2 {lrange with non-literal index does not call the command} -body {
     proc lrcomp {l i j} {lrange $l $i $j}
-    string match *invokeStk* [tcl::unsupported::disassemble proc lrcomp]
+    set insts [dict get [tcl::unsupported::getbytecode proc lrcomp] instructions]
+    expr {"invokeStk" in [lmap {pc inst} $insts {lindex $inst 0}]}
 } -cleanup {
     rename lrcomp {}
 } -result 0
 test compile-22.3 {lrange with literal indices still uses listRangeImm} -body {
     proc lrcomp {l} {lrange $l 1 end-1}
-    tcl::unsupported::disassemble proc lrcomp
+    set insts [dict get [tcl::unsupported::getbytecode proc lrcomp] instructions]
+    expr {{listRangeImm .1 .end-1} in $insts}
 } -cleanup {
     rename lrcomp {}
-} -match glob -result {*listRangeImm 1 end-1*}
+} -result 1
 test compile-22.4 {listRange is described by getbytecode} -body {
     proc lrcomp {l i j} {lrange $l $i $j}
     set insts [dict get [tcl::unsupported::getbytecode proc lrcomp] instructions]
