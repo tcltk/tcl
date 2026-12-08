@@ -820,8 +820,13 @@ typedef struct VarInHash {
 #define TclIsVarDeadHash(varPtr) \
     ((varPtr)->flags & VAR_DEAD_HASH)
 
+/*
+ * The hash table of a variable with VAR_DEAD_HASH may have been freed with
+ * its namespace or array, while an upvar link keeps the variable alive.
+ */
+
 #define TclGetVarNsPtr(varPtr) \
-    (TclIsVarInHash(varPtr) \
+    ((TclIsVarInHash(varPtr) && !TclIsVarDeadHash(varPtr)) \
 	? ((TclVarHashTable *) ((((VarInHash *) (varPtr))->entry.tablePtr)))->nsPtr \
 	: NULL)
 
