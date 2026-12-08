@@ -367,6 +367,15 @@ TclpInitPlatform(void)
     (void) signal(SIGPIPE, SIG_IGN);
 #endif /* SIGPIPE */
 
+    /*
+     * Ignore SIGXFSZ too, so that writing a file beyond the file size limit
+     * (ulimit -f) fails with an error instead of killing the process.
+     */
+
+#ifdef SIGXFSZ
+    (void) signal(SIGXFSZ, SIG_IGN);
+#endif /* SIGXFSZ */
+
 #if defined(__FreeBSD__) && defined(__GNUC__)
     (void) fpsetmask(0L);
 #endif
@@ -535,9 +544,21 @@ TclpInitLibraryPath(
 void
 TclpSetInitialEncodings(void)
 {
+    /*
+     * Once the encoding from the environment is set, don't set it again:
+     * that would undo [encoding system] done by the application.
+     */
+
+    static int initialEncodingSet = 0;
     Tcl_DString encodingName;
-    Tcl_SetSystemEncoding(NULL,
-	    Tcl_GetEncodingNameFromEnvironment(&encodingName));
+
+    if (initialEncodingSet) {
+	return;
+    }
+    if (Tcl_SetSystemEncoding(NULL,
+	    Tcl_GetEncodingNameFromEnvironment(&encodingName)) == TCL_OK) {
+	initialEncodingSet = 1;
+    }
     Tcl_DStringFree(&encodingName);
 }
 
@@ -572,6 +593,7 @@ const char *
 Tcl_GetEncodingNameFromEnvironment(
     Tcl_DString *bufPtr)
 {
+    Tcl_DString ds;
     const char *encoding;
     const char *knownEncoding;
 
@@ -584,19 +606,31 @@ Tcl_GetEncodingNameFromEnvironment(
      */
 
 #ifdef HAVE_LANGINFO
-    if (
+    Tcl_DStringInit(&ds);
+    /*
+     * setlocale() changes process-global state and need not be thread-safe.
+     * Use the initialization lock, which also protects the initial locale
+     * setup in Tcl_InitSubsystems(). Copy the codeset while holding the
+     * lock, since nl_langinfo() can return storage owned by libc.
+     */
+
+    TclpInitLock();
+    bool haveLocale =
 #ifdef WEAK_IMPORT_NL_LANGINFO
 	    nl_langinfo != NULL &&
 #endif
-	    setlocale(LC_CTYPE, "") != NULL) {
-	Tcl_DString ds;
+	    setlocale(LC_CTYPE, "") != NULL;
+    if (haveLocale) {
+	Tcl_DStringAppend(&ds, nl_langinfo(CODESET), TCL_INDEX_NONE);
+    }
+    TclpInitUnlock();
 
-	/*
-	 * Use a DString so we can modify case.
-	 */
+    /*
+     * Resolve the copied encoding name after releasing the locale lock.
+     */
 
-	Tcl_DStringInit(&ds);
-	encoding = Tcl_DStringAppend(&ds, nl_langinfo(CODESET), TCL_INDEX_NONE);
+    if (haveLocale) {
+	encoding = Tcl_DStringValue(&ds);
 	Tcl_UtfToLower(Tcl_DStringValue(&ds));
 	knownEncoding = SearchKnownEncodings(encoding);
 	if (knownEncoding != NULL) {
@@ -604,10 +638,10 @@ Tcl_GetEncodingNameFromEnvironment(
 	} else if (NULL != Tcl_GetEncoding(NULL, encoding)) {
 	    Tcl_DStringAppend(bufPtr, encoding, TCL_INDEX_NONE);
 	}
-	Tcl_DStringFree(&ds);
-	if (Tcl_DStringLength(bufPtr)) {
-	    return Tcl_DStringValue(bufPtr);
-	}
+    }
+    Tcl_DStringFree(&ds);
+    if (Tcl_DStringLength(bufPtr)) {
+	return Tcl_DStringValue(bufPtr);
     }
 #endif /* HAVE_LANGINFO */
 
@@ -630,8 +664,6 @@ Tcl_GetEncodingNameFromEnvironment(
 
     if (encoding != NULL) {
 	const char *p;
-	Tcl_DString ds;
-
 	Tcl_DStringInit(&ds);
 	p = encoding;
 	encoding = Tcl_DStringAppend(&ds, p, TCL_INDEX_NONE);

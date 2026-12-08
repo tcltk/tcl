@@ -20,7 +20,7 @@
  */
 
 typedef struct JoinableThread {
-    Tcl_ThreadId  id;		/* The id of the joinable thread. */
+    Tcl_ThreadId id;		/* The id of the joinable thread. */
     int result;			/* A place for the result after the demise of
 				 * the thread. */
     bool done;			/* Initialized to false and set to true
@@ -234,6 +234,13 @@ TclRememberJoinableThread(
     threadPtr->waitedUpon = false;
     threadPtr->threadMutex = (Tcl_Mutex) NULL;
     threadPtr->cond = (Tcl_Condition) NULL;
+
+    /*
+     * Create the mutex now, so that the exiting thread does not allocate it.
+     */
+
+    Tcl_MutexLock(&threadPtr->threadMutex);
+    Tcl_MutexUnlock(&threadPtr->threadMutex);
 
     Tcl_MutexLock(&joinMutex);
 
