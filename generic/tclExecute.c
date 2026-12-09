@@ -701,8 +701,10 @@ static ExceptionRange *	GetExceptRangeForPc(const unsigned char *pc,
 static const char *	GetSrcInfoForPc(const unsigned char *pc,
 			    ByteCode *codePtr, Tcl_Size *lengthPtr,
 			    const unsigned char **pcBeg, Tcl_Size *cmdIdxPtr);
-static Tcl_Obj **	GrowEvaluationStack(ExecEnv *eePtr, size_t growth,
-			    int move);
+static inline Tcl_Obj **	GrowEvaluationStack(ExecEnv *eePtr,
+			    size_t growth, int move);
+static Tcl_Obj **	GrowEvaluationStackSlow(ExecEnv *eePtr,
+			    size_t growth, int move);
 static void		IllegalExprOperandType(Tcl_Interp *interp, const char *ord,
 			    const unsigned char *pc, Tcl_Obj *opndPtr);
 static void		InitByteCodeExecution(Tcl_Interp *interp);
@@ -1039,8 +1041,42 @@ WordSkip(
  *----------------------------------------------------------------------
  */
 
-static Tcl_Obj **
+static inline Tcl_Obj **
 GrowEvaluationStack(
+    ExecEnv *eePtr,		/* Points to the ExecEnv with an evaluation
+				 * stack to enlarge. */
+    size_t growth,		/* How much larger than the current used
+				 * size. */
+    int move)			/* 1 if move words since last marker. */
+{
+#ifndef PURIFY
+    /*
+     * Fast path, inlined into the callers: there is room in the current
+     * stack and nothing needs to be moved. This is the common case for every
+     * proc call and bytecode execution. Same logic as the corresponding
+     * branch in GrowEvaluationStackSlow.
+     */
+
+    if (!move) {
+	ExecStack *esPtr = eePtr->execStackPtr;
+	Tcl_Obj **markerPtr = esPtr->tosPtr + 1;
+	int offset = WordSkip(markerPtr);
+
+	if ((Tcl_Size)growth - (esPtr->endPtr - esPtr->tosPtr) + offset < 0) {
+	    Tcl_Obj **memStart = markerPtr + offset;
+
+	    *markerPtr = (Tcl_Obj *) esPtr->markerPtr;
+	    esPtr->markerPtr = markerPtr;
+	    esPtr->tosPtr = memStart - 1;
+	    return memStart;
+	}
+    }
+#endif /* !PURIFY */
+    return GrowEvaluationStackSlow(eePtr, growth, move);
+}
+
+static Tcl_Obj **
+GrowEvaluationStackSlow(
     ExecEnv *eePtr,		/* Points to the ExecEnv with an evaluation
 				 * stack to enlarge. */
     size_t growth1,		/* How much larger than the current used
