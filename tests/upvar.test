@@ -709,6 +709,19 @@ test upvar-11.3 {link to an element of a deleted array, bug b95818c3f5} -setup {
 } -body {
     list [catch {set e11} m1] $m1 [catch {unset e11} m2] $m2
 } -result {1 {can't read "e11": no such variable} 1 {can't unset "e11": no such variable}}
+test upvar-11.4 {compiled array set on a link to a variable of a deleted namespace, bug b95818c3f5} -setup {
+    proc upvar11p {ns} {
+	namespace eval $ns {}
+	upvar #0 ${ns}::v v
+	namespace delete $ns
+	array set v {a b}
+	array get v
+    }
+} -body {
+    upvar11p [string cat :: upvar11]
+} -cleanup {
+    rename upvar11p {}
+} -result {a b}
 
 # cleanup
 ::tcltest::cleanupTests
