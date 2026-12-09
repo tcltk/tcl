@@ -60,8 +60,9 @@ This command causes Tcl commands to be executed whenever certain operations are 
 
     *OldName* and *newName* give the traced command's current (old) name, and the name to which it is being renamed (the empty string if this is a "delete" operation). *Op* indicates what operation is being performed on the command, and is one of **rename** or **delete** as defined above.  The trace operation cannot be used to stop a command from being deleted.  Tcl will always remove the command once the trace is complete.  Recursive renaming or deleting will not cause further traces of the same type to be evaluated, so a delete trace which itself deletes the command, or a rename trace which itself renames the command will not cause further trace evaluations to occur. Both *oldName* and *newName* are fully qualified with any namespace(s) in which they appear.
 
-**trace add execution** *name ops commandPrefix*
-: Arrange for *commandPrefix* to be executed (with additional arguments) whenever command *name* is executed, with traces occurring at the points indicated by the list *ops*.  *Name* will be resolved using the usual namespace resolution rules used by commands.  If the command does not exist, an error will be thrown.
+    **trace add execution** *name ops commandPrefix*
+    : Arrange for *commandPrefix* to be executed (with additional arguments) whenever command *name* is executed, with traces occurring at the points indicated by the list *ops*.  *Name* will be resolved using the usual namespace resolution rules used by commands.  If the command does not exist, an error will be thrown.
+
 
     *Ops* indicates which operations are of interest, and is a list of one or more of the following items:
 
@@ -106,8 +107,9 @@ This command causes Tcl commands to be executed whenever certain operations are 
 
     The behavior of execution traces is currently undefined for a command *name* imported into another namespace.
 
-**trace add variable** *name ops commandPrefix*
-: Arrange for *commandPrefix* to be executed whenever variable *name* is accessed in one of the ways given by the list *ops*.  *Name* may refer to a normal variable, an element of an array, or to an array as a whole (i.e. *name* may be just the name of an array, with no parenthesized index).  If *name* refers to a whole array, then *commandPrefix* is invoked whenever any element of the array is manipulated.  If the variable does not exist, it will be created but will not be given a value, so it will be visible to [namespace which][namespace] queries, but not to [info exists][info] queries.
+    **trace add variable** *name ops commandPrefix*
+    : Arrange for *commandPrefix* to be executed whenever variable *name* is accessed in one of the ways given by the list *ops*.  *Name* may refer to a normal variable, an element of an array, or to an array as a whole (i.e. *name* may be just the name of an array, with no parenthesized index).  If *name* refers to a whole array, then *commandPrefix* is invoked whenever any element of the array is manipulated.  If the variable does not exist, it will be created but will not be given a value, so it will be visible to [namespace which][namespace] queries, but not to [info exists][info] queries.
+
 
     *Ops* indicates which operations are of interest, and is a list of one or more of the following items:
 

@@ -112,8 +112,7 @@ The following rules define the syntax and semantics of the Tcl language:
     : The hexadecimal digits *hhhhhhhh* (one up to eight of them) give a twenty-one-bit hexadecimal value for the Unicode character that will be inserted, in the range U+000000–U+10FFFF.  The parser will stop just before this range overflows, or when the maximum of eight digits is reached.  The upper bits of the Unicode character will be 0.
 
 
-
-Backslash substitution is not performed on words enclosed in braces, except for backslash-newline as described above.
+    Backslash substitution is not performed on words enclosed in braces, except for backslash-newline as described above.
 
 \[10\] **Comments.**
 : If a hash character ("#") appears at a point where Tcl is expecting the first character of the first word of a command, then the hash character and the characters that follow it, up through the next newline, are treated as a comment and ignored. The comment character only has significance when it appears at the beginning of a command.

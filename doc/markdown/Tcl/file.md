@@ -84,8 +84,7 @@ This command provides several operations on a file's name or attributes.  The *n
     : The uncompressed size of the file. This is **0** for directories.
 
 
-
-    Other attributes may be present in the returned list. These should be ignored.
+        Other attributes may be present in the returned list. These should be ignored.
 
 [file]{.cmd} [channels]{.sub} [pattern]{.optarg}
 : If *pattern* is not specified, returns a list of names of all registered open channels in this interpreter.  If *pattern* is specified, only those names matching *pattern* are returned.  Matching is determined using the same rules as for [string match][string].

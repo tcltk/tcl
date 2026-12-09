@@ -145,33 +145,32 @@ Available commands:
     **precompiled**
     : A precompiled script (loadable by the package **tbcload**), and no further information is available.
 
+    **line**
+    : The line number of of the command inside its script.  Not available for **precompiled** commands.  When the type is [source], the line number is relative to the beginning of the file, whereas for the last two types it is relative to the start of the script.
 
-**line**
-: The line number of of the command inside its script.  Not available for **precompiled** commands.  When the type is [source], the line number is relative to the beginning of the file, whereas for the last two types it is relative to the start of the script.
+    [file]
+    : For type [source], provides the normalized path of the file that contains the command.
 
-[file]
-: For type [source], provides the normalized path of the file that contains the command.
+    **cmd**
+    : The command before substitutions were performed.
 
-**cmd**
-: The command before substitutions were performed.
+    **proc**
+    : For type **proc**, the name of the procedure containing the command.
 
-**proc**
-: For type **proc**, the name of the procedure containing the command.
+    **lambda**
+    : For a command in a script evaluated as the body of an unnamed routine via the [apply] command, the definition of that routine.
 
-**lambda**
-: For a command in a script evaluated as the body of an unnamed routine via the [apply] command, the definition of that routine.
-
-**level**
-: For a frame that corresponds to a level, (to be determined).
+    **level**
+    : For a frame that corresponds to a level, (to be determined).
 
 
-When a command can be traced to its literal definition in some script, e.g. procedures nested in statically defined procedures, and literal eval scripts in files or statically defined procedures, its type is [source] and its location is the absolute line number in the script.  Otherwise, its type is **proc** and its location is its line number within the body of the procedure.
+    When a command can be traced to its literal definition in some script, e.g. procedures nested in statically defined procedures, and literal eval scripts in files or statically defined procedures, its type is [source] and its location is the absolute line number in the script.  Otherwise, its type is **proc** and its location is its line number within the body of the procedure.
 
-In contrast, procedure definitions and [eval] within a dynamically [eval]uated environment count line numbers relative to the start of their script, even if they would be able to count relative to the start of the outer dynamic script. That type of number usually makes more sense.
+    In contrast, procedure definitions and [eval] within a dynamically [eval]uated environment count line numbers relative to the start of their script, even if they would be able to count relative to the start of the outer dynamic script. That type of number usually makes more sense.
 
-A different way of describing this behaviour is that file-based locations are tracked as deeply as possible, and where this is not possible the lines are counted based on the smallest possible [eval] or procedure body, as that scope is usually easier to find than any dynamic outer scope.
+    A different way of describing this behaviour is that file-based locations are tracked as deeply as possible, and where this is not possible the lines are counted based on the smallest possible [eval] or procedure body, as that scope is usually easier to find than any dynamic outer scope.
 
-The syntactic form **{\*}** is handled like [eval]. I.e. if it is given a literal list argument the system tracks the line number within the list words as well, and otherwise all line numbers are counted relative to the start of each word (smallest scope)
+    The syntactic form **{\*}** is handled like [eval]. I.e. if it is given a literal list argument the system tracks the line number within the list words as well, and otherwise all line numbers are counted relative to the start of each word (smallest scope)
 
 [info]{.cmd} [functions]{.sub} [pattern]{.optarg}
 : If *pattern* is not given, returns a list of all the math functions currently defined. If *pattern* is given, returns only those names that match *pattern* according to [string match][string].

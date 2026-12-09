@@ -132,23 +132,22 @@ The first word in each command is taken as the command name; if the result conta
 
     The automatic resolving of environment variables using "**%var%**" is critical, but has more use than danger and is not escaped.
 
+    The Tk console text widget does not provide real standard IO capabilities. Under Tk, when redirecting from standard input, all applications will see an immediate end-of-file; information redirected to standard output or standard error will be discarded.
 
-The Tk console text widget does not provide real standard IO capabilities. Under Tk, when redirecting from standard input, all applications will see an immediate end-of-file; information redirected to standard output or standard error will be discarded.
+    Either forward or backward slashes are accepted as path separators for arguments to Tcl commands.  When executing an application, the path name specified for the application may also contain forward or backward slashes as path separators.  Bear in mind, however, that most Windows applications accept arguments with forward slashes only as option delimiters and backslashes only in paths.  Any arguments to an application that specify a path name with forward slashes will not automatically be converted to use the backslash character.  If an argument contains forward slashes as the path separator, it may or may not be recognized as a path name, depending on the program.
 
-Either forward or backward slashes are accepted as path separators for arguments to Tcl commands.  When executing an application, the path name specified for the application may also contain forward or backward slashes as path separators.  Bear in mind, however, that most Windows applications accept arguments with forward slashes only as option delimiters and backslashes only in paths.  Any arguments to an application that specify a path name with forward slashes will not automatically be converted to use the backslash character.  If an argument contains forward slashes as the path separator, it may or may not be recognized as a path name, depending on the program.
+    Two or more forward or backward slashes in a row in a path refer to a network path.  For example, a simple concatenation of the root directory **c:/** with a subdirectory **/windows/system** will yield **c://windows/system** (two slashes together), which refers to the mount point called **system** on the machine called **windows** (and the **c:/** is ignored), and is not equivalent to **c:/windows/system**, which describes a directory on the current computer.  The [file join][file] command should be used to concatenate path components.
 
-Two or more forward or backward slashes in a row in a path refer to a network path.  For example, a simple concatenation of the root directory **c:/** with a subdirectory **/windows/system** will yield **c://windows/system** (two slashes together), which refers to the mount point called **system** on the machine called **windows** (and the **c:/** is ignored), and is not equivalent to **c:/windows/system**, which describes a directory on the current computer.  The [file join][file] command should be used to concatenate path components.
+    Note that there are two general types of Win32 console applications:
 
-Note that there are two general types of Win32 console applications:
+1.     CLI — CommandLine Interface, simple stdio exchange. **netstat.exe** for example.
 
-1. CLI — CommandLine Interface, simple stdio exchange. **netstat.exe** for example.
-
-2. TUI — Textmode User Interface, any application that accesses the console API for doing such things as cursor movement, setting text color, detecting key presses and mouse movement, etc.  An example would be **telnet.exe** from Windows 2000.  These types of applications are not common in a windows environment, but do exist.
+2.     TUI — Textmode User Interface, any application that accesses the console API for doing such things as cursor movement, setting text color, detecting key presses and mouse movement, etc.  An example would be **telnet.exe** from Windows 2000.  These types of applications are not common in a windows environment, but do exist.
 
 
-**exec** will not work well with TUI applications when a console is not present, as is done when launching applications under wish.  It is desirable to have console applications hidden and detached.  This is a designed-in limitation as **exec** wants to communicate over pipes.  The Expect extension addresses this issue when communicating with a TUI application.
+    **exec** will not work well with TUI applications when a console is not present, as is done when launching applications under wish.  It is desirable to have console applications hidden and detached.  This is a designed-in limitation as **exec** wants to communicate over pipes.  The Expect extension addresses this issue when communicating with a TUI application.
 
-When attempting to execute an application, **exec** searches directories in the same manner as described for the **auto\_execok** command. However, with respect to file extensions, unlike **auto\_execok**, **exec** only searches for the name as it was specified and then in order, **.com**, **.exe**, **.bat** and **.cmd**. The **PATHEXT** environment variable is disregarded as are any file associations. In order to execute shell built-in commands like **dir** and **copy**, other extensions in **PATHEXT**, or registered application paths, make use of **auto\_execok** to retrieve the command to be passed to **exec**.
+    When attempting to execute an application, **exec** searches directories in the same manner as described for the **auto\_execok** command. However, with respect to file extensions, unlike **auto\_execok**, **exec** only searches for the name as it was specified and then in order, **.com**, **.exe**, **.bat** and **.cmd**. The **PATHEXT** environment variable is disregarded as are any file associations. In order to execute shell built-in commands like **dir** and **copy**, other extensions in **PATHEXT**, or registered application paths, make use of **auto\_execok** to retrieve the command to be passed to **exec**.
 
 **Unix** (including macOS)
 : The **exec** command is fully functional and works as described.

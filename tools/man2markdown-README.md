@@ -327,7 +327,7 @@ section | number of documents | initial conversion | final conversion
 --------|---------------------|--------------------|-----------------
 1       | 1                   | 0                  | 0
 3       | 87                  | 0                  | 0
-n       | 93                  | 93                 | 46
+n       | 93                  | 93                 | 57
 
 Final conversion of these files in the n section is currently done:
 
@@ -377,8 +377,17 @@ Final conversion of these files in the n section is currently done:
 44. options
 45. pack
 46. palette (has a DISAPLY section which needs manual work)
-
-
+47. panedwindow
+48. photo
+49. place
+50. popup
+51. print
+52. radiobutton
+53. raise
+54. scale
+55. scrollbar
+56. selection
+57. send
 
 # Open issues
 This section lists the shortcoming which are still present in the pages that already have an initial markdown version.

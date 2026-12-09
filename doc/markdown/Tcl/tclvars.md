@@ -56,17 +56,18 @@ The following global variables are created and managed automatically by the Tcl 
 
     Note that this environment variable should *not* normally be set.
 
-**env(TCLLIBPATH)**
-: If set, then it must contain a valid Tcl list giving directories to search during auto-load operations.  Directories must be specified in Tcl format, using "/" as the path separator, regardless of platform. This variable is only used when initializing the **auto\_path** variable.
+    **env(TCLLIBPATH)**
+    : If set, then it must contain a valid Tcl list giving directories to search during auto-load operations.  Directories must be specified in Tcl format, using "/" as the path separator, regardless of platform. This variable is only used when initializing the **auto\_path** variable.
 
-**env(TCL\_TZ)**, **env(TZ)**
-: These specify the default timezone used for parsing and formatting times and dates in the [clock] command. On many platforms, the TZ environment variable is set up by the operating system.
+    **env(TCL\_TZ)**, **env(TZ)**
+    : These specify the default timezone used for parsing and formatting times and dates in the [clock] command. On many platforms, the TZ environment variable is set up by the operating system.
 
-**env(LC\_ALL)**, **env(LC\_MESSAGES)**, **env(LANG)**
-: These environment variables are used by the [msgcat] package to determine what locale to format messages using.
+    **env(LC\_ALL)**, **env(LC\_MESSAGES)**, **env(LANG)**
+    : These environment variables are used by the [msgcat] package to determine what locale to format messages using.
 
-**env(TCL\_INTERP\_DEBUG\_FRAME)**
-: If existing, it has the same effect as running `interp debug {} -frame 1` as the very first command of each new Tcl interpreter.
+    **env(TCL\_INTERP\_DEBUG\_FRAME)**
+    : If existing, it has the same effect as running `interp debug {} -frame 1` as the very first command of each new Tcl interpreter.
+
 
 **errorCode**
 : This variable holds the value of the **-errorcode** return option set by the most recent error that occurred in this interpreter. This list value represents additional information about the error in a form that is easy to process with programs. The first element of the list identifies a general class of errors, and determines the format of the rest of the list. The following formats for **-errorcode** return options are used by the Tcl core; individual applications may define additional formats.
@@ -77,26 +78,26 @@ The following global variables are created and managed automatically by the Tcl 
 
     Detection of these errors depends in part on the underlying hardware and system libraries.
 
-**CHILDKILLED** *pid sigName msg*
-: This format is used when a child process has been killed because of a signal.  The *pid* element will be the process's identifier (in decimal). The *sigName* element will be the symbolic name of the signal that caused the process to terminate; it will be one of the names from the include file signal.h, such as **SIGPIPE**. The *msg* element will be a short human-readable message describing the signal, such as "write on pipe with no readers" for **SIGPIPE**.
+    **CHILDKILLED** *pid sigName msg*
+    : This format is used when a child process has been killed because of a signal.  The *pid* element will be the process's identifier (in decimal). The *sigName* element will be the symbolic name of the signal that caused the process to terminate; it will be one of the names from the include file signal.h, such as **SIGPIPE**. The *msg* element will be a short human-readable message describing the signal, such as "write on pipe with no readers" for **SIGPIPE**.
 
-**CHILDSTATUS** *pid code*
-: This format is used when a child process has exited with a non-zero exit status.  The *pid* element will be the process's identifier (in decimal) and the *code* element will be the exit code returned by the process (also in decimal).
+    **CHILDSTATUS** *pid code*
+    : This format is used when a child process has exited with a non-zero exit status.  The *pid* element will be the process's identifier (in decimal) and the *code* element will be the exit code returned by the process (also in decimal).
 
-**CHILDSUSP** *pid sigName msg*
-: This format is used when a child process has been suspended because of a signal. The *pid* element will be the process's identifier, in decimal. The *sigName* element will be the symbolic name of the signal that caused the process to suspend; this will be one of the names from the include file signal.h, such as **SIGTTIN**. The *msg* element will be a short human-readable message describing the signal, such as "background tty read" for **SIGTTIN**.
+    **CHILDSUSP** *pid sigName msg*
+    : This format is used when a child process has been suspended because of a signal. The *pid* element will be the process's identifier, in decimal. The *sigName* element will be the symbolic name of the signal that caused the process to suspend; this will be one of the names from the include file signal.h, such as **SIGTTIN**. The *msg* element will be a short human-readable message describing the signal, such as "background tty read" for **SIGTTIN**.
 
-**NONE**
-: This format is used for errors where no additional information is available for an error besides the message returned with the error.  In these cases the **-errorcode** return option will consist of a list containing a single element whose contents are **NONE**.
+    **NONE**
+    : This format is used for errors where no additional information is available for an error besides the message returned with the error.  In these cases the **-errorcode** return option will consist of a list containing a single element whose contents are **NONE**.
 
-**POSIX** *errName msg*
-: If the first element is **POSIX**, then the error occurred during a POSIX kernel call. The *errName* element will contain the symbolic name of the error that occurred, such as **ENOENT**; this will be one of the values defined in the include file errno.h. The *msg* element will be a human-readable message corresponding to *errName*, such as "no such file or directory" for the **ENOENT** case.
+    **POSIX** *errName msg*
+    : If the first element is **POSIX**, then the error occurred during a POSIX kernel call. The *errName* element will contain the symbolic name of the error that occurred, such as **ENOENT**; this will be one of the values defined in the include file errno.h. The *msg* element will be a human-readable message corresponding to *errName*, such as "no such file or directory" for the **ENOENT** case.
 
-**TCL ...**
-: Indicates some sort of problem generated in relation to Tcl itself, e.g. a failure to look up a channel or variable.
+    **TCL ...**
+    : Indicates some sort of problem generated in relation to Tcl itself, e.g. a failure to look up a channel or variable.
 
 
-To set the **-errorcode** return option, applications should use library procedures such as [Tcl\_SetObjErrorCode][AddErrInfo], [Tcl\_SetReturnOptions][AddErrInfo], and [Tcl\_PosixError][AddErrInfo], or they may invoke the **-errorcode** option of the [return] command. If none of these methods for setting the error code has been used, the Tcl interpreter will reset the variable to **NONE** after the next error.
+    To set the **-errorcode** return option, applications should use library procedures such as [Tcl\_SetObjErrorCode][AddErrInfo], [Tcl\_SetReturnOptions][AddErrInfo], and [Tcl\_PosixError][AddErrInfo], or they may invoke the **-errorcode** option of the [return] command. If none of these methods for setting the error code has been used, the Tcl interpreter will reset the variable to **NONE** after the next error.
 
 **errorInfo**
 : This variable holds the value of the **-errorinfo** return option set by the most recent error that occurred in this interpreter. This string value will contain one or more lines identifying the Tcl commands and procedures that were being executed when the most recent error occurred. Its contents take the form of a stack trace showing the various nested Tcl commands that had been invoked at the time of the error.

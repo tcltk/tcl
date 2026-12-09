@@ -141,23 +141,23 @@ The **zlib** command provides access to the compression and check-summing facili
 
     Tcl now automatically returns any bytes it has read beyond the end of a compressed stream back to the channel, making them appear as unread to further readers.
 
+    Both compressing and decompressing channel transformations add extra configuration options that may be accessed through [chan configure][chan]. The options are:
 
-Both compressing and decompressing channel transformations add extra configuration options that may be accessed through [chan configure][chan]. The options are:
+    [-checksum]{.lit} [checksum]{.arg}
+    : This read-only option gets the current checksum for the uncompressed data that the compression engine has seen so far. It is valid for both compressing and decompressing transforms, but not for the raw inflate and deflate formats. The compression algorithm depends on what format is being produced or consumed.
 
-[-checksum]{.lit} [checksum]{.arg}
-: This read-only option gets the current checksum for the uncompressed data that the compression engine has seen so far. It is valid for both compressing and decompressing transforms, but not for the raw inflate and deflate formats. The compression algorithm depends on what format is being produced or consumed.
+    [-dictionary]{.lit} [binData]{.arg}
+    : This read-write options gets or sets the initial compression dictionary to use when working with compressing or decompressing the data to be *binData*. It is not valid for transformations that work with gzip-format data, and should not normally be set on compressing transformations other than at the point where the transformation is stacked. Note that this cannot be used to get the current active compression dictionary mid-stream, as that information is not exposed by the underlying library.
 
-[-dictionary]{.lit} [binData]{.arg}
-: This read-write options gets or sets the initial compression dictionary to use when working with compressing or decompressing the data to be *binData*. It is not valid for transformations that work with gzip-format data, and should not normally be set on compressing transformations other than at the point where the transformation is stacked. Note that this cannot be used to get the current active compression dictionary mid-stream, as that information is not exposed by the underlying library.
+    [-flush]{.lit} [type]{.arg}
+    : This write-only operation flushes the current state of the compressor to the underlying channel. It is only valid for compressing transformations. The *type* must be either **sync** or **full** for a normal flush or an expensive flush respectively. Flushing degrades the compression ratio, but makes it easier for a decompressor to recover more of the file in the case of data corruption.
 
-[-flush]{.lit} [type]{.arg}
-: This write-only operation flushes the current state of the compressor to the underlying channel. It is only valid for compressing transformations. The *type* must be either **sync** or **full** for a normal flush or an expensive flush respectively. Flushing degrades the compression ratio, but makes it easier for a decompressor to recover more of the file in the case of data corruption.
+    [-header]{.lit} [dictionary]{.arg}
+    : This read-only option, only valid for decompressing transforms that are processing gzip-format data, returns the dictionary describing the header read off the data stream.
 
-[-header]{.lit} [dictionary]{.arg}
-: This read-only option, only valid for decompressing transforms that are processing gzip-format data, returns the dictionary describing the header read off the data stream.
+    [-limit]{.lit} [readaheadLimit]{.arg}
+    : This read-write option is used by decompressing channels to control the maximum number of bytes ahead to read from the underlying data source. See above for more information.
 
-[-limit]{.lit} [readaheadLimit]{.arg}
-: This read-write option is used by decompressing channels to control the maximum number of bytes ahead to read from the underlying data source. See above for more information.
 
 
 ## Streaming subcommand
@@ -239,13 +239,15 @@ The full set of subcommands supported by a streaming instance command, *stream*,
 
     This option is mutually exclusive with the **-flush** and **-fullflush** options.
 
-[-flush]{.lit}
-: Ensure that a decompressor consuming the bytes that the current (compressing) stream is producing will be able to produce all the bytes that have been compressed so far, at some performance penalty.
+    [-flush]{.lit}
+    : Ensure that a decompressor consuming the bytes that the current (compressing) stream is producing will be able to produce all the bytes that have been compressed so far, at some performance penalty.
+
 
     This option is mutually exclusive with the **-finalize** and **-fullflush** options.
 
-[-fullflush]{.lit}
-: Ensure that not only can a decompressor handle all the bytes produced so far (as with **-flush** above) but also that it can restart from this point if it detects that the stream is partially corrupt. This incurs a substantial performance penalty.
+    [-fullflush]{.lit}
+    : Ensure that not only can a decompressor handle all the bytes produced so far (as with **-flush** above) but also that it can restart from this point if it detects that the stream is partially corrupt. This incurs a substantial performance penalty.
+
 
     This option is mutually exclusive with the **-finalize** and **-flush** options.
 

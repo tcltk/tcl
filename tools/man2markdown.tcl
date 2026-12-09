@@ -1253,19 +1253,27 @@ proc ::ndoc::parseBlock {parent manContent} {
 				set finishDlist 0
 				# the following tells us whether we are in a normal paragraph of an item (dlistState = empty string)
 				# or in an .RS/.RE pair of a .TP list (dlistState = inset)
-				set dlistState {}				
+				set dlistState {}
+				# .RS/.RE pairs can be nested (e.g. an item of an .RS list that has an .RS/.RE
+				# pair of its own), so count the nesting level; the list is only left
+				# the inset when the outermost .RE is reached:
+				set rsDepth 0
 				while {! $finishDlist} {
 					if $verbose {puts "---\nline: $line"}
 					switch -- $markup {
 						.RS {
 							# more than just a simple paragraph (but only for .TP)
 							if $verbose {puts "inset starts"}
+							incr rsDepth
 							set dlistState inset
 						}
 						.RE {
 							# next item comes or end of list
 							if $verbose {puts "inset ends"}
-							set dlistState {}
+							if {[incr rsDepth -1] <= 0} {
+								set rsDepth 0
+								set dlistState {}
+							}
 						}
 						.PP - .LP {
 							if {$dlistState eq "inset"} {
