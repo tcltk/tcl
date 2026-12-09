@@ -25,6 +25,7 @@ to the userbase.
  - [Windows: "file readlink" failed on symbolic links](https://core.tcl-lang.org/tcl/tktview/c8d4f0)
  - [Clock format fails on NetBSD 11.1 on Sparc64](https://core.tcl-lang.org/tcl/tktview/8afd93)
  - [close of a pending socket -async fails and loses the buffered output](https://core.tcl-lang.org/tcl/tktview/251f46)
+ - ["gets" > 2 GB panicked](https://core.tcl-lang.org/tcl/tktview/69b4f7)
 
 # Updated bundled packages, libraries, standards, data
  - http 2.10.3
