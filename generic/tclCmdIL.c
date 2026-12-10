@@ -3352,6 +3352,7 @@ Tcl_LsearchObjCmd(
 	EXACT, GLOB, REGEXP, SORTED
     };
     enum modes mode;
+    Tcl_Obj *patArg;
 
     mode = GLOB;
     dataType = ASCII;
@@ -3592,6 +3593,40 @@ Tcl_LsearchObjCmd(
 	goto done;
     }
 
+    /* {~}motif, {eq}motif, {==}motif : la sorte de motif est une préposition
+     * (TIP 1 § 3) ; le motif est le contenu du mot */
+    patArg = objv[objc - 1];
+    {
+	static const char *const kinds[] = {"~", "eq", "==", NULL};
+	int kind;
+
+	if (TclGetAnnotationFromObj(interp, patArg, kinds, "annotation", 0,
+		&kind) != TCL_OK) {
+	    result = TCL_ERROR;
+	    goto done;
+	}
+	if (kind >= 0) {
+	    if (mode != GLOB) {
+		Tcl_SetObjResult(interp, Tcl_NewStringObj(
+			"pattern kind given twice", -1));
+		Tcl_SetErrorCode(interp, "TCL", "ARGUMENT", "ANNOTATION",
+			(char *) NULL);
+		result = TCL_ERROR;
+		goto done;
+	    }
+	    mode = (kind == 0) ? REGEXP : EXACT;
+	    if (kind == 2) {
+		dataType = REAL;
+	    }
+	    if (TclIsAnnotated(patArg)) {
+		patArg = TCL_ANNOT_CONTENT(patArg);
+	    }
+	}
+	if (TCL_WORD_P(patArg)) {
+	    patArg = TCL_WORD_CONTENT(patArg);
+	}
+    }
+
     if (mode == REGEXP) {
 	/*
 	 * We can shimmer regexp/list if listv[i] == pattern, so get the
@@ -3600,7 +3635,7 @@ Tcl_LsearchObjCmd(
 	 * recompile in "expensive" mode with a place to put error messages.
 	 */
 
-	regexp = Tcl_GetRegExpFromObj(NULL, objv[objc - 1],
+	regexp = Tcl_GetRegExpFromObj(NULL, patArg,
 		TCL_REG_ADVANCED | TCL_REG_NOSUB |
 		(noCase ? TCL_REG_NOCASE : 0));
 	if (regexp == NULL) {
@@ -3610,7 +3645,7 @@ Tcl_LsearchObjCmd(
 	     * this fails, an error message will be left in the interpreter.
 	     */
 
-	    regexp = Tcl_GetRegExpFromObj(interp, objv[objc - 1],
+	    regexp = Tcl_GetRegExpFromObj(interp, patArg,
 		    TCL_REG_ADVANCED | (noCase ? TCL_REG_NOCASE : 0));
 	}
 
@@ -3711,7 +3746,7 @@ Tcl_LsearchObjCmd(
 	}
     }
 
-    patObj = objv[objc - 1];
+    patObj = patArg;
     patternBytes = NULL;
     if (mode == EXACT || mode == SORTED) {
 	switch (dataType) {

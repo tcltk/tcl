@@ -87,3 +87,4 @@ enveloppe-v3-commentaires.patch
 testannotation.patch
 enveloppe-setcontent.patch
 script-structure.patch
+enveloppe-mot.patch

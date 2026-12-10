@@ -1,5 +1,6 @@
-# set refuse une annotation locale écrite sur la valeur : {-v} ne vit
-# qu'entre l'appelant et l'appelé ; une annotation héritée reste tolérée.
+# set et une préposition écrite sur la valeur : ranger, c'est prendre le
+# contenu, la préposition tombe (TIP 1 § 3.8). {-v} ne vit qu'entre
+# l'appelant et l'appelé.
 proc attempt {name script} {
     puts "$name: [catch {uplevel 1 $script} m] $m"
 }
@@ -13,6 +14,7 @@ attempt inproc   {p}
 attempt evalstr  {eval {set y {-v}$mot}}
 # héritée : l'annotation arrive par un argument, set ne l'a pas écrite
 proc q {a} {set b $a; set c [string length $a]; return "$b $c"}
+annot admit q *
 puts "heritee: [q {-v}$mot]"
 # une annotation de type valide fonctionne toujours
 set {int}n {int}5

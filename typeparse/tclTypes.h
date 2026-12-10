@@ -322,6 +322,46 @@ void	TclAnnotInit(Tcl_Interp *interp);
 extern const Tcl_ObjType *const TclAnnotatedObjTypePtr;
 extern const Tcl_ObjType *const TclTypedObjTypePtr;
 /* Une enveloppe : d'annotation, ou de type (Typé(V)). */
+/*
+ * L'enveloppe de MOT (10 décembre, TIP 1 § 3.8) : une préposition ({~}, {-v})
+ * ou un adverbe (sur le premier mot) écrits par la syntaxe. ptr1 = le
+ * contenu (partageable), ptr2 = le texte de la tête (même disposition
+ * qu'une annotation brute). Le mot rendu par ::tcl::annotate est « frais » : son
+ * résultat passe une fois le retour d'appel (TclFreshWord). Règle de livraison :
+ * une substitution livre le contenu (TCL_WORD_PRONOUN), seule la syntaxe
+ * livre l'enveloppe (le préfixe, {*}, l'évaluation d'une liste).
+ */
+MODULE_SCOPE const Tcl_ObjType tclWordObjType;
+MODULE_SCOPE size_t TclWordLive;	/* enveloppes de mot vivantes */
+#define TCL_WORD_P(o)		((o)->typePtr == &tclWordObjType)
+#define TCL_WORD_CONTENT(o)	((Tcl_Obj *) (o)->internalRep.twoPtrValue.ptr1)
+#define TCL_WORD_HEAD(o)	((Tcl_Obj *) (o)->internalRep.twoPtrValue.ptr2)
+#if defined(_MSC_VER)
+MODULE_SCOPE __declspec(thread) Tcl_Obj *TclFreshWord;
+#else
+MODULE_SCOPE __thread Tcl_Obj *TclFreshWord;
+#endif
+/* « frais » : le mot que ::tcl::annotate vient de rendre ; il passe une fois
+ * le retour d'appel (comparé par adresse, jamais déréférencé) */
+#define TCL_WORD_FRESH(o)	((o) == TclFreshWord)
+#define TCL_WORD_UNFRESH(o)	(TclFreshWord = NULL)
+#define TCL_WORD_PRONOUN(o) \
+    do { if (__builtin_expect(TCL_WORD_P(o), 0)) { (o) = TCL_WORD_CONTENT(o); } } while (0)
+MODULE_SCOPE Tcl_Obj *	TclNewWordEnvelope(Tcl_Obj *head, Tcl_Obj *content, int fresh);
+MODULE_SCOPE Tcl_Obj *	TclAnnotMakeWord(Tcl_Interp *interp, Tcl_Obj *text,
+			    Tcl_Obj *value);
+MODULE_SCOPE int	TclHasPrepositionWord(Tcl_Interp *interp,
+			    struct Tcl_Parse *parsePtr);
+MODULE_SCOPE int	TclAnnotCheckRection(Tcl_Interp *interp, void *cmdPtr,
+			    Tcl_Size objc, Tcl_Obj *const objv[]);
+MODULE_SCOPE int	TclGetAnnotationFromObj(Tcl_Interp *interp,
+			    Tcl_Obj *objPtr, const char *const *table,
+			    const char *msg, int flags, int *indexPtr);
+MODULE_SCOPE Tcl_Obj *	TclGetLocalAnnotation(Tcl_Obj *objPtr);
+MODULE_SCOPE int	TclSetCommandAnnotations(Tcl_Interp *interp,
+			    Tcl_Command cmd, const char *const *prepositions,
+			    const char *const *adverbs, int any);
+
 #define TCL_ANNOT_P(o)	((o)->typePtr == TclAnnotatedObjTypePtr \
 	|| (o)->typePtr == TclTypedObjTypePtr)
 /*

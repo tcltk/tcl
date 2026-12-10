@@ -2160,6 +2160,13 @@ CompileCommandTokens(
 	TclEmitOpcode(INST_ANNOT_MARK, envPtr);
     }
 
+    /* TIP 1 § 3.8 : une préposition écrite passe par l'appel (la rection
+     * du verbe y est vérifiée) ; set la range lui-même */
+    if (cmdPtr && annotWrap && cmdPtr->compileProc != TclCompileSetCmd
+	    && TclHasPrepositionWord(interp, parsePtr)) {
+	cmdPtr = NULL;
+    }
+
     /* If cmdPtr != NULL, try to call cmdPtr->compileProc */
     if (cmdPtr) {
 	code = CompileCmdCompileProc(interp, parsePtr, cmdPtr, envPtr);

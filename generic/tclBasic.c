@@ -4631,10 +4631,15 @@ EvalObjvCore(
 	}
     }
     if (cmdPtr == NULL) {
-	cmdPtr = TEOV_LookupCmdFromObj(interp, objv[0], lookupNsPtr);
+	cmdPtr = TEOV_LookupCmdFromObj(interp, TCL_WORD_P(objv[0])
+		? TCL_WORD_CONTENT(objv[0]) : objv[0], lookupNsPtr);
 	if (!cmdPtr) {
 	    return TEOV_NotFound(interp, objc, objv, lookupNsPtr);
 	}
+    }
+    if (__builtin_expect(TclWordLive != 0, 0)
+	    && TclAnnotCheckRection(interp, cmdPtr, objc, objv) != TCL_OK) {
+	return TCL_ERROR;		/* TIP 1 § 3.8 : la rection du verbe */
     }
 
     if (enterTracesDone || iPtr->tracePtr

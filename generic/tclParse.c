@@ -415,7 +415,8 @@ Tcl_ParseCommand(
 		    && (numBytes > 0) && (0 == ParseWhiteSpace(termPtr,
 			    numBytes, &parsePtr->incomplete, &type))
 		    && (type != TYPE_COMMAND_END)
-		    && (strchr("]})=<>!&|^?,;~%", *termPtr) == NULL)) {
+		    && (strchr("]})=<>!&|?,;~%", *termPtr) == NULL)) {
+					/* « ^ » permis : {~}^a (TIP 1 § 3) */
 		annotWord = 1;
 		expPtr->type = TCL_TOKEN_ANNOT;
 		goto parseWord;
@@ -2564,7 +2565,10 @@ TclSubstTokens(
 		    code = TCL_ERROR;
 		} else {
 		    Tcl_IncrRefCount(tt);
-		    annotated = TclNewRawAnnotation(tt, val);	/* {int}5 : brute */
+		    annotated = TclAnnotMakeWord(interp, tt, val);	/* {~}x */
+		    if (annotated == NULL) {
+			annotated = TclNewRawAnnotation(tt, val); /* {int}5 */
+		    }
 		    Tcl_DecrRefCount(tt);
 		    Tcl_DecrRefCount(val);
 		}
@@ -2573,7 +2577,9 @@ TclSubstTokens(
 			Tcl_GetObjResult(interp), &annotated);
 	    }
 	    if (code == TCL_OK) {
-		TclAnnotRegisterFresh(interp, annotated);	/* v16m */
+		if (!TCL_WORD_P(annotated)) {
+		    TclAnnotRegisterFresh(interp, annotated);	/* v16m */
+		}
 		Tcl_SetObjResult(interp, annotated);
 	    }
 	}
@@ -2719,6 +2725,13 @@ TclSubstTokens(
 	    iPtr->numLevels--;
 	    TclResetCancellation(interp, 0);
 	    appendObj = Tcl_GetObjResult(interp);
+	    if (TCL_WORD_P(appendObj)) {	/* [cmd] : un pronom (§ 3.8) */
+		if (TCL_WORD_FRESH(appendObj)) {
+		    TCL_WORD_UNFRESH(appendObj);
+		} else {
+		    appendObj = TCL_WORD_CONTENT(appendObj);
+		}
+	    }
 	    break;
 	}
 
@@ -2749,6 +2762,8 @@ TclSubstTokens(
 		Tcl_DecrRefCount(varName);
 		if (appendObj == NULL) {
 		    code = TCL_ERROR;
+		} else {
+		    TCL_WORD_PRONOUN(appendObj);	/* $x : un pronom */
 		}
 	    }
 

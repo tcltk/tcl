@@ -1,0 +1,349 @@
+diff -ruN a/generic/tclBasic.c b/generic/tclBasic.c
+--- a/generic/tclBasic.c	2026-12-10 12:55:42.192756306 +0100
++++ b/generic/tclBasic.c	2026-12-10 12:55:42.194464423 +0100
+@@ -4631,11 +4631,16 @@
+ 	}
+     }
+     if (cmdPtr == NULL) {
+-	cmdPtr = TEOV_LookupCmdFromObj(interp, objv[0], lookupNsPtr);
++	cmdPtr = TEOV_LookupCmdFromObj(interp, TCL_WORD_P(objv[0])
++		? TCL_WORD_CONTENT(objv[0]) : objv[0], lookupNsPtr);
+ 	if (!cmdPtr) {
+ 	    return TEOV_NotFound(interp, objc, objv, lookupNsPtr);
+ 	}
+     }
++    if (__builtin_expect(TclWordLive != 0, 0)
++	    && TclAnnotCheckRection(interp, cmdPtr, objc, objv) != TCL_OK) {
++	return TCL_ERROR;		/* TIP 1 § 3.8 : la rection du verbe */
++    }
+ 
+     if (enterTracesDone || iPtr->tracePtr
+ 	    || (cmdPtr->flags & CMD_HAS_EXEC_TRACES)) {
+diff -ruN a/generic/tclCmdIL.c b/generic/tclCmdIL.c
+--- a/generic/tclCmdIL.c	2026-12-10 12:55:42.203376044 +0100
++++ b/generic/tclCmdIL.c	2026-12-10 12:55:42.204970971 +0100
+@@ -3352,6 +3352,7 @@
+ 	EXACT, GLOB, REGEXP, SORTED
+     };
+     enum modes mode;
++    Tcl_Obj *patArg;
+ 
+     mode = GLOB;
+     dataType = ASCII;
+@@ -3592,6 +3593,40 @@
+ 	goto done;
+     }
+ 
++    /* {~}motif, {eq}motif, {==}motif : la sorte de motif est une préposition
++     * (TIP 1 § 3) ; le motif est le contenu du mot */
++    patArg = objv[objc - 1];
++    {
++	static const char *const kinds[] = {"~", "eq", "==", NULL};
++	int kind;
++
++	if (TclGetAnnotationFromObj(interp, patArg, kinds, "annotation", 0,
++		&kind) != TCL_OK) {
++	    result = TCL_ERROR;
++	    goto done;
++	}
++	if (kind >= 0) {
++	    if (mode != GLOB) {
++		Tcl_SetObjResult(interp, Tcl_NewStringObj(
++			"pattern kind given twice", -1));
++		Tcl_SetErrorCode(interp, "TCL", "ARGUMENT", "ANNOTATION",
++			(char *) NULL);
++		result = TCL_ERROR;
++		goto done;
++	    }
++	    mode = (kind == 0) ? REGEXP : EXACT;
++	    if (kind == 2) {
++		dataType = REAL;
++	    }
++	    if (TclIsAnnotated(patArg)) {
++		patArg = TCL_ANNOT_CONTENT(patArg);
++	    }
++	}
++	if (TCL_WORD_P(patArg)) {
++	    patArg = TCL_WORD_CONTENT(patArg);
++	}
++    }
++
+     if (mode == REGEXP) {
+ 	/*
+ 	 * We can shimmer regexp/list if listv[i] == pattern, so get the
+@@ -3600,7 +3635,7 @@
+ 	 * recompile in "expensive" mode with a place to put error messages.
+ 	 */
+ 
+-	regexp = Tcl_GetRegExpFromObj(NULL, objv[objc - 1],
++	regexp = Tcl_GetRegExpFromObj(NULL, patArg,
+ 		TCL_REG_ADVANCED | TCL_REG_NOSUB |
+ 		(noCase ? TCL_REG_NOCASE : 0));
+ 	if (regexp == NULL) {
+@@ -3610,7 +3645,7 @@
+ 	     * this fails, an error message will be left in the interpreter.
+ 	     */
+ 
+-	    regexp = Tcl_GetRegExpFromObj(interp, objv[objc - 1],
++	    regexp = Tcl_GetRegExpFromObj(interp, patArg,
+ 		    TCL_REG_ADVANCED | (noCase ? TCL_REG_NOCASE : 0));
+ 	}
+ 
+@@ -3711,7 +3746,7 @@
+ 	}
+     }
+ 
+-    patObj = objv[objc - 1];
++    patObj = patArg;
+     patternBytes = NULL;
+     if (mode == EXACT || mode == SORTED) {
+ 	switch (dataType) {
+diff -ruN a/generic/tclCompCmdsSZ.c b/generic/tclCompCmdsSZ.c
+--- a/generic/tclCompCmdsSZ.c	2026-12-10 12:55:42.207678691 +0100
++++ b/generic/tclCompCmdsSZ.c	2026-12-10 12:55:42.210180062 +0100
+@@ -176,13 +176,10 @@
+ 		lt = NULL;
+ 	    }
+ 	    if (lt != NULL) {
+-		TclEmitPush(TclRegisterLiteral(envPtr, "::tcl::annotlocal",
+-			17, 0), envPtr);
+-		TclEmitPush(TclRegisterLiteral(envPtr, Tcl_GetString(lt),
+-			strlen(Tcl_GetString(lt)), 0), envPtr);
+-		TclEmitInvoke(envPtr, INST_INVOKE_STK1, 2);
++		/* set x {~}v : à l'exécution, qui range le contenu (TIP 1
++		 * § 3.8 : la préposition tombe) */
+ 		Tcl_DecrRefCount(lt);
+-		return TCL_OK;
++		return TCL_ERROR;
+ 	    }
+ 	}
+ 	return TCL_ERROR;
+diff -ruN a/generic/tclCompile.c b/generic/tclCompile.c
+--- a/generic/tclCompile.c	2026-12-10 12:55:42.182455604 +0100
++++ b/generic/tclCompile.c	2026-12-10 12:55:42.184163978 +0100
+@@ -2160,6 +2160,13 @@
+ 	TclEmitOpcode(INST_ANNOT_MARK, envPtr);
+     }
+ 
++    /* TIP 1 § 3.8 : une préposition écrite passe par l'appel (la rection
++     * du verbe y est vérifiée) ; set la range lui-même */
++    if (cmdPtr && annotWrap && cmdPtr->compileProc != TclCompileSetCmd
++	    && TclHasPrepositionWord(interp, parsePtr)) {
++	cmdPtr = NULL;
++    }
++
+     /* If cmdPtr != NULL, try to call cmdPtr->compileProc */
+     if (cmdPtr) {
+ 	code = CompileCmdCompileProc(interp, parsePtr, cmdPtr, envPtr);
+diff -ruN a/generic/tclExecute.c b/generic/tclExecute.c
+--- a/generic/tclExecute.c	2026-12-10 12:55:42.185963643 +0100
++++ b/generic/tclExecute.c	2026-12-10 12:55:42.187607763 +0100
+@@ -2177,6 +2177,20 @@
+ 	 */
+ 
+ 	objResultPtr = Tcl_GetObjResult(interp);
++	if (__builtin_expect(TCL_WORD_P(objResultPtr), 0)) {
++	    /* [cmd] : un pronom (TIP 1 § 3.8), sauf le mot que ::tcl::annotate
++	     * vient de faire (frais) */
++	    if (TCL_WORD_FRESH(objResultPtr)) {
++		TCL_WORD_UNFRESH(objResultPtr);
++	    } else {
++		Tcl_Obj *wc = TCL_WORD_CONTENT(objResultPtr);
++
++		Tcl_IncrRefCount(wc);
++		Tcl_SetObjResult(interp, wc);	/* libère l'enveloppe */
++		Tcl_DecrRefCount(wc);
++		objResultPtr = Tcl_GetObjResult(interp);
++	    }
++	}
+ 	TclNewObj(objPtr);
+ 	Tcl_IncrRefCount(objPtr);
+ 	iPtr->objResultPtr = objPtr;
+@@ -2996,6 +3010,7 @@
+ 
+ 	    objResultPtr = varPtr->value.objPtr;
+ 	    TRACE_APPEND(("%.30s\n", O2S(objResultPtr)));
++	    TCL_WORD_PRONOUN(objResultPtr);
+ 	    NEXT_INST_F(2, 0, 1);
+ 	}
+ 	pcAdjustment = 2;
+@@ -3018,6 +3033,7 @@
+ 
+ 	    objResultPtr = varPtr->value.objPtr;
+ 	    TRACE_APPEND(("%.30s\n", O2S(objResultPtr)));
++	    TCL_WORD_PRONOUN(objResultPtr);
+ 	    NEXT_INST_F(5, 0, 1);
+ 	}
+ 	pcAdjustment = 5;
+@@ -3145,6 +3161,7 @@
+ 
+ 		objResultPtr = varPtr->value.objPtr;
+ 		TRACE_APPEND(("%.30s\n", O2S(objResultPtr)));
++		TCL_WORD_PRONOUN(objResultPtr);
+ 		NEXT_INST_F(pcAdjustment, 1, 1);
+ 	    }
+ 	}
+@@ -3218,6 +3235,7 @@
+ 
+ 	    objResultPtr = varPtr->value.objPtr;
+ 	    TRACE_APPEND(("%.30s\n", O2S(objResultPtr)));
++	    TCL_WORD_PRONOUN(objResultPtr);
+ 	    NEXT_INST_V(1, cleanup, 1);
+ 	}
+ 	pcAdjustment = 1;
+@@ -3237,6 +3255,7 @@
+ 	    TRACE_ERROR(interp);
+ 	    goto gotError;
+ 	}
++	TCL_WORD_PRONOUN(objResultPtr);
+ 	TRACE_APPEND(("%.30s\n", O2S(objResultPtr)));
+ 	NEXT_INST_V(pcAdjustment, cleanup, 1);
+ 
+@@ -5149,6 +5168,13 @@
+ 	 * Stash the list element on the stack.
+ 	 */
+ 
++	if (__builtin_expect(TCL_WORD_P(objResultPtr), 0)) {
++	    Tcl_Obj *wc = TCL_WORD_CONTENT(objResultPtr);	/* un pronom */
++
++	    Tcl_IncrRefCount(wc);
++	    TclDecrRefCount(objResultPtr);
++	    objResultPtr = wc;
++	}
+ 	TRACE_APPEND(("\"%.30s\"\n", O2S(objResultPtr)));
+ 	NEXT_INST_F(1, 2, -1);	/* Already has the correct refCount */
+ 
+@@ -5217,7 +5243,7 @@
+ 	}
+ 
+     lindexFastPath2:
+-
++	TCL_WORD_PRONOUN(objResultPtr);
+ 	TRACE_APPEND(("\"%.30s\"\n", O2S(objResultPtr)));
+ 	NEXT_INST_F(pcAdjustment, 1, 1);
+ 
+diff -ruN a/generic/tclIOCmd.c b/generic/tclIOCmd.c
+--- a/generic/tclIOCmd.c	2026-12-10 12:55:42.199892920 +0100
++++ b/generic/tclIOCmd.c	2026-12-10 12:55:42.201608375 +0100
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include "tclInt.h"
++#include "tclTypes.h"
+ #include "tclIO.h"
+ #include "tclTomMath.h"
+ 
+@@ -110,6 +111,27 @@
+     int newline;		/* Add a newline at end? */
+     Tcl_Size result;		/* Result of puts operation. */
+     int mode;			/* Mode in which channel is opened. */
++    static const char *const putsAdverbs[] = {"-nonewline", NULL};
++    int adverb;
++
++    /* {-nonewline}puts ?canal? texte : l'adverbe (TIP 1 § 3.8) */
++    if (TclGetAnnotationFromObj(interp, objv[0], putsAdverbs, "adverb", 0,
++	    &adverb) != TCL_OK) {
++	return TCL_ERROR;
++    }
++    if (adverb == 0) {
++	newline = 0;
++	if (objc == 2) {
++	    string = objv[1];
++	} else if (objc == 3) {
++	    chanObjPtr = objv[1];
++	    string = objv[2];
++	} else {
++	    Tcl_WrongNumArgs(interp, 1, objv, "?channel? string");
++	    return TCL_ERROR;
++	}
++	goto gotArgs;
++    }
+ 
+     switch (objc) {
+     case 2:			/* [puts $x] */
+@@ -142,6 +164,7 @@
+ 	return TCL_ERROR;
+     }
+ 
++  gotArgs:
+     if (chanObjPtr == NULL) {
+ 	ThreadSpecificData *tsdPtr = TCL_TSD_INIT(&dataKey);
+ 
+diff -ruN a/generic/tclParse.c b/generic/tclParse.c
+--- a/generic/tclParse.c	2026-12-10 12:55:42.189641576 +0100
++++ b/generic/tclParse.c	2026-12-10 12:55:42.191182243 +0100
+@@ -415,7 +415,8 @@
+ 		    && (numBytes > 0) && (0 == ParseWhiteSpace(termPtr,
+ 			    numBytes, &parsePtr->incomplete, &type))
+ 		    && (type != TYPE_COMMAND_END)
+-		    && (strchr("]})=<>!&|^?,;~%", *termPtr) == NULL)) {
++		    && (strchr("]})=<>!&|?,;~%", *termPtr) == NULL)) {
++					/* « ^ » permis : {~}^a (TIP 1 § 3) */
+ 		annotWord = 1;
+ 		expPtr->type = TCL_TOKEN_ANNOT;
+ 		goto parseWord;
+@@ -2564,7 +2565,10 @@
+ 		    code = TCL_ERROR;
+ 		} else {
+ 		    Tcl_IncrRefCount(tt);
+-		    annotated = TclNewRawAnnotation(tt, val);	/* {int}5 : brute */
++		    annotated = TclAnnotMakeWord(interp, tt, val);	/* {~}x */
++		    if (annotated == NULL) {
++			annotated = TclNewRawAnnotation(tt, val); /* {int}5 */
++		    }
+ 		    Tcl_DecrRefCount(tt);
+ 		    Tcl_DecrRefCount(val);
+ 		}
+@@ -2573,7 +2577,9 @@
+ 			Tcl_GetObjResult(interp), &annotated);
+ 	    }
+ 	    if (code == TCL_OK) {
+-		TclAnnotRegisterFresh(interp, annotated);	/* v16m */
++		if (!TCL_WORD_P(annotated)) {
++		    TclAnnotRegisterFresh(interp, annotated);	/* v16m */
++		}
+ 		Tcl_SetObjResult(interp, annotated);
+ 	    }
+ 	}
+@@ -2719,6 +2725,13 @@
+ 	    iPtr->numLevels--;
+ 	    TclResetCancellation(interp, 0);
+ 	    appendObj = Tcl_GetObjResult(interp);
++	    if (TCL_WORD_P(appendObj)) {	/* [cmd] : un pronom (§ 3.8) */
++		if (TCL_WORD_FRESH(appendObj)) {
++		    TCL_WORD_UNFRESH(appendObj);
++		} else {
++		    appendObj = TCL_WORD_CONTENT(appendObj);
++		}
++	    }
+ 	    break;
+ 	}
+ 
+@@ -2749,6 +2762,8 @@
+ 		Tcl_DecrRefCount(varName);
+ 		if (appendObj == NULL) {
+ 		    code = TCL_ERROR;
++		} else {
++		    TCL_WORD_PRONOUN(appendObj);	/* $x : un pronom */
+ 		}
+ 	    }
+ 
+diff -ruN a/generic/tclVar.c b/generic/tclVar.c
+--- a/generic/tclVar.c	2026-12-10 12:55:42.196239140 +0100
++++ b/generic/tclVar.c	2026-12-10 12:55:42.198186285 +0100
+@@ -1554,6 +1554,15 @@
+ {
+     Tcl_Obj *varValueObj;
+ 
++    if (objc == 3 && TCL_WORD_P(objv[2])) {
++	/* set x {~}v : ranger, c'est prendre le contenu (TIP 1 § 3.8) */
++	Tcl_Obj *nv[3];
++
++	nv[0] = objv[0];
++	nv[1] = objv[1];
++	nv[2] = TCL_WORD_CONTENT(objv[2]);
++	return Tcl_SetObjCmd(NULL, interp, 3, nv);
++    }
+     if (objc >= 2) {
+ 	/* typed values: set {type}x ... ; and paths: set x(a.b) ... */
+ 	int rc;

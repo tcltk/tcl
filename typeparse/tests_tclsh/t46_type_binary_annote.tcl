@@ -61,6 +61,7 @@ attempt verbe_reste {type binary decode u16be [binary decode hex 0102]}
 
 puts "-- l'annotation ne suit pas la valeur"
 proc passe {x} {set y $x; return $y}
+annot admit passe *
 attempt fuite      {passe {what?}$T}
 attempt rangee     {set z [type binary {what?}$T]; string length $z}
 

@@ -2002,8 +2002,12 @@ AnnotateCore(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
 	    *resultPtr = AnnotAddNote(value, typeText);
 	    return TCL_OK;
 	}
-	/* {-v} : locale, éphémère, lue par la commande appelée seule. */
-	*resultPtr = TclNewRawAnnotation(typeText, vcontent);
+	/* {-v}, {~} : une préposition : l'enveloppe de MOT (§ 3.8) */
+	{
+	    Tcl_Obj *w = TclAnnotMakeWord(interp, typeText, vcontent);
+
+	    *resultPtr = w ? w : TclNewRawAnnotation(typeText, vcontent);
+	}
 	return TCL_OK;
     }
     /*
@@ -3959,7 +3963,11 @@ AnnotateObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
     if (TclAnnotateValue(interp, objv[1], objv[2], &res) != TCL_OK) {
 	return TCL_ERROR;
     }
-    TclAnnotRegisterFresh(interp, res);
+    if (TCL_WORD_P(res)) {
+	TclFreshWord = res;		/* passe le retour d'appel une fois */
+    } else {
+	TclAnnotRegisterFresh(interp, res);
+    }
     Tcl_SetObjResult(interp, res);
     return TCL_OK;
 }
@@ -4045,10 +4053,17 @@ AnnotRawObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	    return TCL_ERROR;
 	}
 	Tcl_IncrRefCount(tt);
-	res = TclNewRawAnnotation(tt, objv[2]);
+	res = TclAnnotMakeWord(interp, tt, objv[2]);
+	if (res != NULL) {
+	    TclFreshWord = res;
+	} else {
+	    res = TclNewRawAnnotation(tt, objv[2]);
+	}
 	Tcl_DecrRefCount(tt);
     }
-    TclAnnotRegisterFresh(interp, res);
+    if (!TCL_WORD_P(res)) {
+	TclAnnotRegisterFresh(interp, res);
+    }
     Tcl_SetObjResult(interp, res);
     return TCL_OK;
 }
@@ -4636,6 +4651,521 @@ TclTypeDebugCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_ERROR;
 }
 
+
+/* ====================================================================
+ * L'enveloppe de MOT (10 décembre, TIP 1 § 3.8)
+ * ====================================================================
+ *
+ * Une préposition ({~}, {-v}) ou un adverbe (sur le premier mot) écrits par
+ * la syntaxe. Le contenu se partage ; l'enveloppe appartient au mot. Une
+ * substitution livre le contenu (TCL_WORD_PRONOUN : chargements du bytecode,
+ * retour d'appel, TclSubstTokens) ; la syntaxe livre l'enveloppe (le préfixe,
+ * {*}, l'évaluation d'une liste). Le verbe régit ses prépositions et ses
+ * adverbes (TclSetCommandAnnotations) ; les autres sont refusées avant
+ * l'appel (TclAnnotCheckRection, depuis EvalObjvCore).
+ */
+
+size_t TclWordLive = 0;
+#if defined(_MSC_VER)
+__declspec(thread) Tcl_Obj *TclFreshWord = NULL;
+#else
+__thread Tcl_Obj *TclFreshWord = NULL;
+#endif
+
+static void
+FreeWord(Tcl_Obj *o)
+{
+    Tcl_Obj *c = TCL_WORD_CONTENT(o), *h = TCL_WORD_HEAD(o);
+
+    Tcl_DecrRefCount(c);
+    Tcl_DecrRefCount(h);
+    __atomic_fetch_sub(&TclWordLive, 1, __ATOMIC_RELAXED);
+    o->typePtr = NULL;
+}
+
+static void
+DupWord(Tcl_Obj *src, Tcl_Obj *dup)
+{
+    Tcl_Obj *c = TCL_WORD_CONTENT(src), *h = TCL_WORD_HEAD(src);
+
+    Tcl_IncrRefCount(c);
+    Tcl_IncrRefCount(h);
+    dup->internalRep.twoPtrValue.ptr1 = c;
+    dup->internalRep.twoPtrValue.ptr2 = h;
+    dup->typePtr = &tclWordObjType;
+    __atomic_fetch_add(&TclWordLive, 1, __ATOMIC_RELAXED);
+}
+
+static void
+UpdateStringOfWord(Tcl_Obj *o)
+{
+    Tcl_Size l;
+    const char *b = Tcl_GetStringFromObj(TCL_WORD_CONTENT(o), &l);
+
+    Tcl_InitStringRep(o, b, l);
+}
+
+const Tcl_ObjType tclWordObjType = {
+    "word", FreeWord, DupWord, UpdateStringOfWord, NULL, TCL_OBJTYPE_V0
+};
+
+Tcl_Obj *
+TclNewWordEnvelope(Tcl_Obj *head, Tcl_Obj *content, int fresh)
+{
+    Tcl_Obj *o;
+
+    if (TCL_WORD_P(content)) {
+	content = TCL_WORD_CONTENT(content);	/* jamais deux couches */
+    }
+    TclNewObj(o);
+    TclInvalidateStringRep(o);
+    Tcl_IncrRefCount(content);
+    Tcl_IncrRefCount(head);
+    o->internalRep.twoPtrValue.ptr1 = content;
+    o->internalRep.twoPtrValue.ptr2 = head;
+    if (fresh) {
+	TclFreshWord = o;
+    }
+    o->typePtr = &tclWordObjType;
+    __atomic_fetch_add(&TclWordLive, 1, __ATOMIC_RELAXED);
+    return o;
+}
+
+/*
+ * {X}valeur écrit par la syntaxe : une enveloppe de mot si X est une
+ * préposition (un texte que la grammaire des types refuse : {~}, {-v},
+ * {what?}), NULL sinon (type, note, étiquette {/nom}, sections : le
+ * mécanisme des annotations, inchangé).
+ */
+static int
+IsPreposition(Tcl_Interp *interp, Tcl_Obj *text)
+{
+    Tcl_Size len, hl;
+    const char *t = Tcl_GetStringFromObj(text, &len);
+    Tcl_Obj *sn = NULL;
+    int sec;
+
+    if (interp == NULL || len == 0 || TclLabelIs(t, len)
+	    || TclAnnotLegacyAt(t, len) >= 0
+	    || strpbrk(t, "{}[]$\"\\ \t\n\r()") != NULL) {
+	return 0;			/* {{*}list.int} : un type, pas un mot */
+    }
+    sec = TclAnnotSections(NULL, t, len, &hl, &sn);
+    TclDiscard(sn);
+    if (sec != 0) {
+	return 0;
+    }
+    return TclAnnotClassify(interp, text, NULL, NULL, NULL) == ANN_LOCAL;
+}
+
+/* La commande analysée a-t-elle un mot portant une préposition écrite ?
+ * Alors elle n'est pas compilée en ligne : elle passe par l'appel, où sa
+ * rection est vérifiée (TIP 1 § 3.8). set fait exception (il range). */
+int
+TclHasPrepositionWord(Tcl_Interp *interp, Tcl_Parse *parsePtr)
+{
+    Tcl_Token *tokenPtr = parsePtr->tokenPtr;
+    Tcl_Size i;
+    int found = 0;
+
+    for (i = 0; i < parsePtr->numWords && !found; i++) {
+	if (tokenPtr->type == TCL_TOKEN_WORD && tokenPtr->numComponents > 0
+		&& tokenPtr[1].type == TCL_TOKEN_ANNOT) {
+	    Tcl_Obj *text = Tcl_NewStringObj(tokenPtr[1].start,
+		    tokenPtr[1].size);
+	    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+
+	    Tcl_IncrRefCount(text);
+	    found = IsPreposition(interp, text);
+	    Tcl_DecrRefCount(text);
+	    Tcl_RestoreInterpState(interp, st);
+	}
+	tokenPtr += tokenPtr->numComponents + 1;
+    }
+    return found;
+}
+
+Tcl_Obj *
+TclAnnotMakeWord(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *value)
+{
+    if (!IsPreposition(interp, text)) {
+	return NULL;
+    }
+    return TclNewWordEnvelope(text, value, 0);
+}
+
+
+/* La tête d'une préposition : enveloppe de mot, ou (passerelle, tant que
+ * notes et types gardent la fraîcheur) le texte brut d'une annotation
+ * écrite en lettres ({eq}x). Non possédé ; NULL s'il n'y en a pas. */
+Tcl_Obj *
+TclGetLocalAnnotation(Tcl_Obj *objPtr)
+{
+    if (TCL_WORD_P(objPtr)) {
+	return TCL_WORD_HEAD(objPtr);
+    }
+    return NULL;
+}
+
+static void
+AppendChoices(Tcl_Obj *msg, const char *const *table, Tcl_Obj *list)
+{
+    Tcl_Size n = 0, i;
+    Tcl_Obj **v = NULL;
+
+    if (table != NULL) {
+	while (table[n] != NULL) {
+	    n++;
+	}
+    } else if (list != NULL) {
+	Tcl_ListObjGetElements(NULL, list, &n, &v);
+    }
+    for (i = 0; i < n; i++) {
+	const char *w = table ? table[i] : Tcl_GetString(v[i]);
+
+	if (i > 0) {
+	    Tcl_AppendToObj(msg, (i == n - 1) ? " or " : ", ", -1);
+	}
+	Tcl_AppendToObj(msg, w, -1);
+    }
+}
+
+/* Calquée sur Tcl_GetIndexFromObj : *indexPtr = -1 sans préposition ; une
+ * préposition hors table est une erreur. La passerelle {eq}x (lettres) ne
+ * compte que si le texte est dans la table. */
+int
+TclGetAnnotationFromObj(Tcl_Interp *interp, Tcl_Obj *objPtr,
+	const char *const *table, const char *msg, int flags, int *indexPtr)
+{
+    const char *h;
+    int i;
+
+    (void) flags;
+    *indexPtr = -1;
+    if (!TCL_WORD_P(objPtr)) {
+	if (TclIsAnnotated(objPtr)) {
+	    Tcl_Obj *raw = TclAnnotRawText(objPtr);
+
+	    if (raw != NULL) {
+		h = Tcl_GetString(raw);
+		for (i = 0; table[i] != NULL; i++) {
+		    if (strcmp(h, table[i]) == 0) {
+			*indexPtr = i;
+			break;
+		    }
+		}
+	    }
+	}
+	return TCL_OK;
+    }
+    h = Tcl_GetString(TCL_WORD_HEAD(objPtr));
+    if (strcmp(h, "--") == 0) {
+	return TCL_OK;			/* {--} : admis partout, sans sens ici */
+    }
+    for (i = 0; table[i] != NULL; i++) {
+	if (strcmp(h, table[i]) == 0) {
+	    *indexPtr = i;
+	    return TCL_OK;
+	}
+    }
+    if (interp != NULL) {
+	Tcl_Obj *m = Tcl_ObjPrintf("unknown %s \"%s\": must be ", msg, h);
+
+	AppendChoices(m, table, NULL);
+	Tcl_SetObjResult(interp, m);
+	Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION", h,
+		(char *) NULL);
+    }
+    return TCL_ERROR;
+}
+
+/* La rection des verbes : par interpréteur, clé Command*. */
+typedef struct {
+    Tcl_Size epoch;
+    int any;			/* tout admis (le verbe lit lui-même) */
+    Tcl_Obj *preps;		/* liste, ou NULL : aucune */
+    Tcl_Obj *advs;
+} Rection;
+
+static void
+RectionDelete(void *cd, Tcl_Interp *interp)
+{
+    Tcl_HashTable *t = (Tcl_HashTable *) cd;
+    Tcl_HashSearch hs;
+    Tcl_HashEntry *e;
+
+    (void) interp;
+    for (e = Tcl_FirstHashEntry(t, &hs); e; e = Tcl_NextHashEntry(&hs)) {
+	Rection *r = (Rection *) Tcl_GetHashValue(e);
+
+	if (r->preps) {
+	    Tcl_DecrRefCount(r->preps);
+	}
+	if (r->advs) {
+	    Tcl_DecrRefCount(r->advs);
+	}
+	Tcl_Free(r);
+    }
+    Tcl_DeleteHashTable(t);
+    Tcl_Free(t);
+}
+
+static Tcl_HashTable *
+RectionTable(Tcl_Interp *interp, int create)
+{
+    Tcl_HashTable *t = (Tcl_HashTable *)
+	    Tcl_GetAssocData(interp, "tclAnnotRection", NULL);
+
+    if (t == NULL && create) {
+	t = (Tcl_HashTable *) Tcl_Alloc(sizeof(Tcl_HashTable));
+	Tcl_InitHashTable(t, TCL_ONE_WORD_KEYS);
+	Tcl_SetAssocData(interp, "tclAnnotRection", RectionDelete, t);
+    }
+    return t;
+}
+
+static Tcl_Obj *
+TableList(const char *const *table)
+{
+    Tcl_Obj *l;
+
+    if (table == NULL) {
+	return NULL;
+    }
+    l = Tcl_NewListObj(0, NULL);
+    for (; *table != NULL; table++) {
+	Tcl_ListObjAppendElement(NULL, l, Tcl_NewStringObj(*table, -1));
+    }
+    Tcl_IncrRefCount(l);
+    return l;
+}
+
+static void
+SetRection(Tcl_Interp *interp, Command *cmdPtr, Tcl_Obj *preps,
+	Tcl_Obj *advs, int any)
+{
+    Tcl_HashTable *t = RectionTable(interp, 1);
+    int isNew;
+    Tcl_HashEntry *e = Tcl_CreateHashEntry(t, (char *) cmdPtr, &isNew);
+    Rection *r;
+
+    if (!isNew) {
+	r = (Rection *) Tcl_GetHashValue(e);
+	if (r->preps) {
+	    Tcl_DecrRefCount(r->preps);
+	}
+	if (r->advs) {
+	    Tcl_DecrRefCount(r->advs);
+	}
+    } else {
+	r = (Rection *) Tcl_Alloc(sizeof(Rection));
+	Tcl_SetHashValue(e, r);
+    }
+    r->epoch = cmdPtr->cmdEpoch;
+    r->any = any;
+    r->preps = preps;
+    r->advs = advs;
+}
+
+int
+TclSetCommandAnnotations(Tcl_Interp *interp, Tcl_Command cmd,
+	const char *const *prepositions, const char *const *adverbs, int any)
+{
+    if (cmd == NULL) {
+	return TCL_ERROR;
+    }
+    SetRection(interp, (Command *) cmd, TableList(prepositions),
+	    TableList(adverbs), any);
+    return TCL_OK;
+}
+
+static int
+InList(Tcl_Obj *list, const char *h)
+{
+    Tcl_Size n, i;
+    Tcl_Obj **v;
+
+    if (list == NULL
+	    || Tcl_ListObjGetElements(NULL, list, &n, &v) != TCL_OK) {
+	return 0;
+    }
+    for (i = 0; i < n; i++) {
+	if (strcmp(Tcl_GetString(v[i]), h) == 0) {
+	    return 1;
+	}
+    }
+    return 0;
+}
+
+/*
+ * Avant l'appel (EvalObjvCore) : chaque enveloppe de mot d'objv doit être
+ * régie par le verbe — un adverbe sur objv[0], une préposition ailleurs.
+ * {--} est admis partout (un mot sans options n'en est trivialement pas une).
+ */
+int
+TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Command *cmdPtr = (Command *) cmd;
+    Rection *r = NULL;
+    int looked = 0;
+    Tcl_Size i;
+
+    for (i = 0; i < objc; i++) {
+	Tcl_Obj *o = objv[i];
+	const char *h;
+
+	if (!TCL_WORD_P(o)) {
+	    continue;
+	}
+	if (TCL_WORD_FRESH(o)) {
+	    TCL_WORD_UNFRESH(o);
+	}
+	h = Tcl_GetString(TCL_WORD_HEAD(o));
+	if (i > 0 && strcmp(h, "--") == 0) {
+	    continue;
+	}
+	if (!looked) {
+	    Tcl_HashTable *t = RectionTable(interp, 0);
+	    Tcl_HashEntry *e = t ? Tcl_FindHashEntry(t, (char *) cmdPtr) : NULL;
+
+	    looked = 1;
+	    if (e != NULL) {
+		r = (Rection *) Tcl_GetHashValue(e);
+		if (r->epoch != cmdPtr->cmdEpoch) {
+		    r = NULL;
+		}
+	    }
+	}
+	if (r != NULL && (r->any || InList(i == 0 ? r->advs : r->preps, h))) {
+	    continue;
+	} else {
+	    Tcl_Obj *verb = TCL_WORD_P(objv[0]) ? TCL_WORD_CONTENT(objv[0])
+		    : objv[0];
+	    Tcl_Obj *list = (r == NULL) ? NULL : (i == 0 ? r->advs : r->preps);
+	    Tcl_Size nl = 0;
+	    Tcl_Obj *m;
+
+	    if (list != NULL) {
+		Tcl_ListObjLength(NULL, list, &nl);
+	    }
+	    m = Tcl_ObjPrintf("unknown %s \"%s\": ",
+		    i == 0 ? "adverb" : "annotation", h);
+	    if (nl == 0) {
+		Tcl_AppendPrintfToObj(m, "\"%s\" accepts none",
+			Tcl_GetString(verb));
+	    } else {
+		Tcl_AppendToObj(m, "must be ", -1);
+		AppendChoices(m, NULL, list);
+	    }
+	    Tcl_SetObjResult(interp, m);
+	    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION", h,
+		    (char *) NULL);
+	    return TCL_ERROR;
+	}
+    }
+    return TCL_OK;
+}
+
+/*
+ * annot NOM		la préposition de l'actant rangé dans NOM (par le nom :
+ *			$NOM est un pronom, il ne la porte pas)
+ * annot		l'adverbe de l'appel de la procédure courante
+ * annot admit CMD PREPOSITIONS ?ADVERBES?
+ *			la rection d'une commande ("*" : tout admis)
+ */
+static int
+AnnotObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Tcl_Obj *v, *h;
+
+    (void) clientData;
+    if (objc == 1) {
+	CallFrame *f = ((Interp *) interp)->varFramePtr;
+
+	while (f != NULL && !(f->isProcCallFrame & FRAME_IS_PROC)) {
+	    f = f->callerVarPtr;
+	}
+	if (f == NULL || f->objc < 1) {
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		    "annot: not called from a procedure", -1));
+	    return TCL_ERROR;
+	}
+	h = TclGetLocalAnnotation(f->objv[0]);
+	Tcl_SetObjResult(interp, h ? h : Tcl_NewObj());
+	return TCL_OK;
+    }
+    if (objc == 2) {
+	v = Tcl_ObjGetVar2(interp, objv[1], NULL, TCL_LEAVE_ERR_MSG);
+	if (v == NULL) {
+	    return TCL_ERROR;
+	}
+	h = TclGetLocalAnnotation(v);
+	Tcl_SetObjResult(interp, h ? h : Tcl_NewObj());
+	return TCL_OK;
+    }
+    if ((objc == 4 || objc == 5) && strcmp(Tcl_GetString(objv[1]), "admit") == 0) {
+	Tcl_Command c = Tcl_GetCommandFromObj(interp, objv[2]);
+	int any = 0;
+	Tcl_Obj *p = objv[3], *a = (objc == 5) ? objv[4] : NULL;
+
+	if (c == NULL) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "unknown command \"%s\"", Tcl_GetString(objv[2])));
+	    return TCL_ERROR;
+	}
+	if (strcmp(Tcl_GetString(p), "*") == 0) {
+	    any = 1;
+	    p = NULL;
+	    a = NULL;
+	}
+	if (p != NULL) {
+	    p = Tcl_DuplicateObj(p);
+	    Tcl_IncrRefCount(p);
+	}
+	if (a != NULL) {
+	    a = Tcl_DuplicateObj(a);
+	    Tcl_IncrRefCount(a);
+	}
+	SetRection(interp, (Command *) c, p, a, any);
+	return TCL_OK;
+    }
+    Tcl_WrongNumArgs(interp, 1, objv,
+	    "?varName? | admit command prepositions ?adverbs?");
+    return TCL_ERROR;
+}
+
+static void
+AdmitByName(Tcl_Interp *interp, const char *name, const char *const *preps,
+	const char *const *advs, int any)
+{
+    Tcl_Command c = Tcl_FindCommand(interp, name, NULL, TCL_GLOBAL_ONLY);
+
+    if (c != NULL) {
+	TclSetCommandAnnotations(interp, c, preps, advs, any);
+    }
+}
+
+static void
+AnnotWordInit(Tcl_Interp *interp)
+{
+    static const char *const lsearchPreps[] = {"~", "eq", "==", NULL};
+    static const char *const putsAdvs[] = {"-nonewline", NULL};
+    static const char *const holders[] = {
+	"set", "list", "lappend", "linsert", "lreplace", "lset", "type",
+	"annot", "annotate", "annotated", "note", NULL
+    };
+    const char *const *n;
+
+    Tcl_CreateObjCommand2(interp, "annot", AnnotObjCmd, NULL, NULL);
+    for (n = holders; *n != NULL; n++) {
+	AdmitByName(interp, *n, NULL, NULL, 1);
+    }
+    AdmitByName(interp, "lsearch", lsearchPreps, NULL, 0);
+    AdmitByName(interp, "puts", NULL, putsAdvs, 0);
+}
+
 void
 TclAnnotInit(Tcl_Interp *interp)
 {
@@ -4653,6 +5183,7 @@ TclAnnotInit(Tcl_Interp *interp)
 	    NULL);
     Tcl_CreateObjCommand2(interp, "::tcl::annotlocal", AnnotLocalObjCmd, NULL,
 	    NULL);
+    AnnotWordInit(interp);
 }
 
 /* Le suffixe d'un mot annoté est-il littéral (que du texte) ? */

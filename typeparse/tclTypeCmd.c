@@ -874,6 +874,15 @@ TclTypeLocalWords(Tcl_Obj *word, Tcl_Obj **words, Tcl_Obj **subject, TclObjVec *
     Tcl_Size n = 0;
 
     *words = Tcl_NewListObj(0, NULL);
+    if (TCL_WORD_P(cur)) {
+	/* l'enveloppe de mot (TIP 1 § 3.8) : la préposition, puis le contenu */
+	const char *t = Tcl_GetString(TCL_WORD_HEAD(cur));
+
+	if (strpbrk(t, "-?!") != NULL) {
+	    SplitOptions(t, *words);
+	}
+	cur = TCL_WORD_CONTENT(cur);
+    }
     while ((rest = TclAnnotPopTop(cur, &top)) != NULL) {
 	const char *t = Tcl_GetString(top);
 

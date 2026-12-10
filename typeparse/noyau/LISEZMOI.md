@@ -3106,3 +3106,18 @@ Le script structuré (10 décembre) : `script-structure.patch` (dans `ORDRE.txt`
 `command` et `script`) est évaluée commande par commande par `TclTypedEvalScript`
 (`tclTypeProc.c`, copié par `maj.sh`), sans passer par sa chaîne. Rien à faire pour
 Windows ni MSVC. Test : `tests_tclsh/t172_script_structure.tcl`.
+
+L'enveloppe de mot (10 décembre, prototype, TIP 1 § 3.8) : `enveloppe-mot.patch` (dans
+`ORDRE.txt`). Une préposition écrite (`{~}`, `{-v}`) ou un adverbe (sur le premier mot)
+devient une enveloppe de mot (`tclWordObjType`, dans `tclAnnotObj.c`, copié par `maj.sh`).
+Dans le cœur :
+* `tclExecute.c` : une substitution livre le contenu — chargements de variables, retour
+  d'appel (sauf le mot que `::tcl::annotate` vient de rendre), `lindex` compilé ;
+* `tclParse.c` : la même règle pour `TclSubstTokens` ; « `^` » permis après `{X}` (`{~}^a`) ;
+* `tclBasic.c` (`EvalObjvCore`) : résolution du nom sur le contenu du premier mot ; la
+  rection du verbe vérifiée avant l'appel, seulement s'il existe des enveloppes de mot ;
+* `tclCompile.c` : une commande dont un mot porte une préposition n'est pas compilée en
+  ligne (sauf `set`) ; `tclCompCmdsSZ.c` : `set x {~}v` passe à l'exécution ;
+* `tclVar.c` : `set x {~}v` range le contenu ;
+* `tclCmdIL.c` : `lsearch` lit `{~}`, `{eq}`, `{==}` ; `tclIOCmd.c` : `{-nonewline}puts`.
+Rien à faire pour Windows ni MSVC. Test : `tests_tclsh/t173_enveloppe_mot.tcl`.

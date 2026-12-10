@@ -1554,6 +1554,15 @@ Tcl_SetObjCmd(
 {
     Tcl_Obj *varValueObj;
 
+    if (objc == 3 && TCL_WORD_P(objv[2])) {
+	/* set x {~}v : ranger, c'est prendre le contenu (TIP 1 § 3.8) */
+	Tcl_Obj *nv[3];
+
+	nv[0] = objv[0];
+	nv[1] = objv[1];
+	nv[2] = TCL_WORD_CONTENT(objv[2]);
+	return Tcl_SetObjCmd(NULL, interp, 3, nv);
+    }
     if (objc >= 2) {
 	/* typed values: set {type}x ... ; and paths: set x(a.b) ... */
 	int rc;

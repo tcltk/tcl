@@ -10,6 +10,7 @@
  */
 
 #include "tclInt.h"
+#include "tclTypes.h"
 #include "tclIO.h"
 #include "tclTomMath.h"
 
@@ -110,6 +111,27 @@ Tcl_PutsObjCmd(
     int newline;		/* Add a newline at end? */
     Tcl_Size result;		/* Result of puts operation. */
     int mode;			/* Mode in which channel is opened. */
+    static const char *const putsAdverbs[] = {"-nonewline", NULL};
+    int adverb;
+
+    /* {-nonewline}puts ?canal? texte : l'adverbe (TIP 1 § 3.8) */
+    if (TclGetAnnotationFromObj(interp, objv[0], putsAdverbs, "adverb", 0,
+	    &adverb) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    if (adverb == 0) {
+	newline = 0;
+	if (objc == 2) {
+	    string = objv[1];
+	} else if (objc == 3) {
+	    chanObjPtr = objv[1];
+	    string = objv[2];
+	} else {
+	    Tcl_WrongNumArgs(interp, 1, objv, "?channel? string");
+	    return TCL_ERROR;
+	}
+	goto gotArgs;
+    }
 
     switch (objc) {
     case 2:			/* [puts $x] */
@@ -142,6 +164,7 @@ Tcl_PutsObjCmd(
 	return TCL_ERROR;
     }
 
+  gotArgs:
     if (chanObjPtr == NULL) {
 	ThreadSpecificData *tsdPtr = TCL_TSD_INIT(&dataKey);
 

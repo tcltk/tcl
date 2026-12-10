@@ -176,13 +176,10 @@ TclCompileSetCmd(
 		lt = NULL;
 	    }
 	    if (lt != NULL) {
-		TclEmitPush(TclRegisterLiteral(envPtr, "::tcl::annotlocal",
-			17, 0), envPtr);
-		TclEmitPush(TclRegisterLiteral(envPtr, Tcl_GetString(lt),
-			strlen(Tcl_GetString(lt)), 0), envPtr);
-		TclEmitInvoke(envPtr, INST_INVOKE_STK1, 2);
+		/* set x {~}v : à l'exécution, qui range le contenu (TIP 1
+		 * § 3.8 : la préposition tombe) */
 		Tcl_DecrRefCount(lt);
-		return TCL_OK;
+		return TCL_ERROR;
 	    }
 	}
 	return TCL_ERROR;

@@ -26,13 +26,15 @@ jamais rencontrer un nom de type ou de note). Un préfixe **local** peut conteni
 | `{\|<}` | générique | « déplacer » : lire la variable et la vider d'un geste (le K) ; la valeur arrive non partagée | lot 764 | proposé |
 | `{&}` | générique | référence à une variable (un lien `var`) | lot 764 (`tclVarRef.c`) | proposé |
 | `{:}` | générique | étiquette de structure (boucle, branche de `switch`) | à part | réservé (§ 6) |
-| `{?}` | à trancher | mot facultatif (disparaît si la variable n'existe pas) / paramètre facultatif | — | réservé |
+| `{?}` | générique | à trancher : mot facultatif (disparaît si la variable n'existe pas), ou conjonction « si » (§ 5 bis) | — | réservé |
+| `{&&}` `{\|\|}` | générique | conjonctions entre propositions : « alors », « sinon » (§ 5 bis) | — | piste |
 | `{}` | local | « type vide » : retirer le type, garder les notes | lot 764 | existant |
 | `{T}` | local | lu par le contrat du receveur (§ 5) | lot 764 | existant |
 | `{/nom}` | local | nomme une partie du receveur : champ, variante, paramètre | lot 764 | existant |
 | `{@nom}` | local | note d'instrument (`type debug`) | lot 764 | existant |
 | `{-v}` | local | option locale (caractère refusé par la grammaire des types) | lot 764 | existant |
 | `{~}` `{eq}` `{==}` | local | sorte de motif : regexp, chaîne exacte, numérique (§ 3) | lot 764 | prototype |
+| `{-nonewline}puts` | local, premier mot | adverbe : modifie le verbe (§ 3.8) | — | proposé |
 | `{\|}` `{<}` `{>}` `{>>}` `{2>}` `{<<}` | local, `exec` | étape de tube, redirections (§ 4) | lot 764 | proposé |
 | `{<}` `{==}` `{>}`… | local, `switch` | branches de comparaison (§ 6) | — | piste |
 
@@ -40,9 +42,8 @@ jamais rencontrer un nom de type ou de note). Un préfixe **local** peut conteni
 mécanique ; l'oblique suffit), `{K}` (une lettre : entre en collision avec un type ou une
 note).
 
-**Sections** (rappel, 6 décembre après-midi) : `{T{}notes}`, `{T{notes}a{}b}`, `{{}X}`,
-`{X{}}`. Le sens d'une section dépend du receveur ; dans une **déclaration de paramètre**,
-la section blanche liste les annotations acceptées (§ 3.3).
+**Sections** : `{T{}notes}`, `{T{notes}a{}b}`, `{{}X}`, `{X{}}`. La tête, unique, est la
+préposition (ou l'adverbe sur le premier mot) ; les sections portent les notes (§ 3.6, § 3.8).
 
 ## 3. Cas 1 — les motifs : l'annotation-option
 
@@ -68,58 +69,65 @@ Commandes visées : `lsearch`, `switch`, `string match`, `dict keys|values|filte
 * Motif littéral : compilé tôt (erreur de syntaxe de la regexp à la compilation) ; `switch`
   et `string match` compilés voient l'annotation et produisent la bonne instruction.
 
-### 3.2 Une annotation que le receveur ne lit pas
+### 3.2 Une préposition que le verbe ne régit pas
 
-Comme une option : **erreur**. `lsort {~}x` →
-`lsort: unknown annotation "{~}": must be …`. Une commande qui lit l'annotation la marque
-consommée (`Tcl_GetAnnotationFromObj`) ; à la fin de la commande, une annotation locale non
-consommée est signalée. Coût nul sans annotation. Sans risque de compatibilité (écritures
+Comme une option inconnue : **erreur, avant l'exécution**. `lsort {~}x` →
+`lsort: unknown annotation "~": must be …` ; `file delete {~}*.c` n'efface rien. Chaque
+commande déclare sa **rection** — les prépositions et adverbes qu'elle admet (§ 3.8) ; le
+cœur refuse les autres au moment de l'appel. Le contrôle est possible parce que seule la
+syntaxe livre une préposition : une enveloppe de mot présente dans `objv` a forcément été
+écrite pour cet appel. Coût nul sans annotation. Sans risque de compatibilité (écritures
 nouvelles) ; vaut aussi pour `{-v}`. Raison : sans cette règle, une commande qui ne connaît
 pas `{~}` ferait un glob et rendrait un résultat faux sans rien dire.
 
-### 3.3 Les procédures : la signature filtre
+### 3.3 Les procédures : la lecture dans le corps
 
-    proc chercher {{{}~,eq,==}p} {
-        lsearch $::L [annotated $p]     ;# relaie l'objet complet
+Une préposition peut se trouver sur n'importe quel argument : la procédure la lit quand
+elle en a besoin, **par le nom** du paramètre (`$motif` est un pronom, il ne la porte pas) :
+
+    proc chercher {motif liste} {
+        switch -- [annot motif] { ~ {…} eq {…} {} {…} }
+        lsearch $motif $liste             ;# motif nu : rien ne passe en fraude
     }
-    chercher {~}^a        ;# accepté
-    chercher {<}x         ;# erreur à la liaison : unknown annotation "{<}" for p
+    proc P args {
+        foreach e $args {                 ;# args : une liste de mots, prépositions gardées
+            if {[annot e] eq "~"} {…} else {…}
+        }
+        lsearch {*}$args                  ;# relais explicite : la citation
+    }
 
-* La section blanche d'une déclaration liste les annotations acceptées (grammaire propre :
-  signes et noms séparés par des virgules). `{notes}` explicite y est refusé.
-* Combinable avec un type : `{string{}~,eq}p`.
-* Un paramètre qui ne déclare rien n'accepte aucune annotation locale.
-* Vérifié à la liaison des arguments, avec le message d'une commande C.
+* `annot NOM` : la préposition de l'actant rangé dans `NOM` (vide s'il n'y en a pas) ;
+  `annot` sans argument : l'adverbe de l'appel de la procédure (§ 3.8).
+* Relayer, c'est réécrire la préposition : `lsearch "[annot motif]"$motif $L` (§ 3.7), ou
+  citer : `{*}$args`.
+* Pas de déclaration par paramètre. La rection d'une procédure (ce qu'elle admet) est une
+  question ouverte (§ 3.8).
 
-### 3.4 L'option ne voyage pas ; le type, si
+### 3.4 La préposition ne voyage pas ; le type, si
 
-`{~}` est une option du **mot** : elle appartient à l'appel, elle ne traverse ni une
-variable ni une procédure (sauf relais explicite, § 3.3). Un motif qu'on range et qu'on
-passe est une **valeur typée** : `{regexp{}}^a`, que `lsearch` reconnaît d'où qu'elle
-vienne. Les deux coexistent ; c'est la frontière TIP 1 / TIP 2. Le type `regexp` (et une
-contrainte de chaîne par expression régulière, `string(~…)`) : plus tard, TIP 2.
+`{~}` est une préposition : elle appartient à l'appel ; elle ne traverse ni une variable ni
+une procédure, sauf relais explicite (§ 3.3). Un motif qu'on range et qu'on passe est une
+**valeur typée** : `{regexp{}}^a`, que `lsearch` reconnaît d'où qu'elle vienne. Les deux
+coexistent ; c'est la frontière TIP 1 / TIP 2. Le type `regexp` (et une contrainte de
+chaîne par expression régulière, `string(~…)`) : plus tard, TIP 2.
 
 ### 3.5 Questions encore ouvertes
 
-* La section blanche d'une déclaration **déclare des annotations** (pas de genre `opt` à
-  nommer).
-* Lire les parties d'un argument annoté dans la procédure : une commande qui « déballe »
-  (valeur, type, notes, annotation) dans plusieurs variables, et peut-être une écriture dans
-  la signature (en discussion).
+* La rection d'une procédure (§ 3.8).
+* `annot` : son nom, et s'il rend aussi les notes et le type (un « déballage » en plusieurs
+  variables).
 
-### 3.6 Option ou note : la tête et les sections
+### 3.6 Préposition ou note : la tête et les sections
 
-* **Sens.** Une option s'adresse au receveur, dans cet appel ; elle dit comment utiliser la
-  valeur ; lue obligatoirement, elle ne voyage pas. Une note est une propriété de la valeur ;
-  elle voyage ; personne n'est tenu de la lire. (Le type : interprété comme une option,
-  il devient une propriété vérifiée et unique.)
-* **Syntaxe.** `{tête{}notes}mot` : la **tête**, unique, est adressée au receveur (option ou
-  type) ; les **sections** portent la forêt des notes.
-* **Règle stricte.** Une tête que le receveur ne lit pas est une erreur
+* **Sens.** Une préposition s'adresse au verbe, dans cet appel ; elle dit comment prendre
+  l'actant ; régie par le verbe, elle ne voyage pas. Une note (un adjectif) est une
+  propriété de la valeur ; elle voyage ; personne n'est tenu de la lire. (Le type :
+  interprété par le contrat, il devient une propriété vérifiée et unique.)
+* **Syntaxe.** `{tête{}notes}mot` : la **tête**, unique, est la préposition (ou le type lu
+  par le contrat) ; les **sections** portent la forêt des notes.
+* **Règle stricte.** Une tête que le verbe ne régit pas est une erreur
   (« unknown annotation »), y compris un nom inconnu. Une note s'écrit dans une section,
   `{{}zz}5`, ou par commande, `[note set zz 5]`.
-* **Déballage** : `{tête{notes{type{val}}}}`, en omettant les couches inutiles ; relais sans
-  ambiguïté (la tête en tête, les notes en section).
 
 ### 3.7 L'annotation substituée : `"…"mot`
 
@@ -133,6 +141,136 @@ libre. Comme dans Tcl, les accolades gardent le texte, les guillemets substituen
 Remplace `annotate $T $v` dans la plupart des usages ; permet de retirer l'exception v18j
 (`=$nom`, `=[script]` substitués dans un préfixe entre accolades). Préciser dans la TIP que
 `"a"b` ne concatène pas (contrairement au shell).
+
+### 3.8 La grammaire de l'appel
+
+Une commande se lit comme une phrase. Le **verbe** est la commande ; il régit ses
+**actants**.
+
+| Grammaire | Tcl | Propriété |
+|---|---|---|
+| verbe, et sa **rection** | la commande, et les prépositions et adverbes qu'elle admet | décide de ce qui est correct |
+| **adverbe** | le préfixe du premier mot : `{-nonewline}puts a b c` | modifie le verbe, dans cet appel |
+| **préposition** | le préfixe d'un mot : `{~}`, `{eq}`, `{>}`, `{int}` (« en tant qu'entier ») | introduit l'actant, dans cet appel |
+| **substantif**, son genre | la valeur et son type (`typé(V)`) | ce dont on parle |
+| **adjectifs** | les notes | qualifient la valeur, la suivent partout |
+| **pronom** | une substitution : `$e`, `[f]` | reprend le nom et ses adjectifs, **sans** la préposition |
+| **citation** | `{*}`, l'évaluation d'une liste | répète les mots tels quels, prépositions comprises |
+
+« Je pense *à* Paul » → « j'*y* pense » : le pronom ne porte pas la préposition ; c'est la
+nouvelle phrase qui la remet si son verbe la régit.
+
+**Deux enveloppes.** La préposition (ou l'adverbe) et les notes ne sont pas de même nature,
+et deux types d'objet les portent :
+
+| | enveloppe de **mot** | enveloppe de **notes** |
+|---|---|---|
+| créée par | le préfixe : `{X}valeur`, `"…"valeur` | ce qui rend des notes persistantes (`note set`, un rangement) |
+| contient | le texte du préfixe, brut, lu par le verbe selon sa rection et son contrat | des notes résolues |
+| s'adresse à | la commande qui reçoit le mot | personne : elle décrit la valeur |
+| partage | jamais entre deux appels ; le contenu, lui, se partage | partagée avec la valeur |
+
+Ordre : mot(notes(typé(V))), l'enveloppe de mot toujours à l'extérieur.
+
+**La livraison.** *Une substitution livre le contenu ; seule la syntaxe livre l'enveloppe de
+mot* (le préfixe écrit sur le mot, `{*}`, l'évaluation d'une liste). Les enveloppes de notes
+passent partout. Ce que fait chaque verbe de l'enveloppe de mot qu'il reçoit :
+
+* **il la lit** (`lsearch`, une procédure par `annot`) — le résultat est neuf ;
+* **il range** (`set`, `dict set`, `lset`) — il convertit : la préposition tombe, un type en
+  attente est résolu par le contrat (`set x {int}5`), les notes deviennent une enveloppe de
+  notes ;
+* **il garde des mots** (`list`, `args`) — l'enveloppe reste : une liste de mots reste une
+  liste de mots, que `{*}` ou `eval` livreront ;
+* **il l'ignore** (`puts {zz}5`) — rien.
+
+`[list set {int}b 0]` garde donc son `{int}`, et `eval` (ou la variante `/l` du script
+structuré) déclare `b`. `set m {~}^a` range `^a` ; `lsearch $m $L` fait un glob.
+
+**L'adverbe.** `{-nonewline}puts $s` : l'arité ne change pas, et `$s` qui commence par un
+tiret ne gêne plus. La résolution du nom se fait sur le **contenu** du premier mot (le
+littéral garde son cache `cmdName`). Les préfixes génériques du premier mot (`{!}`, `{^}`,
+`{::ns}`, `{->}`, § 5 bis) agissent sur l'appel et sont traités avant la résolution ; tout
+autre préfixe du premier mot est un adverbe, livré au verbe. Dans un ensemble
+(`{-x}dict keys`), l'adverbe va au verbe final.
+
+**Côté C.**
+
+    int Tcl_GetAnnotationFromObj(Tcl_Interp *interp, Tcl_Obj *objPtr,
+            const char *const *table, const char *msg, int flags, int *indexPtr);
+            /* *indexPtr = -1 : pas de préposition ; une préposition hors table : erreur
+             * « unknown annotation "x": must be ~, eq or == » */
+    Tcl_Obj *Tcl_GetLocalAnnotation(Tcl_Obj *objPtr);   /* le texte brut (paramètres) */
+    int Tcl_SetCommandAnnotations(Tcl_Interp *interp, Tcl_Command cmd,
+            const char *const *prepositions, const char *const *adverbs);
+
+Calquée sur `Tcl_GetIndexFromObj` :
+
+    static const char *const annots[] = {"~", "eq", "==", NULL};
+    enum { A_RE, A_EQ, A_NUM };
+    int a;
+
+    if (Tcl_GetAnnotationFromObj(interp, objv[objc-1], annots, "annotation", 0, &a)
+            != TCL_OK) {
+        return TCL_ERROR;
+    }
+
+La même fonction lit l'adverbe sur `objv[0]`. La rection déclarée par
+`Tcl_SetCommandAnnotations` sert au refus avant l'appel (§ 3.2), au message, à
+l'introspection et à la complétion. Une commande qui range `objv[i]` passe par les
+fonctions de stockage, qui convertissent.
+
+**Coût, mesuré.** Le test d'une substitution — l'objet est-il une enveloppe de mot ? — est
+une comparaison de pointeur au chargement d'une variable et au résultat d'une substitution
+de commande. Mesuré en instructions (cachegrind, démarrage retiré) avec un seul type à
+comparer : +0,2 % à +0,6 % (appels récursifs +0,40 %, appels de procédure +0,62 %,
+chaînes +0,19 %). La version qui teste les deux enveloppes coûte le double : seule
+l'enveloppe de mot est à tester.
+
+**Pourquoi une règle sur les données.** On pourrait chercher l'appel destinataire dans
+l'arbre des appels (un numéro de nœud tenu par `TclNREvalObjv`, un tampon sur l'enveloppe) ;
+mais ce serait un contexte implicite de plus dans l'interpréteur, avec ses exceptions
+(relais d'ensembles et d'alias à marquer, coroutines, commandes compilées en ligne,
+méthodes TclOO). C'est la difficulté qu'a rencontrée tclquadcode avec les callframes :
+des commandes C qui touchent implicitement le cadre de l'appelant (`regexp` et ses
+variables de correspondance) empêchent l'analyse et l'inlining. La règle de livraison est
+une fonction pure de la valeur : un compilateur la modélise sans peine.
+
+**Ce qui disparaît.** Pour les annotations locales et les notes : le registre des
+annotations fraîches, `INST_ANNOT_MARK`/`EXPIRE`, l'expiration sur place, le partage des
+notes entre fraîches et expirées. « Frais » devient le type « mot » ; « expiré » devient le
+type « notes », ou la disparition.
+
+**Prototype (10 décembre).** Fait pour les prépositions en ponctuation et les adverbes ;
+notes et types gardent la fraîcheur. `tclWordObjType` ; livraison par substitution dans le
+bytecode (chargements, retour d'appel, `lindex` compilé) et dans `TclSubstTokens` ; rection
+vérifiée dans `EvalObjvCore` ; pas de compilation en ligne avec une préposition ;
+`annot NOM`, `annot`, `annot admit CMD PRÉPOSITIONS ?ADVERBES?` (provisoire, pour les
+procédures) ; `lsearch {~}`/`{eq}`/`{==}`, `{-nonewline}puts` ; rection ouverte (`*`) pour
+`set`, `list`, `lappend`, `linsert`, `lreplace`, `lset`, `type`, `note`, `annotate`. Test t173.
+Coût mesuré (instructions, cachegrind) : +0,5 % à +1,3 % selon le banc (appels de procédure
++1,26 %) — le test de substitution, le contrôle de l'appel, et `TclIsAnnotated` qui
+reconnaît une forme de plus. Limites :
+
+* `{eq}` (des lettres) reste une note : `lsearch` la lit par une passerelle, la règle stricte
+  ne la voit pas, et elle suit la valeur dans une procédure ;
+* le mot `"…"mot` (§ 3.7) n'existe pas encore : relayer par `[::tcl::annotate …]` ;
+* les autres instructions compilées qui rendent un élément (`dict get`, `lrange`…) ne
+  défont pas encore l'enveloppe ;
+* une enveloppe de mot convertie en liste ou en nombre perd sa tête (pas de procédures V3) ;
+* les ensembles ne transmettent pas encore l'adverbe au verbe final.
+
+**Questions ouvertes.**
+
+1. La rection d'une procédure : aucune préposition par défaut (règle stricte, les notes
+   passant toujours), et une déclaration au niveau de la procédure pour en ouvrir — une
+   clause à côté des arguments, ou `annot accept ~ eq ==` en tête du corps ?
+2. La forme chaîne d'une liste de mots : `lsearch {~}^a`, préfixe compris (comme le script
+   structuré), pour que `eval` d'une liste passée par sa chaîne ne le perde pas.
+3. `lappend`, `dict create` : gardiens de mots ou rangements ?
+4. Plusieurs adverbes : une liste dans la tête (`{-nonewline,-x}puts`) ; combiner un
+   préfixe générique et un adverbe sur le même mot.
+5. Les accesseurs de liste et l'interface V3 (`contentProc`) à travers la troisième couche.
 
 ## 4. Cas 2 — `exec` : rendre explicite ce qui est deviné
 
@@ -333,9 +471,8 @@ Le gain est d'écriture, pas de vitesse : `TclEvalObjEx` a déjà un raccourci p
 canonique (`TclListObjIsCanonical`) — elle est évaluée par `Tcl_EvalObjv` sur ses éléments,
 sans chaîne ni nouvelle analyse, donc `uplevel 1 [list set x 1]` ne coûte pas de citation à
 l'exécution. C'est aussi le chemin d'implantation : le préfixe construit la liste
-`{X cmd a b}` et passe par ce raccourci. Les éléments gardent leurs objets — types, notes
-et annotations survivent jusqu'à la commande appelée (à vérifier pour les annotations encore
-en attente).
+`{X cmd a b}` et passe par ce raccourci. Les éléments gardent leurs objets ; la liste est
+une citation, elle livre les prépositions à la commande appelée (§ 3.8).
 
 | Écriture | Équivalent |
 |---|---|
@@ -346,7 +483,30 @@ en attente).
 | `{int}calcul a b` | `type cast int [calcul a b]` (contrat du résultat) |
 
 À fixer : `info level 0` (le préfixe compris, comme un alias) ; les signes déjà pris ailleurs
-(`{?}`) — la position est le receveur.
+(`{?}`, voir les conjonctions ci-dessous) — la position est le receveur. Un préfixe du premier
+mot qui n'est pas dans ce registre est un adverbe, lu par le verbe (§ 3.8).
+
+**Les conjonctions : `{?}`, `{&&}`, `{||}`.** Entre propositions entières, à la manière
+du shell :
+
+    set mode [{?}[file exists $f] {&&}[lire $f] {||}[défaut]]
+    set mode [if {[file exists $f]} {lire $f} else {défaut}]          ;# aujourd'hui
+    set mode [expr {[file exists $f] ? [lire $f] : [défaut]}]         ;# ou
+
+* **Le parseur seul.** Tous les mots d'une commande sont substitués avant l'appel ; lue
+  normalement, la ligne exécuterait les trois commandes. Les conjonctions (ponctuation :
+  génériques) font de la ligne des sauts conditionnels à la compilation, comme `&&` dans
+  `expr`. Premier préfixe qui **retarde** une substitution (`{*}` et `{#}` transforment des
+  mots déjà substitués) : à dire dans la TIP.
+* **Si/sinon, plutôt que le shell.** Le shell fait `(a && b) || c` : si `b` échoue, `c`
+  s'exécute aussi. Proposé : `{?}` « si », `{&&}` « alors », `{||}` « sinon » ; plusieurs
+  `{&&}` s'enchaînent.
+* **« Oui »** : la valeur booléenne du résultat (comme `if`) ; les erreurs se propagent. La
+  version « statut » (`TCL_OK` vaut oui, comme `catch` et le shell) : un autre préfixe, si
+  on la veut.
+* **Valeur** : celle de la dernière proposition évaluée.
+* Famille de `{|}` : le tube d'`exec` pourrait devenir une conjonction entre commandes Tcl,
+  ce qui rejoint l'étape coroutine `{|#!tcl}` (§ 4.5).
 
 **Régler la résolution du nom, appel par appel : `{!}`.** Les étapes de la résolution :
 espace courant ; `path` (le `namespace path`) ; `global` (`::`) ; `unknown` (le gestionnaire
@@ -508,9 +668,10 @@ Les deux types sont intégrés (réservés : ni masqués ni redéfinis).
   niveau global. `errorInfo` dit où : `(structured script, command 2, /s)`. Partout où
   le cœur évalue un objet (`eval`, `uplevel`, `after`, `catch`, `if`…) le script marche
   donc tel quel.
-* **Les déclarations** : `{/s}{set {int}b 0}`. Dans `/l`, `[list set {int}b 0]` ne déclare
-  pas : `list` est le premier receveur du mot et son annotation est lue là. Question
-  ouverte : un constructeur de commande qui laisse les annotations à la commande appelée.
+* **Les déclarations** : `{/l}[list set {int}b 0]` — `list` garde le mot avec sa
+  préposition, l'évaluation de `/l` est une citation et la livre à `set` (§ 3.8).
+  Aujourd'hui, `list` consomme encore l'annotation (expiration) : écrire `{/s}{set {int}b 0}`
+  en attendant les deux enveloppes.
 * **La chaîne par jointure** : les textes source des commandes, un par ligne — `/l` en
   liste canonique, `/s` tel quel, `/e` en `expr {…}`, et un mot annoté **avec son
   annotation** (texte canonique : l'annotation fait partie de la syntaxe du langage).
@@ -537,23 +698,26 @@ Les deux types sont intégrés (réservés : ni masqués ni redéfinis).
 
 ## 6 bis. Questions de fond (à régler par la TIP 1)
 
-1. **Déclarer les annotations d'une commande C.** La règle stricte suppose que chaque
-   commande sait ce qu'elle accepte. Procédures : la signature `{{}…}p`. Commandes C : une
-   table d'annotations par argument, attachée à la création de la commande. Sert au message
+1. **La rection des commandes.** La règle stricte suppose que chaque commande sait ce
+   qu'elle admet. Commandes C : `Tcl_SetCommandAnnotations`, au niveau du verbe
+   (prépositions, adverbes), le détail par argument restant à la commande, comme ses
+   options. Procédures : question ouverte (§ 3.8). Sert au refus avant l'appel, au message
    (« must be ~, eq, == »), à l'introspection, à la complétion.
 2. **EIAS.** L'annotation n'est pas dans la chaîne : `set a {int}5; string length $a` vaut 1.
    Ce qui survit au passage par la chaîne : rien (ni type, ni notes, ni option). Ce qui
    transporte entre deux mondes : le texte canonique (`type canonic`, `type parse`). Réponse
    à la question de la persistance du type interne. Première objection attendue du TCT.
-3. **Introspection.** Les annotations d'un appel en cours (`info frame`) ; celles qu'accepte
-   une procédure (`info args` ne montre que les noms) ; le texte source d'un mot annoté dans
+3. **Introspection.** Les annotations d'un appel en cours (`info frame`, `info level 0`
+   avec l'adverbe) ; la rection d'une commande ; le texte source d'un mot annoté dans
    `info body` et `errorInfo` (montrer `{~}^a`, pas seulement `^a`).
-4. **Sous-commandes.** `dict {~}keys`, `string {eq}…` : l'ensemble ou la sous-commande reçoit
-   l'annotation ? Une règle pour les ensembles.
+4. **Sous-commandes.** `dict {~}keys`, `string {eq}…` : un préfixe sur le mot de la
+   sous-commande est un adverbe du verbe final ; le relais de l'ensemble livre adverbes et
+   prépositions à l'implémentation (§ 3.8).
 5. **Interpréteurs sûrs.** `{#!bash}` vaut `exec`, `{^}` vaut `uplevel` : registre de
    préfixes par interpréteur, avec une politique (refuser, filtrer).
-6. **Coût nul sans annotation.** Garantie à écrire et à mesurer (fait pour les types, moins
-   de 1 %) ; à refaire pour la règle stricte et les préfixes du premier mot.
+6. **Coût nul sans annotation.** Garantie à écrire et à mesurer : fait pour les types
+   (moins de 1 %) et pour le test de substitution (+0,2 à 0,6 % d'instructions, § 3.8) ; à
+   refaire pour la règle stricte et les préfixes du premier mot.
 
 Les points 1 et 2 d'abord : sans le 1, la règle stricte ne s'applique pas aux commandes du
 cœur ; le 2 est la première objection.
@@ -561,9 +725,10 @@ cœur ; le 2 est la première objection.
 ## 7. Suite
 
 1. Relecture de cette note.
-2. Prototype du cas 1 : `{~}`, `{eq}`, `{==}` sur `lsearch` et `dict keys` ; l'erreur
-   « unknown annotation » ; le filtrage `{{}…}p` à la liaison des procédures ; tests.
-   Patchs du cœur.
+2. Prototype du § 3.8 : les deux enveloppes, la livraison (substitution, citation),
+   `annot`, la rection (`Tcl_SetCommandAnnotations`, refus avant l'appel) ; puis `{~}`,
+   `{eq}`, `{==}` sur `lsearch` et `dict keys`, et l'adverbe sur `puts`. Retrait du registre
+   des annotations fraîches et de `MARK`/`EXPIRE`. Tests. Patchs du cœur.
 3. Puis le cas 2 (`exec`) : un exemple de bout en bout en Tcl pur pour prouver la
    faisabilité — une commande `tube` qui prend les étapes en listes (sans changer le
    parseur), avec `chan pipe`, une étape `#!tcl` en coroutine, le `tee`, `@result` et

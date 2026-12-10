@@ -81,6 +81,14 @@ TclAnnotGetView(Tcl_Obj *o, TclAnnotView *view)
 	return view;
     }
     if (o->typePtr != &tclAnnotatedObjType) {
+	if (o->typePtr == &tclWordObjType) {
+	    /* l'enveloppe de mot (TIP 1 § 3.8) : vue comme une annotation
+	     * brute, la tête en T (les lecteurs des options de type) */
+	    view->v = TCL_WORD_CONTENT(o);
+	    view->t = TCL_WORD_HEAD(o);
+	    view->n = NULL;
+	    return view;
+	}
 	return NULL;
     }
     view->v = TCL_ANNOT_V(o);
@@ -139,7 +147,9 @@ typedef struct RefData {
 
 /* Une valeur annotée : une enveloppe d'annotation ou de type (Typé(V)). */
 #define TclIsAnnotated(o) ((o)->typePtr == &tclAnnotatedObjType \
-	|| (o)->typePtr == &tclTypedObjType)
+	|| (o)->typePtr == &tclTypedObjType || (o)->typePtr == &tclWordObjType)
+				/* l'enveloppe de mot : même disposition qu'une
+				 * annotation brute (TIP 1 § 3.8) */
 
 #define TclAnnotIsSettled(o) ((o)->typePtr == &tclTypedObjType)
 

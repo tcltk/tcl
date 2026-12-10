@@ -11,7 +11,8 @@ proc essai {titre script} {
     }
 }
 
-# 1. Commandes qui ne s'y intéressent pas : la valeur passe telle quelle.
+# 1. Une commande qui ne régit pas la préposition la refuse avant l'appel
+#    (TIP 1 § 3.8) ; list garde des mots.
 essai list         {list {-v}$mot {what?}$mot}
 essai string       {string length {-v}$mot}
 essai expr         {expr {[string length {-v}$mot] + 1}}
@@ -25,6 +26,9 @@ proc r5 {a} {dict set d k $a; return $d}
 proc r6 {a} {set b "$a"; return $b}
 proc r7 {a} {set b [string trim $a]; return $b}
 proc r8 {a} {foreach e [list $a] {set b $e}; return $b}
+# 10 décembre (TIP 1 § 3.8) : une procédure régit ses prépositions ; ces
+# procédures admettent tout, la valeur leur arrive sans fraude.
+foreach p {r1 r2 r3 r4 r5 r6 r7 r8} { annot admit $p * }
 foreach p {r1 r2 r3 r4 r5 r6 r7 r8} {
     essai $p [list $p {-v}$mot]
 }
@@ -38,6 +42,7 @@ essai catch        {catch {r1 {-v}$mot} res; set res}
 proc rangee {v} {set x $v; list $x [type get x]}
 proc rangee_s {v} {set {string}s $v; set s}
 proc rangee_i {v} {set {int}n $v}
+foreach p {rangee rangee_s rangee_i} { annot admit $p * }
 essai non_typee    {rangee {-v}$mot}
 
 # 5. Une annotation locale sur une variable typée n'est pas un type non

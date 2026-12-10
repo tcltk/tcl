@@ -20,6 +20,7 @@ puts [test {mm}$L]
 puts [test {px}$L]
 puts [test $L]
 proc keep {l} { return $l }
+annot admit keep *
 set A [keep {mm}$L]
 puts "A: [show $A]"
 proc essai {v} { return "[show $v] / [note get $v]" }

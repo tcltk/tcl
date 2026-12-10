@@ -1,6 +1,6 @@
 list: toto toto
-string: 4
-expr: 5
+string: ERREUR unknown annotation "-v": "string" accepts none
+expr: ERREUR unknown annotation "-v": "string" accepts none
 r1: toto
 r2: toto
 r3: toto

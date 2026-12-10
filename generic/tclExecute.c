@@ -2177,6 +2177,20 @@ TEBCresume(
 	 */
 
 	objResultPtr = Tcl_GetObjResult(interp);
+	if (__builtin_expect(TCL_WORD_P(objResultPtr), 0)) {
+	    /* [cmd] : un pronom (TIP 1 § 3.8), sauf le mot que ::tcl::annotate
+	     * vient de faire (frais) */
+	    if (TCL_WORD_FRESH(objResultPtr)) {
+		TCL_WORD_UNFRESH(objResultPtr);
+	    } else {
+		Tcl_Obj *wc = TCL_WORD_CONTENT(objResultPtr);
+
+		Tcl_IncrRefCount(wc);
+		Tcl_SetObjResult(interp, wc);	/* libère l'enveloppe */
+		Tcl_DecrRefCount(wc);
+		objResultPtr = Tcl_GetObjResult(interp);
+	    }
+	}
 	TclNewObj(objPtr);
 	Tcl_IncrRefCount(objPtr);
 	iPtr->objResultPtr = objPtr;
@@ -2996,6 +3010,7 @@ TEBCresume(
 
 	    objResultPtr = varPtr->value.objPtr;
 	    TRACE_APPEND(("%.30s\n", O2S(objResultPtr)));
+	    TCL_WORD_PRONOUN(objResultPtr);
 	    NEXT_INST_F(2, 0, 1);
 	}
 	pcAdjustment = 2;
@@ -3018,6 +3033,7 @@ TEBCresume(
 
 	    objResultPtr = varPtr->value.objPtr;
 	    TRACE_APPEND(("%.30s\n", O2S(objResultPtr)));
+	    TCL_WORD_PRONOUN(objResultPtr);
 	    NEXT_INST_F(5, 0, 1);
 	}
 	pcAdjustment = 5;
@@ -3145,6 +3161,7 @@ TEBCresume(
 
 		objResultPtr = varPtr->value.objPtr;
 		TRACE_APPEND(("%.30s\n", O2S(objResultPtr)));
+		TCL_WORD_PRONOUN(objResultPtr);
 		NEXT_INST_F(pcAdjustment, 1, 1);
 	    }
 	}
@@ -3218,6 +3235,7 @@ TEBCresume(
 
 	    objResultPtr = varPtr->value.objPtr;
 	    TRACE_APPEND(("%.30s\n", O2S(objResultPtr)));
+	    TCL_WORD_PRONOUN(objResultPtr);
 	    NEXT_INST_V(1, cleanup, 1);
 	}
 	pcAdjustment = 1;
@@ -3237,6 +3255,7 @@ TEBCresume(
 	    TRACE_ERROR(interp);
 	    goto gotError;
 	}
+	TCL_WORD_PRONOUN(objResultPtr);
 	TRACE_APPEND(("%.30s\n", O2S(objResultPtr)));
 	NEXT_INST_V(pcAdjustment, cleanup, 1);
 
@@ -5149,6 +5168,13 @@ TEBCresume(
 	 * Stash the list element on the stack.
 	 */
 
+	if (__builtin_expect(TCL_WORD_P(objResultPtr), 0)) {
+	    Tcl_Obj *wc = TCL_WORD_CONTENT(objResultPtr);	/* un pronom */
+
+	    Tcl_IncrRefCount(wc);
+	    TclDecrRefCount(objResultPtr);
+	    objResultPtr = wc;
+	}
 	TRACE_APPEND(("\"%.30s\"\n", O2S(objResultPtr)));
 	NEXT_INST_F(1, 2, -1);	/* Already has the correct refCount */
 
@@ -5217,7 +5243,7 @@ TEBCresume(
 	}
 
     lindexFastPath2:
-
+	TCL_WORD_PRONOUN(objResultPtr);
 	TRACE_APPEND(("\"%.30s\"\n", O2S(objResultPtr)));
 	NEXT_INST_F(pcAdjustment, 1, 1);
 
