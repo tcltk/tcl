@@ -25,14 +25,14 @@ static const char *tclPreInitScript = NULL;
 struct Target;
 
 /*
- * struct Alias:
+ * Alias:
  *
  * Stores information about an alias. Is stored in the child interpreter and
  * used by the source command to find the target command in the parent when
  * the source command is invoked.
  */
 
-typedef struct Alias {
+typedef struct {
     Tcl_Obj *token;		/* Token for the alias command in the child
 				 * interp. This used to be the command name in
 				 * the child when the alias was first
@@ -66,14 +66,14 @@ typedef struct Alias {
 
 /*
  *
- * struct Child:
+ * Child:
  *
  * Used by the "interp" command to record and find information about child
  * interpreters. Maps from a command name in the parent to information about a
  * child interpreter, e.g. what aliases are defined in it.
  */
 
-typedef struct Child {
+typedef struct {
     Tcl_Interp *parentInterp;	/* Parent interpreter for this child. */
     Tcl_HashEntry *childEntryPtr;
 				/* Hash entry in parents child table for this
@@ -81,7 +81,7 @@ typedef struct Child {
 				 * record, and used when deleting the child
 				 * interpreter to delete it from the parent's
 				 * table. */
-    Tcl_Interp	*childInterp;	/* The child interpreter. */
+    Tcl_Interp *childInterp;	/* The child interpreter. */
     Tcl_Command interpCmd;	/* Interpreter object command. */
     Tcl_HashTable aliasTable;	/* Table which maps from names of commands in
 				 * child interpreter to struct Alias defined
@@ -103,7 +103,7 @@ typedef struct Child {
  */
 
 typedef struct Target {
-    Tcl_Command	childCmd;	/* Command for alias in child interp. */
+    Tcl_Command childCmd;	/* Command for alias in child interp. */
     Tcl_Interp *childInterp;	/* Child Interpreter. */
     struct Target *nextPtr;	/* Next in list of target records, or NULL if
 				 * at the end of the list of targets. */
@@ -112,7 +112,7 @@ typedef struct Target {
 } Target;
 
 /*
- * struct Parent:
+ * Parent:
  *
  * This record is used for two purposes: First, childTable (a hashtable) maps
  * from names of commands to child interpreters. This hashtable is used to
@@ -127,7 +127,7 @@ typedef struct Target {
  * only load safe extensions.
  */
 
-typedef struct Parent {
+typedef struct {
     Tcl_HashTable childTable;	/* Hash table for child interpreters. Maps
 				 * from command names to Child records. */
     Target *targetsPtr;		/* The head of a doubly-linked list of all the
@@ -137,6 +137,10 @@ typedef struct Parent {
 				 * is used to remove dangling pointers from
 				 * the child (or sibling) interpreters when
 				 * this interpreter is deleted. */
+    int idIssuer;		/* Used to issue a sequence of names for
+				 * "unnamed" child interpreters. We keep a
+				 * count here to avoid having to scan over IDs
+				 * for interpreters that we've already used. */
 } Parent;
 
 /*
@@ -144,7 +148,7 @@ typedef struct Parent {
  * on a per-interp basis.
  */
 
-typedef struct InterpInfo {
+typedef struct {
     Parent parent;		/* Keeps track of all interps for which this
 				 * interp is the Parent. */
     Child child;		/* Information necessary for this interp to
@@ -153,12 +157,10 @@ typedef struct InterpInfo {
 
 /*
  * Limit callbacks handled by scripts are modelled as structures which are
- * stored in hashes indexed by a two-word key. Note that the type of the
- * 'type' field in the key is not int; this is to make sure that things are
- * likely to work properly on 64-bit architectures.
+ * stored in hashes indexed by a two-word key.
  */
 
-typedef struct ScriptLimitCallback {
+typedef struct {
     Tcl_Interp *interp;		/* The interpreter in which to execute the
 				 * callback. */
     Tcl_Obj *scriptObj;		/* The script to execute to perform the
@@ -171,7 +173,7 @@ typedef struct ScriptLimitCallback {
 				 * table. */
 } ScriptLimitCallback;
 
-typedef struct ScriptLimitCallbackKey {
+typedef struct {
     Tcl_Interp *interp;		/* The interpreter that the limit callback was
 				 * attached to. This is not the interpreter
 				 * that the callback runs in! */
@@ -186,7 +188,7 @@ struct LimitHandler {
     int flags;			/* The state of this particular handler. */
     Tcl_LimitHandlerProc *handlerProc;
 				/* The handler callback. */
-    ClientData clientData;	/* Opaque argument to the handler callback. */
+    void *clientData;		/* Opaque argument to the handler callback. */
     Tcl_LimitHandlerDeleteProc *deleteProc;
 				/* How to delete the clientData. */
     LimitHandler *prevPtr;	/* Previous item in linked list of
@@ -196,18 +198,22 @@ struct LimitHandler {
 
 /*
  * Values for the LimitHandler flags field.
- *      LIMIT_HANDLER_ACTIVE - Whether the handler is currently being
- *              processed; handlers are never to be reentered.
- *      LIMIT_HANDLER_DELETED - Whether the handler has been deleted. This
- *              should not normally be observed because when a handler is
- *              deleted it is also spliced out of the list of handlers, but
- *              even so we will be careful.
  */
+enum LimitHandlerFlags {
+    LIMIT_HANDLER_ACTIVE = 1,	/* The handler is currently being processed;
+				 * handlers are never to be reentered. */
+    LIMIT_HANDLER_DELETED = 2	/* The handler has been deleted. This should
+				 * not normally be observed because when a
+				 * handler is deleted it is also spliced out of
+				 * the list of handlers, but even so we will be
+				 * careful.*/
+};
 
-#define LIMIT_HANDLER_ACTIVE    0x01
-#define LIMIT_HANDLER_DELETED   0x02
-
-
+/*
+ * Macro to make looking up child and parent info more convenient.
+ */
+#define INTERP_INFO(interp) \
+	((InterpInfo *) ((Interp *) (interp))->interpInfo)
 
 /*
  * Prototypes for local static functions:
@@ -216,66 +222,65 @@ struct LimitHandler {
 static int		AliasCreate(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp, Tcl_Interp *parentInterp,
 			    Tcl_Obj *namePtr, Tcl_Obj *targetPtr, int objc,
-			    Tcl_Obj *const objv[]);
+			    Tcl_Obj *const *objv);
 static int		AliasDelete(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp, Tcl_Obj *namePtr);
 static int		AliasDescribe(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp, Tcl_Obj *objPtr);
 static int		AliasList(Tcl_Interp *interp, Tcl_Interp *childInterp);
-static int		AliasObjCmd(ClientData dummy,
+static int		AliasObjCmd(void *dummy,
 			    Tcl_Interp *currentInterp, int objc,
-			    Tcl_Obj *const objv[]);
+			    Tcl_Obj *const *objv);
 static Tcl_ObjCmdProc		AliasNRCmd;
 static Tcl_CmdDeleteProc	AliasObjCmdDeleteProc;
 static Tcl_Interp *	GetInterp(Tcl_Interp *interp, Tcl_Obj *pathPtr);
 static Tcl_Interp *	GetInterp2(Tcl_Interp *interp, int objc,
-			    Tcl_Obj *const objv[]);
-static Tcl_InterpDeleteProc	InterpInfoDeleteProc;
+			    Tcl_Obj *const *objv);
 static int		ChildBgerror(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp, int objc,
-			    Tcl_Obj *const objv[]);
+			    Tcl_Obj *const *objv);
 static Tcl_Interp *	ChildCreate(Tcl_Interp *interp, Tcl_Obj *pathPtr,
 			    int safe);
 static int		ChildDebugCmd(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp,
-			    int objc, Tcl_Obj *const objv[]);
+			    int objc, Tcl_Obj *const *objv);
 static int		ChildEval(Tcl_Interp *interp, Tcl_Interp *childInterp,
-			    int objc, Tcl_Obj *const objv[]);
+			    int objc, Tcl_Obj *const *objv);
 static int		ChildExpose(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp, int objc,
-			    Tcl_Obj *const objv[]);
+			    Tcl_Obj *const *objv);
 static int		ChildHide(Tcl_Interp *interp, Tcl_Interp *childInterp,
-			    int objc, Tcl_Obj *const objv[]);
+			    int objc, Tcl_Obj *const *objv);
 static int		ChildHidden(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp);
 static int		ChildInvokeHidden(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp,
 			    const char *namespaceName,
-			    int objc, Tcl_Obj *const objv[]);
+			    int objc, Tcl_Obj *const *objv);
 static int		ChildMarkTrusted(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp);
-static int		ChildObjCmd(ClientData dummy, Tcl_Interp *interp,
-			    int objc, Tcl_Obj *const objv[]);
+static int		ChildObjCmd(void *dummy, Tcl_Interp *interp,
+			    int objc, Tcl_Obj *const *objv);
 static Tcl_CmdDeleteProc	ChildObjCmdDeleteProc;
 static int		ChildRecursionLimit(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp, int objc,
-			    Tcl_Obj *const objv[]);
+			    Tcl_Obj *const *objv);
 static int		ChildCommandLimitCmd(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp, int consumedObjc,
-			    int objc, Tcl_Obj *const objv[]);
+			    int objc, Tcl_Obj *const *objv);
 static int		ChildTimeLimitCmd(Tcl_Interp *interp,
 			    Tcl_Interp *childInterp, int consumedObjc,
-			    int objc, Tcl_Obj *const objv[]);
+			    int objc, Tcl_Obj *const *objv);
 static void		InheritLimitsFromParent(Tcl_Interp *childInterp,
 			    Tcl_Interp *parentInterp);
 static void		SetScriptLimitCallback(Tcl_Interp *interp, int type,
 			    Tcl_Interp *targetInterp, Tcl_Obj *scriptObj);
-static void		CallScriptLimitCallback(ClientData clientData,
+static void		CallScriptLimitCallback(void *clientData,
 			    Tcl_Interp *interp);
-static void		DeleteScriptLimitCallback(ClientData clientData);
+static void		DeleteScriptLimitCallback(void *clientData);
 static void		RunLimitHandlers(LimitHandler *handlerPtr,
 			    Tcl_Interp *interp);
-static void		TimeLimitCallback(ClientData clientData);
+static void		TimeLimitCallback(void *clientData);
 
 /* NRE enabling */
 static Tcl_NRPostProc	NRPostInvokeHidden;
@@ -476,6 +481,7 @@ TclInterpInit(
     parentPtr = &interpInfoPtr->parent;
     Tcl_InitHashTable(&parentPtr->childTable, TCL_STRING_KEYS);
     parentPtr->targetsPtr = NULL;
+    parentPtr->idIssuer = 0;
 
     childPtr = &interpInfoPtr->child;
     childPtr->parentInterp	= NULL;
@@ -487,17 +493,18 @@ TclInterpInit(
     Tcl_NRCreateCommand(interp, "interp", Tcl_InterpObjCmd, NRInterpCmd,
 	    NULL, NULL);
 
-    Tcl_CallWhenDeleted(interp, InterpInfoDeleteProc, NULL);
     return TCL_OK;
 }
 
 /*
  *---------------------------------------------------------------------------
  *
- * InterpInfoDeleteProc --
+ * TclInterpInfoDelete --
  *
  *	Invoked when an interpreter is being deleted. It releases all storage
- *	used by the parent/child/safe interpreter facilities.
+ *	used by the parent/child/safe interpreter facilities. It is called by
+ *	DeleteInterpProc after all Tcl_CallWhenDeleted callbacks, so that they
+ *	can still use Tcl_GetParent() and Tcl_GetInterpPath(). [Bug 2577420]
  *
  * Results:
  *	None.
@@ -508,18 +515,15 @@ TclInterpInit(
  *---------------------------------------------------------------------------
  */
 
-static void
-InterpInfoDeleteProc(
-    ClientData clientData,	/* Ignored. */
+void
+TclInterpInfoDelete(
     Tcl_Interp *interp)		/* Interp being deleted. All commands for
 				 * child interps should already be deleted. */
 {
-    InterpInfo *interpInfoPtr;
+    InterpInfo *interpInfoPtr = INTERP_INFO(interp);
     Child *childPtr;
     Parent *parentPtr;
     Target *targetPtr;
-
-    interpInfoPtr = (InterpInfo *) ((Interp *) interp)->interpInfo;
 
     /*
      * There shouldn't be any commands left.
@@ -527,7 +531,7 @@ InterpInfoDeleteProc(
 
     parentPtr = &interpInfoPtr->parent;
     if (parentPtr->childTable.numEntries != 0) {
-	Tcl_Panic("InterpInfoDeleteProc: still exist commands");
+	Tcl_Panic("TclInterpInfoDelete: still exist commands");
     }
     Tcl_DeleteHashTable(&parentPtr->childTable);
 
@@ -539,6 +543,7 @@ InterpInfoDeleteProc(
 
     for (targetPtr = parentPtr->targetsPtr; targetPtr != NULL; ) {
 	Target *tmpPtr = targetPtr->nextPtr;
+
 	Tcl_DeleteCommandFromToken(targetPtr->childInterp,
 		targetPtr->childCmd);
 	targetPtr = tmpPtr;
@@ -563,11 +568,12 @@ InterpInfoDeleteProc(
      */
 
     if (childPtr->aliasTable.numEntries != 0) {
-	Tcl_Panic("InterpInfoDeleteProc: still exist aliases");
+	Tcl_Panic("TclInterpInfoDelete: still exist aliases");
     }
     Tcl_DeleteHashTable(&childPtr->aliasTable);
 
     ckfree(interpInfoPtr);
+    ((Interp *) interp)->interpInfo = NULL;
 }
 
 /*
@@ -589,20 +595,20 @@ InterpInfoDeleteProc(
 
 int
 Tcl_InterpObjCmd(
-    ClientData clientData,		/* Unused. */
+    void *clientData,		/* Unused. */
     Tcl_Interp *interp,			/* Current interpreter. */
     int objc,				/* Number of arguments. */
-    Tcl_Obj *const objv[])		/* Argument objects. */
+    Tcl_Obj *const *objv)		/* Argument objects. */
 {
     return Tcl_NRCallObjProc(interp, NRInterpCmd, clientData, objc, objv);
 }
 
 static int
 NRInterpCmd(
-    ClientData clientData,		/* Unused. */
+    void *clientData,		/* Unused. */
     Tcl_Interp *interp,			/* Current interpreter. */
     int objc,				/* Number of arguments. */
-    Tcl_Obj *const objv[])		/* Argument objects. */
+    Tcl_Obj *const *objv)		/* Argument objects. */
 {
     Tcl_Interp *childInterp;
     int index;
@@ -793,6 +799,9 @@ NRInterpCmd(
 	}
 	buf[0] = '\0';
 	if (childPtr == NULL) {
+	    Parent *parentInfo = &INTERP_INFO(interp)->parent;
+	    Tcl_CmdInfo cmdInfo;
+
 	    /*
 	     * Create an anonymous interpreter -- we choose its name and the
 	     * name of the command. We check that the command name that we use
@@ -800,14 +809,10 @@ NRInterpCmd(
 	     * in the parent interpreter.
 	     */
 
-	    for (i = 0; ; i++) {
-		Tcl_CmdInfo cmdInfo;
-
-		snprintf(buf, sizeof(buf), "interp%d", i);
-		if (Tcl_GetCommandInfo(interp, buf, &cmdInfo) == 0) {
-		    break;
-		}
-	    }
+	    do {
+		snprintf(buf, sizeof(buf), "interp%d",
+			parentInfo->idIssuer++);
+	    } while (Tcl_GetCommandInfo(interp, buf, &cmdInfo));
 	    childPtr = Tcl_NewStringObj(buf, -1);
 	}
 	if (ChildCreate(interp, childPtr, safe) == NULL) {
@@ -848,7 +853,7 @@ NRInterpCmd(
 			"DELETESELF", (char *)NULL);
 		return TCL_ERROR;
 	    }
-	    iiPtr = (InterpInfo *) ((Interp *) childInterp)->interpInfo;
+	    iiPtr = INTERP_INFO(childInterp);
 	    Tcl_DeleteCommandFromToken(iiPtr->child.parentInterp,
 		    iiPtr->child.interpCmd);
 	}
@@ -1017,10 +1022,13 @@ NRInterpCmd(
 	if (childInterp == NULL) {
 	    return TCL_ERROR;
 	}
-	iiPtr = (InterpInfo *) ((Interp *) childInterp)->interpInfo;
+	iiPtr = INTERP_INFO(childInterp);
 	TclNewObj(resultPtr);
 	hPtr = Tcl_FirstHashEntry(&iiPtr->parent.childTable, &hashSearch);
 	for ( ; hPtr != NULL; hPtr = Tcl_NextHashEntry(&hashSearch)) {
+	    if (((Child *)Tcl_GetHashValue(hPtr))->interpCmd == NULL) {
+		continue;
+	    }
 	    string = (char *)Tcl_GetHashKey(&iiPtr->parent.childTable, hPtr);
 	    Tcl_ListObjAppendElement(NULL, resultPtr,
 		    Tcl_NewStringObj(string, -1));
@@ -1082,7 +1090,7 @@ NRInterpCmd(
 
 	aliasName = TclGetString(objv[3]);
 
-	iiPtr = (InterpInfo *) ((Interp *) childInterp)->interpInfo;
+	iiPtr = INTERP_INFO(childInterp);
 	hPtr = Tcl_FindHashEntry(&iiPtr->child.aliasTable, aliasName);
 	if (hPtr == NULL) {
 	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
@@ -1133,7 +1141,7 @@ GetInterp2(
     Tcl_Interp *interp,		/* Default interp if no interp was specified
 				 * on the command line. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument objects. */
+    Tcl_Obj *const *objv)	/* Argument objects. */
 {
     if (objc == 2) {
 	return interp;
@@ -1223,7 +1231,7 @@ Tcl_CreateAliasObj(
     Tcl_Interp *targetInterp,	/* Interpreter for target command. */
     const char *targetCmd,	/* Name of target command. */
     int objc,			/* How many additional arguments? */
-    Tcl_Obj *const objv[])	/* Argument vector. */
+    Tcl_Obj *const *objv)	/* Argument vector. */
 {
     Tcl_Obj *childObjPtr, *targetObjPtr;
     int result;
@@ -1330,7 +1338,7 @@ Tcl_GetAliasObj(
     int *objcPtr,		/* (Return) count of addnl args. */
     Tcl_Obj ***objvPtr)		/* (Return) additional args. */
 {
-    InterpInfo *iiPtr = (InterpInfo *) ((Interp *) interp)->interpInfo;
+    InterpInfo *iiPtr = INTERP_INFO(interp);
     Tcl_HashEntry *hPtr;
     Alias *aliasPtr;
     int objc;
@@ -1340,7 +1348,8 @@ Tcl_GetAliasObj(
     if (hPtr == NULL) {
 	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
 		"alias \"%s\" not found", aliasName));
-	Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ALIAS", aliasName, (char *)NULL);
+	Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ALIAS", aliasName,
+		(char *)NULL);
 	return TCL_ERROR;
     }
     aliasPtr = (Alias *)Tcl_GetHashValue(hPtr);
@@ -1490,7 +1499,7 @@ AliasCreate(
     Tcl_Obj *namePtr,		/* Name of alias cmd. */
     Tcl_Obj *targetCmdPtr,	/* Name of target cmd. */
     int objc,			/* Additional arguments to store */
-    Tcl_Obj *const objv[])	/* with alias. */
+    Tcl_Obj *const *objv)	/* with alias. */
 {
     Alias *aliasPtr;
     Tcl_HashEntry *hPtr;
@@ -1566,7 +1575,7 @@ AliasCreate(
      * Make an entry in the alias table. If it already exists, retry.
      */
 
-    childPtr = &((InterpInfo *) ((Interp *) childInterp)->interpInfo)->child;
+    childPtr = &INTERP_INFO(childInterp)->child;
     while (1) {
 	Tcl_Obj *newToken;
 	const char *string;
@@ -1612,7 +1621,7 @@ AliasCreate(
     targetPtr->childCmd = aliasPtr->childCmd;
     targetPtr->childInterp = childInterp;
 
-    parentPtr = &((InterpInfo*) ((Interp*) parentInterp)->interpInfo)->parent;
+    parentPtr = &INTERP_INFO(parentInterp)->parent;
     targetPtr->nextPtr = parentPtr->targetsPtr;
     targetPtr->prevPtr = NULL;
     if (parentPtr->targetsPtr != NULL) {
@@ -1660,7 +1669,7 @@ AliasDelete(
      * delete it.
      */
 
-    childPtr = &((InterpInfo *) ((Interp *) childInterp)->interpInfo)->child;
+    childPtr = &INTERP_INFO(childInterp)->child;
     hPtr = Tcl_FindHashEntry(&childPtr->aliasTable, TclGetString(namePtr));
     if (hPtr == NULL) {
 	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
@@ -1709,7 +1718,7 @@ AliasDescribe(
      * describe it.
      */
 
-    childPtr = &((InterpInfo *) ((Interp *) childInterp)->interpInfo)->child;
+    childPtr = &INTERP_INFO(childInterp)->child;
     hPtr = Tcl_FindHashEntry(&childPtr->aliasTable, TclGetString(namePtr));
     if (hPtr == NULL) {
 	return TCL_OK;
@@ -1748,7 +1757,7 @@ AliasList(
     Child *childPtr;
 
     TclNewObj(resultPtr);
-    childPtr = &((InterpInfo *) ((Interp *) childInterp)->interpInfo)->child;
+    childPtr = &INTERP_INFO(childInterp)->child;
 
     entryPtr = Tcl_FirstHashEntry(&childPtr->aliasTable, &hashSearch);
     for ( ; entryPtr != NULL; entryPtr = Tcl_NextHashEntry(&hashSearch)) {
@@ -1783,10 +1792,10 @@ AliasList(
 
 static int
 AliasNRCmd(
-    ClientData clientData,	/* Alias record. */
+    void *clientData,		/* Alias record. */
     Tcl_Interp *interp,		/* Current interpreter. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument vector. */
+    Tcl_Obj *const *objv)	/* Argument vector. */
 {
     Alias *aliasPtr = (Alias *)clientData;
     int prefc, cmdc, i;
@@ -1831,18 +1840,18 @@ AliasNRCmd(
 
 static int
 AliasObjCmd(
-    ClientData clientData,	/* Alias record. */
+    void *clientData,		/* Alias record. */
     Tcl_Interp *interp,		/* Current interpreter. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument vector. */
+    Tcl_Obj *const *objv)	/* Argument vector. */
 {
 #define ALIAS_CMDV_PREALLOC 10
     Alias *aliasPtr = (Alias *)clientData;
     Tcl_Interp *targetInterp = aliasPtr->targetInterp;
-    int result, prefc, cmdc, i;
+    int result;
+    int prefc, cmdc, i;
     Tcl_Obj **prefv, **cmdv;
     Tcl_Obj *cmdArr[ALIAS_CMDV_PREALLOC];
-    Interp *tPtr = (Interp *) targetInterp;
     int isRootEnsemble;
 
     /*
@@ -1873,7 +1882,7 @@ AliasObjCmd(
      * only the source command should show, not the full target prefix.
      */
 
-    isRootEnsemble = TclInitRewriteEnsemble((Tcl_Interp *)tPtr, 1, prefc, objv);
+    isRootEnsemble = TclInitRewriteEnsemble(targetInterp, 1, prefc, objv);
 
     /*
      * Protect the target interpreter if it isn't the same as the source
@@ -1896,7 +1905,7 @@ AliasObjCmd(
      */
 
     if (isRootEnsemble) {
-	TclResetRewriteEnsemble((Tcl_Interp *)tPtr, 1);
+	TclResetRewriteEnsemble(targetInterp, 1);
     }
 
     /*
@@ -1940,7 +1949,7 @@ AliasObjCmd(
 
 static void
 AliasObjCmdDeleteProc(
-    ClientData clientData)	/* The alias record for this alias. */
+    void *clientData)		/* The alias record for this alias. */
 {
     Alias *aliasPtr = (Alias *)clientData;
     Target *targetPtr;
@@ -1962,8 +1971,7 @@ AliasObjCmdDeleteProc(
     if (targetPtr->prevPtr != NULL) {
 	targetPtr->prevPtr->nextPtr = targetPtr->nextPtr;
     } else {
-	Parent *parentPtr = &((InterpInfo *) ((Interp *)
-		aliasPtr->targetInterp)->interpInfo)->parent;
+	Parent *parentPtr = &INTERP_INFO(aliasPtr->targetInterp)->parent;
 
 	parentPtr->targetsPtr = targetPtr->nextPtr;
     }
@@ -2070,7 +2078,7 @@ Tcl_GetParent(
     if (interp == NULL) {
 	return NULL;
     }
-    childPtr = &((InterpInfo *) ((Interp *) interp)->interpInfo)->child;
+    childPtr = &INTERP_INFO(interp)->child;
     return childPtr->parentInterp;
 }
 
@@ -2114,7 +2122,7 @@ TclSetChildCancelFlags(
 
     flags &= (CANCELED | TCL_CANCEL_UNWIND);
 
-    parentPtr = &((InterpInfo *) ((Interp *) interp)->interpInfo)->parent;
+    parentPtr = &INTERP_INFO(interp)->parent;
 
     hPtr = Tcl_FirstHashEntry(&parentPtr->childTable, &hashSearch);
     for ( ; hPtr != NULL; hPtr = Tcl_NextHashEntry(&hashSearch)) {
@@ -2166,7 +2174,7 @@ TclSetChildCancelFlags(
 
 int
 Tcl_GetInterpPath(
-    Tcl_Interp *interp,	/* Interpreter to start search from. */
+    Tcl_Interp *interp,		/* Interpreter to start search from. */
     Tcl_Interp *targetInterp)	/* Interpreter to find. */
 {
     InterpInfo *iiPtr;
@@ -2178,13 +2186,14 @@ Tcl_GetInterpPath(
     if (targetInterp == NULL) {
 	return TCL_ERROR;
     }
-    iiPtr = (InterpInfo *) ((Interp *) targetInterp)->interpInfo;
-    if (Tcl_GetInterpPath(interp, iiPtr->child.parentInterp) != TCL_OK){
+    iiPtr = INTERP_INFO(targetInterp);
+    if (Tcl_GetInterpPath(interp, iiPtr->child.parentInterp) != TCL_OK) {
 	return TCL_ERROR;
     }
     Tcl_ListObjAppendElement(NULL, Tcl_GetObjResult(interp),
-	    Tcl_NewStringObj((const char *)Tcl_GetHashKey(&iiPtr->parent.childTable,
-		    iiPtr->child.childEntryPtr), -1));
+	    Tcl_NewStringObj((const char *)
+		    Tcl_GetHashKey(&iiPtr->parent.childTable,
+			    iiPtr->child.childEntryPtr), -1));
     return TCL_OK;
 }
 
@@ -2224,7 +2233,7 @@ GetInterp(
 
     searchInterp = interp;
     for (i = 0; i < objc; i++) {
-	parentInfoPtr = (InterpInfo *) ((Interp *) searchInterp)->interpInfo;
+	parentInfoPtr = INTERP_INFO(searchInterp);
 	hPtr = Tcl_FindHashEntry(&parentInfoPtr->parent.childTable,
 		TclGetString(objv[i]));
 	if (hPtr == NULL) {
@@ -2232,6 +2241,10 @@ GetInterp(
 	    break;
 	}
 	childPtr = (Child *)Tcl_GetHashValue(hPtr);
+	if (childPtr->interpCmd == NULL) {
+	    searchInterp = NULL;
+	    break;
+	}
 	searchInterp = childPtr->childInterp;
 	if (searchInterp == NULL) {
 	    break;
@@ -2269,7 +2282,7 @@ ChildBgerror(
     Tcl_Interp *interp,		/* Interp for error return. */
     Tcl_Interp *childInterp,	/* Interp in which limit is set/queried. */
     int objc,			/* Set or Query. */
-    Tcl_Obj *const objv[])	/* Argument strings. */
+    Tcl_Obj *const *objv)	/* Argument strings. */
 {
     if (objc) {
 	int length;
@@ -2318,7 +2331,8 @@ ChildCreate(
     InterpInfo *parentInfoPtr;
     Tcl_HashEntry *hPtr;
     const char *path;
-    int isNew, objc;
+    int isNew;
+    int objc;
     Tcl_Obj **objv;
 
     if (TclListObjGetElements(interp, pathPtr, &objc, &objv) != TCL_OK) {
@@ -2342,7 +2356,7 @@ ChildCreate(
 	safe = Tcl_IsSafe(parentInterp);
     }
 
-    parentInfoPtr = (InterpInfo *) ((Interp *) parentInterp)->interpInfo;
+    parentInfoPtr = INTERP_INFO(parentInterp);
     hPtr = Tcl_CreateHashEntry(&parentInfoPtr->parent.childTable, path,
 	    &isNew);
     if (isNew == 0) {
@@ -2353,7 +2367,7 @@ ChildCreate(
     }
 
     childInterp = TclCreateInterp(safe ? SAFE_INTERP : 0);
-    childPtr = &((InterpInfo *) ((Interp *) childInterp)->interpInfo)->child;
+    childPtr = &INTERP_INFO(childInterp)->child;
     childPtr->parentInterp = parentInterp;
     childPtr->childEntryPtr = hPtr;
     childPtr->childInterp = childInterp;
@@ -2442,20 +2456,20 @@ ChildCreate(
 
 static int
 ChildObjCmd(
-    ClientData clientData,	/* Child interpreter. */
+    void *clientData,		/* Child interpreter. */
     Tcl_Interp *interp,		/* Current interpreter. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument objects. */
+    Tcl_Obj *const *objv)	/* Argument objects. */
 {
     return Tcl_NRCallObjProc(interp, NRChildCmd, clientData, objc, objv);
 }
 
 static int
 NRChildCmd(
-    ClientData clientData,	/* Child interpreter. */
+    void *clientData,		/* Child interpreter. */
     Tcl_Interp *interp,		/* Current interpreter. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument objects. */
+    Tcl_Obj *const *objv)	/* Argument objects. */
 {
     Tcl_Interp *childInterp = (Tcl_Interp *)clientData;
     int index;
@@ -2579,9 +2593,8 @@ NRChildCmd(
 	    } else if (index == OPT_NAMESPACE) {
 		if (++i == objc) { /* There must be more arguments. */
 		    break;
-		} else {
-		    namespaceName = TclGetString(objv[i]);
 		}
+		namespaceName = TclGetString(objv[i]);
 	    } else {
 		i++;
 		break;
@@ -2618,8 +2631,8 @@ NRChildCmd(
 	case LIMIT_TYPE_TIME:
 	    return ChildTimeLimitCmd(interp, childInterp, 3, objc, objv);
 	}
+	break;
     }
-    break;
     case OPT_MARKTRUSTED:
 	if (objc != 2) {
 	    Tcl_WrongNumArgs(interp, 2, objv, NULL);
@@ -2658,19 +2671,16 @@ NRChildCmd(
 
 static void
 ChildObjCmdDeleteProc(
-    ClientData clientData)	/* The ChildRecord for the command. */
+    void *clientData)		/* The ChildRecord for the command. */
 {
     Child *childPtr;		/* Interim storage for Child record. */
     Tcl_Interp *childInterp = (Tcl_Interp *)clientData;
 				/* And for a child interp. */
 
-    childPtr = &((InterpInfo *) ((Interp *) childInterp)->interpInfo)->child;
+    Tcl_HashEntry *hPtr;
 
-    /*
-     * Unlink the child from its parent interpreter.
-     */
-
-    Tcl_DeleteHashEntry(childPtr->childEntryPtr);
+    childPtr = &INTERP_INFO(childInterp)->child;
+    hPtr = childPtr->childEntryPtr;
 
     /*
      * Set to NULL so that when the InterpInfo is cleaned up in the child it
@@ -2683,6 +2693,14 @@ ChildObjCmdDeleteProc(
     if (childPtr->childInterp != NULL) {
 	Tcl_DeleteInterp(childPtr->childInterp);
     }
+
+    /*
+     * Unlink the child from its parent interpreter only now, so that
+     * Tcl_GetInterpPath() still works in the child's delete callbacks.
+     * [Bug 2577420] Note that childPtr may have been freed by now.
+     */
+
+    Tcl_DeleteHashEntry(hPtr);
 }
 
 /*
@@ -2707,7 +2725,7 @@ ChildDebugCmd(
     Tcl_Interp *childInterp,	/* The child interpreter in which command
 				 * will be evaluated. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument objects. */
+    Tcl_Obj *const *objv)	/* Argument objects. */
 {
     static const char *const debugTypes[] = {
 	"-frame", NULL
@@ -2778,7 +2796,7 @@ ChildEval(
     Tcl_Interp *childInterp,	/* The child interpreter in which command
 				 * will be evaluated. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument objects. */
+    Tcl_Obj *const *objv)	/* Argument objects. */
 {
     int result;
 
@@ -2841,7 +2859,7 @@ ChildExpose(
     Tcl_Interp *interp,		/* Interp for error return. */
     Tcl_Interp *childInterp,	/* Interp in which command will be exposed. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument strings. */
+    Tcl_Obj *const *objv)	/* Argument strings. */
 {
     const char *name;
 
@@ -2885,7 +2903,7 @@ ChildRecursionLimit(
     Tcl_Interp *interp,		/* Interp for error return. */
     Tcl_Interp *childInterp,	/* Interp in which limit is set/queried. */
     int objc,			/* Set or Query. */
-    Tcl_Obj *const objv[])	/* Argument strings. */
+    Tcl_Obj *const *objv)	/* Argument strings. */
 {
     Interp *iPtr;
     int limit;
@@ -2947,7 +2965,7 @@ ChildHide(
     Tcl_Interp *interp,		/* Interp for error return. */
     Tcl_Interp *childInterp,	/* Interp in which command will be exposed. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument strings. */
+    Tcl_Obj *const *objv)	/* Argument strings. */
 {
     const char *name;
 
@@ -2990,10 +3008,10 @@ ChildHidden(
     Tcl_Interp *interp,		/* Interp for data return. */
     Tcl_Interp *childInterp)	/* Interp whose hidden commands to query. */
 {
-    Tcl_Obj *listObjPtr;		/* Local object pointer. */
-    Tcl_HashTable *hTblPtr;		/* For local searches. */
-    Tcl_HashEntry *hPtr;		/* For local searches. */
-    Tcl_HashSearch hSearch;		/* For local searches. */
+    Tcl_Obj *listObjPtr;	/* Local object pointer. */
+    Tcl_HashTable *hTblPtr;	/* For local searches. */
+    Tcl_HashEntry *hPtr;	/* For local searches. */
+    Tcl_HashSearch hSearch;	/* For local searches. */
 
     TclNewObj(listObjPtr);
     hTblPtr = ((Interp *) childInterp)->hiddenCmdTablePtr;
@@ -3002,7 +3020,8 @@ ChildHidden(
 		hPtr != NULL;
 		hPtr = Tcl_NextHashEntry(&hSearch)) {
 	    Tcl_ListObjAppendElement(NULL, listObjPtr,
-		    Tcl_NewStringObj((const char *)Tcl_GetHashKey(hTblPtr, hPtr), -1));
+		    Tcl_NewStringObj((const char *)
+			    Tcl_GetHashKey(hTblPtr, hPtr), -1));
 	}
     }
     Tcl_SetObjResult(interp, listObjPtr);
@@ -3032,7 +3051,7 @@ ChildInvokeHidden(
 				 * be invoked. */
     const char *namespaceName,	/* The namespace to use, if any. */
     int objc,			/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument objects. */
+    Tcl_Obj *const *objv)	/* Argument objects. */
 {
     int result;
 
@@ -3075,7 +3094,7 @@ ChildInvokeHidden(
 
 static int
 NRPostInvokeHidden(
-    ClientData data[],
+    void *data[],
     Tcl_Interp *interp,
     int result)
 {
@@ -3150,7 +3169,7 @@ Tcl_IsSafe(
     if (iPtr == NULL) {
 	return 0;
     }
-    return (iPtr->flags & SAFE_INTERP) ? 1 : 0;
+    return (iPtr->flags & SAFE_INTERP) != 0;
 }
 
 /*
@@ -3178,7 +3197,7 @@ Tcl_MakeSafe(
 {
     Tcl_Channel chan;		/* Channel to remove from safe interpreter. */
     Interp *iPtr = (Interp *) interp;
-    Tcl_Interp *parent = ((InterpInfo*) iPtr->interpInfo)->child.parentInterp;
+    Tcl_Interp *parent = INTERP_INFO(iPtr)->child.parentInterp;
 
     TclHideUnsafeCommands(interp);
 
@@ -3512,7 +3531,7 @@ Tcl_LimitAddHandler(
     Tcl_Interp *interp,
     int type,
     Tcl_LimitHandlerProc *handlerProc,
-    ClientData clientData,
+    void *clientData,
     Tcl_LimitHandlerDeleteProc *deleteProc)
 {
     Interp *iPtr = (Interp *) interp;
@@ -3522,7 +3541,7 @@ Tcl_LimitAddHandler(
      * Convert everything into a real deletion callback.
      */
 
-    if (deleteProc == (Tcl_LimitHandlerDeleteProc *) TCL_DYNAMIC) {
+    if (deleteProc == (Tcl_LimitHandlerDeleteProc *)TCL_DYNAMIC) {
 	deleteProc = WrapFree;
     }
 
@@ -3586,7 +3605,7 @@ Tcl_LimitRemoveHandler(
     Tcl_Interp *interp,
     int type,
     Tcl_LimitHandlerProc *handlerProc,
-    ClientData clientData)
+    void *clientData)
 {
     Interp *iPtr = (Interp *) interp;
     LimitHandler *handlerPtr;
@@ -3985,7 +4004,7 @@ Tcl_LimitSetTime(
 
 static void
 TimeLimitCallback(
-    ClientData clientData)
+    void *clientData)
 {
     Tcl_Interp *interp = (Tcl_Interp *)clientData;
     Interp *iPtr = (Interp *)clientData;
@@ -4142,7 +4161,7 @@ Tcl_LimitGetGranularity(
 
 static void
 DeleteScriptLimitCallback(
-    ClientData clientData)
+    void *clientData)
 {
     ScriptLimitCallback *limitCBPtr = (ScriptLimitCallback *)clientData;
 
@@ -4173,7 +4192,7 @@ DeleteScriptLimitCallback(
 
 static void
 CallScriptLimitCallback(
-    ClientData clientData,
+    void *clientData,
     Tcl_Interp *interp)		/* Interpreter which failed the limit */
 {
     ScriptLimitCallback *limitCBPtr = (ScriptLimitCallback *)clientData;
@@ -4233,7 +4252,7 @@ SetScriptLimitCallback(
     key.type = type;
 
     if (scriptObj == NULL) {
-	hashPtr = Tcl_FindHashEntry(&iPtr->limit.callbacks, (char *) &key);
+	hashPtr = Tcl_FindHashEntry(&iPtr->limit.callbacks, (char *)&key);
 	if (hashPtr != NULL) {
 	    Tcl_LimitRemoveHandler(targetInterp, type, CallScriptLimitCallback,
 		    Tcl_GetHashValue(hashPtr));
@@ -4250,7 +4269,8 @@ SetScriptLimitCallback(
 		limitCBPtr);
     }
 
-    limitCBPtr = (ScriptLimitCallback *)ckalloc(sizeof(ScriptLimitCallback));
+    limitCBPtr = (ScriptLimitCallback *)
+	    ckalloc(sizeof(ScriptLimitCallback));
     limitCBPtr->interp = interp;
     limitCBPtr->scriptObj = scriptObj;
     limitCBPtr->entryPtr = hashPtr;
@@ -4405,7 +4425,7 @@ ChildCommandLimitCmd(
     Tcl_Interp *childInterp,	/* Interpreter being adjusted. */
     int consumedObjc,		/* Number of args already parsed. */
     int objc,			/* Total number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument objects. */
+    Tcl_Obj *const *objv)	/* Argument objects. */
 {
     static const char *const options[] = {
 	"-command", "-granularity", "-value", NULL
@@ -4429,7 +4449,8 @@ ChildCommandLimitCmd(
     if (interp == childInterp) {
 	Tcl_SetObjResult(interp, Tcl_NewStringObj(
 		"limits on current interpreter inaccessible", -1));
-	Tcl_SetErrorCode(interp, "TCL", "OPERATION", "INTERP", "SELF", (char *)NULL);
+	Tcl_SetErrorCode(interp, "TCL", "OPERATION", "INTERP", "SELF",
+		(char *)NULL);
 	return TCL_ERROR;
     }
 
@@ -4439,7 +4460,7 @@ ChildCommandLimitCmd(
 	TclNewObj(dictPtr);
 	key.interp = childInterp;
 	key.type = TCL_LIMIT_COMMANDS;
-	hPtr = Tcl_FindHashEntry(&iPtr->limit.callbacks, (char *) &key);
+	hPtr = Tcl_FindHashEntry(&iPtr->limit.callbacks, (char *)&key);
 	if (hPtr != NULL) {
 	    limitCBPtr = (ScriptLimitCallback *)Tcl_GetHashValue(hPtr);
 	    if (limitCBPtr != NULL && limitCBPtr->scriptObj != NULL) {
@@ -4477,7 +4498,7 @@ ChildCommandLimitCmd(
 	case OPT_CMD:
 	    key.interp = childInterp;
 	    key.type = TCL_LIMIT_COMMANDS;
-	    hPtr = Tcl_FindHashEntry(&iPtr->limit.callbacks, (char *) &key);
+	    hPtr = Tcl_FindHashEntry(&iPtr->limit.callbacks, (char *)&key);
 	    if (hPtr != NULL) {
 		limitCBPtr = (ScriptLimitCallback *)Tcl_GetHashValue(hPtr);
 		if (limitCBPtr != NULL && limitCBPtr->scriptObj != NULL) {
@@ -4503,14 +4524,15 @@ ChildCommandLimitCmd(
     } else {
 	int i, scriptLen = 0, limitLen = 0;
 	Tcl_Obj *scriptObj = NULL, *granObj = NULL, *limitObj = NULL;
-	int gran = 0, limit = 0;
+	int gran = 0;
+	int limit = 0;
 
 	for (i=consumedObjc ; i<objc ; i+=2) {
 	    if (Tcl_GetIndexFromObj(interp, objv[i], options, "option", 0,
 		    &index) != TCL_OK) {
 		return TCL_ERROR;
 	    }
-	    switch ((enum Options) index) {
+	    switch ((enum Options)index) {
 	    case OPT_CMD:
 		scriptObj = objv[i+1];
 		(void) TclGetStringFromObj(scriptObj, &scriptLen);
@@ -4585,11 +4607,11 @@ ChildCommandLimitCmd(
 
 static int
 ChildTimeLimitCmd(
-    Tcl_Interp *interp,			/* Current interpreter. */
-    Tcl_Interp *childInterp,		/* Interpreter being adjusted. */
-    int consumedObjc,			/* Number of args already parsed. */
-    int objc,				/* Total number of arguments. */
-    Tcl_Obj *const objv[])		/* Argument objects. */
+    Tcl_Interp *interp,		/* Current interpreter. */
+    Tcl_Interp *childInterp,	/* Interpreter being adjusted. */
+    int consumedObjc,		/* Number of args already parsed. */
+    int objc,			/* Total number of arguments. */
+    Tcl_Obj *const *objv)	/* Argument objects. */
 {
     static const char *const options[] = {
 	"-command", "-granularity", "-milliseconds", "-seconds", NULL
@@ -4613,7 +4635,8 @@ ChildTimeLimitCmd(
     if (interp == childInterp) {
 	Tcl_SetObjResult(interp, Tcl_NewStringObj(
 		"limits on current interpreter inaccessible", -1));
-	Tcl_SetErrorCode(interp, "TCL", "OPERATION", "INTERP", "SELF", (char *)NULL);
+	Tcl_SetErrorCode(interp, "TCL", "OPERATION", "INTERP", "SELF",
+		(char *)NULL);
 	return TCL_ERROR;
     }
 
@@ -4623,7 +4646,7 @@ ChildTimeLimitCmd(
 	TclNewObj(dictPtr);
 	key.interp = childInterp;
 	key.type = TCL_LIMIT_TIME;
-	hPtr = Tcl_FindHashEntry(&iPtr->limit.callbacks, (char *) &key);
+	hPtr = Tcl_FindHashEntry(&iPtr->limit.callbacks, (char *)&key);
 	if (hPtr != NULL) {
 	    limitCBPtr = (ScriptLimitCallback *)Tcl_GetHashValue(hPtr);
 	    if (limitCBPtr != NULL && limitCBPtr->scriptObj != NULL) {
@@ -4666,7 +4689,7 @@ ChildTimeLimitCmd(
 	case OPT_CMD:
 	    key.interp = childInterp;
 	    key.type = TCL_LIMIT_TIME;
-	    hPtr = Tcl_FindHashEntry(&iPtr->limit.callbacks, (char *) &key);
+	    hPtr = Tcl_FindHashEntry(&iPtr->limit.callbacks, (char *)&key);
 	    if (hPtr != NULL) {
 		limitCBPtr = (ScriptLimitCallback *)Tcl_GetHashValue(hPtr);
 		if (limitCBPtr != NULL && limitCBPtr->scriptObj != NULL) {
@@ -4684,7 +4707,7 @@ ChildTimeLimitCmd(
 
 		Tcl_LimitGetTime(childInterp, &limitMoment);
 		Tcl_SetObjResult(interp,
-			Tcl_NewLongObj(limitMoment.usec/1000));
+			Tcl_NewLongObj(limitMoment.usec / 1000));
 	    }
 	    break;
 	case OPT_SEC:
@@ -4714,7 +4737,7 @@ ChildTimeLimitCmd(
 		    &index) != TCL_OK) {
 		return TCL_ERROR;
 	    }
-	    switch ((enum Options) index) {
+	    switch ((enum Options)index) {
 	    case OPT_CMD:
 		scriptObj = objv[i+1];
 		(void) TclGetStringFromObj(objv[i+1], &scriptLen);
@@ -4748,7 +4771,7 @@ ChildTimeLimitCmd(
 			    "BADVALUE", (char *)NULL);
 		    return TCL_ERROR;
 		}
-		limitMoment.usec = ((long) tmp)*1000;
+		limitMoment.usec = ((long)tmp) * 1000;
 		break;
 	    case OPT_SEC: {
 		Tcl_WideInt sec;
