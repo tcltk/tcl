@@ -260,17 +260,21 @@ changement ; le pronom rend la valeur d'origine.
   lit) ; `lsearch` : `~ eq ==` ; `puts` : l'adverbe `-nonewline` ; tout le reste : aucune.
   `annot admit CMD PRÉPOSITIONS ?ADVERBES?` (provisoire) ouvre la rection d'une procédure.
 * Pas de compilation en ligne avec un mot à tête (sauf `set`).
-* Plus d'expiration pour les têtes ni pour les notes : rien n'est inscrit comme frais.
-  **Reste** : l'étiquette `{/nom}`, lue par les constructeurs à travers les listes
-  (`set {list.forme}S {/cote}2.0`, éléments `{/i}5`), suit encore l'ancien chemin et
-  expire ; `INST_ANNOT_MARK`/`EXPIRE` ne servent plus qu'à elle.
+* Plus d'expiration pour les mots écrits : ni têtes (étiquettes `{/v}` comprises : choix
+  de variante, champ nommé, argument nommé, retour, éléments d'une liste typée), ni
+  sections. `set x {~}v` range le contenu ; `set {S}v {/i}5` laisse l'étiquette au
+  contrat. Une procédure non typée refuse une étiquette ; pour la relayer :
+  `[::tcl::annotate [annot s] $s]`.
+  **Reste** inscrit comme frais (et donc `INST_ANNOT_MARK`/`EXPIRE`) : la commande
+  publique `annotate` (le relais de l'ancien modèle) et ce qu'un constructeur laisse non
+  lu (`TclAnnotSettle`). À revoir avec l'API publique.
 * Les trois enveloppes (annotation, type, mot) sont contiguës : `TCL_ANNOT_P` et
   `TclIsAnnotated` sont un test d'intervalle.
 * Coût mesuré (instructions, cachegrind, démarrage retiré) : −0,6 % à +0,4 % selon le banc
   (appels de procédure +0,39 %) — le test d'intervalle compense le test de substitution
   et le contrôle de l'appel.
-* Tests : t173 ; t45, t46, t47, t48, t49, t55, t73, t83, t92, t93, t108, t110, t143, t146
-  adaptés (une note s'écrit `{{}n}`, une vue de type `type cast`, ou la nouvelle erreur
+* Tests : t173 ; t45, t46, t47, t48, t49, t55, t73, t82, t83, t92, t93, t94, t108, t110,
+  t143, t146 adaptés (une note s'écrit `{{}n}`, une vue de type `type cast`, ou la nouvelle erreur
   enregistrée là où le test porte sur la propagation).
 
 Limites :

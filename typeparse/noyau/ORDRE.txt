@@ -89,3 +89,4 @@ enveloppe-setcontent.patch
 script-structure.patch
 enveloppe-mot.patch
 mot-complet.patch
+etiquette-mot.patch

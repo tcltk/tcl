@@ -26,7 +26,10 @@ proc p7 {} {( N is nuage = ((1.0, 2.0), (3.0, 4.0)); [list $N [expr {[tcl::unsup
 puts "compacte : [p7]"
 # v18h : l'étiquette reçue par un paramètre non typé y est une note ; le
 # relais vers la déclaration s'écrit : [annotated $s]
-proc p8 {s} {( S is forme = [annotated $s]; [list $S [type get $S]] )}
+# 10 décembre : l'étiquette est une préposition adressée à p8 ; il la relaie
+# explicitement (annot s), le pronom $s ne la porte pas.
+proc p8 {s} {( S is forme = [::tcl::annotate [annot s] $s]; [list $S [type get $S]] )}
+annot admit p8 *
 puts "somme : [p8 {/cote}2.0] [p8 {/nom}carré]"
 proc p9 {} {
     upvar 0 B A

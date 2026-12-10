@@ -20,10 +20,10 @@ list {m}$t : ni cast, ni erreur    mm {}
 == un paramètre non typé : une option, lue comme note
 un type connu                      ERREUR unknown annotation "mm": "lit" accepts none
 un nom inconnu                     ERREUR unknown annotation "zz": "lit" accepts none
-une étiquette                      {} /cote
-rangée dans une variable locale    /cote
-relais : annotated                 cote
-relais : annotate                  nom
+une étiquette                      ERREUR unknown annotation "/cote": "lit" accepts none
+rangée dans une variable locale    
+relais : annotated                 ERREUR value "2.0" fits variants cote and nom of forme: write {/cote}2.0, or set {forme}S(cote) 2.0
+relais : annotate                  ERREUR value "2.0" fits variants cote and nom of forme: write {/cote}2.0, or set {forme}S(cote) 2.0
 sans relais : ambigu               ERREUR value "2.0" fits variants cote and nom of forme: write {/cote}2.0, or set {forme}S(cote) 2.0
 paramètre typé : constructeur      cote
 == annotate, annotated

@@ -12,7 +12,7 @@ littérales: jean 12
 substituées: ana 30
 ordre libre, défaut: zoe 0
 compilé: bob 40
-à travers une commande: jo 3
+à travers une commande: ERREUR unknown annotation "/nom": "concat" accepts none
 ancienne écriture: ERREUR {nom} is not a type: to name the field "nom" of paire, write {/nom}
 étiquette inconnue: ERREUR unknown field "taille" in paire
 type global age : aucun conflit: int
@@ -28,7 +28,7 @@ liste {list.S}: S/i S/s
 variante inconnue: ERREUR label {/zz} names no variant of S
 --- une étiquette ne se range pas
 set y {/age}21: ERREUR local annotation {/age} cannot be stored by "set": it only applies between a caller and the command it calls
-set y [concat {/age}21]: 21
+set y [concat {/age}21]: ERREUR unknown annotation "/age": "concat" accepts none
 --- variante dont le nom est aussi un type global
 {/elf}5: exe/elf
 --- un nom annoté avec une substitution reste un nom

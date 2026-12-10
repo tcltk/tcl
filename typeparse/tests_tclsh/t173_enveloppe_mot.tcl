@@ -74,3 +74,14 @@ t "procédure typée {int}"        {T {int}5}
 t "lappend garde, lindex pronom" {set l {}; lappend l {int}5; type get [lindex $l 0]}
 t {eval [list set {int}b 0]}     {eval [list set {int}b 0]; list $b [type get $b]}
 t "script /l déclare"            {unset -nocomplain c; eval [script {/l}[list set {int}c 0] {/e}{c = 3 * 4}]; list $c [type get $c]}
+
+puts "-- l'étiquette {/v} : une préposition comme les autres"
+type def SS {{int}i, {string}s}
+t "set {SS}v {/i}5"              {set {SS}v {/i}5; type variant $v}
+t "set {SS}v {/s}\$x"            {set x 5; set {SS}v {/s}$x; type variant $v}
+t "set x {/i}5 : sans type"      {set v {/i}5}
+t "procédure non typée"          {U {/i}5}
+proc {SS}V {{SS}a} {return $a}
+t "procédure typée"              {type variant [V {/s}5]}
+t "éléments d'une liste typée"   {set {list.SS}L {/i}1 {/s}a; lmap e $L {type variant $e}}
+t "argument nommé"               {proc fa {{int}a; {int}b} {expr {$a - $b}}; fa {/b}1 {/a}10}

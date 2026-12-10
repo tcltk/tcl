@@ -1559,7 +1559,9 @@ Tcl_SetObjCmd(
 	int cls = TclAnnotClassify(interp, TCL_WORD_HEAD(objv[2]), NULL, NULL,
 		NULL);
 
-	if (cls != ANN_LOCAL && cls != ANN_TYPE && cls != ANN_VARIANT) {
+	if (cls != ANN_LOCAL && cls != ANN_TYPE && cls != ANN_VARIANT
+		&& !TclLabelIs(Tcl_GetString(TCL_WORD_HEAD(objv[2])),
+		    TCL_WORD_HEAD(objv[2])->length)) {
 	    /* set x {zz}5 : une tête que set ne régit pas (règle stricte,
 	     * TIP 1 § 3.6) ; une note s'écrit {{}zz}5 */
 	    const char *h = Tcl_GetString(TCL_WORD_HEAD(objv[2]));
@@ -1572,7 +1574,9 @@ Tcl_SetObjCmd(
 	    return TCL_ERROR;
 	}
     }
-    if (objc == 3 && TCL_WORD_P(objv[2])
+    if (objc == 3 && TCL_WORD_P(objv[2]) && !TclIsAnnotated(objv[1])
+	    && !TclLabelIs(Tcl_GetString(TCL_WORD_HEAD(objv[2])),
+		    TCL_WORD_HEAD(objv[2])->length)
 	    && TclAnnotClassify(interp, TCL_WORD_HEAD(objv[2]), NULL, NULL,
 		    NULL) == ANN_LOCAL) {
 	/* set x {~}v : ranger, c'est prendre le contenu (TIP 1 § 3.8) ; un type

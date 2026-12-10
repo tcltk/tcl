@@ -4757,7 +4757,7 @@ TclNewWordEnvelope(Tcl_Obj *head, Tcl_Obj *content, int fresh)
  * § 3.8 ; 10 décembre : toutes les têtes, préposition, type en attente ou
  * nom inconnu : seul le verbe dit ce qu'elle est). Restent hors du mot :
  * les sections ({X{}}, {X{ }n}, {{}n} : type explicite et notes, des
- * données), l'étiquette {/nom}, les formes anciennes {T@n}, la marque vide
+ * données), les formes anciennes {T@n}, la marque vide
  * {}, et un texte à accolades ({{*}list.int} : un type composé).
  */
 static int
@@ -4768,7 +4768,7 @@ IsWordHead(Tcl_Interp *interp, Tcl_Obj *text)
     Tcl_Obj *sn = NULL;
     int sec;
 
-    if (interp == NULL || len == 0 || TclLabelIs(t, len)
+    if (interp == NULL || len == 0
 	    || TclAnnotLegacyAt(t, len) >= 0 || t[0] == '@'
 	    || t[len - 1] == ':'
 	    || strpbrk(t, "{}[]$\"\\ \t\n\r") != NULL) {
@@ -4838,10 +4838,6 @@ TclAnnotateWord(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *value,
     if (!IsWordHead(interp, tt)) {
 	/* sections (notes, type explicite), marque vide, formes anciennes :
 	 * des données, posées tout de suite ; rien n'expire */
-	Tcl_Size tl;
-	const char *ts = Tcl_GetStringFromObj(tt, &tl);
-	int label = TclLabelIs(ts, tl);
-
 	if (literal) {
 	    *resultPtr = TclNewRawAnnotation(tt, value);
 	    rc = TCL_OK;
@@ -4849,11 +4845,6 @@ TclAnnotateWord(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *value,
 	    rc = TclAnnotateValue(interp, text, value, resultPtr);
 	}
 	Tcl_DecrRefCount(tt);
-	if (rc == TCL_OK && label) {
-	    /* l'étiquette {/nom} : lue par le constructeur, elle expire encore
-	     * (à faire : une tête de mot, lue à travers les listes) */
-	    TclAnnotRegisterFresh(interp, *resultPtr);
-	}
 	return rc;
     }
     /* une tête : l'enveloppe de mot ; sa tête garde la pile que les

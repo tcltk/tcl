@@ -27,7 +27,7 @@ nue : deux variantes: ERREUR value "5" fits variants i and s of S: write {/i}5, 
 {/i}5: 5 S/i
 {S/s}5: 5 S/s
 en clair : refusé: ERREUR wrong # args: a sum value takes exactly one argument
-par la chaîne: ERREUR value "5" fits variants i and s of S: write {/i}5, or set {S}v(i) 5
+par la chaîne: ERREUR unknown annotation "/s": "fresh" accepts none
 variante inconnue: ERREUR label {/z} names no variant of S
 charge invalide: ERREUR expected integer but got "abc"
 type {S/i}5: S/i

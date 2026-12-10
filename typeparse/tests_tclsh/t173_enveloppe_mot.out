@@ -43,3 +43,11 @@ procédure typée {int}                6
 lappend garde, lindex pronom         
 eval [list set {int}b 0]             0 int
 script /l déclare                    12 int
+-- l'étiquette {/v} : une préposition comme les autres
+set {SS}v {/i}5                      i
+set {SS}v {/s}$x                     s
+set x {/i}5 : sans type              ERREUR local annotation {/i} cannot be stored by "set": it only applies between a caller and the command it calls
+procédure non typée                  ERREUR unknown annotation "/i": "U" accepts none
+procédure typée                      s
+éléments d'une liste typée           i s
+argument nommé                       9

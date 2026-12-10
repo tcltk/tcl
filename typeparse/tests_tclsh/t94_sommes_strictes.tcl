@@ -8,6 +8,8 @@
 #  - type is {disjoint?}S : les paires qui peuvent accepter une même valeur ;
 #    type is {union?}S ; type variant $v.
 #  - les options {-strict} et {-deduce} n'existent plus.
+# 10 décembre (TIP 1 § 3.8) : l'étiquette {/v} est une préposition ; une
+# procédure non typée (fresh) qui ne la régit pas la refuse avant l'appel.
 proc t {label script} {
     if {[catch {uplevel #0 $script} r]} { puts "$label: ERREUR $r" } else { puts "$label: $r" }
 }

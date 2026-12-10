@@ -3129,3 +3129,8 @@ n'expire plus, sauf l'étiquette `{/nom}`.
 * `tclVar.c` : `set x {zz}5` refuse une tête qu'il ne régit pas (« write {{}zz} for a
   note ») ; inclut `tclAnnotInt.h`.
 Rien à faire pour Windows ni MSVC.
+
+L'étiquette de somme en enveloppe de mot (10 décembre) : `etiquette-mot.patch` (dans
+`ORDRE.txt`). `tclVar.c` : `set` ne retire pas une étiquette `{/v}` (elle est pour le
+contrat d'un `set` typé), ne la prend pas pour une note, et ne range le contenu nu que
+pour un nom sans type. Rien à faire pour Windows ni MSVC.
