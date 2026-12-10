@@ -3,6 +3,11 @@
 # note, une métadonnée que plus aucun constructeur ne résout. Plus de cast
 # immédiat ; le cast explicite est « type {T}mot ». foreach, lmap, dict for,
 # dict map, lassign reçoivent leurs listes et les résolvent ({list}$p).
+# 10 décembre (TIP 1 § 3.8, règle stricte) : une tête {X} est adressée au verbe
+# qui reçoit le mot ; un verbe qui ne la régit pas (concat, string, lindex,
+# dict, une procédure non typée...) la refuse avant l'appel, et une
+# substitution ne la porte pas. Les sorties ci-dessous le montrent ; une
+# note s'écrit {{}X}, un type explicite {X{}}.
 proc t {label script} {
     if {[catch {uplevel #0 $script} r]} { puts "$label: ERREUR $r" } else { puts "$label: $r" }
 }

@@ -19,6 +19,7 @@
 
 #include "tclInt.h"
 #include "tclTypes.h"
+#include "tclAnnotInt.h"
 #include "tclOOInt.h"
 
 /*
@@ -1554,8 +1555,28 @@ Tcl_SetObjCmd(
 {
     Tcl_Obj *varValueObj;
 
-    if (objc == 3 && TCL_WORD_P(objv[2])) {
-	/* set x {~}v : ranger, c'est prendre le contenu (TIP 1 § 3.8) */
+    if (objc == 3 && TCL_WORD_P(objv[2]) && !TclIsAnnotated(objv[1])) {
+	int cls = TclAnnotClassify(interp, TCL_WORD_HEAD(objv[2]), NULL, NULL,
+		NULL);
+
+	if (cls != ANN_LOCAL && cls != ANN_TYPE && cls != ANN_VARIANT) {
+	    /* set x {zz}5 : une tête que set ne régit pas (règle stricte,
+	     * TIP 1 § 3.6) ; une note s'écrit {{}zz}5 */
+	    const char *h = Tcl_GetString(TCL_WORD_HEAD(objv[2]));
+
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "unknown annotation {%s} on a value stored without a type:"
+		    " write {{}%s} for a note", h, h));
+	    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION", h,
+		    (char *) NULL);
+	    return TCL_ERROR;
+	}
+    }
+    if (objc == 3 && TCL_WORD_P(objv[2])
+	    && TclAnnotClassify(interp, TCL_WORD_HEAD(objv[2]), NULL, NULL,
+		    NULL) == ANN_LOCAL) {
+	/* set x {~}v : ranger, c'est prendre le contenu (TIP 1 § 3.8) ; un type
+	 * en attente ({int}5) suit le chemin du contrat (TclSetAnnotatedCmd) */
 	Tcl_Obj *nv[3];
 
 	nv[0] = objv[0];

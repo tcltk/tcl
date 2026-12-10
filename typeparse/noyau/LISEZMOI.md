@@ -3121,3 +3121,11 @@ Dans le cœur :
 * `tclVar.c` : `set x {~}v` range le contenu ;
 * `tclCmdIL.c` : `lsearch` lit `{~}`, `{eq}`, `{==}` ; `tclIOCmd.c` : `{-nonewline}puts`.
 Rien à faire pour Windows ni MSVC. Test : `tests_tclsh/t173_enveloppe_mot.tcl`.
+
+Le modèle complet de l'enveloppe de mot (10 décembre) : `mot-complet.patch` (dans
+`ORDRE.txt`). Toutes les têtes simples d'un mot écrit font une enveloppe de mot ; rien
+n'expire plus, sauf l'étiquette `{/nom}`.
+* `tclParse.c` : `TclSubstTokens` passe par `TclAnnotateWord` (`tclAnnotObj.c`) ;
+* `tclVar.c` : `set x {zz}5` refuse une tête qu'il ne régit pas (« write {{}zz} for a
+  note ») ; inclut `tclAnnotInt.h`.
+Rien à faire pour Windows ni MSVC.

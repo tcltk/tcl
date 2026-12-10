@@ -47,15 +47,15 @@ t "union : lue du contenu"    {ar [type cast num110 0x1F]}
 t "list.num110"               {ar [type cast list.num110 {1 2.0 0x10}]}
 
 puts "== notes"
-t "une note"                  {ar {vitesse}[type cast double 5]}
+t "une note"                  {ar {{}vitesse}[type cast double 5]}
 t "un ensemble trié"          {type canonic [note add zeta [note set alpha [type cast double 5]]]}
-t "seulement notée"           {ar {vitesse}5}
-t "-type -notes"              {type canonic -type -notes {vitesse}[type cast double 5]}
+t "seulement notée"           {ar {{}vitesse}5}
+t "-type -notes"              {type canonic -type -notes {{}vitesse}[type cast double 5]}
 t "-type -notes sans note"    {type canonic -type -notes [type cast pt110 {1 2}]}
-t "-notes (v18k)"             {type canonic -notes {vitesse}[type cast double 5]}
+t "-notes (v18k)"             {type canonic -notes {{}vitesse}[type cast double 5]}
 t "-notes sans note (v18k)"   {type canonic -notes [type cast pt110 {1 2}]}
 t "note citée"                {set c [type canonic [type parse {{{ }"a,b"}x}]]; list $c [note get [type parse $c]]}
-t "élément noté normalisé"    {type canonic [type cast list.double [list {vitesse}5 6]]}
+t "élément noté normalisé"    {type canonic [type cast list.double [list {{}vitesse}5 6]]}
 
 puts "== refus"
 t "valeur nue"                {type canonic 5}

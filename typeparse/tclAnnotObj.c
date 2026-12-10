@@ -176,23 +176,30 @@ static Tcl_ObjTypeInOperatorProc AnnotEnvIn;
 #define ANNOT_ENV_LIST_PROCS TCL_OBJTYPE_V0
 #endif
 
-const Tcl_ObjType tclAnnotatedObjType = {
-    "annotated", FreeAnnotated, DupAnnotated, UpdateStringOfAnnotated,
-    SetAnnotatedFromAny, ANNOT_ENV_LIST_PROCS
+/*
+ * Nos trois enveloppes, dans un seul tableau : TCL_ANNOT_P est un test
+ * d'intervalle (une soustraction, une comparaison) au lieu de trois.
+ *   [0] "annotated" : Annot(V), l'annotation
+ *   [1] "typed"     : Typé(V), le type (même disposition, mêmes procédures)
+ *   [2] "word"      : l'enveloppe de MOT (TIP 1 § 3.8, plus bas)
+ * Une valeur typée ET annotée est Annot(Typé(V)), l'annotation dehors (ses
+ * notes dans l'état {NULL, N}).
+ */
+static void FreeWord(Tcl_Obj *o);
+static void DupWord(Tcl_Obj *src, Tcl_Obj *dup);
+static void UpdateStringOfWord(Tcl_Obj *o);
+
+const Tcl_ObjType tclEnvelopeObjTypes[3] = {
+    {"annotated", FreeAnnotated, DupAnnotated, UpdateStringOfAnnotated,
+	SetAnnotatedFromAny, ANNOT_ENV_LIST_PROCS},
+    {"typed", FreeAnnotated, DupAnnotated, UpdateStringOfAnnotated,
+	SetAnnotatedFromAny, ANNOT_LIST_PROCS},
+    {"word", FreeWord, DupWord, UpdateStringOfWord, NULL,
+	ANNOT_LIST_PROCS}	/* transparente : même disposition qu'une
+				 * annotation brute, lue par sa vue */
 };
 
 const Tcl_ObjType *const TclAnnotatedObjTypePtr = &tclAnnotatedObjType;
-
-/*
- * L'enveloppe de type, Typé(V) : une valeur typée sans annotation. Même
- * disposition que l'enveloppe d'annotation (ptr1 = V, ptr2 = typeref), mêmes
- * procédures ; une valeur typée ET annotée est Annot(Typé(V)), l'annotation
- * dehors (ses notes dans l'état {NULL, N}).
- */
-const Tcl_ObjType tclTypedObjType = {
-    "typed", FreeAnnotated, DupAnnotated, UpdateStringOfAnnotated,
-    SetAnnotatedFromAny, ANNOT_LIST_PROCS
-};
 
 const Tcl_ObjType *const TclTypedObjTypePtr = &tclTypedObjType;
 
@@ -625,7 +632,7 @@ TclAnnotNormalize(Tcl_Interp *interp, Tcl_Obj *objPtr)
     const char *text;
     int pending;
 
-    if (ir == NULL) {
+    if (ir == NULL || interp == NULL) {
 	return objPtr;
     }
     TclAnnotViewTN(ir, &t, &n);
@@ -2002,12 +2009,9 @@ AnnotateCore(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
 	    *resultPtr = AnnotAddNote(value, typeText);
 	    return TCL_OK;
 	}
-	/* {-v}, {~} : une préposition : l'enveloppe de MOT (§ 3.8) */
-	{
-	    Tcl_Obj *w = TclAnnotMakeWord(interp, typeText, vcontent);
-
-	    *resultPtr = w ? w : TclNewRawAnnotation(typeText, vcontent);
-	}
+	/* {-v} : locale (les appelants internes ; un mot écrit passe par
+	 * TclAnnotateWord, l'enveloppe de mot) */
+	*resultPtr = TclNewRawAnnotation(typeText, vcontent);
 	return TCL_OK;
     }
     /*
@@ -3960,13 +3964,11 @@ AnnotateObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_WrongNumArgs(interp, 1, objv, "type value");
 	return TCL_ERROR;
     }
-    if (TclAnnotateValue(interp, objv[1], objv[2], &res) != TCL_OK) {
+    if (TclAnnotateWord(interp, objv[1], objv[2], 0, &res) != TCL_OK) {
 	return TCL_ERROR;
     }
     if (TCL_WORD_P(res)) {
 	TclFreshWord = res;		/* passe le retour d'appel une fois */
-    } else {
-	TclAnnotRegisterFresh(interp, res);
     }
     Tcl_SetObjResult(interp, res);
     return TCL_OK;
@@ -4046,23 +4048,11 @@ AnnotRawObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_WrongNumArgs(interp, 1, objv, "type value");
 	return TCL_ERROR;
     }
-    {
-	Tcl_Obj *tt = TclAnnotSubstText(interp, objv[1]);	/* v18j */
-
-	if (tt == NULL) {
-	    return TCL_ERROR;
-	}
-	Tcl_IncrRefCount(tt);
-	res = TclAnnotMakeWord(interp, tt, objv[2]);
-	if (res != NULL) {
-	    TclFreshWord = res;
-	} else {
-	    res = TclNewRawAnnotation(tt, objv[2]);
-	}
-	Tcl_DecrRefCount(tt);
+    if (TclAnnotateWord(interp, objv[1], objv[2], 1, &res) != TCL_OK) {
+	return TCL_ERROR;			/* v18j : TclAnnotSubstText */
     }
-    if (!TCL_WORD_P(res)) {
-	TclAnnotRegisterFresh(interp, res);
+    if (TCL_WORD_P(res)) {
+	TclFreshWord = res;
     }
     Tcl_SetObjResult(interp, res);
     return TCL_OK;
@@ -4705,8 +4695,33 @@ UpdateStringOfWord(Tcl_Obj *o)
     Tcl_InitStringRep(o, b, l);
 }
 
-const Tcl_ObjType tclWordObjType = {
-    "word", FreeWord, DupWord, UpdateStringOfWord, NULL, TCL_OBJTYPE_V0
+
+/*
+ * La tête d'un mot SUBSTITUÉ ({m}$t) garde, en représentation interne, la
+ * pile que l'annotation aurait faite (TclAnnotateValue : la tête en attente
+ * au-dessus des types et notes de la valeur). Les lecteurs (vue
+ * d'annotation) lisent cette pile ; le pronom rend la valeur d'origine.
+ */
+static void
+FreeWordHead(Tcl_Obj *o)
+{
+    Tcl_DecrRefCount((Tcl_Obj *) o->internalRep.twoPtrValue.ptr1);
+    o->typePtr = NULL;
+}
+
+static void
+DupWordHead(Tcl_Obj *src, Tcl_Obj *dup)
+{
+    Tcl_Obj *pile = (Tcl_Obj *) src->internalRep.twoPtrValue.ptr1;
+
+    Tcl_IncrRefCount(pile);
+    dup->internalRep.twoPtrValue.ptr1 = pile;
+    dup->internalRep.twoPtrValue.ptr2 = NULL;
+    dup->typePtr = src->typePtr;
+}
+
+const Tcl_ObjType tclWordHeadObjType = {
+    "wordhead", FreeWordHead, DupWordHead, NULL, NULL, TCL_OBJTYPE_V0
 };
 
 Tcl_Obj *
@@ -4737,8 +4752,16 @@ TclNewWordEnvelope(Tcl_Obj *head, Tcl_Obj *content, int fresh)
  * {what?}), NULL sinon (type, note, étiquette {/nom}, sections : le
  * mécanisme des annotations, inchangé).
  */
+/*
+ * La tête d'un mot écrit, {X}valeur, va dans une enveloppe de mot (TIP 1
+ * § 3.8 ; 10 décembre : toutes les têtes, préposition, type en attente ou
+ * nom inconnu : seul le verbe dit ce qu'elle est). Restent hors du mot :
+ * les sections ({X{}}, {X{ }n}, {{}n} : type explicite et notes, des
+ * données), l'étiquette {/nom}, les formes anciennes {T@n}, la marque vide
+ * {}, et un texte à accolades ({{*}list.int} : un type composé).
+ */
 static int
-IsPreposition(Tcl_Interp *interp, Tcl_Obj *text)
+IsWordHead(Tcl_Interp *interp, Tcl_Obj *text)
 {
     Tcl_Size len, hl;
     const char *t = Tcl_GetStringFromObj(text, &len);
@@ -4746,16 +4769,15 @@ IsPreposition(Tcl_Interp *interp, Tcl_Obj *text)
     int sec;
 
     if (interp == NULL || len == 0 || TclLabelIs(t, len)
-	    || TclAnnotLegacyAt(t, len) >= 0
-	    || strpbrk(t, "{}[]$\"\\ \t\n\r()") != NULL) {
-	return 0;			/* {{*}list.int} : un type, pas un mot */
+	    || TclAnnotLegacyAt(t, len) >= 0 || t[0] == '@'
+	    || t[len - 1] == ':'
+	    || strpbrk(t, "{}[]$\"\\ \t\n\r") != NULL) {
+	return 0;			/* {@instrument} : une note ; {x:} : la
+					 * forme ancienne d'étiquette */
     }
     sec = TclAnnotSections(NULL, t, len, &hl, &sn);
     TclDiscard(sn);
-    if (sec != 0) {
-	return 0;
-    }
-    return TclAnnotClassify(interp, text, NULL, NULL, NULL) == ANN_LOCAL;
+    return sec == 0;
 }
 
 /* La commande analysée a-t-elle un mot portant une préposition écrite ?
@@ -4776,7 +4798,7 @@ TclHasPrepositionWord(Tcl_Interp *interp, Tcl_Parse *parsePtr)
 	    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
 
 	    Tcl_IncrRefCount(text);
-	    found = IsPreposition(interp, text);
+	    found = IsWordHead(interp, text);
 	    Tcl_DecrRefCount(text);
 	    Tcl_RestoreInterpState(interp, st);
 	}
@@ -4788,10 +4810,70 @@ TclHasPrepositionWord(Tcl_Interp *interp, Tcl_Parse *parsePtr)
 Tcl_Obj *
 TclAnnotMakeWord(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *value)
 {
-    if (!IsPreposition(interp, text)) {
+    if (!IsWordHead(interp, text)) {
 	return NULL;
     }
     return TclNewWordEnvelope(text, value, 0);
+}
+
+/*
+ * Un mot écrit {X}valeur (::tcl::annotate, ::tcl::annotraw, TclSubstTokens) :
+ * une enveloppe de mot si X est une tête simple ; sinon le chemin des
+ * annotations (sections, étiquette, marque vide), inscrit comme frais.
+ * literal : le suffixe est un littéral (le texte brut est gardé).
+ */
+int
+TclAnnotateWord(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *value,
+	int literal, Tcl_Obj **resultPtr)
+{
+    Tcl_Obj *tt = TclAnnotSubstText(interp, text), *pile, *head;
+    Tcl_Size hl;
+    const char *hs;
+    int rc;
+
+    if (tt == NULL) {
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(tt);
+    if (!IsWordHead(interp, tt)) {
+	/* sections (notes, type explicite), marque vide, formes anciennes :
+	 * des données, posées tout de suite ; rien n'expire */
+	Tcl_Size tl;
+	const char *ts = Tcl_GetStringFromObj(tt, &tl);
+	int label = TclLabelIs(ts, tl);
+
+	if (literal) {
+	    *resultPtr = TclNewRawAnnotation(tt, value);
+	    rc = TCL_OK;
+	} else {
+	    rc = TclAnnotateValue(interp, text, value, resultPtr);
+	}
+	Tcl_DecrRefCount(tt);
+	if (rc == TCL_OK && label) {
+	    /* l'étiquette {/nom} : lue par le constructeur, elle expire encore
+	     * (à faire : une tête de mot, lue à travers les listes) */
+	    TclAnnotRegisterFresh(interp, *resultPtr);
+	}
+	return rc;
+    }
+    /* une tête : l'enveloppe de mot ; sa tête garde la pile que les
+     * lecteurs liront (le texte brut d'un littéral, ou la tête en attente
+     * au-dessus des types et notes d'une valeur substituée) */
+    if (literal) {
+	pile = TclNewRawAnnotation(tt, value);
+    } else if (TclAnnotateValue(interp, text, value, &pile) != TCL_OK) {
+	Tcl_DecrRefCount(tt);
+	return TCL_ERROR;
+    }
+    hs = Tcl_GetStringFromObj(tt, &hl);
+    head = Tcl_NewStringObj(hs, hl);
+    Tcl_IncrRefCount(pile);
+    head->internalRep.twoPtrValue.ptr1 = pile;
+    head->internalRep.twoPtrValue.ptr2 = NULL;
+    head->typePtr = &tclWordHeadObjType;
+    Tcl_DecrRefCount(tt);
+    *resultPtr = TclNewWordEnvelope(head, value, 0);
+    return TCL_OK;
 }
 
 
@@ -4997,6 +5079,33 @@ InList(Tcl_Obj *list, const char *h)
     return 0;
 }
 
+/* Les définisseurs créés après l'interpréteur (TclOO) : reconnus par leur
+ * nom, sur le seul chemin d'erreur. */
+static int
+IsLateDefiner(Tcl_Interp *interp, Command *cmdPtr)
+{
+    static const char *const names[] = {
+	"::oo::define::method", "::oo::objdefine::method",
+	"::oo::define::constructor", "::oo::define::forward",
+	"::oo::objdefine::forward",
+	"::testannotation",	/* la commande de test de l'API C (tclTest.c),
+				 * qui lit ses options par
+				 * Tcl_GetAnnotationFromObj */
+	NULL
+    };
+    Tcl_Obj *fn;
+    const char *const *n;
+    int found = 0;
+
+    TclNewObj(fn);
+    Tcl_GetCommandFullName(interp, (Tcl_Command) cmdPtr, fn);
+    for (n = names; *n != NULL && !found; n++) {
+	found = (strcmp(Tcl_GetString(fn), *n) == 0);
+    }
+    Tcl_DecrRefCount(fn);
+    return found;
+}
+
 /*
  * Avant l'appel (EvalObjvCore) : chaque enveloppe de mot d'objv doit être
  * régie par le verbe — un adverbe sur objv[0], une préposition ailleurs.
@@ -5038,6 +5147,11 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 	    }
 	}
 	if (r != NULL && (r->any || InList(i == 0 ? r->advs : r->preps, h))) {
+	    continue;
+	} else if (r == NULL && i > 0 && TclIsProc(cmdPtr) != NULL
+		&& TclIsProc(cmdPtr)->typedSig != NULL) {
+	    continue;			/* procédure typée : sa signature lit */
+	} else if (r == NULL && i > 0 && IsLateDefiner(interp, cmdPtr)) {
 	    continue;
 	} else {
 	    Tcl_Obj *verb = TCL_WORD_P(objv[0]) ? TCL_WORD_CONTENT(objv[0])
@@ -5154,7 +5268,11 @@ AnnotWordInit(Tcl_Interp *interp)
     static const char *const putsAdvs[] = {"-nonewline", NULL};
     static const char *const holders[] = {
 	"set", "list", "lappend", "linsert", "lreplace", "lset", "type",
-	"annot", "annotate", "annotated", "note", NULL
+	"annot", "annotate", "annotated", "note",
+	/* les définisseurs lisent les types écrits sur les noms */
+	"proc", "apply", "foreach", "lmap", "return", "::oo::define::method",
+	"::oo::objdefine::method",
+	"::oo::define::constructor", NULL
     };
     const char *const *n;
 

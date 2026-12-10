@@ -1,7 +1,7 @@
 top: 0 abc
 question: 0 abc
 typed: 0 5
-nominal: 0 abc
+nominal: 1 unknown annotation {mm} on a value stored without a type: write {{}mm} for a note
 inproc: 0 abc
 evalstr: 0 abc
 heritee: abc 3

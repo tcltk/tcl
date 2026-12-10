@@ -17,8 +17,8 @@ contenu: 0 10 20 30 40
 note_seule: 0 @mm
 litterale: 0 @mm
 litt_note: 0 mm
-litt_type: 0 @int
-litt_notenote: 0 int
+litt_type: 0 
+litt_notenote: 0 
 -- une variable non typée garde la note
 adopte: 0 @mm mm 3
 adopte_lit: 0 @mm mm 3

@@ -241,24 +241,47 @@ annotations fraîches, `INST_ANNOT_MARK`/`EXPIRE`, l'expiration sur place, le pa
 notes entre fraîches et expirées. « Frais » devient le type « mot » ; « expiré » devient le
 type « notes », ou la disparition.
 
-**Prototype (10 décembre).** Fait pour les prépositions en ponctuation et les adverbes ;
-notes et types gardent la fraîcheur. `tclWordObjType` ; livraison par substitution dans le
-bytecode (chargements, retour d'appel, `lindex` compilé) et dans `TclSubstTokens` ; rection
-vérifiée dans `EvalObjvCore` ; pas de compilation en ligne avec une préposition ;
-`annot NOM`, `annot`, `annot admit CMD PRÉPOSITIONS ?ADVERBES?` (provisoire, pour les
-procédures) ; `lsearch {~}`/`{eq}`/`{==}`, `{-nonewline}puts` ; rection ouverte (`*`) pour
-`set`, `list`, `lappend`, `linsert`, `lreplace`, `lset`, `type`, `note`, `annotate`. Test t173.
-Coût mesuré (instructions, cachegrind) : +0,5 % à +1,3 % selon le banc (appels de procédure
-+1,26 %) — le test de substitution, le contrôle de l'appel, et `TclIsAnnotated` qui
-reconnaît une forme de plus. Limites :
+**Réalisation (10 décembre).** Toutes les têtes simples d'un mot écrit — préposition,
+type en attente, nom inconnu — font une enveloppe de mot (`tclWordObjType`) ; seul le verbe
+dit ce qu'est la tête. Restent des données, posées tout de suite : les sections (`{{}n}`,
+`{X{}}`, `{X{ }n}`), la marque vide `{}`, `{@instrument}`. La tête d'un mot garde en
+représentation interne la pile que l'ancien code faisait (le texte brut d'un littéral, ou
+la tête au-dessus des types et notes d'une valeur substituée) : les lecteurs (contrats de
+`set`, liaison des procédures typées, `type`, `apply`, constructeurs) la lisent sans
+changement ; le pronom rend la valeur d'origine.
 
-* `{eq}` (des lettres) reste une note : `lsearch` la lit par une passerelle, la règle stricte
-  ne la voit pas, et elle suit la valeur dans une procédure ;
+* Livraison par substitution : chargements du bytecode, retour d'appel, `lindex` compilé,
+  `TclSubstTokens`.
+* Rection, vérifiée dans `EvalObjvCore` (seulement s'il existe des enveloppes de mot) :
+  tout admis pour `set` (qui range ou applique son contrat ; `set x {zz}5` : « write {{}zz}
+  for a note »), les gardiens de mots (`list`, `lappend`, `linsert`, `lreplace`, `lset`),
+  les définisseurs (`proc`, `apply`, `method`, `constructor`, `forward`), `foreach`, `lmap`,
+  `return`, `type`, `note`, `annotate`, `annot`, et les procédures typées (leur signature
+  lit) ; `lsearch` : `~ eq ==` ; `puts` : l'adverbe `-nonewline` ; tout le reste : aucune.
+  `annot admit CMD PRÉPOSITIONS ?ADVERBES?` (provisoire) ouvre la rection d'une procédure.
+* Pas de compilation en ligne avec un mot à tête (sauf `set`).
+* Plus d'expiration pour les têtes ni pour les notes : rien n'est inscrit comme frais.
+  **Reste** : l'étiquette `{/nom}`, lue par les constructeurs à travers les listes
+  (`set {list.forme}S {/cote}2.0`, éléments `{/i}5`), suit encore l'ancien chemin et
+  expire ; `INST_ANNOT_MARK`/`EXPIRE` ne servent plus qu'à elle.
+* Les trois enveloppes (annotation, type, mot) sont contiguës : `TCL_ANNOT_P` et
+  `TclIsAnnotated` sont un test d'intervalle.
+* Coût mesuré (instructions, cachegrind, démarrage retiré) : −0,6 % à +0,4 % selon le banc
+  (appels de procédure +0,39 %) — le test d'intervalle compense le test de substitution
+  et le contrôle de l'appel.
+* Tests : t173 ; t45, t46, t47, t48, t49, t55, t73, t83, t92, t93, t108, t110, t143, t146
+  adaptés (une note s'écrit `{{}n}`, une vue de type `type cast`, ou la nouvelle erreur
+  enregistrée là où le test porte sur la propagation).
+
+Limites :
+
 * le mot `"…"mot` (§ 3.7) n'existe pas encore : relayer par `[::tcl::annotate …]` ;
 * les autres instructions compilées qui rendent un élément (`dict get`, `lrange`…) ne
   défont pas encore l'enveloppe ;
-* une enveloppe de mot convertie en liste ou en nombre perd sa tête (pas de procédures V3) ;
-* les ensembles ne transmettent pas encore l'adverbe au verbe final.
+* les ensembles ne transmettent pas encore l'adverbe au verbe final ;
+* l'API publique prototype (`tclAnnot.h`) a déjà `Tcl_GetAnnotationFromObj` (la racine
+  unique de la forêt, `Tcl_GetIndexFromObj`) : à fusionner avec `TclGetAnnotationFromObj`
+  et la rection ; la commande de test `testannotation` est admise par son nom.
 
 **Questions ouvertes.**
 

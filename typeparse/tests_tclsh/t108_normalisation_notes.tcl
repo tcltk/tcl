@@ -1,5 +1,10 @@
 # t108 (v17a) : normalisation des nombres à la construction, et notes
 #   gardées par les constructeurs de listes et de dicts.
+# 10 décembre (TIP 1 § 3.8, règle stricte) : une tête {X} est adressée au verbe
+# qui reçoit le mot ; un verbe qui ne la régit pas (concat, string, lindex,
+# dict, une procédure non typée...) la refuse avant l'appel, et une
+# substitution ne la porte pas. Les sorties ci-dessous le montrent ; une
+# note s'écrit {{}X}, un type explicite {X{}}.
 proc t {nom script} {
     if {[catch {uplevel 1 $script} r]} {set r "ERREUR $r"}
     puts [format "%-34s %s" $nom $r]

@@ -1,0 +1,81 @@
+diff -ruN a/generic/tclParse.c b/generic/tclParse.c
+--- a/generic/tclParse.c	2026-12-10 16:06:59.147898691 +0100
++++ b/generic/tclParse.c	2026-12-10 16:06:59.149275860 +0100
+@@ -2553,33 +2553,9 @@
+ 	code = TclSubstTokens(interp, tokenPtr + 1, count - 1, tokensLeftPtr,
+ 		line, clNextOuter, outerScript);
+ 	if (code == TCL_OK) {
+-	    if (TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1)) {
+-		/* v18j : =$nom, =[script] dans les valeurs de notes */
+-		Tcl_Obj *val = Tcl_GetObjResult(interp);
+-		Tcl_Obj *tt;
+-
+-		Tcl_IncrRefCount(val);
+-		tt = TclAnnotSubstText(interp, typeText);
+-		if (tt == NULL) {
+-		    Tcl_DecrRefCount(val);
+-		    code = TCL_ERROR;
+-		} else {
+-		    Tcl_IncrRefCount(tt);
+-		    annotated = TclAnnotMakeWord(interp, tt, val);	/* {~}x */
+-		    if (annotated == NULL) {
+-			annotated = TclNewRawAnnotation(tt, val); /* {int}5 */
+-		    }
+-		    Tcl_DecrRefCount(tt);
+-		    Tcl_DecrRefCount(val);
+-		}
+-	    } else {
+-		code = TclAnnotateValue(interp, typeText,
+-			Tcl_GetObjResult(interp), &annotated);
+-	    }
++	    code = TclAnnotateWord(interp, typeText, Tcl_GetObjResult(interp),
++		    TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1), &annotated);
+ 	    if (code == TCL_OK) {
+-		if (!TCL_WORD_P(annotated)) {
+-		    TclAnnotRegisterFresh(interp, annotated);	/* v16m */
+-		}
+ 		Tcl_SetObjResult(interp, annotated);
+ 	    }
+ 	}
+diff -ruN a/generic/tclVar.c b/generic/tclVar.c
+--- a/generic/tclVar.c	2026-12-10 16:06:59.150813803 +0100
++++ b/generic/tclVar.c	2026-12-10 16:06:59.152293495 +0100
+@@ -19,6 +19,7 @@
+ 
+ #include "tclInt.h"
+ #include "tclTypes.h"
++#include "tclAnnotInt.h"
+ #include "tclOOInt.h"
+ 
+ /*
+@@ -1554,8 +1555,28 @@
+ {
+     Tcl_Obj *varValueObj;
+ 
+-    if (objc == 3 && TCL_WORD_P(objv[2])) {
+-	/* set x {~}v : ranger, c'est prendre le contenu (TIP 1 § 3.8) */
++    if (objc == 3 && TCL_WORD_P(objv[2]) && !TclIsAnnotated(objv[1])) {
++	int cls = TclAnnotClassify(interp, TCL_WORD_HEAD(objv[2]), NULL, NULL,
++		NULL);
++
++	if (cls != ANN_LOCAL && cls != ANN_TYPE && cls != ANN_VARIANT) {
++	    /* set x {zz}5 : une tête que set ne régit pas (règle stricte,
++	     * TIP 1 § 3.6) ; une note s'écrit {{}zz}5 */
++	    const char *h = Tcl_GetString(TCL_WORD_HEAD(objv[2]));
++
++	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++		    "unknown annotation {%s} on a value stored without a type:"
++		    " write {{}%s} for a note", h, h));
++	    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION", h,
++		    (char *) NULL);
++	    return TCL_ERROR;
++	}
++    }
++    if (objc == 3 && TCL_WORD_P(objv[2])
++	    && TclAnnotClassify(interp, TCL_WORD_HEAD(objv[2]), NULL, NULL,
++		    NULL) == ANN_LOCAL) {
++	/* set x {~}v : ranger, c'est prendre le contenu (TIP 1 § 3.8) ; un type
++	 * en attente ({int}5) suit le chemin du contrat (TclSetAnnotatedCmd) */
+ 	Tcl_Obj *nv[3];
+ 
+ 	nv[0] = objv[0];

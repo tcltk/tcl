@@ -2553,33 +2553,9 @@ TclSubstTokens(
 	code = TclSubstTokens(interp, tokenPtr + 1, count - 1, tokensLeftPtr,
 		line, clNextOuter, outerScript);
 	if (code == TCL_OK) {
-	    if (TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1)) {
-		/* v18j : =$nom, =[script] dans les valeurs de notes */
-		Tcl_Obj *val = Tcl_GetObjResult(interp);
-		Tcl_Obj *tt;
-
-		Tcl_IncrRefCount(val);
-		tt = TclAnnotSubstText(interp, typeText);
-		if (tt == NULL) {
-		    Tcl_DecrRefCount(val);
-		    code = TCL_ERROR;
-		} else {
-		    Tcl_IncrRefCount(tt);
-		    annotated = TclAnnotMakeWord(interp, tt, val);	/* {~}x */
-		    if (annotated == NULL) {
-			annotated = TclNewRawAnnotation(tt, val); /* {int}5 */
-		    }
-		    Tcl_DecrRefCount(tt);
-		    Tcl_DecrRefCount(val);
-		}
-	    } else {
-		code = TclAnnotateValue(interp, typeText,
-			Tcl_GetObjResult(interp), &annotated);
-	    }
+	    code = TclAnnotateWord(interp, typeText, Tcl_GetObjResult(interp),
+		    TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1), &annotated);
 	    if (code == TCL_OK) {
-		if (!TCL_WORD_P(annotated)) {
-		    TclAnnotRegisterFresh(interp, annotated);	/* v16m */
-		}
 		Tcl_SetObjResult(interp, annotated);
 	    }
 	}

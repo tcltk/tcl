@@ -12,17 +12,17 @@ N8    ok: Shape/circle
 V1    ok: 
 V2    ok: mm
 V3    ERREUR: expected floating-point number but got "abc"
-V4    ok: @zz
+V4    ERREUR: unknown annotation {zz} on a value stored without a type: write {{}zz} for a note
 V5    ok: {} 5
 V6    ok: {} abc
-V7    ok: mm@hello
-V8    ok: @circle
-V9    ok: @mm9 @mm9,stop px@mm9,stop
-V10   ok: @mm10
-V11   ok: @dist11,mm11
-V11b  ok: @mm,px,stop
-V12   ok: @px,qq
-V12b  ok: 100
+V7    ERREUR: unknown annotation {hello} on a value stored without a type: write {{}hello} for a note
+V8    ERREUR: unknown annotation {circle} on a value stored without a type: write {{}circle} for a note
+V9    ERREUR: unknown annotation {mm9} on a value stored without a type: write {{}mm9} for a note
+V10   ok: 
+V11   ERREUR: unknown annotation "mm11": "id" accepts none
+V11b  ERREUR: unknown annotation "mm": "id" accepts none
+V12   ERREUR: unknown annotation "qq": "id" accepts none
+V12b  ERREUR: unknown annotation "px": "id" accepts none
 V13   ERREUR: type mismatch: the value is mm, the annotation says px (an annotation does not convert: use type cast px)
 -- côté valeur, variable typée : le contrat
 C1    ok: int@zzpx
@@ -35,7 +35,7 @@ C7    ERREUR: type mismatch: expected dist but got mm (use an explicit cast)
 C8    ERREUR: type mismatch: expected mm but got px (use an explicit cast)
 C9    ERREUR: type mismatch: expected mm but got double (use an explicit cast)
 C10   ok: mm
-C11   ok: mm@zz
+C11   ERREUR: unknown annotation {zz} on a value stored without a type: write {{}zz} for a note
 C12   ERREUR: type mismatch: expected mm but got px (use an explicit cast)
 C13   ok: Shape/circle
 C14   ERREUR: type mismatch: expected int(u,8) but got int (use an explicit cast)
@@ -46,15 +46,15 @@ K3    ERREUR: value "70000" does not fit in port
 K4    ERREUR: expected floating-point number but got "a b"
 K5    ERREUR: type mismatch: the value is px, the annotation says mm (an annotation does not convert: use type cast mm)
 -- hors constructeur
-H1    ok: {} px abc
+H1    ok: {} {} abc
 H2    ok: {} px
-H3    ok: {} mm {}
-H4    ok: @mm
-H4b   ok: @mm
-H5    ok: mm@zz
-H6    ok: @mm
+H3    ok: {} {} {}
+H4    ERREUR: unknown annotation "mm": "g" accepts none
+H4b   ERREUR: unknown annotation "mm": "g" accepts none
+H5    ok: mm
+H6    ERREUR: annotation {mm} on a value stored without a type is ambiguous: write {mm{}} for the type, {{}mm} for a note
 H7    ok: mm
-H8    ok: 6
+H8    ERREUR: unknown annotation {zz} on a value stored without a type: write {{}zz} for a note
 -- l'annotation vide {}
 E-nu  ok: nom= libre= typée=mm hors=
 E-mm@ ok: nom= libre= typée=mm hors=

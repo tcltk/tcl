@@ -64,8 +64,6 @@ TclAnnotSplitT(Tcl_Obj *p2, Tcl_Obj **tPtrPtr, Tcl_Obj **nPtrPtr)
  * représentation : elle restera la même quand la valeur sera faite de deux
  * enveloppes (annotation, type). NULL si la valeur n'est pas annotée.
  */
-MODULE_SCOPE const Tcl_ObjType tclAnnotatedObjType;
-MODULE_SCOPE const Tcl_ObjType tclTypedObjType;
 
 typedef struct TclAnnotView {
     Tcl_Obj *v, *t, *n;
@@ -82,8 +80,13 @@ TclAnnotGetView(Tcl_Obj *o, TclAnnotView *view)
     }
     if (o->typePtr != &tclAnnotatedObjType) {
 	if (o->typePtr == &tclWordObjType) {
-	    /* l'enveloppe de mot (TIP 1 § 3.8) : vue comme une annotation
-	     * brute, la tête en T (les lecteurs des options de type) */
+	    /* l'enveloppe de mot (TIP 1 § 3.8) : un mot substitué lit la pile
+	     * gardée par sa tête ; un mot littéral se voit comme une annotation
+	     * brute, la tête en T */
+	    if (TCL_WORD_HEAD(o)->typePtr == &tclWordHeadObjType) {
+		return TclAnnotGetView((Tcl_Obj *)
+			TCL_WORD_HEAD(o)->internalRep.twoPtrValue.ptr1, view);
+	    }
 	    view->v = TCL_WORD_CONTENT(o);
 	    view->t = TCL_WORD_HEAD(o);
 	    view->n = NULL;
@@ -146,8 +149,7 @@ typedef struct RefData {
 #define TclIsCompactElem(v) ((v) != NULL && (v)->typePtr == &tclCompactElemType)
 
 /* Une valeur annotée : une enveloppe d'annotation ou de type (Typé(V)). */
-#define TclIsAnnotated(o) ((o)->typePtr == &tclAnnotatedObjType \
-	|| (o)->typePtr == &tclTypedObjType || (o)->typePtr == &tclWordObjType)
+#define TclIsAnnotated(o) TCL_ANNOT_P(o)	/* les trois enveloppes */
 				/* l'enveloppe de mot : même disposition qu'une
 				 * annotation brute (TIP 1 § 3.8) */
 
@@ -202,7 +204,6 @@ MODULE_SCOPE RefData *
 TclAnnotRefData(Tcl_Interp *interp);
 MODULE_SCOPE Tcl_Obj *
 TclAnnotTypeRefObj(Tcl_Interp *interp, TclType *tp, int variant);
-MODULE_SCOPE const Tcl_ObjType tclAnnotatedObjType;
 MODULE_SCOPE const Tcl_ObjType tclCompactListType;
 MODULE_SCOPE const Tcl_ObjType tclObjViewType;
 MODULE_SCOPE const Tcl_ObjType tclCompactViewType;

@@ -13,7 +13,7 @@ lappend sous contrat               1.0 20.0
 double : division réelle           2.5
 égalité de texte                   1
 == notes gardées
-list (commande)                    {{} int} {{} this}
+list (commande)                    ERREUR annotation {int} on a value stored without a type is ambiguous: write {int{}} for the type, {{}int} for a note
 {list}                             {{} {}} {{} this}
 list.double, lindex                {double vitesse} {double {}}
 dict.int, chemin                   {int poids} {int {}}

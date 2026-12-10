@@ -6,6 +6,11 @@
 # 2. Les étiquettes de champ et de variante s'écrivent {/nom} (annotation
 #    locale) ; {nom} est toujours un type ou une note. Le contexte du
 #    constructeur ne passe plus avant les types globaux.
+# 10 décembre (TIP 1 § 3.8, règle stricte) : une tête {X} est adressée au verbe
+# qui reçoit le mot ; un verbe qui ne la régit pas (concat, string, lindex,
+# dict, une procédure non typée...) la refuse avant l'appel, et une
+# substitution ne la porte pas. Les sorties ci-dessous le montrent ; une
+# note s'écrit {{}X}, un type explicite {X{}}.
 proc t {label script} {
     if {[catch {uplevel #0 $script} r]} { puts "$label: ERREUR $r" } else { puts "$label: $r" }
 }

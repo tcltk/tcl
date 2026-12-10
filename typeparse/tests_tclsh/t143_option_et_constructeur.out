@@ -14,12 +14,12 @@ retour typé, même règle            ERREUR return value {m}: type mismatch: th
 type {T} : donner un type          mm {}
 type {T} ne convertit pas          ERREUR type mismatch: the value is mm, the annotation says m (an annotation does not convert: use type cast m)
 == list garde l'annotation (une note)
-list {mm}1500                      {} mm
-list {zz}5                         {} zz
-list {m}$t : ni cast, ni erreur    mm m
+list {mm}1500                      {} {}
+list {zz}5                         {} {}
+list {m}$t : ni cast, ni erreur    mm {}
 == un paramètre non typé : une option, lue comme note
-un type connu                      {} mm
-un nom inconnu                     {} zz
+un type connu                      ERREUR unknown annotation "mm": "lit" accepts none
+un nom inconnu                     ERREUR unknown annotation "zz": "lit" accepts none
 une étiquette                      {} /cote
 rangée dans une variable locale    /cote
 relais : annotated                 cote
@@ -52,8 +52,8 @@ variable libre, valeur typée       {} mm
 variable inconnue                  ERREUR can't read "nulle": no such variable
 == vues {list} {dict} : options de foreach, lassign...
 foreach {list}$p                   1.0 2.0
-lassign {list}$p                   1.0 2.0
-dict for {dict}$p                  x y
+lassign {list}$p                   ERREUR unknown annotation "list": "lassign" accepts none
+dict for {dict}$p                  ERREUR unknown annotation "dict": "dict" accepts none
 set y {list}$p : refus             ERREUR type mismatch: the value is pt, the annotation says list (an annotation does not convert: use type cast list)
 type cast list $p                  list
 == notes lues dans un texte : des données

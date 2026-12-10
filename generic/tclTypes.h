@@ -319,6 +319,11 @@ void	TclAnnotInit(Tcl_Interp *interp);
  *       shimmering. À utiliser dans une fonction qui renvoie un int TCL_*.
  *   TCL_ANNOT_CONTENT : la vue chaîne est toujours permise ; on prend V.
  */
+/* Les trois enveloppes, contiguës (tclAnnotObj.c) */
+MODULE_SCOPE const Tcl_ObjType tclEnvelopeObjTypes[3];
+#define tclAnnotatedObjType	(tclEnvelopeObjTypes[0])
+#define tclTypedObjType		(tclEnvelopeObjTypes[1])
+#define tclWordObjType		(tclEnvelopeObjTypes[2])
 extern const Tcl_ObjType *const TclAnnotatedObjTypePtr;
 extern const Tcl_ObjType *const TclTypedObjTypePtr;
 /* Une enveloppe : d'annotation, ou de type (Typé(V)). */
@@ -331,7 +336,7 @@ extern const Tcl_ObjType *const TclTypedObjTypePtr;
  * une substitution livre le contenu (TCL_WORD_PRONOUN), seule la syntaxe
  * livre l'enveloppe (le préfixe, {*}, l'évaluation d'une liste).
  */
-MODULE_SCOPE const Tcl_ObjType tclWordObjType;
+MODULE_SCOPE const Tcl_ObjType tclWordHeadObjType;
 MODULE_SCOPE size_t TclWordLive;	/* enveloppes de mot vivantes */
 #define TCL_WORD_P(o)		((o)->typePtr == &tclWordObjType)
 #define TCL_WORD_CONTENT(o)	((Tcl_Obj *) (o)->internalRep.twoPtrValue.ptr1)
@@ -348,6 +353,8 @@ MODULE_SCOPE __thread Tcl_Obj *TclFreshWord;
 #define TCL_WORD_PRONOUN(o) \
     do { if (__builtin_expect(TCL_WORD_P(o), 0)) { (o) = TCL_WORD_CONTENT(o); } } while (0)
 MODULE_SCOPE Tcl_Obj *	TclNewWordEnvelope(Tcl_Obj *head, Tcl_Obj *content, int fresh);
+MODULE_SCOPE int	TclAnnotateWord(Tcl_Interp *interp, Tcl_Obj *text,
+			    Tcl_Obj *value, int literal, Tcl_Obj **resultPtr);
 MODULE_SCOPE Tcl_Obj *	TclAnnotMakeWord(Tcl_Interp *interp, Tcl_Obj *text,
 			    Tcl_Obj *value);
 MODULE_SCOPE int	TclHasPrepositionWord(Tcl_Interp *interp,
@@ -362,8 +369,9 @@ MODULE_SCOPE int	TclSetCommandAnnotations(Tcl_Interp *interp,
 			    Tcl_Command cmd, const char *const *prepositions,
 			    const char *const *adverbs, int any);
 
-#define TCL_ANNOT_P(o)	((o)->typePtr == TclAnnotatedObjTypePtr \
-	|| (o)->typePtr == TclTypedObjTypePtr)
+#define TCL_ANNOT_P(o) \
+	((uintptr_t) (o)->typePtr - (uintptr_t) tclEnvelopeObjTypes \
+	    < sizeof(tclEnvelopeObjTypes))	/* nos trois enveloppes */
 /*
  * L'enveloppe "annotated" : (V, S). V est le contenu ; S est l'état, soit T
  * seul (texte brut ou typeref), soit un objet {T, N} (annotState, notes N).

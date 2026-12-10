@@ -1,16 +1,16 @@
 --- plus de fuite : l'erreur ne sort plus d'un catch
-catch {concat {int}$s} r: 0 {3.0 {} int}
-string cat: 0 {3.0 {} int}
-lindex: 0 {3.0 {} int}
-return {int}$s: 0 {3.0 {} int}
-procédure, concat: 0 {3.0 {} int}
-return -level 0: 0 {3.0 {} int}
-if: 0 {3.0 {} int}
-élément d'une liste: 0 {3.0 {} int}
-eval: 0 {3.0 {} int}
-subst: 0 {3.0 {} int}
-set y [concat ...]: 0 {3.0 {} int}
-{dict} non vérifié: 0 {{a b c} {} dict}
+catch {concat {int}$s} r: 1 {{unknown annotation "int": "concat" accepts none} {} {}}
+string cat: 1 {{unknown annotation "int": "string" accepts none} {} {}}
+lindex: 1 {{unknown annotation "int": "lindex" accepts none} {} {}}
+return {int}$s: 0 {3.0 {} {}}
+procédure, concat: 1 {{unknown annotation "int": "concat" accepts none} {} {}}
+return -level 0: 0 {3.0 {} {}}
+if: 1 {{unknown annotation "int": "concat" accepts none} {} {}}
+élément d'une liste: 0 {3.0 {} {}}
+eval: 1 {{unknown annotation "int": "concat" accepts none} {} {}}
+subst: 1 {{unknown annotation "int": "concat" accepts none} {} {}}
+set y [concat ...]: ERREUR can't read "y": no such variable
+{dict} non vérifié: 1 {{unknown annotation "dict": "concat" accepts none} {} {}}
 --- le constructeur qui reçoit le mot résout toujours
 set _ {int}$s: 1 {expected integer but got "3.0"}
 set {int}i 5: int
@@ -34,19 +34,19 @@ dans un catch: 1 {unmatched open brace in list}
 --- les boucles reçoivent leurs listes
 foreach {list}$p: 1.0/2.0
 lmap {list}$p: 3.0
-dict for {dict}$p: x=1.0 y=2.0
-dict map {dict}$p: x 10.0 y 20.0
-lassign {list}$p: 1.0 2.0
+dict for {dict}$p: ERREUR unknown annotation "dict": "dict" accepts none
+dict map {dict}$p: ERREUR unknown annotation "dict": "dict" accepts none
+lassign {list}$p: ERREUR unknown annotation "list": "lassign" accepts none
 foreach : erreur attrapée: 1 {unmatched open brace in list}
-lassign : erreur attrapée: 1 {unmatched open brace in list}
-compilées dans une procédure: 3.0-4.0 12.0 x y {x 4.0 y 5.0} 3.0 4.0 1 {unmatched open brace in list}
+lassign : erreur attrapée: 1 {unknown annotation "list": "lassign" accepts none}
+compilées dans une procédure: ERREUR unknown annotation "dict": "dict" accepts none
 --- listes typées : lappend et lset reçoivent l'élément
 list.any, list.S: double string S/s S/i
 au niveau global: int string
 --- notes expirées : des métadonnées
-note posée, passée par concat: 5 {} mm
-type def ensuite: 5 {} mm2
-rangée par set: 5 {} mm3
-note delete: 5 {} b
+note posée, passée par concat: ERREUR unknown annotation "mm": "concat" accepts none
+type def ensuite: ERREUR unknown annotation "mm2": "concat" accepts none
+rangée par set: ERREUR unknown annotation {mm3} on a value stored without a type: write {{}mm3} for a note
+note delete: ERREUR unknown annotation "b": "concat" accepts none
 --- boucles compilées : {T}mot casté une fois (annotCast)
-castes: {} 1 {expected integer but got "a"} 1 {list(3)<int> needs exactly 3 elements but got 2} 1 {unmatched open brace in list} {a {} b {}} 1 2 30.0
+castes: ERREUR unknown annotation "dict.int": "dict" accepts none

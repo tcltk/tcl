@@ -6,7 +6,7 @@ tableau : 20
 erreurs : 1 {can't read "l(x)": variable isn't array} 1 {can't read "nul(x)": no such variable}
 trace lecture : 2.5 {}
 lien : 3.0
-somme : 1 can't read "s(cote)": variable isn't array
+somme : 1 unknown annotation "cote": "f9" accepts none
 eq : 1 0 0
 affectations : 4 3 3 0 0
 trace écriture : 5 A

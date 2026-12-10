@@ -1,6 +1,8 @@
 # t55 : cast d'un produit (ou d'une liste nominale) vers une collection
 #   {list}$p : la liste des champs, nus ; {list.any}$p : annotés de leur type ;
 #   {list.T}$p, {list(N).T}$p : validés ; {dict}$p : nom -> champ.
+#   10 décembre : {list}$p est une tête, lue par un verbe qui la régit
+#   (foreach) ; ailleurs (lassign, dict for), type cast.
 type def point {{double}x; {double}y}
 type def poly list.point
 type def cercle {{point}centre; {double}rayon}
@@ -9,10 +11,10 @@ set {poly}P {0 0} {3 4}
 set {point}p 3 4
 set {cercle}C {1 2} 5
 foreach q $P { foreach {x y} {list}$q { puts "foreach : $x,$y" } }
-lassign {list}$p a b;            puts "lassign : $a $b"
+lassign [type cast list $p] a b; puts "lassign : $a $b"
 puts "llength : [llength [type cast list $p]] (le point seul : [llength $p])"
 foreach {k v} {dict}$p           { puts "dict : $k=$v" }
-dict for {k v} {dict}$C          { puts "dict for : $k=$v" }
+dict for {k v} [type cast dict $C] { puts "dict for : $k=$v" }
 proc montre {v} { return "<$v> [type get $v] : [lmap e $v {type get $e}]" }
 puts "list       : [montre [type cast list $C]]"
 puts "list.any   : [montre [type cast list.any $C]]"

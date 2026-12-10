@@ -9,6 +9,10 @@
 # procédure (H3), une annotation passée à list (H1, H6) ou lue par type get
 # (H2) ne se résolvent plus plus tard : ce sont des notes. De même une note
 # rangée par set avant son type def (E-@px, E-mm@px, E-suite).
+# 10 décembre (TIP 1 § 3.8, règle stricte) : {A}$x est une tête adressée au
+# verbe qui reçoit le mot ; set sans contrat, list puis lindex, l'alias id
+# ou une procédure non typée ne la régissent pas : erreur, ou rien ne passe
+# (le pronom). Les cas V4–V12b, C11, H1–H8 le montrent.
 type def mm    double
 type def dist  mm
 type def kg    double
