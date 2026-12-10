@@ -54,10 +54,11 @@
  * The following constants specify the type of callback when
  * TraverseUnixTree() calls the traverseProc()
  */
-
-#define DOTREE_PRED	1	/* pre-order directory */
-#define DOTREE_POSTD	2	/* post-order directory */
-#define DOTREE_F	3	/* regular file */
+enum TraverseProcCallbackType {
+    DOTREE_PRED = 1,		/* pre-order directory */
+    DOTREE_POSTD = 2,		/* post-order directory */
+    DOTREE_F = 3		/* regular file */
+};
 
 /*
  * Fallback temporary file location the temporary file generation code. Can be
@@ -229,9 +230,7 @@ static int		TraverseUnixTree(TraversalProc *traversalProc,
  * passing the standard MAXPATHLEN size resolved arg.
  */
 
-static char *		Realpath(const char *path, char *resolved);
-
-char *
+static char *
 Realpath(
     const char *path,
     char *resolved)
@@ -529,7 +528,8 @@ TclUnixCopyFile(
 
 #define DEFAULT_COPY_BLOCK_SIZE 4096
 
-    if ((srcFd = TclOSopen(src, O_RDONLY BINMODE, 0)) < 0) { /* INTL: Native */
+    srcFd = TclOSopen(src, O_RDONLY BINMODE, 0);	/* INTL: Native */
+    if (srcFd < 0) {
 	return TCL_ERROR;
     }
 
@@ -739,8 +739,8 @@ TclpObjCopyDirectory(
     } else {
 	transPtr = Tcl_FSGetTranslatedPath(NULL,destPathPtr);
 	ret = Tcl_UtfToExternalDStringEx(NULL, NULL,
-	    (transPtr != NULL ? TclGetString(transPtr) : NULL),
-	    -1, TCL_ENCODING_PROFILE_TCL8, &dstString, NULL);
+		(transPtr != NULL ? TclGetString(transPtr) : NULL),
+		-1, TCL_ENCODING_PROFILE_TCL8, &dstString, NULL);
 	if (transPtr != NULL) {
 	    Tcl_DecrRefCount(transPtr);
 	}
@@ -798,6 +798,30 @@ TclpObjRemoveDirectory(
     Tcl_DString pathString;
     int ret;
     Tcl_Obj *transPtr = Tcl_FSGetTranslatedPath(NULL, pathPtr);
+
+    if (transPtr != NULL) {
+	/*
+	 * Refuse to remove a path ending in "." or "..", as rm(1) does.
+	 * On POSIX, "a/b/.." is not always "a". [Bug 1827008]
+	 */
+
+	Tcl_Size len;
+	const char *str = TclGetStringFromObj(transPtr, &len);
+
+	while (len > 1 && str[len - 1] == '/') {
+	    len--;
+	}
+	if ((len >= 1 && str[len - 1] == '.'
+		&& (len == 1 || str[len - 2] == '/'))
+		|| (len >= 2 && str[len - 1] == '.' && str[len - 2] == '.'
+		&& (len == 2 || str[len - 3] == '/'))) {
+	    Tcl_DecrRefCount(transPtr);
+	    Tcl_SetErrno(EINVAL);
+	    *errorPtr = pathPtr;
+	    Tcl_IncrRefCount(*errorPtr);
+	    return TCL_ERROR;
+	}
+    }
 
     ret = Tcl_UtfToExternalDStringEx(NULL, NULL,
 	    (transPtr != NULL ? TclGetString(transPtr) : NULL),
@@ -1219,7 +1243,6 @@ TraversalDelete(
 				 * filled with UTF-8 name of file causing
 				 * error. */
 {
-
     switch (type) {
     case DOTREE_F:
 	if (TclpDeleteFile(Tcl_DStringValue(srcPtr)) == 0) {
@@ -1262,7 +1285,7 @@ TraversalDelete(
 static int
 CopyFileAtts(
 #ifdef MAC_OSX_TCL
-    const char *src,	/* Path name of source file (native). */
+    const char *src,		/* Path name of source file (native). */
 #else
     TCL_UNUSED(const char *) /*src*/,
 #endif
@@ -1827,7 +1850,7 @@ GetModeFromPermString(
     for (n = 0 ; modeStringPtr[n] != '\0' ; n += i) {
 	oldMode = *modePtr;
 	who = op = what = op_found = who_found = 0;
-	for (i = 0 ; modeStringPtr[n + i] != '\0' ; i++ ) {
+	for (i = 0 ; modeStringPtr[n + i] != '\0' ; i++) {
 	    if (!who_found) {
 		/* who */
 		switch (modeStringPtr[n + i]) {
@@ -1910,20 +1933,36 @@ GetModeFromPermString(
     return TCL_OK;
 }
 
+
 /*
  *---------------------------------------------------------------------------
  *
  * TclpObjNormalizePath --
  *
- *	Replaces each component except that last one in a pathname that is a
- *	symbolic link with the fully resolved target of that link.
+ *	Implements the Tcl_FSNormalizePathProc interface of the Tcl file
+ *	system API (Tcl_FileSystem.normalizePath). See the manpage for details.
+ *
+ *	This function has two purposes:
+ *	 - resolve symbolics links EXCEPT in the last part of the path
+ *	   ("link-normalization"), and
+ *	 - replace all parts of the path with the canonical on-disk name,
+ *	   INCLUDING the last part.
+ *
+ *	Parts that do not exist are preserved without change.
+ *
+ *	The function does NOT guarantee normalization of . and .. parts.
+ *	While realpath() does that, it is not available on all platforms and
+ *	even when available, it is not usable for non-existent paths that
+ *	may contain . or .. components. It is expected that the caller would
+ *	have removed such components.
  *
  * Results:
- *	Stores the resulting path in pathPtr and returns the offset of the last
- *	byte processed to obtain the resulting path.
+ *	The offset of the last byte link-normalized to obtain the resulting path.
+ *	Returns -1 on encoding errors with pathPtr unchanged.
  *
  * Side effects:
- *
+ *	pathPtr is updated with the resulting path. The returned offset
+ *	is an offset into this.
  *---------------------------------------------------------------------------
  */
 
@@ -1935,8 +1974,7 @@ TclpObjNormalizePath(
     int nextCheckpoint)		/* offset to start at in pathPtr.  Must either
 				 * be 0 or the offset of a directory separator
 				 * at the end of a path part that is already
-				 * normalized.  I.e. this is not the index of
-				 * the byte just after the separator. */
+				 * link-normalized. */
 {
     const char *currentPathEndPosition;
     char cur;
@@ -1947,21 +1985,48 @@ TclpObjNormalizePath(
 #ifndef NO_REALPATH
     char normPath[MAXPATHLEN];
 #endif
+    assert(nextCheckpoint <= pathLen);
+    if (pathLen == 0) {
+	/*
+	 * "" is valid and normalizes to itself. Don't ask me why but that
+	 * is historical behavior and tests like filesystem-6.20 check for it.
+	 * Doing this early check simplifies some code below.
+	 */
+	return 0;
+    }
 
     currentPathEndPosition = path + nextCheckpoint;
     if (*currentPathEndPosition == '/') {
 	currentPathEndPosition++;
     }
 
+    /*
+     * realpath() only works with paths that actually exist. Further, it
+     * will also resolve symbolic links in the last part of the path, which
+     * we don't want. Accordingly, we need to break up the passed path into
+     *   1. a prefix component that includes all parts except the leaf AND
+     *      exists on disk, and
+     *   2. a middle component that includes remaining non-existent parts
+     *      except the leaf.
+     *   3. leaf which must be mapped to the on-disk name, but must not have
+     *      symbolic links resolved. This is only relevant when 2. is empty
+     *      since otherwise the leaf would not exist and there would be no
+     *      question of mapping its name.
+     */
+
 #ifndef NO_REALPATH
     if (nextCheckpoint == 0 && haveRealpath) {
 	/*
-	 * Try to get the entire path in one go
+	 * We were passed the entire path. Use realpath() to normalize it
+	 * except for the last part. In case of paths of the form /foo,
+	 * there are no intermediate parts to resolve, so we can skip
+	 * the call to realpath() in that case.
 	 */
 
 	const char *lastDir = strrchr(currentPathEndPosition, '/');
 
 	if (lastDir != NULL) {
+	    /* Not a path of form /xxx so intermediate parts need resolution */
 	    if (Tcl_UtfToExternalDStringEx(interp, NULL, path,
 		    lastDir-path, 0, &ds, NULL) != TCL_OK) {
 		Tcl_DStringFree(&ds);
@@ -1988,18 +2053,18 @@ TclpObjNormalizePath(
 	}
     }
 
-    /*
-     * Else do it the slow way.
-     */
 #endif
 
+    /*
+     * Else do it the slow way. Step through each part of the path, checking
+     * that it exists and stopping at the first part that does not exist.
+     * At loop exit, nextCheckpoint is the offset of the separator before
+     * the first path part that does not exist.
+     */
     while (1) {
 	cur = *currentPathEndPosition;
 	if ((cur == '/') && (path != currentPathEndPosition)) {
-	    /*
-	     * Reached directory separator.
-	     */
-
+	    /* Reached directory separator. */
 	    int accessOk;
 
 	    if (Tcl_UtfToExternalDStringEx(interp, NULL, path,
@@ -2012,30 +2077,24 @@ TclpObjNormalizePath(
 	    Tcl_DStringFree(&ds);
 
 	    if (accessOk != 0) {
-		/*
-		 * File doesn't exist.
-		 */
-
+		/* File doesn't exist. */
 		break;
 	    }
 
-	    /*
-	     * Assign the end of the current component to nextCheckpoint
-	     */
+	    /* Update nextCheckpoint to offset to the normalized portion. */
 
 	    nextCheckpoint = (int)(currentPathEndPosition - path);
 	} else if (cur == 0) {
 	    /*
 	     * The end of the string.
 	     */
-
 	    break;
 	}
 	currentPathEndPosition++;
     }
 
     /*
-     * Call 'realpath' to obtain a canonical path.
+     * Call 'realpath' to obtain a canonical path for the prefix that exists.
      */
 
 #ifndef NO_REALPATH
@@ -2047,11 +2106,11 @@ TclpObjNormalizePath(
 	     * 'Realpath' transforms an empty string into the normalized pwd,
 	     * which is the wrong answer.
 	     */
-
 	    return 0;
 	}
 
-	if (Tcl_UtfToExternalDStringEx(interp, NULL, path,nextCheckpoint, 0, &ds, NULL)) {
+	if (Tcl_UtfToExternalDStringEx(interp, NULL, path,
+		nextCheckpoint, 0, &ds, NULL)) {
 	    Tcl_DStringFree(&ds);
 	    return -1;
 	}
@@ -2091,34 +2150,26 @@ TclpObjNormalizePath(
 	     */
 
 	    Tcl_DStringFree(&ds);
-	    Tcl_ExternalToUtfDStringEx(NULL, NULL, normPath, newNormLen, 0, &ds, NULL);
-
-	    if (path[nextCheckpoint] != '\0') {
-		/*
-		 * Append the remaining path components.
-		 */
-
-		Tcl_Size normLen = Tcl_DStringLength(&ds);
-
-		Tcl_DStringAppend(&ds, path + nextCheckpoint,
-			pathLen - nextCheckpoint);
-
-		/*
-		 * characters up to and including the directory separator have
-		 * been processed
-		 */
-
-		nextCheckpoint = (int)normLen + 1;
-	    } else {
-		/*
-		 * We recognise the whole string.
-		 */
-
-		nextCheckpoint = (int)Tcl_DStringLength(&ds);
+	    if (Tcl_ExternalToUtfDStringEx(interp, NULL, normPath,
+		    newNormLen, 0, &ds, NULL) != TCL_OK) {
+		Tcl_DStringFree(&ds); /* Even on error */
+		return -1;
 	    }
 
-	    Tcl_SetStringObj(pathPtr, Tcl_DStringValue(&ds),
-		    Tcl_DStringLength(&ds));
+	    if (path[nextCheckpoint] == '\0') {
+		/* We recognise the whole string. */
+		nextCheckpoint = (int)Tcl_DStringLength(&ds);
+	    } else {
+		/* Append the remaining path components to normalized bits. */
+
+		Tcl_Size normLen = Tcl_DStringLength(&ds);
+		Tcl_DStringAppend(&ds, path + nextCheckpoint,
+			pathLen - nextCheckpoint);
+		nextCheckpoint = (int)normLen;
+	    }
+
+	    path = Tcl_DStringValue(&ds);
+	    Tcl_SetStringObj(pathPtr, path, Tcl_DStringLength(&ds));
 	}
 	Tcl_DStringFree(&ds);
     }
@@ -2252,7 +2303,7 @@ TclUnixOpenTemporaryFile(
 
     return fd;
 }
-
+
 /*
  * Helper that does *part* of what tempnam() does.
  */
@@ -2320,7 +2371,8 @@ TclpCreateTemporaryDirectory(
 
     if (dirObj) {
 	string = TclGetString(dirObj);
-	if (Tcl_UtfToExternalDStringEx(NULL, NULL, string, dirObj->length, 0, &templ, NULL) != TCL_OK) {
+	if (Tcl_UtfToExternalDStringEx(NULL, NULL, string, dirObj->length, 0,
+		&templ, NULL) != TCL_OK) {
 	    return NULL;
 	}
     } else {
@@ -2335,7 +2387,8 @@ TclpCreateTemporaryDirectory(
     if (basenameObj) {
 	string = TclGetString(basenameObj);
 	if (basenameObj->length) {
-	    if (Tcl_UtfToExternalDStringEx(NULL, NULL, string, basenameObj->length, 0, &tmp, NULL) != TCL_OK) {
+	    if (Tcl_UtfToExternalDStringEx(NULL, NULL, string, basenameObj->length,
+		    0, &tmp, NULL) != TCL_OK) {
 		Tcl_DStringFree(&templ);
 		return NULL;
 	    }
@@ -2403,7 +2456,7 @@ winPathFromObj(
 static const int attributeArray[] = {
     0x20, 0, 2, 0, 0, 1, 4
 };
-
+
 /*
  *----------------------------------------------------------------------
  *

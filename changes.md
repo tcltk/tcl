@@ -21,6 +21,7 @@ to the userbase.
  - [Clock format fails on NetBSD 11.1 on Sparc64](https://core.tcl-lang.org/tcl/tktview/8afd93)
  - [close of a pending socket -async fails and loses the buffered output](https://core.tcl-lang.org/tcl/tktview/251f46)
  - ["gets" > 2 GB panicked](https://core.tcl-lang.org/tcl/tktview/69b4f7)
+ - [delete and copy fail in linux when path contains ".."](https://core.tcl-lang.org/tcl/tktview/182700)
 
 Release Tcl 9.0.5 arises from the check-in with tag `core-9-0-5`.
 
