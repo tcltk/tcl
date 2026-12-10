@@ -949,8 +949,7 @@ ClockLocalizeFormat(
     Tcl_IncrRefCount(keyObj);
 
     if (opts->mcDictObj == NULL) {
-	TclClockMCDict(opts);
-	if (opts->mcDictObj == NULL) {
+	if (!TclClockMCDict(opts)) {
 	    goto done;
 	}
     }

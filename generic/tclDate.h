@@ -564,12 +564,12 @@ MODULE_SCOPE int	TclClockFreeScan(Tcl_Interp *interp, DateInfo *info);
 
 MODULE_SCOPE Tcl_Obj *	TclClockSetupTimeZone(ClockClientData *dataPtr,
 			    Tcl_Interp *interp, Tcl_Obj *timezoneObj);
-MODULE_SCOPE Tcl_Obj *	TclClockMCDict(ClockFmtScnCmdArgs *opts);
+MODULE_SCOPE bool	TclClockMCDict(ClockFmtScnCmdArgs *opts);
 MODULE_SCOPE int	TclClockMCDictPut(ClockFmtScnCmdArgs *opts,
 			    Tcl_Obj *keyObj, Tcl_Obj *valObj);
 MODULE_SCOPE Tcl_Obj *	TclClockMCGet(ClockFmtScnCmdArgs *opts, int mcKey);
 MODULE_SCOPE Tcl_Obj *	TclClockMCGetIdx(ClockFmtScnCmdArgs *opts, int mcKey);
-MODULE_SCOPE int	TclClockMCSetIdx(ClockFmtScnCmdArgs *opts, int mcKey,
+MODULE_SCOPE void	TclClockMCSetIdx(ClockFmtScnCmdArgs *opts, int mcKey,
 			    Tcl_Obj *valObj);
 
 /* tclClockFmt.c module declarations */
