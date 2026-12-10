@@ -35627,6 +35627,53 @@ test clock-29.1813 {cache consistency when deriving localized formats, bug [2c0f
 	 [clock format 86400 -format %x -gmt 1 -locale en_US_roman_xx] \
 	 [clock format 86400 -format %x -gmt 1 -locale en_US_roman_xx_yy]
 } {01/02/1970 02.01.1970 1970|01|02}
+
+test clock-81.1 {%EC and %Ey with a valid LOCALE_ERAS row} -setup {
+    namespace inscope ::tcl::clock {
+	::msgcat::mcset xx_clock811 LOCALE_ERAS {{-1000000000000 E 1950}}
+    }
+} -body {
+    list [clock format 0 -format %EC -locale xx_clock811 -gmt 1] \
+	 [clock format 0 -format %Ey -locale xx_clock811 -gmt 1]
+} -result {E 20}
+test clock-81.2 {%EC with a LOCALE_ERAS row without era name} -setup {
+    namespace inscope ::tcl::clock {
+	::msgcat::mcset xx_clock812 LOCALE_ERAS {{-1000000000000}}
+    }
+} -body {
+    clock format 0 -format %EC -locale xx_clock812 -gmt 1
+} -returnCodes error -result {malformed locale data}
+test clock-81.3 {%Ey with a LOCALE_ERAS row without base year} -setup {
+    namespace inscope ::tcl::clock {
+	::msgcat::mcset xx_clock813 LOCALE_ERAS {{-1000000000000 E}}
+    }
+} -body {
+    clock format 0 -format %Ey -locale xx_clock813 -gmt 1
+} -returnCodes error -result {malformed locale data}
+test clock-81.4 {%Ey with a short LOCALE_NUMERALS list} -setup {
+    namespace inscope ::tcl::clock {
+	::msgcat::mcset xx_clock814 LOCALE_ERAS {{-1000000000000 E 1950}}
+	::msgcat::mcset xx_clock814 LOCALE_NUMERALS {0 1 2}
+    }
+} -body {
+    list [catch {clock format 0 -format %Ey -locale xx_clock814 -gmt 1} msg opts] \
+	$msg [dict get $opts -errorcode]
+} -result {1 {malformed locale data} {CLOCK malformedLocaleData}}
+test clock-81.8 {%Ey with a bad base year in LOCALE_ERAS is an error} -setup {
+    namespace inscope ::tcl::clock {
+	::msgcat::mcset xx_clock818 LOCALE_ERAS {{-1000000000000 E notanumber}}
+    }
+} -body {
+    clock format 0 -format <%Ey> -locale xx_clock818 -gmt 1
+} -returnCodes error -result {expected integer but got "notanumber"}
+test clock-81.9 {%b with a short MONTHS_ABBREV list} -setup {
+    namespace inscope ::tcl::clock {
+	::msgcat::mcset xx_clock819 MONTHS_ABBREV {a b}
+    }
+} -body {
+    list [catch {clock format 1700000000 -format %b -locale xx_clock819 -gmt 1} msg opts] \
+	$msg [dict get $opts -errorcode]
+} -result {1 {malformed locale data} {CLOCK malformedLocaleData}}
 # END testcases29
 
 
@@ -39103,6 +39150,135 @@ test clock-72.6 {%z with the smallest 32-bit offset} -setup {
 } -cleanup {
     unset -nocomplain ::tcl::clock::TZData(:clock-72.6)
 } -result "[string repeat a 72]-5965231408"
+
+# Callbacks run by [clock format] and [clock scan] (LocalizeFormat, mcget,
+# TZData traces) that clear the clock caches or delete the clock commands.
+# Each test runs in its own interpreter, since it changes the clock state.
+test clock-82.1 {LocalizeFormat callback clears the clock caches} -setup {
+    set i [interp create]
+} -body {
+    $i eval {
+	clock format 0 -gmt 1
+	trace add variable ::tcl::clock::LocFmtMap read {apply {args {
+	    ::tcl::unsupported::clock::configure -clear
+	}}}
+	clock format 0 -format "%x clock-82.1" -locale fr -gmt 1
+    }
+} -cleanup {
+    interp delete $i
+} -result { 1 janvier 1970 clock-82.1}
+test clock-82.2 {mcget callback clears the clock caches} -setup {
+    set i [interp create]
+} -body {
+    $i eval {
+	clock format 0 -gmt 1
+	namespace eval ::tcl::clock {
+	    ::msgcat::mcpackageconfig set loadcmd {apply {args {
+		::tcl::unsupported::clock::configure -clear
+	    }}}
+	}
+	clock format 0 -format "%x clock-82.2" -locale fr_clock82 -gmt 1
+    }
+} -cleanup {
+    interp delete $i
+} -result { 1 janvier 1970 clock-82.2}
+test clock-82.3 {TZData read trace in scan %Z frees the scan format storage} -setup {
+    set i [interp create]
+} -body {
+    $i eval {
+	clock format 0 -gmt 1
+	set done 0
+	proc hook {n1 n2 op} {
+	    if {$::done || $n2 ne "CET"} return
+	    set ::done 1
+	    # drop the catalog owning the localized format, then push its
+	    # storage off the GC stack of released formats
+	    ::tcl::clock::ClearCaches
+	    for {set n 0} {$n < 40} {incr n} {
+		clock format 0 -format "%Y [string repeat x $n]" -gmt 1
+	    }
+	    ::tcl::clock::ClearCaches
+	}
+	trace add variable ::tcl::clock::TZData read hook
+	list [clock scan "01.01.2000 CET" -format "%x %Z" -locale de] $done
+    }
+} -cleanup {
+    interp delete $i
+} -result {946681200 1}
+test clock-82.4 {TZData read trace in scan %Z deletes the clock commands} -setup {
+    set i [interp create]
+} -body {
+    $i eval {
+	clock format 0 -gmt 1
+	set done 0
+	proc hook {n1 n2 op} {
+	    if {$::done || $n2 ne "CET"} return
+	    set ::done 1
+	    foreach c [info commands ::tcl::clock::*] {rename $c {}}
+	    foreach c [info commands ::tcl::unsupported::clock::*] {rename $c {}}
+	}
+	trace add variable ::tcl::clock::TZData read hook
+	list [catch {clock scan "01.01.2000 CET" -format "%d.%m.%Y %Z"}] $done
+    }
+} -cleanup {
+    interp delete $i
+} -result {1 1}
+test clock-82.5 {LocalizeFormat callback in format frees the time zone object} -setup {
+    set i [interp create]
+} -body {
+    $i eval {
+	clock format 0 -gmt 1
+	# a zone name built at run time (not a shared literal), so that the
+	# next call with an equal name gets the normalized object owned by the
+	# caches only
+	set z :Europe/
+	clock format 0 -timezone [string cat $z Berlin]
+	trace add variable ::tcl::clock::LocFmtMap read {apply {args {
+	    ::tcl::unsupported::clock::configure -clear
+	}}}
+	clock format 0 -format "%x %Z clock-82.5" -locale fr \
+	    -timezone [string cat $z Berlin]
+    }
+} -cleanup {
+    interp delete $i
+} -result { 1 janvier 1970 CET clock-82.5}
+test clock-82.6 {LocalizeFormat callback in scan frees the time zone object} -setup {
+    set i [interp create]
+} -body {
+    $i eval {
+	clock format 0 -gmt 1
+	set z :Europe/
+	clock format 0 -timezone [string cat $z Berlin]
+	trace add variable ::tcl::clock::LocFmtMap read {apply {args {
+	    ::tcl::unsupported::clock::configure -clear
+	}}}
+	clock scan "01.01.2000 clock-82.6" -format "%x clock-82.6" -locale de \
+	    -timezone [string cat $z Berlin]
+    }
+} -cleanup {
+    interp delete $i
+} -result 946681200
+
+# Index tree keys whose lowercase form is longer in UTF-8 (U+023A -> U+2C65)
+test clock-82.7 {scan with month names containing U+023A and U+2C65} -setup {
+    set i [interp create]
+} -body {
+    $i eval {
+	clock format 0 -gmt 1
+	namespace eval ::tcl::clock {
+	    ::msgcat::mcset xx_clock82 MONTHS_FULL [list ⱥⱥy ȺȺz \
+		March April May June July August September October November December]
+	}
+	lmap s [list ⱥⱥq ȺȺy ⱥⱥz ȺȺz] {
+	    if {[catch {clock scan "01 $s 2000" -format "%d %B %Y" -locale xx_clock82 -gmt 1} r]} {
+		set r error
+	    }
+	    set r
+	}
+    }
+} -cleanup {
+    interp delete $i
+} -result {error 946684800 949363200 949363200}
 
 # cleanup
 

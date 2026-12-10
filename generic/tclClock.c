@@ -702,101 +702,156 @@ NormLocaleObj(
  *	Cached representation stored in options (for further access).
  *
  * Results:
- *	Tcl-object contains smart reference to msgcat dictionary.
+ *	true if dictionary was found or created, false on error (with interp result set).
  *
  *----------------------------------------------------------------------
  */
-Tcl_Obj *
+bool
 TclClockMCDict(
     ClockFmtScnCmdArgs *opts)
 {
     ClockClientData *dataPtr = opts->dataPtr;
+    Tcl_Obj *mcDictObj = NULL;
 
-    /* if dict not yet retrieved */
-    if (opts->mcDictObj == NULL) {
-	/* if locale was not yet used */
-	if (!(opts->flags & CLF_LOCALE_USED)) {
-	    opts->localeObj = NormLocaleObj(dataPtr, opts->interp,
-		    opts->localeObj, &opts->mcDictObj);
+    assert(opts->mcDictObj == NULL);
 
-	    if (opts->localeObj == NULL) {
-		Tcl_SetObjResult(opts->interp, Tcl_NewStringObj(
-			"locale not specified and no default locale set",
-			TCL_AUTO_LENGTH));
-		Tcl_SetErrorCode(opts->interp, "CLOCK", "badOption", (char *)NULL);
-		return NULL;
-	    }
-	    opts->flags |= CLF_LOCALE_USED;
+    /* if locale was not yet used */
+    if (!(opts->flags & CLF_LOCALE_USED)) {
+	opts->localeObj = NormLocaleObj(dataPtr, opts->interp,
+		opts->localeObj, &mcDictObj);
 
-	    /* check locale literals already available (on demand creation) */
-	    if (dataPtr->mcLiterals == NULL) {
-		int i;
-
-		dataPtr->mcLiterals = (Tcl_Obj **)
-			Tcl_Alloc(MCLIT__END * sizeof(Tcl_Obj *));
-		for (i = 0; i < MCLIT__END; ++i) {
-		    TclInitObjRef(dataPtr->mcLiterals[i], Tcl_NewStringObj(
-			    MsgCtLiterals[i], TCL_AUTO_LENGTH));
-		}
-	    }
+	if (opts->localeObj == NULL) {
+	    Tcl_SetObjResult(opts->interp, Tcl_NewStringObj(
+		    "locale not specified and no default locale set",
+		    TCL_AUTO_LENGTH));
+	    Tcl_SetErrorCode(opts->interp, "CLOCK", "badOption", (char *)NULL);
+	    return false;
 	}
+	/*
+	 * The normalized locale may be owned by the clock caches only;
+	 * keep it until the end of the command (ClockFreeFmtScnArgs),
+	 * since callbacks may clear the caches.
+	 */
+	Tcl_IncrRefCount(opts->localeObj);
+	opts->flags |= CLF_LOCALE_USED;
 
-	/* check or obtain mcDictObj (be sure it's modifiable) */
-	if (opts->mcDictObj == NULL || opts->mcDictObj->refCount > 1) {
-	    Tcl_Size ref = 1;
+	/* check locale literals already available (on demand creation) */
+	if (dataPtr->mcLiterals == NULL) {
+	    int i;
 
-	    /* first try to find locale catalog dict */
-	    if (dataPtr->mcDicts == NULL) {
-		TclSetObjRef(dataPtr->mcDicts, Tcl_NewDictObj());
-	    }
-	    Tcl_DictObjGet(NULL, dataPtr->mcDicts,
-		    opts->localeObj, &opts->mcDictObj);
-
-	    if (opts->mcDictObj == NULL) {
-		/* get msgcat dictionary - ::tcl::clock::mcget locale */
-		Tcl_Obj *callargs[2];
-
-		callargs[0] = dataPtr->literals[LIT_MCGET];
-		callargs[1] = opts->localeObj;
-
-		if (Tcl_EvalObjv(opts->interp, 2, callargs, 0) != TCL_OK) {
-		    return NULL;
-		}
-
-		opts->mcDictObj = Tcl_GetObjResult(opts->interp);
-		Tcl_ResetResult(opts->interp);
-		ref = 0; /* new object is not yet referenced */
-	    }
-
-	    /* be sure that object reference doesn't increase (dict changeable) */
-	    if (opts->mcDictObj->refCount > ref) {
-		/* smart reference (shared dict as object with no ref-counter) */
-		opts->mcDictObj = TclDictObjSmartRef(opts->interp,
-			opts->mcDictObj);
-	    }
-
-	    /* create exactly one reference to catalog / make it searchable for future */
-	    Tcl_DictObjPut(NULL, dataPtr->mcDicts, opts->localeObj,
-		    opts->mcDictObj);
-
-	    if (opts->localeObj == dataPtr->literals[LIT_C]
-		    || opts->localeObj == dataPtr->defaultLocale) {
-		dataPtr->defaultLocaleDict = opts->mcDictObj;
-	    }
-	    if (opts->localeObj == dataPtr->currentLocale) {
-		dataPtr->currentLocaleDict = opts->mcDictObj;
-	    } else if (opts->localeObj == dataPtr->lastUsedLocale) {
-		dataPtr->lastUsedLocaleDict = opts->mcDictObj;
-	    } else {
-		SavePrevLocaleObj(dataPtr);
-		TclSetObjRef(dataPtr->lastUsedLocale, opts->localeObj);
-		TclUnsetObjRef(dataPtr->lastUsedLocaleUnnorm);
-		dataPtr->lastUsedLocaleDict = opts->mcDictObj;
+	    dataPtr->mcLiterals = (Tcl_Obj **)
+		    Tcl_Alloc(MCLIT__END * sizeof(Tcl_Obj *));
+	    for (i = 0; i < MCLIT__END; ++i) {
+		TclInitObjRef(dataPtr->mcLiterals[i], Tcl_NewStringObj(
+			MsgCtLiterals[i], TCL_AUTO_LENGTH));
 	    }
 	}
     }
 
-    return opts->mcDictObj;
+    /* obtain mcDictObj if not yet cached for this locale */
+    if (mcDictObj == NULL) {
+	/* first try to find locale catalog dict */
+	if (dataPtr->mcDicts == NULL) {
+	    TclSetObjRef(dataPtr->mcDicts, Tcl_NewDictObj());
+	}
+	Tcl_DictObjGet(NULL, dataPtr->mcDicts,
+		opts->localeObj, &mcDictObj);
+
+	if (mcDictObj == NULL) {
+	    /* get msgcat dictionary - ::tcl::clock::mcget locale */
+	    Tcl_Obj *callargs[2];
+
+	    callargs[0] = dataPtr->literals[LIT_MCGET];
+	    callargs[1] = opts->localeObj;
+
+	    if (Tcl_EvalObjv(opts->interp, 2, callargs, 0) != TCL_OK) {
+		return false;
+	    }
+
+	    /*
+	     * Smart reference (shared dict as object with no ref-counter),
+	     * made before the result is reset, which may free the result.
+	     */
+	    mcDictObj = TclDictObjSmartRef(opts->interp,
+		    Tcl_GetObjResult(opts->interp));
+	    if (mcDictObj == NULL) {
+		return false;
+	    }
+	    Tcl_ResetResult(opts->interp);
+
+	    /* mcget may have cleared the caches (configure -clear) */
+	    if (dataPtr->mcDicts == NULL) {
+		TclSetObjRef(dataPtr->mcDicts, Tcl_NewDictObj());
+	    }
+	}
+
+	/* create exactly one reference to catalog / make it searchable for future */
+	Tcl_DictObjPut(NULL, dataPtr->mcDicts, opts->localeObj,
+		mcDictObj);
+
+	if (opts->localeObj == dataPtr->literals[LIT_C]
+		|| opts->localeObj == dataPtr->defaultLocale) {
+	    dataPtr->defaultLocaleDict = mcDictObj;
+	}
+	if (opts->localeObj == dataPtr->currentLocale) {
+	    dataPtr->currentLocaleDict = mcDictObj;
+	} else if (opts->localeObj == dataPtr->lastUsedLocale) {
+	    dataPtr->lastUsedLocaleDict = mcDictObj;
+	} else {
+	    SavePrevLocaleObj(dataPtr);
+	    TclSetObjRef(dataPtr->lastUsedLocale, opts->localeObj);
+	    TclUnsetObjRef(dataPtr->lastUsedLocaleUnnorm);
+	    dataPtr->lastUsedLocaleDict = mcDictObj;
+	}
+    }
+
+    /*
+     * Keep the catalog until the end of the command (ClockFreeFmtScnArgs):
+     * callbacks (mcget, LocalizeFormat, TZData traces) may clear the
+     * caches that own it. Write it with TclClockMCDictPut.
+     */
+    Tcl_IncrRefCount(mcDictObj);
+    opts->mcDictObj = mcDictObj;
+
+    return mcDictObj != NULL;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * TclClockMCDictPut --
+ *
+ *	Stores a value in the localized storage dictionary of the command.
+ *
+ *	The command holds its own reference to the dictionary, so it is
+ *	usually shared: the value is then put through a smart reference to
+ *	the same dictionary.
+ *
+ * Results:
+ *	Returns a standard Tcl result.
+ *
+ *----------------------------------------------------------------------
+ */
+int
+TclClockMCDictPut(
+    ClockFmtScnCmdArgs *opts,
+    Tcl_Obj *keyObj,
+    Tcl_Obj *valObj)
+{
+    Tcl_Obj *smartObj;
+    int ret;
+
+    if (!Tcl_IsShared(opts->mcDictObj)) {
+	return Tcl_DictObjPut(opts->interp, opts->mcDictObj, keyObj, valObj);
+    }
+    smartObj = TclDictObjSmartRef(opts->interp, opts->mcDictObj);
+    if (smartObj == NULL) {
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(smartObj);
+    ret = Tcl_DictObjPut(opts->interp, smartObj, keyObj, valObj);
+    Tcl_DecrRefCount(smartObj);
+    return ret;
 }
 
 /*
@@ -821,8 +876,7 @@ TclClockMCGet(
     Tcl_Obj *valObj = NULL;
 
     if (opts->mcDictObj == NULL) {
-	TclClockMCDict(opts);
-	if (opts->mcDictObj == NULL) {
+	if (!TclClockMCDict(opts)) {
 	    return NULL;
 	}
     }
@@ -855,8 +909,7 @@ TclClockMCGetIdx(
     Tcl_Obj *valObj = NULL;
 
     if (opts->mcDictObj == NULL) {
-	TclClockMCDict(opts);
-	if (opts->mcDictObj == NULL) {
+	if (!TclClockMCDict(opts)) {
 	    return NULL;
 	}
     }
@@ -883,11 +936,10 @@ TclClockMCGetIdx(
  *	by mcLitIdxs[mcKey] (e. g. _IDX_MONTHS_FULL).
  *
  * Results:
- *	Returns a standard Tcl result.
  *
  *----------------------------------------------------------------------
  */
-int
+void
 TclClockMCSetIdx(
     ClockFmtScnCmdArgs *opts,
     int mcKey,
@@ -896,9 +948,8 @@ TclClockMCSetIdx(
     ClockClientData *dataPtr = opts->dataPtr;
 
     if (opts->mcDictObj == NULL) {
-	TclClockMCDict(opts);
-	if (opts->mcDictObj == NULL) {
-	    return TCL_ERROR;
+	if (!TclClockMCDict(opts)) {
+	    return;
 	}
     }
 
@@ -913,8 +964,7 @@ TclClockMCSetIdx(
 	}
     }
 
-    return Tcl_DictObjPut(opts->interp, opts->mcDictObj,
-	    dataPtr->mcLitIdxs[mcKey], valObj);
+    TclClockMCDictPut(opts, dataPtr->mcLitIdxs[mcKey], valObj);
 }
 
 static void
@@ -3341,6 +3391,35 @@ ClockInitFmtScnArgs(
     memset(opts, 0, sizeof(*opts));
     opts->dataPtr = dataPtr;
     opts->interp = interp;
+    /* callbacks may delete the clock commands, which release dataPtr */
+    dataPtr->refCount++;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * ClockFreeFmtScnArgs --
+ *
+ *	Releases the references held in the options structure: the
+ *	normalized locale, the locale catalog and the client data.
+ *
+ *----------------------------------------------------------------------
+ */
+
+static void
+ClockFreeFmtScnArgs(
+    ClockFmtScnCmdArgs *opts)
+{
+    if (opts->flags & CLF_LOCALE_USED) {
+	Tcl_DecrRefCount(opts->localeObj);
+	opts->flags &= ~CLF_LOCALE_USED;
+    }
+    if (opts->flags & CLF_TZ_HELD) {
+	Tcl_DecrRefCount(opts->timezoneObj);
+	opts->flags &= ~CLF_TZ_HELD;
+    }
+    TclUnsetObjRef(opts->mcDictObj);
+    ClockDeleteCmdProc(opts->dataPtr);
 }
 
 /*
@@ -3380,6 +3459,7 @@ ClockParseFmtScnArgs(
     Tcl_Interp *interp = opts->interp;
     ClockClientData *dataPtr = opts->dataPtr;
     int gmtFlag = 0;
+    Tcl_Obj *tzObj;
     static const char *const options[] = {
 	"-base", "-format", "-gmt", "-locale", "-timezone", "-validate", NULL
     };
@@ -3497,10 +3577,11 @@ ClockParseFmtScnArgs(
 
     /* Setup timezone (normalize object if needed and load TZ on demand) */
 
-    opts->timezoneObj = TclClockSetupTimeZone(dataPtr, interp, opts->timezoneObj);
-    if (opts->timezoneObj == NULL) {
+    tzObj = TclClockSetupTimeZone(dataPtr, interp, opts->timezoneObj);
+    if (tzObj == NULL) {
 	return TCL_ERROR;
     }
+    ClockSetOptsTimezone(opts, tzObj);
 
     /* Base (by scan or add) or clock value (by format) */
 
@@ -3659,6 +3740,7 @@ ClockFormatObjCmd(
 
   done:
     TclUnsetObjRef(dateFmt.date.tzName);
+    ClockFreeFmtScnArgs(&opts);
     return ret;
 }
 
@@ -3765,6 +3847,7 @@ ClockScanObjCmd(
 
   done:
     TclUnsetObjRef(yy.date.tzName);
+    ClockFreeFmtScnArgs(&opts);
     if (ret != TCL_OK) {
 	return ret;
     }
@@ -4282,6 +4365,8 @@ ClockFreeScan(
      */
 
     if (info->flags & CLF_ZONE) {
+	Tcl_Obj *tzObj;
+
 	if (yyTimezone || !yyDSTmode) {
 	    /* Real time zone from numeric zone */
 	    Tcl_Obj *tzObjStor = NULL;
@@ -4292,17 +4377,18 @@ ClockFreeScan(
 		    60 * minEast + 3600 * dstFlag);
 	    Tcl_IncrRefCount(tzObjStor);
 
-	    opts->timezoneObj = TclClockSetupTimeZone(dataPtr, interp, tzObjStor);
+	    tzObj = TclClockSetupTimeZone(dataPtr, interp, tzObjStor);
 
 	    Tcl_DecrRefCount(tzObjStor);
 	} else {
 	    /* simplest case - GMT / UTC */
-	    opts->timezoneObj = TclClockSetupTimeZone(dataPtr, interp,
+	    tzObj = TclClockSetupTimeZone(dataPtr, interp,
 		    dataPtr->literals[LIT_GMT]);
 	}
-	if (opts->timezoneObj == NULL) {
+	if (tzObj == NULL) {
 	    return TCL_ERROR;
 	}
+	ClockSetOptsTimezone(opts, tzObj);
 
 	// TclSetObjRef(yydate.tzName, opts->timezoneObj);
 
@@ -4853,6 +4939,7 @@ ClockAddObjCmd(
 
   done:
     TclUnsetObjRef(yy.date.tzName);
+    ClockFreeFmtScnArgs(&opts);
     if (ret != TCL_OK) {
 	return ret;
     }
