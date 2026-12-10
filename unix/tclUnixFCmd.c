@@ -56,10 +56,11 @@
  * The following constants specify the type of callback when
  * TraverseUnixTree() calls the traverseProc()
  */
-
-#define DOTREE_PRED	1	/* pre-order directory */
-#define DOTREE_POSTD	2	/* post-order directory */
-#define DOTREE_F	3	/* regular file */
+enum TraverseProcCallbackType {
+    DOTREE_PRED = 1,		/* pre-order directory */
+    DOTREE_POSTD = 2,		/* post-order directory */
+    DOTREE_F = 3		/* regular file */
+};
 
 /*
  * Fallback temporary file location the temporary file generation code. Can be
@@ -241,9 +242,7 @@ static int		TraverseUnixTree(TraversalProc *traversalProc,
  * passing the standard MAXPATHLEN size resolved arg.
  */
 
-static char *		Realpath(const char *path, char *resolved);
-
-char *
+static char *
 Realpath(
     const char *path,
     char *resolved)
@@ -565,7 +564,8 @@ TclUnixCopyFile(
 
 #define DEFAULT_COPY_BLOCK_SIZE 4096
 
-    if ((srcFd = TclOSopen(src, O_RDONLY BINMODE, 0)) < 0) {
+    srcFd = TclOSopen(src, O_RDONLY BINMODE, 0);
+    if (srcFd < 0) {
 	return TCL_ERROR;
     }
 
@@ -826,6 +826,30 @@ TclpObjRemoveDirectory(
     Tcl_DString pathString;
     int ret;
     Tcl_Obj *transPtr = Tcl_FSGetTranslatedPath(NULL, pathPtr);
+
+    if (transPtr != NULL) {
+	/*
+	 * Refuse to remove a path ending in "." or "..", as rm(1) does.
+	 * On POSIX, "a/b/.." is not always "a". [Bug 1827008]
+	 */
+
+	int len;
+	const char *str = TclGetStringFromObj(transPtr, &len);
+
+	while (len > 1 && str[len - 1] == '/') {
+	    len--;
+	}
+	if ((len >= 1 && str[len - 1] == '.'
+		&& (len == 1 || str[len - 2] == '/'))
+		|| (len >= 2 && str[len - 1] == '.' && str[len - 2] == '.'
+		&& (len == 2 || str[len - 3] == '/'))) {
+	    Tcl_DecrRefCount(transPtr);
+	    Tcl_SetErrno(EINVAL);
+	    *errorPtr = pathPtr;
+	    Tcl_IncrRefCount(*errorPtr);
+	    return TCL_ERROR;
+	}
+    }
 
     Tcl_UtfToExternalDString(NULL,
 	    (transPtr != NULL ? TclGetString(transPtr) : NULL),
@@ -1452,10 +1476,10 @@ GetOwnerAttribute(
 
 static int
 GetPermissionsAttribute(
-    Tcl_Interp *interp,		    /* The interp we are using for errors. */
-    int objIndex,		    /* The index of the attribute. */
-    Tcl_Obj *fileName,		    /* The name of the file (UTF-8). */
-    Tcl_Obj **attributePtrPtr)	    /* A pointer to return the object with. */
+    Tcl_Interp *interp,		/* The interp we are using for errors. */
+    int objIndex,		/* The index of the attribute. */
+    Tcl_Obj *fileName,		/* The name of the file (UTF-8). */
+    Tcl_Obj **attributePtrPtr)	/* A pointer to return the object with. */
 {
     Tcl_StatBuf statBuf;
     int result;
@@ -1472,7 +1496,7 @@ GetPermissionsAttribute(
     }
 
     *attributePtrPtr = Tcl_ObjPrintf(
-	    "%0#5lo", (long) (statBuf.st_mode & 0x00007FFF));
+	    "%0#5o", ((int)statBuf.st_mode & 0x7FFF));
     return TCL_OK;
 }
 
