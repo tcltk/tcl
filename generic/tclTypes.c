@@ -2673,6 +2673,10 @@ TclTypesInit(Tcl_Interp *interp)
 
 	(void) Tcl_EvalEx(interp, "::type def ::num {{int}int | {double}double}",
 		-1, TCL_EVAL_GLOBAL);
+	/* 7 décembre : le script structuré, une liste de commandes */
+	(void) Tcl_EvalEx(interp, "::type def ::command "
+		"{{list}l, {string}s, {string}e}; "
+		"::type def ::script {list.command}", -1, TCL_EVAL_GLOBAL);
 	Tcl_RestoreInterpState(interp, st);
 	hPtr = Tcl_FindHashEntry(&d->names, "::num");
 	if (hPtr == NULL) {
@@ -2680,6 +2684,21 @@ TclTypesInit(Tcl_Interp *interp)
 	}
 	if (hPtr != NULL && Tcl_GetHashValue(hPtr) != NULL) {
 	    ((TclType *) Tcl_GetHashValue(hPtr))->reserved = 1;
+	}
+	{
+	    static const char *const sn[] = {"::command", "::script"};
+	    int k;
+
+	    for (k = 0; k < 2; k++) {
+		hPtr = Tcl_FindHashEntry(&d->names, sn[k]);
+		if (hPtr == NULL) {
+		    hPtr = Tcl_FindHashEntry(&d->names, sn[k] + 2);
+		}
+		if (hPtr != NULL && Tcl_GetHashValue(hPtr) != NULL) {
+		    ((TclType *) Tcl_GetHashValue(hPtr))->reserved =
+			    (k == 1) ? TCLT_RESERVED_SCRIPT : 1;
+		}
+	    }
 	}
     }
     Tcl_CreateObjCommand2(interp, "::tcl::unsupported::vecloop",

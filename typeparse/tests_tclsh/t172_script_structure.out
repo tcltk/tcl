@@ -1,6 +1,18 @@
 constructeur : variantes             script {l e s}
-le mot annoté reste dans /l          annotated
 set {script}s : même chose           l s
-sans étiquette : ambigu              ERREUR argument "args": value "set a 1" fits variants l, s and e of commande: write {/l}{set a 1}
-args en list.commande : variantes    l s
-list.commande vers script : cast     ERREUR type mismatch: expected script but got list<commande> (use an explicit cast)
+sans étiquette : ambigu              ERREUR argument "args": value "set a 1" fits variants l, s and e of command: write {/l}{set a 1}
+args en list.command                 l s
+list.command vers script : cast      ERREUR type mismatch: expected script but got list<command> (use an explicit cast)
+évaluation                           31 int
+texte du script                      set {int}b 0
+expr {b = $a * 10}
+puts x\ y\ \{z
+texte relu                           31 int
+les objets passent intacts           dict
+dans une procédure                   8 8
+uplevel #0                           6
+after                                1
+erreur et errorInfo                  boum {    (structured script, command 2, /s)}
+break traverse                       1
+script vide                          
+type script réservé                  ERREUR type "script" is already defined

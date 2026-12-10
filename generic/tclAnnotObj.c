@@ -981,8 +981,21 @@ UpdateStringOfAnnotated(Tcl_Obj *objPtr)
 {
     Tcl_Obj *vPtr = TCL_ANNOT_V(objPtr);
     Tcl_Size len;
-    const char *bytes = Tcl_GetStringFromObj(vPtr, &len);
+    const char *bytes;
 
+    if (objPtr->typePtr == &tclTypedObjType && TclTypedIsScript(objPtr)) {
+	/* 7 décembre : un script structuré s'écrit en texte de script */
+	Tcl_Obj *txt = TclTypedScriptText(objPtr);
+
+	if (txt != NULL) {
+	    Tcl_IncrRefCount(txt);
+	    bytes = Tcl_GetStringFromObj(txt, &len);
+	    Tcl_InitStringRep(objPtr, bytes, len);
+	    Tcl_DecrRefCount(txt);
+	    return;
+	}
+    }
+    bytes = Tcl_GetStringFromObj(vPtr, &len);
     Tcl_InitStringRep(objPtr, bytes, len);
 }
 

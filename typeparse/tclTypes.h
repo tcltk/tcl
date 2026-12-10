@@ -133,7 +133,8 @@ struct TclType {
     TclTypeKind kind;
     char *name;			/* "int", "pixel", ou nom canonique anonyme */
     int nominal;		/* défini par "type def" */
-    int reserved;		/* intégré : ne peut être ni masqué ni redéfini */
+    int reserved;		/* intégré : ne peut être ni masqué ni redéfini ;
+				 * TCLT_RESERVED_SCRIPT : le script structuré */
     int metaMask;		/* v17e : bare, typed, noted, typednoted, any
 				 * (TCL_META_*, leur union) ; 0 sinon */
     TclType *under;		/* type nominal scalaire : type sous-jacent */
@@ -640,6 +641,8 @@ typedef struct TclTypeEdge {
     TclTypeEdgeStep *step;
 } TclTypeEdge;
 
+#define TCLT_RESERVED_SCRIPT	2	/* reserved : le type script (7 déc.) */
+
 typedef struct TclTypeProfile {
     int flags;			/* TCLTP_* */
     int nleaves;		/* feuilles à plat comme élément, -1 : pas de
@@ -815,6 +818,9 @@ Tcl_Obj *TclPathIndexNew(Tcl_Obj *const parts[], Tcl_Size n,
 int	TclTypePathConstruct(Tcl_Interp *interp, TclType *tp,
 	    const char *path, Tcl_Size nvals, Tcl_Obj *const vals[],
 	    Tcl_Obj **contentPtr, int *variantPtr);
+int	TclTypedIsScript(Tcl_Obj *o);
+int	TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags);
+Tcl_Obj *TclTypedScriptText(Tcl_Obj *objPtr);
 int	TclTypedBuildArgs(Tcl_Interp *interp, TclType *tp, Tcl_Size n,
 	    Tcl_Obj *const objv[], Tcl_Obj **resultPtr);
 int	TclBuildProductNamed(Tcl_Interp *interp, TclType *tp, Tcl_Size n,

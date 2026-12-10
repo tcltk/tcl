@@ -86,3 +86,4 @@ enveloppe-v3.patch
 enveloppe-v3-commentaires.patch
 testannotation.patch
 enveloppe-setcontent.patch
+script-structure.patch

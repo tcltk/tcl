@@ -3100,3 +3100,9 @@ une enveloppe passe par la descente générique (`TCL_ENVELOPE_P`), le résultat
 calcul (valeur ordinaire). `tclTest.c` : `testannotation setvalue` ; `tclTestObj.c` : les
 deux champs V3 du type de test V1 (avertissement `-Wmissing-field-initializers`) ;
 `tests/annotation.test` : 7 tests de plus (30). Rien à faire pour Windows ni MSVC.
+
+Le script structuré (10 décembre) : `script-structure.patch` (dans `ORDRE.txt`).
+`tclBasic.c` : en tête de `TclNREvalObjEx`, une valeur typée `script` (types intégrés
+`command` et `script`) est évaluée commande par commande par `TclTypedEvalScript`
+(`tclTypeProc.c`, copié par `maj.sh`), sans passer par sa chaîne. Rien à faire pour
+Windows ni MSVC. Test : `tests_tclsh/t172_script_structure.tcl`.

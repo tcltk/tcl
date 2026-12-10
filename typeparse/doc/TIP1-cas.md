@@ -483,8 +483,10 @@ posé à la sortie) ; pour `any`, rendre l'élément lui-même (même pointeur q
 `[list cmd arg arg]` ne fait qu'une commande ; dès qu'il en faut plusieurs, on repasse par la
 chaîne et l'on perd les objets. Un **script** typé est une liste de commandes :
 
-    type def commande {{list}l, {string}s, {expr}e}     ;# une somme étiquetée
-    type def script   {list.commande}                   ;# + chaîne par jointure (ci-dessous)
+    type def command {{list}l, {string}s, {string}e}    ;# une somme étiquetée
+    type def script  {list.command}                     ;# + chaîne par jointure (ci-dessous)
+
+Les deux types sont intégrés (réservés : ni masqués ni redéfinis).
 
     after 100 [script {/l}[list set a 1] \
                       {/e}{b = $a * 10} \
@@ -495,22 +497,27 @@ chaîne et l'on perd les objets. Un **script** typé est une liste de commandes 
 |---|---|---|---|
 | `/l` | une commande déjà construite | `Tcl_EvalObjv` sur ses mots | aucune : objets intacts, pas d'injection |
 | `/s` | un morceau de script ordinaire | analysé puis évalué | à l'exécution |
-| `/e` | une expression (affectation comprise), stockée en **arbre canonique** (`::tcl::expr::parse`) | évaluée sans relecture | à l'exécution |
+| `/e` | une expression (affectation comprise) | `Tcl_ExprObj`, bytecode gardé sur l'objet | à l'exécution |
 
 * **L'ambiguïté levée par le type** : une liste de listes est aussi une commande valide
   (`eval {{puts a} {puts b}}` appelle une commande `puts a`) ; seule la métadonnée dit
-  « suite de commandes ». `TclEvalObjEx` évalue une valeur `script` variante par variante,
-  avec la sémantique d'un script (codes de retour, `errorInfo`).
-* **Les déclarations** passent par `/l` : `{/l}[list set {int}b 0]` — la liste garde le mot
-  annoté (vérifié : l'élément est un objet `annotated`), `set` déclare `b`. Une variante
-  `/d` serait un raccourci, pas une nécessité.
-* **La chaîne par jointure** : `join` des textes source des commandes, séparés par des sauts
-  de ligne — `/l` en liste canonique, `/s` tel quel, `/e` en `expr {…}` (l'arbre réécrit en
-  texte), et un mot annoté **avec son annotation** (texte canonique : l'annotation fait
-  partie de la syntaxe du langage). Relu, le script redonne les mêmes commandes et les mêmes
-  annotations ; seule l'identité des objets se perd. Le même mécanisme, avec `""`, donne la
-  chaîne riche. À fixer : comment un type déclare sa forme chaîne (`-join` à `type def`, et
-  un texte source par variante).
+  « suite de commandes ». `TclEvalObjEx` évalue une valeur `script` commande par commande,
+  sans passer par sa chaîne, avec la sémantique d'un script : le premier code autre que
+  `TCL_OK` arrête (`break`, `continue`, `return` et les erreurs traversent), le résultat
+  est celui de la dernière commande, `TCL_EVAL_GLOBAL` (`uplevel #0`, `after`) évalue au
+  niveau global. `errorInfo` dit où : `(structured script, command 2, /s)`. Partout où
+  le cœur évalue un objet (`eval`, `uplevel`, `after`, `catch`, `if`…) le script marche
+  donc tel quel.
+* **Les déclarations** : `{/s}{set {int}b 0}`. Dans `/l`, `[list set {int}b 0]` ne déclare
+  pas : `list` est le premier receveur du mot et son annotation est lue là. Question
+  ouverte : un constructeur de commande qui laisse les annotations à la commande appelée.
+* **La chaîne par jointure** : les textes source des commandes, un par ligne — `/l` en
+  liste canonique, `/s` tel quel, `/e` en `expr {…}`, et un mot annoté **avec son
+  annotation** (texte canonique : l'annotation fait partie de la syntaxe du langage).
+  Relu, le script redonne les mêmes commandes et les mêmes annotations ; seule l'identité
+  des objets se perd. Le même mécanisme, avec `""`, donne la chaîne riche. À fixer :
+  comment un type déclare sa forme chaîne (`-join` à `type def`, et un texte source par
+  variante).
 * **Le constructeur** est une procédure typée :
 
       proc {script}script {{script}args} { set args }
@@ -518,9 +525,14 @@ chaîne et l'on perd les objets. Un **script** typé est une liste de commandes 
   Les mots de `args` variadique sont des arguments de constructeur : chacun lit son
   étiquette dans le contexte de l'élément, comme dans `set {list.T}x a b c`
   (`TclTypedBuildArgs`). Déclarer `{script}args` (le type nominal) ; avec
-  `{list.commande}args`, rendre un `script` demande `type cast script`, comme tout passage
-  vers un type nominal. Test t172.
-* Plus tard : le bytecode rangé dans l'enveloppe, à côté de la structure. Obstacle d'écosystème :
+  `{list.command}args`, rendre un `script` demande `type cast script`, comme tout passage
+  vers un type nominal. Un mot sans étiquette est refusé (il irait dans les trois
+  variantes). Test t172.
+* **Réalisation** : `TclTypedEvalScript` et `TclTypedScriptText` (`tclTypeProc.c`), la
+  forme chaîne dans `UpdateStringOfAnnotated` ; dans le cœur, quatre lignes en tête de
+  `TclNREvalObjEx` (`noyau/script-structure.patch`).
+* Plus tard : `/e` rangé en **arbre canonique** (`::tcl::expr::parse`, patch 9 du lot 759) ;
+  le bytecode des `/s` rangé dans l'enveloppe, à côté de la structure. Obstacle d'écosystème :
   les commandes qui stockent un script en `char *` (certains `bind`) perdent la structure.
 
 ## 6 bis. Questions de fond (à régler par la TIP 1)

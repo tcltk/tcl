@@ -3999,3 +3999,235 @@ TclTypedSigTakesWords(void *sigv)
 {
     return sigv != NULL && ((TclTypedSig *) sigv)->n >= 0;
 }
+
+/* --------------------------------------------------------------------
+ * 7 décembre : le script structuré. Une valeur de type script (une liste
+ * de commandes, la somme command : {list}l, {string}s, {string}e) est
+ * évaluée commande par commande, sans repasser par la chaîne :
+ *   l  une commande déjà construite : Tcl_EvalObjv sur ses mots (les objets
+ *      passent intacts, annotations comprises) ;
+ *   s  un morceau de script ordinaire, analysé à l'exécution ;
+ *   e  une expression (affectation comprise), évaluée par expr (compilée
+ *      une fois, gardée dans l'objet).
+ * Sa chaîne est le texte des commandes, une par ligne : relue, elle redonne
+ * les mêmes commandes et les mêmes annotations.
+ * -------------------------------------------------------------------- */
+
+/* Le contenu nu d'une valeur (sous ses enveloppes). */
+static Tcl_Obj *
+ScriptBare(Tcl_Obj *o)
+{
+    while (o->typePtr == &tclTypedObjType
+	    || o->typePtr == &tclAnnotatedObjType) {
+	o = TCL_ANNOT_V(o);
+    }
+    return o;
+}
+
+int
+TclTypedIsScript(Tcl_Obj *o)
+{
+    TclType *tp = NULL;
+
+    if (TclAnnotInfo(o, NULL, &tp, NULL, NULL) != 1 || tp == NULL) {
+	return 0;
+    }
+    return tp->reserved == TCLT_RESERVED_SCRIPT;
+}
+
+/* La commande n de la liste des commandes : sa variante (son nom) et son
+ * contenu. 0 si elle ne se lit pas. */
+static int
+ScriptCommand(const TclType *cmdT, Tcl_Obj *e, const char **kindPtr,
+	Tcl_Obj **contentPtr)
+{
+    TclType *tp = NULL;
+    Tcl_Obj *content = NULL;
+    int v = -1;
+
+    if (TclAnnotInfo(e, &content, &tp, &v, NULL) != 1 || tp == NULL
+	    || tp->kind != TCLT_SUM) {
+	content = e;
+	tp = (TclType *) cmdT;
+	v = -1;
+    }
+    if (v < 0 && TclTypeValidate(NULL, tp, content, -1, &v) != TCL_OK) {
+	return 0;
+    }
+    if (v < 0 || v >= tp->nfields) {
+	return 0;
+    }
+    *kindPtr = Tcl_GetString(tp->fields[v].name);
+    *contentPtr = ScriptBare(content);
+    return 1;
+}
+
+int
+TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
+{
+    Interp *iPtr = (Interp *) interp;
+    CallFrame *savedFramePtr = iPtr->varFramePtr;
+    TclType *tp = NULL;
+    Tcl_Obj *lst, **ev;
+    Tcl_Size n, i;
+    int code = TCL_OK;
+
+    Tcl_IncrRefCount(objPtr);
+    if (TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1 || tp == NULL
+	    || tp->elem == NULL) {
+	Tcl_DecrRefCount(objPtr);
+	return TCL_ERROR;
+    }
+    lst = ScriptBare(objPtr);
+    Tcl_IncrRefCount(lst);
+    if (Tcl_ListObjGetElements(interp, lst, &n, &ev) != TCL_OK) {
+	Tcl_DecrRefCount(lst);
+	Tcl_DecrRefCount(objPtr);
+	return TCL_ERROR;
+    }
+    if (flags & TCL_EVAL_GLOBAL) {
+	iPtr->varFramePtr = iPtr->rootFramePtr;
+    }
+    Tcl_ResetResult(interp);
+    for (i = 0; i < n && code == TCL_OK; i++) {
+	const char *kind;
+	Tcl_Obj *c;
+
+	if (!ScriptCommand(tp->elem, ev[i], &kind, &c)) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("script: command %"
+		    TCL_SIZE_MODIFIER "d is not a command (%s)", i + 1,
+		    Tcl_GetString(ev[i])));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "SCRIPT", (char *) NULL);
+	    code = TCL_ERROR;
+	    break;
+	}
+	Tcl_IncrRefCount(c);
+	if (kind[0] == 'l' && kind[1] == '\0') {
+	    Tcl_Size wc;
+	    Tcl_Obj **wv, *copy = TclListObjCopy(NULL, c);
+
+	    if (copy == NULL) {
+		code = Tcl_EvalObjEx(interp, c, 0);
+	    } else {
+		Tcl_IncrRefCount(copy);
+		Tcl_ListObjGetElements(NULL, copy, &wc, &wv);
+		code = (wc == 0) ? TCL_OK : Tcl_EvalObjv(interp, wc, wv, 0);
+		Tcl_DecrRefCount(copy);
+	    }
+	} else if (kind[0] == 'e' && kind[1] == '\0') {
+	    Tcl_Obj *r = NULL;
+
+	    code = Tcl_ExprObj(interp, c, &r);
+	    if (code == TCL_OK) {
+		Tcl_SetObjResult(interp, r);
+		Tcl_DecrRefCount(r);
+	    }
+	} else {
+	    code = Tcl_EvalObjEx(interp, c, 0);
+	}
+	Tcl_DecrRefCount(c);
+	if (code == TCL_ERROR) {
+	    Tcl_AppendObjToErrorInfo(interp, Tcl_ObjPrintf(
+		    "\n    (structured script, command %" TCL_SIZE_MODIFIER
+		    "d, /%s)", i + 1, kind));
+	}
+    }
+    iPtr->varFramePtr = savedFramePtr;
+    Tcl_DecrRefCount(lst);
+    Tcl_DecrRefCount(objPtr);
+    return code;
+}
+
+/* Un mot d'une commande /l, en texte source : un mot annoté garde son
+ * annotation ({int}b), puisqu'elle fait partie de la syntaxe. */
+static void
+ScriptWordText(Tcl_Obj *w, Tcl_DString *ds)
+{
+    TclAnnotView vw_[1], *vw = TclAnnotGetView(w, vw_);
+    Tcl_Obj *one, *bare;
+    const char *s;
+    Tcl_Size l;
+
+    if (vw != NULL && (vw->t != NULL || vw->n != NULL)) {
+	Tcl_Obj *notes = TclAnnotNotesText(w);
+	Tcl_Size nl;
+
+	Tcl_IncrRefCount(notes);
+	(void) Tcl_GetStringFromObj(notes, &nl);
+	Tcl_DStringAppend(ds, "{", 1);
+	if (vw->t != NULL) {
+	    if (TclAnnotIsTypeRef(vw->t)) {
+		Tcl_DStringAppend(ds, TYPEREF_TP(vw->t)->name, TCL_AUTO_LENGTH);
+	    } else {
+		Tcl_DStringAppend(ds, Tcl_GetString(vw->t), TCL_AUTO_LENGTH);
+	    }
+	}
+	if (nl > 0) {
+	    Tcl_DStringAppend(ds, "{ }", 3);
+	    Tcl_DStringAppend(ds, Tcl_GetString(notes), nl);
+	}
+	Tcl_DStringAppend(ds, "}", 1);
+	Tcl_DecrRefCount(notes);
+	bare = ScriptBare(w);
+    } else {
+	bare = w;
+    }
+    one = Tcl_NewListObj(1, &bare);	/* citée comme un élément */
+    Tcl_IncrRefCount(one);
+    s = Tcl_GetStringFromObj(one, &l);
+    Tcl_DStringAppend(ds, s, l);
+    Tcl_DecrRefCount(one);
+}
+
+Tcl_Obj *
+TclTypedScriptText(Tcl_Obj *objPtr)
+{
+    TclType *tp = NULL;
+    Tcl_Obj *lst, **ev, *res;
+    Tcl_Size n, i;
+    Tcl_DString ds;
+
+    if (TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1 || tp == NULL
+	    || tp->elem == NULL) {
+	return NULL;
+    }
+    lst = ScriptBare(objPtr);
+    if (Tcl_ListObjGetElements(NULL, lst, &n, &ev) != TCL_OK) {
+	return NULL;
+    }
+    Tcl_DStringInit(&ds);
+    for (i = 0; i < n; i++) {
+	const char *kind;
+	Tcl_Obj *c;
+
+	if (i > 0) {
+	    Tcl_DStringAppend(&ds, "\n", 1);
+	}
+	if (!ScriptCommand(tp->elem, ev[i], &kind, &c)) {
+	    Tcl_DStringAppend(&ds, Tcl_GetString(ev[i]), TCL_AUTO_LENGTH);
+	} else if (kind[0] == 'l' && kind[1] == '\0') {
+	    Tcl_Size wc, k;
+	    Tcl_Obj **wv;
+
+	    if (Tcl_ListObjGetElements(NULL, c, &wc, &wv) != TCL_OK) {
+		Tcl_DStringAppend(&ds, Tcl_GetString(c), TCL_AUTO_LENGTH);
+		continue;
+	    }
+	    for (k = 0; k < wc; k++) {
+		if (k > 0) {
+		    Tcl_DStringAppend(&ds, " ", 1);
+		}
+		ScriptWordText(wv[k], &ds);
+	    }
+	} else if (kind[0] == 'e' && kind[1] == '\0') {
+	    Tcl_DStringAppend(&ds, "expr {", 6);
+	    Tcl_DStringAppend(&ds, Tcl_GetString(c), TCL_AUTO_LENGTH);
+	    Tcl_DStringAppend(&ds, "}", 1);
+	} else {
+	    Tcl_DStringAppend(&ds, Tcl_GetString(c), TCL_AUTO_LENGTH);
+	}
+    }
+    res = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
+    Tcl_DStringFree(&ds);
+    return res;
+}

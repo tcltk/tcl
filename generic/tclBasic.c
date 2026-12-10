@@ -6239,6 +6239,15 @@ TclNREvalObjEx(
      * finally direct evaluation. Precisely one of these blocks will be run.
      */
 
+    if (TCL_ANNOT_P(objPtr) && TclTypedIsScript(objPtr)) {
+	/*
+	 * A structured script (a typed list of commands): evaluated command
+	 * by command, without going through its string.
+	 */
+
+	return TclTypedEvalScript(interp, objPtr, flags);
+    }
+
     if (TclListObjIsCanonical(objPtr)) {
 	CmdFrame *eoFramePtr = NULL;
 	Tcl_Size objc;
