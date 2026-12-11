@@ -1,0 +1,152 @@
+diff -ruN a/generic/tclIOCmd.c b/generic/tclIOCmd.c
+--- a/generic/tclIOCmd.c	2026-12-11 09:15:38.154106163 +0100
++++ b/generic/tclIOCmd.c	2026-12-11 09:15:38.155631328 +0100
+@@ -931,8 +931,9 @@
+     const char *string;
+     Tcl_Channel chan;
+     int argc, background, i, index, keepNewline, result, skip, ignoreStderr;
+-    int strict;
++    int strict, adverb;
+     Tcl_Size length;
++    static const char *const execAdverbs[] = {"&", NULL};
+     static const char *const options[] = {
+ 	"-ignorestderr", "-keepnewline", "-encoding", "--", NULL
+     };
+@@ -1008,7 +1009,11 @@
+      * See if the command is to be run in background.
+      */
+ 
+-    background = 0;
++    if (TclGetAnnotationFromObj(interp, objv[0], execAdverbs, "adverb", 0,
++	    &adverb) != TCL_OK) {
++	return TCL_ERROR;
++    }
++    background = (adverb == 0);		/* {&}exec : TIP 1 § 4.2 */
+     string = TclGetString(objv[objc - 1]);
+     if (!strict && (string[0] == '&') && (string[1] == '\0')) {
+ 	objc--;
+@@ -1022,7 +1027,8 @@
+ 
+     if (strict) {
+ 	chan = TclOpenCommandChannelObjv(interp, objc - skip, objv + skip,
+-		ignoreStderr ? TCL_STDOUT : TCL_STDOUT|TCL_STDERR);
++		(background ? 0 :
++		ignoreStderr ? TCL_STDOUT : TCL_STDOUT|TCL_STDERR));
+ 	goto opened;
+     }
+ 
+diff -ruN a/generic/tclPipe.c b/generic/tclPipe.c
+--- a/generic/tclPipe.c	2026-12-11 09:15:38.151300517 +0100
++++ b/generic/tclPipe.c	2026-12-11 09:15:38.152715648 +0100
+@@ -824,7 +824,9 @@
+     const char **argv,		/* Room for 2*objc+1 entries. */
+     PipeStage *stages,		/* Room for objc entries. */
+     Tcl_Size *numStagesPtr,
+-    PipeIO *io)
++    PipeIO *io,
++    int flags)			/* As Tcl_OpenCommandChannel; without
++				 * TCL_STDOUT (background), no result. */
+ {
+     Tcl_Size i, argc = 0, n = 0;
+     int inSet = 0, outSet = 0, errSet = 0, toResult, program = 0;
+@@ -841,6 +843,17 @@
+ 		TclPipeHeads, "redirection", 0, &k) != TCL_OK) {
+ 	    return TCL_ERROR;
+ 	}
++	if (!(flags & TCL_STDOUT) && (k == PH_OUTCHAN || k == PH_OUTERRCHAN
++		|| k == PH_ERRCHAN)
++		&& strcmp(TclGetString(TCL_WORD_CONTENT(objv[i])),
++		"result") == 0) {
++	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++		    "{%s}result: a command in background has no result",
++		    TclPipeHeads[k]));
++	    Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
++		    "PIPESYNTAX", (char *)NULL);
++	    return TCL_ERROR;
++	}
+ 	switch (k) {
+ 	case PH_BARERR:
+ 	    if (!program) {
+@@ -1372,7 +1385,8 @@
+     Tcl_Pid **pidArrayPtr,
+     TclFile *inPipePtr,
+     TclFile *outPipePtr,
+-    TclFile *errFilePtr)
++    TclFile *errFilePtr,
++    int flags)
+ {
+     PipeIO io;
+     PipeStage *stages;
+@@ -1392,7 +1406,7 @@
+     argv = (const char **)Tcl_Alloc((2 * objc + 1) * sizeof(char *));
+     stages = (PipeStage *)Tcl_Alloc((objc + 1) * sizeof(PipeStage));
+     if (StrictRedirections(interp, objc, objv, argv, stages, &numStages,
+-	    &io) != TCL_OK) {
++	    &io, flags) != TCL_OK) {
+ 	PipeIOFree(&io);
+     } else {
+ 	numPids = PipeRun(interp, argv, stages, numStages, &io, pidArrayPtr,
+@@ -1495,7 +1509,7 @@
+ 		outPipePtr, errFilePtr);
+     } else {
+ 	numPids = CreateStrictPipeline(interp, argc, objv, &pidPtr,
+-		inPipePtr, outPipePtr, errFilePtr);
++		inPipePtr, outPipePtr, errFilePtr, flags);
+     }
+ 
+     if (numPids < 0) {
+diff -ruN a/tests/exec.test b/tests/exec.test
+--- a/tests/exec.test	2026-12-11 09:15:38.157075471 +0100
++++ b/tests/exec.test	2026-12-11 09:15:38.158442598 +0100
+@@ -887,6 +887,51 @@
+ test exec-23.18 {strict: a word with a head is no option} -constraints {exec} -body {
+     exec {--}-keepnewline
+ } -returnCodes error -match glob -result {couldn't execute "-keepnewline"*}
++test exec-23.19 {strict: {&}exec runs in background} -constraints {exec stdio} -setup {
++    set f [makeFile {} gorp.file]
++} -body {
++    set pids [{&}exec [interpreter] $path(echo) bg {>}$f]
++    for {set i 0} {$i < 200 && [file size $f] == 0} {incr i} {
++	after 20
++    }
++    after 50
++    list [llength $pids] [string trim [viewFile gorp.file]]
++} -cleanup {
++    removeFile gorp.file
++} -result {1 bg}
++test exec-23.20 {{&}exec: one pid per stage} -constraints {exec stdio} -setup {
++    set f [makeFile {} gorp.file]
++} -body {
++    set pids [{&}exec [interpreter] $path(echo) a & {|}[interpreter] $path(cat) {>}$f]
++    for {set i 0} {$i < 200 && [file size $f] == 0} {incr i} {
++	after 20
++    }
++    after 50
++    list [llength $pids] [string trim [viewFile gorp.file]]
++} -cleanup {
++    removeFile gorp.file
++} -result {2 {a &}}
++test exec-23.21 {{&}exec, the historical syntax} -constraints {exec stdio} -setup {
++    set f [makeFile {} gorp.file]
++} -body {
++    set pids [{&}exec [interpreter] $path(echo) old > $f]
++    for {set i 0} {$i < 200 && [file size $f] == 0} {incr i} {
++	after 20
++    }
++    after 50
++    list [llength $pids] [string trim [viewFile gorp.file]]
++} -cleanup {
++    removeFile gorp.file
++} -result {1 old}
++test exec-23.22 {{&}exec: no result in background} -constraints {exec} -body {
++    {&}exec [interpreter] $path(echo) a {2>@}result
++} -returnCodes error -result {{2>@}result: a command in background has no result}
++test exec-23.23 {{&}exec: no result in background} -constraints {exec} -body {
++    {&}exec [interpreter] $path(echo) a {>@}result
++} -returnCodes error -result {{>@}result: a command in background has no result}
++test exec-23.24 {exec: unknown adverb} -constraints {exec} -body {
++    {%}exec [interpreter] $path(echo) a
++} -returnCodes error -result {unknown adverb "%": must be &}
+ 
+ foreach cmdBuiltin {
+     assoc call cd cls color copy date del dir echo

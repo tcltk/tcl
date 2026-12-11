@@ -3172,3 +3172,32 @@ L'annotation substituée `"…"mot` (11 décembre, TIP 1 § 3.7) : `annot-guille
 Jetons identiques à l'octet sur le corpus (seul `""x` et `"q"x` changent, qui étaient des
 erreurs). Rien à faire pour Windows ni MSVC. Côté types : `tclAnnotObj.c` (une tête
 substituée n'est pas lue à la compilation).
+
+`exec` en lecture stricte (11 décembre, TIP 1 § 4) : `exec-strict.patch` (dans `ORDRE.txt`,
+après `annot-guillemets`).
+* `tclPipe.c` : `TclCreatePipeline` découpée — `ClassicRedirections` (la première passe
+  d'origine, déplacée), `ClassicStages` (la coupe sur `|`), `PipeRun` (défauts et
+  processus, par étapes en indices : `PipeStage`), la plomberie dans `PipeIO`. Nouveau :
+  `StrictRedirections` (les têtes des mots : syntaxe validée sans rien ouvrir, puis les
+  fichiers), `TclOpenCommandChannelObjv`, `TclPipeHeads` ; `result` et `null` réservés comme
+  noms de canal (`{2>@}result` = `2>@1`, `null` = `/dev/null` ou `NUL`).
+* `tclIOCmd.c` : `exec` passe en lecture stricte dès qu'un mot porte une tête ; un mot à
+  tête n'est pas une option ; le `&` final n'est lu qu'en lecture classique.
+* `tclInt.h` : les deux déclarations.
+* `tests/exec.test` : exec-23.1 à 23.18 (portables : les programmes d'aide du test).
+Sans tête, comportement identique (exec.test, ioCmd, io, chanio sans nouvel échec).
+`TclCreatePipeline` garde sa signature (table des stubs internes). Rien à faire pour
+Windows ni MSVC (`tclPipe.c` est générique). Côté types : `tclAnnotObj.c` (rection d'`exec` ;
+`{>@}`, `{2>@}` ne sont plus pris pour l'ancienne forme `{T@notes}`, qui demande une lettre
+avant le `@`).
+
+L'arrière-plan `{&}exec` (11 décembre, TIP 1 § 4.2) : `exec-fond.patch` (dans `ORDRE.txt`,
+après `exec-strict`).
+* `tclIOCmd.c` : `exec` lit l'adverbe `&` sur `objv[0]` (comme `puts` lit `-nonewline`) ;
+  il vaut le `&` final de l'ancienne syntaxe, qui reste lu par elle seule.
+* `tclPipe.c` : `StrictRedirections` et `CreateStrictPipeline` reçoivent les drapeaux ;
+  sans `TCL_STDOUT` (arrière-plan), `{>@}result`, `{2>@}result`, `{>&@}result` sont refusés
+  avant toute ouverture.
+* `tests/exec.test` : exec-23.19 à 23.24.
+Rien à faire pour Windows ni MSVC. Côté types : `tclAnnotObj.c` (rection d'`exec` : l'adverbe
+`&`).

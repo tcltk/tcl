@@ -1,0 +1,1447 @@
+diff -ruN a/generic/tclIOCmd.c b/generic/tclIOCmd.c
+--- a/generic/tclIOCmd.c	2026-12-11 07:10:45.559163793 +0100
++++ b/generic/tclIOCmd.c	2026-12-11 07:10:45.561473656 +0100
+@@ -931,6 +931,7 @@
+     const char *string;
+     Tcl_Channel chan;
+     int argc, background, i, index, keepNewline, result, skip, ignoreStderr;
++    int strict;
+     Tcl_Size length;
+     static const char *const options[] = {
+ 	"-ignorestderr", "-keepnewline", "-encoding", "--", NULL
+@@ -947,6 +948,9 @@
+     keepNewline = 0;
+     ignoreStderr = 0;
+     for (skip = 1; skip < objc; skip++) {
++	if (TCL_WORD_P(objv[skip])) {
++	    break;			/* a word with a head is no option */
++	}
+ 	string = TclGetString(objv[skip]);
+ 	if (string[0] != '-') {
+ 	    break;
+@@ -990,12 +994,23 @@
+     }
+ 
+     /*
++     * TIP 1 § 4: one word with a head ({|}prog, {>}file...) and the heads
++     * are the only syntax of the command; every other word is a literal
++     * argument, a final "&" too.
++     */
++
++    strict = 0;
++    for (i = skip; i < objc && !strict; i++) {
++	strict = TCL_WORD_P(objv[i]);
++    }
++
++    /*
+      * See if the command is to be run in background.
+      */
+ 
+     background = 0;
+     string = TclGetString(objv[objc - 1]);
+-    if ((string[0] == '&') && (string[1] == '\0')) {
++    if (!strict && (string[0] == '&') && (string[1] == '\0')) {
+ 	objc--;
+ 	background = 1;
+     }
+@@ -1005,6 +1020,12 @@
+      * to hold the argc arguments plus 1 extra for the zero end-of-argv word.
+      */
+ 
++    if (strict) {
++	chan = TclOpenCommandChannelObjv(interp, objc - skip, objv + skip,
++		ignoreStderr ? TCL_STDOUT : TCL_STDOUT|TCL_STDERR);
++	goto opened;
++    }
++
+     argc = objc - skip;
+     argv = (const char **)TclStackAlloc(interp, (argc + 1) * sizeof(char *));
+ 
+@@ -1026,6 +1047,7 @@
+ 
+     TclStackFree(interp, (void *) argv);
+ 
++  opened:
+     if (chan == NULL) {
+ 	return TCL_ERROR;
+     }
+diff -ruN a/generic/tclInt.h b/generic/tclInt.h
+--- a/generic/tclInt.h	2026-12-11 07:10:45.563639568 +0100
++++ b/generic/tclInt.h	2026-12-11 07:10:45.565685207 +0100
+@@ -3376,6 +3376,9 @@
+ MODULE_SCOPE int	TclCheckArrayTraces(Tcl_Interp *interp, Var *varPtr,
+ 			    Var *arrayPtr, Tcl_Obj *name, int index);
+ MODULE_SCOPE int	TclCheckEmptyString(Tcl_Obj *objPtr);
++MODULE_SCOPE const char *const TclPipeHeads[];
++MODULE_SCOPE Tcl_Channel TclOpenCommandChannelObjv(Tcl_Interp *interp,
++			    Tcl_Size objc, Tcl_Obj *const objv[], int flags);
+ MODULE_SCOPE int	TclChanCaughtErrorBypass(Tcl_Interp *interp,
+ 			    Tcl_Channel chan);
+ MODULE_SCOPE Tcl_ObjCmdProc TclChannelNamesCmd;
+diff -ruN a/generic/tclPipe.c b/generic/tclPipe.c
+--- a/generic/tclPipe.c	2026-12-11 07:10:45.554836132 +0100
++++ b/generic/tclPipe.c	2026-12-11 07:10:45.556993482 +0100
+@@ -11,6 +11,7 @@
+  */
+ 
+ #include "tclInt.h"
++#include "tclTypes.h"		/* TIP 1 : the heads of the words */
+ 
+ /*
+  * A linked list of the following structures is used to keep track of child
+@@ -367,140 +368,113 @@
+ }
+ 
+ /*
++ * The plumbing of a pipeline, read either from the strings of argv (the
++ * historical syntax: ClassicRedirections) or from the heads of the words
++ * (TIP 1 § 4: StrictRedirections). The files are opened while reading; the
++ * processes are created by PipeRun, stage by stage.
++ */
++
++typedef struct {
++    const char *inputLiteral;	/* If non-NULL, data (<<) for the first
++				 * process. */
++    TclFile inputFile;		/* Input of the first process; NULL : not
++				 * given yet. */
++    int inputClose;		/* Non-zero : close inputFile at the end. */
++    int inputRelease;		/* Non-zero : release inputFile at the end. */
++    TclFile outputFile;		/* Output of the last process. */
++    int outputClose;
++    int outputRelease;
++    TclFile errorFile;		/* Error output of all processes. */
++    int errorClose;
++    int errorRelease;
++    int errorToOutput;		/* 2 : stderr joins the output (2>@1). */
++} PipeIO;
++
++typedef struct {
++    Tcl_Size first;		/* Index of the program in argv. */
++    Tcl_Size count;		/* Number of words, program included. */
++    int joinError;		/* |& : its stderr goes into the pipe too. */
++} PipeStage;
++
++/*
++ * The heads read by the strict syntax (TIP 1 § 4.3), in the order of the
++ * enum below; also the prepositions admitted by exec.
++ */
++
++const char *const TclPipeHeads[] = {
++    "|", "|&", "<", "<<", "<@", ">", ">>", ">@", ">&", ">>&", ">&@",
++    "2>", "2>>", "2>@", NULL
++};
++enum PipeHeads {
++    PH_BAR, PH_BARERR, PH_IN, PH_INLIT, PH_INCHAN, PH_OUT, PH_APPEND,
++    PH_OUTCHAN, PH_OUTERR, PH_APPENDERR, PH_OUTERRCHAN, PH_ERR, PH_ERRAPPEND,
++    PH_ERRCHAN
++};
++
++static void
++PipeIOFree(
++    PipeIO *io)
++{
++    if (io->inputClose) {
++	TclpCloseFile(io->inputFile);
++    } else if (io->inputRelease) {
++	TclpReleaseFile(io->inputFile);
++    }
++    if (io->outputClose) {
++	TclpCloseFile(io->outputFile);
++    } else if (io->outputRelease) {
++	TclpReleaseFile(io->outputFile);
++    }
++    if (io->errorClose) {
++	TclpCloseFile(io->errorFile);
++    } else if (io->errorRelease) {
++	TclpReleaseFile(io->errorFile);
++    }
++}
++
++/*
+  *----------------------------------------------------------------------
+  *
+- * TclCreatePipeline --
+- *
+- *	Given an argc/argv array, instantiate a pipeline of processes as
+- *	described by the argv.
++ * ClassicRedirections --
+  *
+- *	This function is unofficially exported for use by BLT.
++ *	The first pass of the historical syntax: processes the redirection
++ *	arguments (<, <<, >, 2>, ...) wherever they are, opens their files
++ *	and removes them from argv. The "|" arguments stay: ClassicStages
++ *	cuts on them.
+  *
+  * Results:
+- *	The return value is a count of the number of new processes created, or
+- *	TCL_INDEX_NONE if an error occurred while creating the pipeline. *pidArrayPtr is
+- *	filled in with the address of a dynamically allocated array giving the
+- *	ids of all of the processes. It is up to the caller to free this array
+- *	when it isn't needed anymore. If inPipePtr is non-NULL, *inPipePtr is
+- *	filled in with the file id for the input pipe for the pipeline (if
+- *	any): the caller must eventually close this file. If outPipePtr isn't
+- *	NULL, then *outPipePtr is filled in with the file id for the output
+- *	pipe from the pipeline: the caller must close this file. If errFilePtr
+- *	isn't NULL, then *errFilePtr is filled with a file id that may be used
+- *	to read error output after the pipeline completes.
+- *
+- * Side effects:
+- *	Processes and pipes are created.
++ *	TCL_OK or TCL_ERROR (message in interp; the files already opened
++ *	are in *io).
+  *
+  *----------------------------------------------------------------------
+  */
+ 
+-Tcl_Size
+-TclCreatePipeline(
+-    Tcl_Interp *interp,		/* Interpreter to use for error reporting. */
+-    Tcl_Size argc,		/* Number of entries in argv. */
+-    const char **argv,		/* Array of strings describing commands in
+-				 * pipeline plus I/O redirection with <, <<,
+-				 * >, etc. Argv[argc] must be NULL. */
+-    Tcl_Pid **pidArrayPtr,	/* Word at *pidArrayPtr gets filled in with
+-				 * address of array of pids for processes in
+-				 * pipeline (first pid is first process in
+-				 * pipeline). */
+-    TclFile *inPipePtr,		/* If non-NULL, input to the pipeline comes
+-				 * from a pipe (unless overridden by
+-				 * redirection in the command). The file id
+-				 * with which to write to this pipe is stored
+-				 * at *inPipePtr. NULL means command specified
+-				 * its own input source. */
+-    TclFile *outPipePtr,	/* If non-NULL, output to the pipeline goes to
+-				 * a pipe, unless overridden by redirection in
+-				 * the command. The file id with which to read
+-				 * from this pipe is stored at *outPipePtr.
+-				 * NULL means command specified its own output
+-				 * sink. */
+-    TclFile *errFilePtr)	/* If non-NULL, all stderr output from the
+-				 * pipeline will go to a temporary file
+-				 * created here, and a descriptor to read the
+-				 * file will be left at *errFilePtr. The file
+-				 * will be removed already, so closing this
+-				 * descriptor will be the end of the file. If
+-				 * this is NULL, then all stderr output goes
+-				 * to our stderr. If the pipeline specifies
+-				 * redirection then the file will still be
+-				 * created but it will never get any data. */
++static int
++ClassicRedirections(
++    Tcl_Interp *interp,
++    Tcl_Size *argcPtr,
++    const char **argv,
++    PipeIO *io)
+ {
+-    Tcl_Pid *pidPtr = NULL;	/* Points to malloc-ed array holding all the
+-				 * pids of child processes. */
+-    Tcl_Size numPids;		/* Actual number of processes that exist at
+-				 * *pidPtr right now. */
+-    Tcl_Size cmdCount;		/* Count of number of distinct commands found
+-				 * in argc/argv. */
+-    const char *inputLiteral = NULL;
+-				/* If non-null, then this points to a string
+-				 * containing input data (specified via <<) to
+-				 * be piped to the first process in the
+-				 * pipeline. */
+-    TclFile inputFile = NULL;	/* If != NULL, gives file to use as input for
+-				 * first process in pipeline (specified via <
+-				 * or <@). */
+-    int inputClose = 0;		/* If non-zero, then inputFile should be
+-				 * closed when cleaning up. */
+-    int inputRelease = 0;
+-    TclFile outputFile = NULL;	/* Writable file for output from last command
+-				 * in pipeline (could be file or pipe). NULL
+-				 * means use stdout. */
+-    int outputClose = 0;	/* If non-zero, then outputFile should be
+-				 * closed when cleaning up. */
+-    int outputRelease = 0;
+-    TclFile errorFile = NULL;	/* Writable file for error output from all
+-				 * commands in pipeline. NULL means use
+-				 * stderr. */
+-    int errorClose = 0;		/* If non-zero, then errorFile should be
+-				 * closed when cleaning up. */
+-    int errorRelease = 0;
+     const char *p;
+     const char *nextArg;
+     int skip, atOK, flags, needCmd, errorToOutput = 0;
+-    Tcl_Size i, j, lastArg, lastBar;
+-    Tcl_DString execBuffer;
+-    TclFile pipeIn;
+-    TclFile curInFile, curOutFile, curErrFile;
+-    Tcl_Channel channel;
+-
+-    if (inPipePtr != NULL) {
+-	*inPipePtr = NULL;
+-    }
+-    if (outPipePtr != NULL) {
+-	*outPipePtr = NULL;
+-    }
+-    if (errFilePtr != NULL) {
+-	*errFilePtr = NULL;
+-    }
+-
+-    Tcl_DStringInit(&execBuffer);
+-
+-    pipeIn = NULL;
+-    curInFile = NULL;
+-    curOutFile = NULL;
+-    numPids = 0;
++    Tcl_Size i, j, lastBar;
+ 
+     /*
+-     * First, scan through all the arguments to figure out the structure of
+-     * the pipeline. Process all of the input and output redirection arguments
+-     * and remove them from the argument list in the pipeline. Count the
+-     * number of distinct processes (it's the number of "|" arguments plus
+-     * one) but don't remove the "|" arguments because they'll be used in the
+-     * second pass to separate the individual child processes. Cannot start
+-     * the child processes in this pass because the redirection symbols may
+-     * appear anywhere in the command line - e.g., the '<' that specifies the
+-     * input to the entire pipe may appear at the very end of the argument
+-     * list.
++     * Scan through all the arguments to figure out the structure of the
++     * pipeline. Process all of the input and output redirection arguments
++     * and remove them from the argument list in the pipeline. Don't remove
++     * the "|" arguments because they'll be used by ClassicStages to separate
++     * the individual child processes. Cannot start the child processes in
++     * this pass because the redirection symbols may appear anywhere in the
++     * command line - e.g., the '<' that specifies the input to the entire
++     * pipe may appear at the very end of the argument list.
+      */
+ 
+     lastBar = -1;
+-    cmdCount = 1;
+     needCmd = 1;
+-    for (i = 0; i < argc; i++) {
++    for (i = 0; i < *argcPtr; i++) {
+ 	errorToOutput = 0;
+ 	skip = 0;
+ 	p = argv[i];
+@@ -510,51 +484,50 @@
+ 		p++;
+ 	    }
+ 	    if (*p == '\0') {
+-		if ((i == (lastBar + 1)) || (i == (argc - 1))) {
++		if ((i == (lastBar + 1)) || (i == (*argcPtr - 1))) {
+ 		    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+ 			    "illegal use of | or |& in command", -1));
+ 		    Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
+ 			    "PIPESYNTAX", (char *)NULL);
+-		    goto error;
++		    return TCL_ERROR;
+ 		}
+ 	    }
+ 	    lastBar = i;
+-	    cmdCount++;
+ 	    needCmd = 1;
+ 	    break;
+ 
+ 	case '<':
+-	    if (inputClose != 0) {
+-		inputClose = 0;
+-		TclpCloseFile(inputFile);
+-	    }
+-	    if (inputRelease != 0) {
+-		inputRelease = 0;
+-		TclpReleaseFile(inputFile);
++	    if (io->inputClose != 0) {
++		io->inputClose = 0;
++		TclpCloseFile(io->inputFile);
++	    }
++	    if (io->inputRelease != 0) {
++		io->inputRelease = 0;
++		TclpReleaseFile(io->inputFile);
+ 	    }
+ 	    if (*p == '<') {
+-		inputFile = NULL;
+-		inputLiteral = p + 1;
++		io->inputFile = NULL;
++		io->inputLiteral = p + 1;
+ 		skip = 1;
+-		if (*inputLiteral == '\0') {
+-		    inputLiteral = ((i + 1) == argc) ? NULL : argv[i + 1];
+-		    if (inputLiteral == NULL) {
++		if (*io->inputLiteral == '\0') {
++		    io->inputLiteral = ((i + 1) == *argcPtr) ? NULL : argv[i + 1];
++		    if (io->inputLiteral == NULL) {
+ 			Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+ 				"can't specify \"%s\" as last word in command",
+ 				argv[i]));
+ 			Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
+ 				"PIPESYNTAX", (char *)NULL);
+-			goto error;
++			return TCL_ERROR;
+ 		    }
+ 		    skip = 2;
+ 		}
+ 	    } else {
+-		nextArg = ((i + 1) == argc) ? NULL : argv[i + 1];
+-		inputLiteral = NULL;
+-		inputFile = FileForRedirect(interp, p, 1, argv[i], nextArg,
+-			O_RDONLY, &skip, &inputClose, &inputRelease);
+-		if (inputFile == NULL) {
+-		    goto error;
++		nextArg = ((i + 1) == *argcPtr) ? NULL : argv[i + 1];
++		io->inputLiteral = NULL;
++		io->inputFile = FileForRedirect(interp, p, 1, argv[i], nextArg,
++			O_RDONLY, &skip, &io->inputClose, &io->inputRelease);
++		if (io->inputFile == NULL) {
++		    return TCL_ERROR;
+ 		}
+ 	    }
+ 	    break;
+@@ -574,9 +547,9 @@
+ 		flags = O_WRONLY | O_CREAT | O_APPEND;
+ 	    }
+ 	    if (*p == '&') {
+-		if (errorClose != 0) {
+-		    errorClose = 0;
+-		    TclpCloseFile(errorFile);
++		if (io->errorClose != 0) {
++		    io->errorClose = 0;
++		    TclpCloseFile(io->errorFile);
+ 		}
+ 		errorToOutput = 1;
+ 		p++;
+@@ -587,38 +560,38 @@
+ 	     * also using it.
+ 	     */
+ 
+-	    if (outputClose != 0) {
+-		outputClose = 0;
+-		if (errorFile == outputFile) {
+-		    errorClose = 1;
++	    if (io->outputClose != 0) {
++		io->outputClose = 0;
++		if (io->errorFile == io->outputFile) {
++		    io->errorClose = 1;
+ 		} else {
+-		    TclpCloseFile(outputFile);
++		    TclpCloseFile(io->outputFile);
+ 		}
+ 	    }
+-	    if (outputRelease != 0) {
+-		outputRelease = 0;
+-		if (errorFile == outputFile) {
+-		    errorRelease = 1;
++	    if (io->outputRelease != 0) {
++		io->outputRelease = 0;
++		if (io->errorFile == io->outputFile) {
++		    io->errorRelease = 1;
+ 		} else {
+-		    TclpReleaseFile(outputFile);
++		    TclpReleaseFile(io->outputFile);
+ 		}
+ 	    }
+-	    nextArg = ((i + 1) == argc) ? NULL : argv[i + 1];
+-	    outputFile = FileForRedirect(interp, p, atOK, argv[i], nextArg,
+-		    flags, &skip, &outputClose, &outputRelease);
+-	    if (outputFile == NULL) {
+-		goto error;
++	    nextArg = ((i + 1) == *argcPtr) ? NULL : argv[i + 1];
++	    io->outputFile = FileForRedirect(interp, p, atOK, argv[i], nextArg,
++		    flags, &skip, &io->outputClose, &io->outputRelease);
++	    if (io->outputFile == NULL) {
++		return TCL_ERROR;
+ 	    }
+ 	    if (errorToOutput) {
+-		if (errorClose != 0) {
+-		    errorClose = 0;
+-		    TclpCloseFile(errorFile);
++		if (io->errorClose != 0) {
++		    io->errorClose = 0;
++		    TclpCloseFile(io->errorFile);
+ 		}
+-		if (errorRelease != 0) {
+-		    errorRelease = 0;
+-		    TclpReleaseFile(errorFile);
++		if (io->errorRelease != 0) {
++		    io->errorRelease = 0;
++		    TclpReleaseFile(io->errorFile);
+ 		}
+-		errorFile = outputFile;
++		io->errorFile = io->outputFile;
+ 	    }
+ 	    break;
+ 
+@@ -640,13 +613,13 @@
+ 
+ 		flags = O_WRONLY | O_CREAT | O_APPEND;
+ 	    }
+-	    if (errorClose != 0) {
+-		errorClose = 0;
+-		TclpCloseFile(errorFile);
+-	    }
+-	    if (errorRelease != 0) {
+-		errorRelease = 0;
+-		TclpReleaseFile(errorFile);
++	    if (io->errorClose != 0) {
++		io->errorClose = 0;
++		TclpCloseFile(io->errorFile);
++	    }
++	    if (io->errorRelease != 0) {
++		io->errorRelease = 0;
++		TclpReleaseFile(io->errorFile);
+ 	    }
+ 	    if (atOK && p[0] == '@' && p[1] == '1' && p[2] == '\0') {
+ 		/*
+@@ -655,23 +628,23 @@
+ 		 * the command string, otherwise use |& between commands.
+ 		 */
+ 
+-		if (i != argc-1) {
++		if (i != *argcPtr-1) {
+ 		    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+ 			    "must specify \"%s\" as last word in command",
+ 			    argv[i]));
+ 		    Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
+ 			    "PIPESYNTAX", (char *)NULL);
+-		    goto error;
++		    return TCL_ERROR;
+ 		}
+-		errorFile = outputFile;
++		io->errorFile = io->outputFile;
+ 		errorToOutput = 2;
+ 		skip = 1;
+ 	    } else {
+-		nextArg = ((i + 1) == argc) ? NULL : argv[i + 1];
+-		errorFile = FileForRedirect(interp, p, atOK, argv[i],
+-			nextArg, flags, &skip, &errorClose, &errorRelease);
+-		if (errorFile == NULL) {
+-		    goto error;
++		nextArg = ((i + 1) == *argcPtr) ? NULL : argv[i + 1];
++		io->errorFile = FileForRedirect(interp, p, atOK, argv[i],
++			nextArg, flags, &skip, &io->errorClose, &io->errorRelease);
++		if (io->errorFile == NULL) {
++		    return TCL_ERROR;
+ 		}
+ 	    }
+ 	    break;
+@@ -686,10 +659,10 @@
+ 	}
+ 
+ 	if (skip != 0) {
+-	    for (j = i + skip; j < argc; j++) {
++	    for (j = i + skip; j < *argcPtr; j++) {
+ 		argv[j - skip] = argv[j];
+ 	    }
+-	    argc -= skip;
++	    *argcPtr -= skip;
+ 	    i -= 1;
+ 	}
+     }
+@@ -703,38 +676,383 @@
+ 		"illegal use of | or |& in command", -1));
+ 	Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC", "PIPESYNTAX",
+ 		(char *)NULL);
+-	goto error;
++	return TCL_ERROR;
+     }
+ 
+-    if (inputFile == NULL) {
+-	if (inputLiteral != NULL) {
++    io->errorToOutput = errorToOutput;
++    return TCL_OK;
++}
++
++/*
++ * The stages of the historical syntax: cut on the "|" and "|&" arguments,
++ * which become the NULL ending each stage.
++ */
++
++static Tcl_Size
++ClassicStages(
++    Tcl_Size argc,
++    const char **argv,
++    PipeStage *stages)
++{
++    Tcl_Size i, lastArg, n = 0;
++
++    for (i = 0; i < argc; i = lastArg + 1) {
++	int joinThisError = 0;
++
++	for (lastArg = i; lastArg < argc; lastArg++) {
++	    if (argv[lastArg][0] != '|') {
++		continue;
++	    }
++	    if (argv[lastArg][1] == '\0') {
++		break;
++	    }
++	    if ((argv[lastArg][1] == '&') && (argv[lastArg][2] == '\0')) {
++		joinThisError = 1;
++		break;
++	    }
++	}
++	if (lastArg < argc) {
++	    argv[lastArg] = NULL;
++	}
++	stages[n].first = i;
++	stages[n].count = lastArg - i;
++	stages[n].joinError = joinThisError;
++	n++;
++    }
++    return n;
++}
++
++/*
++ * The null device, for {<@}null, {>@}null, {2>@}null.
++ */
++
++static TclFile
++OpenNullDevice(
++    Tcl_Interp *interp,
++    int flags,
++    int *closePtr)
++{
++#ifdef _WIN32
++    const char *name = "NUL";
++#else
++    const char *name = "/dev/null";
++#endif
++    TclFile file = TclpOpenFile(name, flags);
++
++    if (file == NULL) {
++	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++		"couldn't open the null device: %s", Tcl_PosixError(interp)));
++	return NULL;
++    }
++    *closePtr = 1;
++    return file;
++}
++
++/*
++ * A redirection target of the strict syntax: a file name, always (atOK 0),
++ * or a channel name for the @ forms, where "null" and "result" are reserved
++ * (Tcl never names a channel so). *resultPtr is set for "result".
++ */
++
++static TclFile
++StrictTarget(
++    Tcl_Interp *interp,
++    const char *head,
++    const char *name,
++    int isChannel,
++    int flags,
++    int *closePtr,
++    int *releasePtr,
++    int *resultPtr)
++{
++    int skip;
++
++    *resultPtr = 0;
++    if (isChannel) {
++	if (strcmp(name, "null") == 0) {
++	    return OpenNullDevice(interp, flags, closePtr);
++	}
++	if (strcmp(name, "result") == 0) {
++	    *resultPtr = 1;
++	    return NULL;
++	}
++	return FileForRedirect(interp, "@", 1, head, name, flags, &skip,
++		closePtr, releasePtr);
++    }
++    return FileForRedirect(interp, "", 0, head, name, flags, &skip,
++	    closePtr, releasePtr);
++}
++
++static int
++RedirectedTwice(
++    Tcl_Interp *interp,
++    const char *what)
++{
++    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++	    "standard %s redirected twice", what));
++    Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC", "PIPESYNTAX",
++	    (char *)NULL);
++    return TCL_ERROR;
++}
++
++/*
++ *----------------------------------------------------------------------
++ *
++ * StrictRedirections --
++ *
++ *	The strict syntax (TIP 1 § 4): only the heads of the words are
++ *	syntax. {|}prog and {|&}prog begin a stage ({|&} : the stderr of the
++ *	previous stage goes into the pipe too); {<}, {<<}, {<@}, {>}, {>>},
++ *	{>@}, {>&}, {>>&}, {>&@}, {2>}, {2>>}, {2>@} redirect, their value
++ *	being a file name, a text or a channel name ("null" and "result"
++ *	reserved). Every other word is a literal argument, whatever its text.
++ *	A stream is redirected once (copying to several destinations is for
++ *	later). argv receives the arguments, each stage ended by NULL.
++ *
++ * Results:
++ *	TCL_OK or TCL_ERROR (message in interp; the files already opened
++ *	are in *io).
++ *
++ *----------------------------------------------------------------------
++ */
++
++static int
++StrictRedirections(
++    Tcl_Interp *interp,
++    Tcl_Size objc,
++    Tcl_Obj *const objv[],
++    const char **argv,		/* Room for 2*objc+1 entries. */
++    PipeStage *stages,		/* Room for objc entries. */
++    Tcl_Size *numStagesPtr,
++    PipeIO *io)
++{
++    Tcl_Size i, argc = 0, n = 0;
++    int inSet = 0, outSet = 0, errSet = 0, toResult, program = 0;
++
++    /*
++     * The syntax first, without opening anything: an error of syntax has no
++     * side effect (no file created).
++     */
++
++    for (i = 0; i < objc; i++) {
++	int k = -1;
++
++	if (TCL_WORD_P(objv[i]) && TclGetAnnotationFromObj(interp, objv[i],
++		TclPipeHeads, "redirection", 0, &k) != TCL_OK) {
++	    return TCL_ERROR;
++	}
++	switch (k) {
++	case PH_BARERR:
++	    if (!program) {
++		Tcl_SetObjResult(interp, Tcl_NewStringObj(
++			"illegal use of {|&}: no program before it", -1));
++		Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
++			"PIPESYNTAX", (char *)NULL);
++		return TCL_ERROR;
++	    }
++	    break;
++	case PH_BAR:
++	case -1:
++	    program = 1;
++	    break;
++	case PH_IN: case PH_INLIT: case PH_INCHAN:
++	    if (inSet++) {
++		return RedirectedTwice(interp, "input");
++	    }
++	    break;
++	case PH_OUTERR: case PH_APPENDERR: case PH_OUTERRCHAN:
++	    if (errSet++) {
++		return RedirectedTwice(interp, "error");
++	    }
++	    /* FALLTHRU */
++	case PH_OUT: case PH_APPEND: case PH_OUTCHAN:
++	    if (outSet++) {
++		return RedirectedTwice(interp, "output");
++	    }
++	    break;
++	default:			/* 2> 2>> 2>@ */
++	    if (errSet++) {
++		return RedirectedTwice(interp, "error");
++	    }
++	    break;
++	}
++    }
++    if (!program) {
++	Tcl_SetObjResult(interp, Tcl_NewStringObj(
++		"no program to run in command", -1));
++	Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC", "PIPESYNTAX",
++		(char *)NULL);
++	return TCL_ERROR;
++    }
++
++    /*
++     * Then the plumbing.
++     */
++
++    for (i = 0; i < objc; i++) {
++	Tcl_Obj *objPtr = objv[i];
++	const char *name;
++	int k = -1;
++
++	if (TCL_WORD_P(objPtr)) {
++	    (void) TclGetAnnotationFromObj(NULL, objPtr, TclPipeHeads,
++		    "redirection", 0, &k);
++	    objPtr = TCL_WORD_CONTENT(objPtr);
++	}
++	name = TclGetString(objPtr);
++
++	switch (k) {
++	case PH_BAR:
++	case PH_BARERR:
++	    if (n > 0) {
++		stages[n - 1].count = argc - stages[n - 1].first;
++		stages[n - 1].joinError = (k == PH_BARERR);
++		argv[argc++] = NULL;
++	    }
++	    stages[n].first = argc;
++	    stages[n].joinError = 0;
++	    n++;
++	    argv[argc++] = name;
++	    break;
++	case -1:			/* a literal argument */
++	    if (n == 0) {
++		stages[0].first = argc;
++		stages[0].joinError = 0;
++		n = 1;
++	    }
++	    argv[argc++] = name;
++	    break;
++	case PH_IN:
++	case PH_INLIT:
++	case PH_INCHAN:
++	    if (k == PH_INLIT) {
++		io->inputLiteral = name;
++		break;
++	    }
++	    io->inputFile = StrictTarget(interp, TclPipeHeads[k], name,
++		    k == PH_INCHAN, O_RDONLY, &io->inputClose,
++		    &io->inputRelease, &toResult);
++	    if (toResult) {
++		Tcl_SetObjResult(interp, Tcl_NewStringObj(
++			"{<@}result: the result is not an input", -1));
++		Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
++			"PIPESYNTAX", (char *)NULL);
++		return TCL_ERROR;
++	    }
++	    if (io->inputFile == NULL) {
++		return TCL_ERROR;
++	    }
++	    break;
++	case PH_OUT:
++	case PH_APPEND:
++	case PH_OUTCHAN:
++	case PH_OUTERR:
++	case PH_APPENDERR:
++	case PH_OUTERRCHAN: {
++	    int both = (k >= PH_OUTERR);
++	    int append = (k == PH_APPEND || k == PH_APPENDERR);
++	    int isChan = (k == PH_OUTCHAN || k == PH_OUTERRCHAN);
++
++	    io->outputFile = StrictTarget(interp, TclPipeHeads[k], name,
++		    isChan, O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC),
++		    &io->outputClose, &io->outputRelease, &toResult);
++	    if (io->outputFile == NULL && !toResult) {
++		return TCL_ERROR;
++	    }
++	    if (both) {
++		io->errorToOutput = 2;	/* resolved once the output is known */
++	    }
++	    break;
++	}
++	case PH_ERR:
++	case PH_ERRAPPEND:
++	case PH_ERRCHAN:
++	    io->errorFile = StrictTarget(interp, TclPipeHeads[k], name,
++		    k == PH_ERRCHAN, O_WRONLY | O_CREAT
++		    | ((k == PH_ERRAPPEND) ? O_APPEND : O_TRUNC),
++		    &io->errorClose, &io->errorRelease, &toResult);
++	    if (toResult) {
++		io->errorToOutput = 2;	/* {2>@}result : the old 2>@1 */
++	    } else if (io->errorFile == NULL) {
++		return TCL_ERROR;
++	    }
++	    break;
++	}
++    }
++    stages[n - 1].count = argc - stages[n - 1].first;
++    argv[argc] = NULL;
++    *numStagesPtr = n;
++    return TCL_OK;
++}
++
++/*
++ *----------------------------------------------------------------------
++ *
++ * PipeRun --
++ *
++ *	Completes the plumbing read in *io with the defaults (the pipes asked
++ *	by the caller, or the standard channels), then creates a process for
++ *	each stage. The arguments of a stage are NULL-terminated in argv.
++ *
++ * Results:
++ *	As TclCreatePipeline. The files of *io are closed or released.
++ *
++ *----------------------------------------------------------------------
++ */
++
++static Tcl_Size
++PipeRun(
++    Tcl_Interp *interp,
++    const char **argv,
++    const PipeStage *stages,
++    Tcl_Size numStages,
++    PipeIO *io,
++    Tcl_Pid **pidArrayPtr,
++    TclFile *inPipePtr,
++    TclFile *outPipePtr,
++    TclFile *errFilePtr)
++{
++    Tcl_Pid *pidPtr = NULL;	/* Points to malloc-ed array holding all the
++				 * pids of child processes. */
++    Tcl_Size numPids = 0;	/* Actual number of processes that exist at
++				 * *pidPtr right now. */
++    Tcl_Size i, s;
++    Tcl_DString execBuffer;
++    TclFile pipeIn = NULL;
++    TclFile curInFile = NULL, curOutFile = NULL, curErrFile;
++    Tcl_Channel channel;
++
++    Tcl_DStringInit(&execBuffer);
++
++    if (io->inputFile == NULL) {
++	if (io->inputLiteral != NULL) {
+ 	    /*
+ 	     * The input for the first process is immediate data coming from
+ 	     * Tcl. Create a temporary file for it and put the data into the
+ 	     * file.
+ 	     */
+ 
+-	    inputFile = TclpCreateTempFile(inputLiteral);
+-	    if (inputFile == NULL) {
++	    io->inputFile = TclpCreateTempFile(io->inputLiteral);
++	    if (io->inputFile == NULL) {
+ 		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+ 			"couldn't create input file for command: %s",
+ 			Tcl_PosixError(interp)));
+ 		goto error;
+ 	    }
+-	    inputClose = 1;
++	    io->inputClose = 1;
+ 	} else if (inPipePtr != NULL) {
+ 	    /*
+ 	     * The input for the first process in the pipeline is to come from
+ 	     * a pipe that can be written from by the caller.
+ 	     */
+ 
+-	    if (TclpCreatePipe(&inputFile, inPipePtr) == 0) {
++	    if (TclpCreatePipe(&io->inputFile, inPipePtr) == 0) {
+ 		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+ 			"couldn't create input pipe for command: %s",
+ 			Tcl_PosixError(interp)));
+ 		goto error;
+ 	    }
+-	    inputClose = 1;
++	    io->inputClose = 1;
+ 	} else {
+ 	    /*
+ 	     * The input for the first process comes from stdin.
+@@ -742,28 +1060,28 @@
+ 
+ 	    channel = Tcl_GetStdChannel(TCL_STDIN);
+ 	    if (channel != NULL) {
+-		inputFile = TclpMakeFile(channel, TCL_READABLE);
+-		if (inputFile != NULL) {
+-		    inputRelease = 1;
++		io->inputFile = TclpMakeFile(channel, TCL_READABLE);
++		if (io->inputFile != NULL) {
++		    io->inputRelease = 1;
+ 		}
+ 	    }
+ 	}
+     }
+ 
+-    if (outputFile == NULL) {
++    if (io->outputFile == NULL) {
+ 	if (outPipePtr != NULL) {
+ 	    /*
+ 	     * Output from the last process in the pipeline is to go to a pipe
+ 	     * that can be read by the caller.
+ 	     */
+ 
+-	    if (TclpCreatePipe(outPipePtr, &outputFile) == 0) {
++	    if (TclpCreatePipe(outPipePtr, &io->outputFile) == 0) {
+ 		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+ 			"couldn't create output pipe for command: %s",
+ 			Tcl_PosixError(interp)));
+ 		goto error;
+ 	    }
+-	    outputClose = 1;
++	    io->outputClose = 1;
+ 	} else {
+ 	    /*
+ 	     * The output for the last process goes to stdout.
+@@ -771,21 +1089,21 @@
+ 
+ 	    channel = Tcl_GetStdChannel(TCL_STDOUT);
+ 	    if (channel) {
+-		outputFile = TclpMakeFile(channel, TCL_WRITABLE);
+-		if (outputFile != NULL) {
+-		    outputRelease = 1;
++		io->outputFile = TclpMakeFile(channel, TCL_WRITABLE);
++		if (io->outputFile != NULL) {
++		    io->outputRelease = 1;
+ 		}
+ 	    }
+ 	}
+     }
+ 
+-    if (errorFile == NULL) {
+-	if (errorToOutput == 2) {
++    if (io->errorFile == NULL) {
++	if (io->errorToOutput == 2) {
+ 	    /*
+ 	     * Handle 2>@1 special case at end of cmd line.
+ 	     */
+ 
+-	    errorFile = outputFile;
++	    io->errorFile = io->outputFile;
+ 	} else if (errFilePtr != NULL) {
+ 	    /*
+ 	     * Set up the standard error output sink for the pipeline, if
+@@ -796,14 +1114,14 @@
+ 	     * complete because stderr was backed up.
+ 	     */
+ 
+-	    errorFile = TclpCreateTempFile(NULL);
+-	    if (errorFile == NULL) {
++	    io->errorFile = TclpCreateTempFile(NULL);
++	    if (io->errorFile == NULL) {
+ 		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+ 			"couldn't create error file for command: %s",
+ 			Tcl_PosixError(interp)));
+ 		goto error;
+ 	    }
+-	    *errFilePtr = errorFile;
++	    *errFilePtr = io->errorFile;
+ 	} else {
+ 	    /*
+ 	     * Errors from the pipeline go to stderr.
+@@ -811,29 +1129,30 @@
+ 
+ 	    channel = Tcl_GetStdChannel(TCL_STDERR);
+ 	    if (channel) {
+-		errorFile = TclpMakeFile(channel, TCL_WRITABLE);
+-		if (errorFile != NULL) {
+-		    errorRelease = 1;
++		io->errorFile = TclpMakeFile(channel, TCL_WRITABLE);
++		if (io->errorFile != NULL) {
++		    io->errorRelease = 1;
+ 		}
+ 	    }
+ 	}
+     }
+ 
+     /*
+-     * Scan through the argc array, creating a process for each group of
+-     * arguments between the "|" characters.
++     * Create a process for each stage.
+      */
+ 
+     Tcl_ReapDetachedProcs();
+-    pidPtr = (Tcl_Pid *)Tcl_Alloc(cmdCount * sizeof(Tcl_Pid));
++    pidPtr = (Tcl_Pid *)Tcl_Alloc(numStages * sizeof(Tcl_Pid));
+ 
+-    curInFile = inputFile;
++    curInFile = io->inputFile;
+ 
+-    for (i = 0; i < argc; i = lastArg + 1) {
+-	int result, joinThisError;
++    for (s = 0; s < numStages; s++) {
++	int result;
+ 	Tcl_Pid pid;
+ 	const char *oldName;
+ 
++	i = stages[s].first;
++
+ 	/*
+ 	 * Convert the program name into native form.
+ 	 */
+@@ -843,33 +1162,14 @@
+ 	}
+ 
+ 	/*
+-	 * Find the end of the current segment of the pipeline.
++	 * If this is the last stage, use the specified outputFile. Otherwise
++	 * create an intermediate pipe. pipeIn will become the curInFile for
++	 * the next stage.
+ 	 */
+ 
+-	joinThisError = 0;
+-	for (lastArg = i; lastArg < argc; lastArg++) {
+-	    if (argv[lastArg][0] != '|') {
+-		continue;
+-	    }
+-	    if (argv[lastArg][1] == '\0') {
+-		break;
+-	    }
+-	    if ((argv[lastArg][1] == '&') && (argv[lastArg][2] == '\0')) {
+-		joinThisError = 1;
+-		break;
+-	    }
+-	}
+-
+-	/*
+-	 * If this is the last segment, use the specified outputFile.
+-	 * Otherwise create an intermediate pipe. pipeIn will become the
+-	 * curInFile for the next segment of the pipe.
+-	 */
+-
+-	if (lastArg == argc) {
+-	    curOutFile = outputFile;
++	if (s == numStages - 1) {
++	    curOutFile = io->outputFile;
+ 	} else {
+-	    argv[lastArg] = NULL;
+ 	    if (TclpCreatePipe(&pipeIn, &curOutFile) == 0) {
+ 		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+ 			"couldn't create pipe: %s", Tcl_PosixError(interp)));
+@@ -877,10 +1177,10 @@
+ 	    }
+ 	}
+ 
+-	if (joinThisError != 0) {
++	if (stages[s].joinError != 0) {
+ 	    curErrFile = curOutFile;
+ 	} else {
+-	    curErrFile = errorFile;
++	    curErrFile = io->errorFile;
+ 	}
+ 
+ 	/*
+@@ -890,7 +1190,7 @@
+ 
+ 	oldName = argv[i];
+ 	argv[i] = Tcl_DStringValue(&execBuffer);
+-	result = TclpCreateProcess(interp, lastArg - i, argv + i,
++	result = TclpCreateProcess(interp, stages[s].count, argv + i,
+ 		curInFile, curOutFile, curErrFile, &pid);
+ 	argv[i] = oldName;
+ 	if (result != TCL_OK) {
+@@ -907,13 +1207,13 @@
+ 	 * child, then set up the input for the next child.
+ 	 */
+ 
+-	if ((curInFile != NULL) && (curInFile != inputFile)) {
++	if ((curInFile != NULL) && (curInFile != io->inputFile)) {
+ 	    TclpCloseFile(curInFile);
+ 	}
+ 	curInFile = pipeIn;
+ 	pipeIn = NULL;
+ 
+-	if ((curOutFile != NULL) && (curOutFile != outputFile)) {
++	if ((curOutFile != NULL) && (curOutFile != io->outputFile)) {
+ 	    TclpCloseFile(curOutFile);
+ 	}
+ 	curOutFile = NULL;
+@@ -927,22 +1227,7 @@
+ 
+   cleanup:
+     Tcl_DStringFree(&execBuffer);
+-
+-    if (inputClose) {
+-	TclpCloseFile(inputFile);
+-    } else if (inputRelease) {
+-	TclpReleaseFile(inputFile);
+-    }
+-    if (outputClose) {
+-	TclpCloseFile(outputFile);
+-    } else if (outputRelease) {
+-	TclpReleaseFile(outputFile);
+-    }
+-    if (errorClose) {
+-	TclpCloseFile(errorFile);
+-    } else if (errorRelease) {
+-	TclpReleaseFile(errorFile);
+-    }
++    PipeIOFree(io);
+     return numPids;
+ 
+     /*
+@@ -955,10 +1240,10 @@
+     if (pipeIn != NULL) {
+ 	TclpCloseFile(pipeIn);
+     }
+-    if ((curOutFile != NULL) && (curOutFile != outputFile)) {
++    if ((curOutFile != NULL) && (curOutFile != io->outputFile)) {
+ 	TclpCloseFile(curOutFile);
+     }
+-    if ((curInFile != NULL) && (curInFile != inputFile)) {
++    if ((curInFile != NULL) && (curInFile != io->inputFile)) {
+ 	TclpCloseFile(curInFile);
+     }
+     if ((inPipePtr != NULL) && (*inPipePtr != NULL)) {
+@@ -984,7 +1269,140 @@
+     numPids = -1;
+     goto cleanup;
+ }
+-
++
++/*
++ *----------------------------------------------------------------------
++ *
++ * TclCreatePipeline --
++ *
++ *	Given an argc/argv array, instantiate a pipeline of processes as
++ *	described by the argv.
++ *
++ *	This function is unofficially exported for use by BLT.
++ *
++ * Results:
++ *	The return value is a count of the number of new processes created, or
++ *	TCL_INDEX_NONE if an error occurred while creating the pipeline. *pidArrayPtr is
++ *	filled in with the address of a dynamically allocated array giving the
++ *	ids of all of the processes. It is up to the caller to free this array
++ *	when it isn't needed anymore. If inPipePtr is non-NULL, *inPipePtr is
++ *	filled in with the file id for the input pipe for the pipeline (if
++ *	any): the caller must eventually close this file. If outPipePtr isn't
++ *	NULL, then *outPipePtr is filled in with the file id for the output
++ *	pipe from the pipeline: the caller must close this file. If errFilePtr
++ *	isn't NULL, then *errFilePtr is filled with a file id that may be used
++ *	to read error output after the pipeline completes.
++ *
++ * Side effects:
++ *	Processes and pipes are created.
++ *
++ *----------------------------------------------------------------------
++ */
++
++Tcl_Size
++TclCreatePipeline(
++    Tcl_Interp *interp,		/* Interpreter to use for error reporting. */
++    Tcl_Size argc,		/* Number of entries in argv. */
++    const char **argv,		/* Array of strings describing commands in
++				 * pipeline plus I/O redirection with <, <<,
++				 * >, etc. Argv[argc] must be NULL. */
++    Tcl_Pid **pidArrayPtr,	/* Word at *pidArrayPtr gets filled in with
++				 * address of array of pids for processes in
++				 * pipeline (first pid is first process in
++				 * pipeline). */
++    TclFile *inPipePtr,		/* If non-NULL, input to the pipeline comes
++				 * from a pipe (unless overridden by
++				 * redirection in the command). The file id
++				 * with which to write to this pipe is stored
++				 * at *inPipePtr. NULL means command specified
++				 * its own input source. */
++    TclFile *outPipePtr,	/* If non-NULL, output to the pipeline goes to
++				 * a pipe, unless overridden by redirection in
++				 * the command. The file id with which to read
++				 * from this pipe is stored at *outPipePtr.
++				 * NULL means command specified its own output
++				 * sink. */
++    TclFile *errFilePtr)	/* If non-NULL, all stderr output from the
++				 * pipeline will go to a temporary file
++				 * created here, and a descriptor to read the
++				 * file will be left at *errFilePtr. The file
++				 * will be removed already, so closing this
++				 * descriptor will be the end of the file. If
++				 * this is NULL, then all stderr output goes
++				 * to our stderr. If the pipeline specifies
++				 * redirection then the file will still be
++				 * created but it will never get any data. */
++{
++    PipeIO io;
++    PipeStage *stages;
++    Tcl_Size numStages, numPids;
++
++    if (inPipePtr != NULL) {
++	*inPipePtr = NULL;
++    }
++    if (outPipePtr != NULL) {
++	*outPipePtr = NULL;
++    }
++    if (errFilePtr != NULL) {
++	*errFilePtr = NULL;
++    }
++    memset(&io, 0, sizeof(io));
++    if (ClassicRedirections(interp, &argc, argv, &io) != TCL_OK) {
++	PipeIOFree(&io);
++	return -1;
++    }
++    stages = (PipeStage *)Tcl_Alloc((argc + 1) * sizeof(PipeStage));
++    numStages = ClassicStages(argc, argv, stages);
++    numPids = PipeRun(interp, argv, stages, numStages, &io, pidArrayPtr,
++	    inPipePtr, outPipePtr, errFilePtr);
++    Tcl_Free(stages);
++    return numPids;
++}
++
++/*
++ * The strict syntax (TIP 1 § 4): as TclCreatePipeline, from the words of
++ * exec, their heads being the only syntax.
++ */
++
++static Tcl_Size
++CreateStrictPipeline(
++    Tcl_Interp *interp,
++    Tcl_Size objc,
++    Tcl_Obj *const objv[],
++    Tcl_Pid **pidArrayPtr,
++    TclFile *inPipePtr,
++    TclFile *outPipePtr,
++    TclFile *errFilePtr)
++{
++    PipeIO io;
++    PipeStage *stages;
++    const char **argv;
++    Tcl_Size numStages = 0, numPids = -1;
++
++    if (inPipePtr != NULL) {
++	*inPipePtr = NULL;
++    }
++    if (outPipePtr != NULL) {
++	*outPipePtr = NULL;
++    }
++    if (errFilePtr != NULL) {
++	*errFilePtr = NULL;
++    }
++    memset(&io, 0, sizeof(io));
++    argv = (const char **)Tcl_Alloc((2 * objc + 1) * sizeof(char *));
++    stages = (PipeStage *)Tcl_Alloc((objc + 1) * sizeof(PipeStage));
++    if (StrictRedirections(interp, objc, objv, argv, stages, &numStages,
++	    &io) != TCL_OK) {
++	PipeIOFree(&io);
++    } else {
++	numPids = PipeRun(interp, argv, stages, numStages, &io, pidArrayPtr,
++		inPipePtr, outPipePtr, errFilePtr);
++    }
++    Tcl_Free(stages);
++    Tcl_Free((void *)argv);
++    return numPids;
++}
++
+ /*
+  *----------------------------------------------------------------------
+  *
+@@ -1017,6 +1435,14 @@
+  *----------------------------------------------------------------------
+  */
+ 
++static Tcl_Channel
++OpenCommandChannel(
++    Tcl_Interp *interp,
++    Tcl_Size argc,		/* How many arguments (or words). */
++    const char **argv,		/* Historical syntax; NULL : the words. */
++    Tcl_Obj *const objv[],	/* Strict syntax: the words of exec. */
++    int flags);
++
+ Tcl_Channel
+ Tcl_OpenCommandChannel(
+     Tcl_Interp *interp,		/* Interpreter for error reporting. Can NOT be
+@@ -1026,6 +1452,32 @@
+     int flags)			/* Or'ed combination of TCL_STDIN, TCL_STDOUT,
+ 				 * TCL_STDERR, and TCL_ENFORCE_MODE. */
+ {
++    return OpenCommandChannel(interp, argc, argv, NULL, flags);
++}
++
++/*
++ * The strict syntax (TIP 1 § 4) : the words of exec, their heads being the
++ * only syntax.
++ */
++
++Tcl_Channel
++TclOpenCommandChannelObjv(
++    Tcl_Interp *interp,
++    Tcl_Size objc,
++    Tcl_Obj *const objv[],
++    int flags)
++{
++    return OpenCommandChannel(interp, objc, NULL, objv, flags);
++}
++
++static Tcl_Channel
++OpenCommandChannel(
++    Tcl_Interp *interp,
++    Tcl_Size argc,
++    const char **argv,
++    Tcl_Obj *const objv[],
++    int flags)
++{
+     TclFile *inPipePtr, *outPipePtr, *errFilePtr;
+     TclFile inPipe, outPipe, errFile;
+     Tcl_Size numPids;
+@@ -1038,8 +1490,13 @@
+     outPipePtr = (flags & TCL_STDOUT) ? &outPipe : NULL;
+     errFilePtr = (flags & TCL_STDERR) ? &errFile : NULL;
+ 
+-    numPids = TclCreatePipeline(interp, argc, argv, &pidPtr, inPipePtr,
+-	    outPipePtr, errFilePtr);
++    if (argv != NULL) {
++	numPids = TclCreatePipeline(interp, argc, argv, &pidPtr, inPipePtr,
++		outPipePtr, errFilePtr);
++    } else {
++	numPids = CreateStrictPipeline(interp, argc, objv, &pidPtr,
++		inPipePtr, outPipePtr, errFilePtr);
++    }
+ 
+     if (numPids < 0) {
+ 	goto error;
+diff -ruN a/tests/exec.test b/tests/exec.test
+--- a/tests/exec.test	2026-12-11 07:10:45.567860475 +0100
++++ b/tests/exec.test	2026-12-11 07:10:45.569977022 +0100
+@@ -817,6 +817,77 @@
+     exec winget --info
+ } -result "*Windows*" -match glob
+ 
++# TIP 1 § 4: the strict syntax. One word with a head and the heads are the
++# only syntax of the command; every other word is a literal argument.
++test exec-23.1 {strict: stages} {exec stdio} {
++    exec [interpreter] $path(echo) a b {|}[interpreter] $path(cat)
++} {a b}
++test exec-23.2 {strict: {|} on the first program} {exec stdio} {
++    exec {|}[interpreter] $path(echo) a {|}[interpreter] $path(cat)
++} {a}
++test exec-23.3 {strict: redirection characters are literal} {exec stdio} {
++    exec [interpreter] $path(echo) > < 2>@1 | & {|}[interpreter] $path(cat)
++} {> < 2>@1 | &}
++test exec-23.4 {strict: a final & is literal} {exec stdio} {
++    exec [interpreter] $path(echo) a & {|}[interpreter] $path(cat)
++} {a &}
++test exec-23.5 {strict: {>} and {<} take a file name, always} -constraints {exec stdio} -setup {
++    set f [makeFile {} @gorp.file]
++} -body {
++    exec [interpreter] $path(echo) x {>}$f
++    exec {|}[interpreter] $path(cat) {<}$f
++} -cleanup {
++    removeFile @gorp.file
++} -result {x}
++test exec-23.6 {strict: {>>} appends} -constraints {exec stdio} -setup {
++    set f [makeFile {} gorp.file]
++} -body {
++    exec [interpreter] $path(echo) x {>}$f
++    exec [interpreter] $path(echo) y {>>}$f
++    exec [interpreter] $path(cat) $f
++} -cleanup {
++    removeFile gorp.file
++} -result "x\ny"
++test exec-23.7 {strict: {<<} text} {exec stdio} {
++    exec [interpreter] $path(cat) {<<}"a > b"
++} {a > b}
++test exec-23.8 {strict: stderr is an error by default} -constraints {exec stdio} -body {
++    exec [interpreter] $path(echo2) out err {|}[interpreter] $path(cat)
++} -returnCodes error -result "out err\nerr"
++test exec-23.9 {strict: {2>@}result joins stderr to the result} {exec stdio} {
++    exec [interpreter] $path(echo2) out err {2>@}result
++} "out err\nerr"
++test exec-23.10 {strict: {2>@}null} {exec stdio} {
++    exec [interpreter] $path(echo2) out err {2>@}null
++} {out err}
++test exec-23.11 {strict: {<@}null} {exec stdio} {
++    exec {|}[interpreter] $path(cat) {<@}null
++} {}
++test exec-23.12 {strict: {|&} joins the stderr of the previous stage} {exec stdio} {
++    exec [interpreter] $path(echo2) out err {|&}[interpreter] $path(cat)
++} "out err\nerr"
++test exec-23.13 {strict: a stream is redirected once, nothing opened} -constraints {exec} -body {
++    set f [file join [temporaryDirectory] gorp.twice]
++    list [catch {exec [interpreter] $path(echo) {>}$f {>}$f.2} msg] $msg \
++	[file exists $f]
++} -result {1 {standard output redirected twice} 0}
++test exec-23.14 {strict: {|&} needs a previous stage} -constraints {exec} -body {
++    exec {|&}[interpreter] $path(cat)
++} -returnCodes error -result {illegal use of {|&}: no program before it}
++test exec-23.15 {strict: no program} -constraints {exec} -body {
++    exec {<<}x
++} -returnCodes error -result {no program to run in command}
++test exec-23.16 {strict: {<@}result} -constraints {exec} -body {
++    exec [interpreter] $path(cat) {<@}result
++} -returnCodes error -result {{<@}result: the result is not an input}
++test exec-23.17 {strict: a substituted value is data} {exec stdio} {
++    set v >
++    exec [interpreter] $path(echo) $v {|}[interpreter] $path(cat)
++} {>}
++test exec-23.18 {strict: a word with a head is no option} -constraints {exec} -body {
++    exec {--}-keepnewline
++} -returnCodes error -match glob -result {couldn't execute "-keepnewline"*}
++
+ foreach cmdBuiltin {
+     assoc call cd cls color copy date del dir echo
+     erase exit ftype for if md mkdir mklink move path

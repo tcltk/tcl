@@ -817,6 +817,122 @@ test exec-bug-4f0b5767ac {exec App Execution Alias} -setup {
     exec winget --info
 } -result "*Windows*" -match glob
 
+# TIP 1 § 4: the strict syntax. One word with a head and the heads are the
+# only syntax of the command; every other word is a literal argument.
+test exec-23.1 {strict: stages} {exec stdio} {
+    exec [interpreter] $path(echo) a b {|}[interpreter] $path(cat)
+} {a b}
+test exec-23.2 {strict: {|} on the first program} {exec stdio} {
+    exec {|}[interpreter] $path(echo) a {|}[interpreter] $path(cat)
+} {a}
+test exec-23.3 {strict: redirection characters are literal} {exec stdio} {
+    exec [interpreter] $path(echo) > < 2>@1 | & {|}[interpreter] $path(cat)
+} {> < 2>@1 | &}
+test exec-23.4 {strict: a final & is literal} {exec stdio} {
+    exec [interpreter] $path(echo) a & {|}[interpreter] $path(cat)
+} {a &}
+test exec-23.5 {strict: {>} and {<} take a file name, always} -constraints {exec stdio} -setup {
+    set f [makeFile {} @gorp.file]
+} -body {
+    exec [interpreter] $path(echo) x {>}$f
+    exec {|}[interpreter] $path(cat) {<}$f
+} -cleanup {
+    removeFile @gorp.file
+} -result {x}
+test exec-23.6 {strict: {>>} appends} -constraints {exec stdio} -setup {
+    set f [makeFile {} gorp.file]
+} -body {
+    exec [interpreter] $path(echo) x {>}$f
+    exec [interpreter] $path(echo) y {>>}$f
+    exec [interpreter] $path(cat) $f
+} -cleanup {
+    removeFile gorp.file
+} -result "x\ny"
+test exec-23.7 {strict: {<<} text} {exec stdio} {
+    exec [interpreter] $path(cat) {<<}"a > b"
+} {a > b}
+test exec-23.8 {strict: stderr is an error by default} -constraints {exec stdio} -body {
+    exec [interpreter] $path(echo2) out err {|}[interpreter] $path(cat)
+} -returnCodes error -result "out err\nerr"
+test exec-23.9 {strict: {2>@}result joins stderr to the result} {exec stdio} {
+    exec [interpreter] $path(echo2) out err {2>@}result
+} "out err\nerr"
+test exec-23.10 {strict: {2>@}null} {exec stdio} {
+    exec [interpreter] $path(echo2) out err {2>@}null
+} {out err}
+test exec-23.11 {strict: {<@}null} {exec stdio} {
+    exec {|}[interpreter] $path(cat) {<@}null
+} {}
+test exec-23.12 {strict: {|&} joins the stderr of the previous stage} {exec stdio} {
+    exec [interpreter] $path(echo2) out err {|&}[interpreter] $path(cat)
+} "out err\nerr"
+test exec-23.13 {strict: a stream is redirected once, nothing opened} -constraints {exec} -body {
+    set f [file join [temporaryDirectory] gorp.twice]
+    list [catch {exec [interpreter] $path(echo) {>}$f {>}$f.2} msg] $msg \
+	[file exists $f]
+} -result {1 {standard output redirected twice} 0}
+test exec-23.14 {strict: {|&} needs a previous stage} -constraints {exec} -body {
+    exec {|&}[interpreter] $path(cat)
+} -returnCodes error -result {illegal use of {|&}: no program before it}
+test exec-23.15 {strict: no program} -constraints {exec} -body {
+    exec {<<}x
+} -returnCodes error -result {no program to run in command}
+test exec-23.16 {strict: {<@}result} -constraints {exec} -body {
+    exec [interpreter] $path(cat) {<@}result
+} -returnCodes error -result {{<@}result: the result is not an input}
+test exec-23.17 {strict: a substituted value is data} {exec stdio} {
+    set v >
+    exec [interpreter] $path(echo) $v {|}[interpreter] $path(cat)
+} {>}
+test exec-23.18 {strict: a word with a head is no option} -constraints {exec} -body {
+    exec {--}-keepnewline
+} -returnCodes error -match glob -result {couldn't execute "-keepnewline"*}
+test exec-23.19 {strict: {&}exec runs in background} -constraints {exec stdio} -setup {
+    set f [makeFile {} gorp.file]
+} -body {
+    set pids [{&}exec [interpreter] $path(echo) bg {>}$f]
+    for {set i 0} {$i < 200 && [file size $f] == 0} {incr i} {
+	after 20
+    }
+    after 50
+    list [llength $pids] [string trim [viewFile gorp.file]]
+} -cleanup {
+    removeFile gorp.file
+} -result {1 bg}
+test exec-23.20 {{&}exec: one pid per stage} -constraints {exec stdio} -setup {
+    set f [makeFile {} gorp.file]
+} -body {
+    set pids [{&}exec [interpreter] $path(echo) a & {|}[interpreter] $path(cat) {>}$f]
+    for {set i 0} {$i < 200 && [file size $f] == 0} {incr i} {
+	after 20
+    }
+    after 50
+    list [llength $pids] [string trim [viewFile gorp.file]]
+} -cleanup {
+    removeFile gorp.file
+} -result {2 {a &}}
+test exec-23.21 {{&}exec, the historical syntax} -constraints {exec stdio} -setup {
+    set f [makeFile {} gorp.file]
+} -body {
+    set pids [{&}exec [interpreter] $path(echo) old > $f]
+    for {set i 0} {$i < 200 && [file size $f] == 0} {incr i} {
+	after 20
+    }
+    after 50
+    list [llength $pids] [string trim [viewFile gorp.file]]
+} -cleanup {
+    removeFile gorp.file
+} -result {1 old}
+test exec-23.22 {{&}exec: no result in background} -constraints {exec} -body {
+    {&}exec [interpreter] $path(echo) a {2>@}result
+} -returnCodes error -result {{2>@}result: a command in background has no result}
+test exec-23.23 {{&}exec: no result in background} -constraints {exec} -body {
+    {&}exec [interpreter] $path(echo) a {>@}result
+} -returnCodes error -result {{>@}result: a command in background has no result}
+test exec-23.24 {exec: unknown adverb} -constraints {exec} -body {
+    {%}exec [interpreter] $path(echo) a
+} -returnCodes error -result {unknown adverb "%": must be &}
+
 foreach cmdBuiltin {
     assoc call cd cls color copy date del dir echo
     erase exit ftype for if md mkdir mklink move path

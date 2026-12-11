@@ -2202,15 +2202,20 @@ TclAnnotTypeOf(Tcl_Interp *interp, Tcl_Obj *textObj)
  * 6 décembre : la forme {T@notes} est retirée (les notes s'écrivent dans une
  * section : {T{ }notes}). Rend la position du @ du premier niveau (> 0) d'un
  * texte écrit à l'ancienne, pour le dire, ou -1 ({@step}, une note
- * d'instrument, garde son sens).
+ * d'instrument, garde son sens). Le T de l'ancienne forme est un nom de type :
+ * sans lettre avant le @ ({>@}, {2>@}, les redirections d'exec, TIP 1 § 4),
+ * ce n'en est pas une.
  */
 Tcl_Size
 TclAnnotLegacyAt(const char *text, Tcl_Size len)
 {
     Tcl_Size i;
-    int depth = 0;
+    int depth = 0, letter = 0;
 
     for (i = 0; i < len; i++) {
+	if (isalpha(UCHAR(text[i])) || (text[i] & 0x80)) {
+	    letter = 1;
+	}
 	if (text[i] == '{' || text[i] == '(') {
 	    depth++;
 	} else if (text[i] == '}' || text[i] == ')') {
@@ -2218,7 +2223,7 @@ TclAnnotLegacyAt(const char *text, Tcl_Size len)
 	} else if (text[i] == '"') {
 	    return -1;
 	} else if (text[i] == '@' && depth == 0) {
-	    return (i > 0) ? i : -1;
+	    return (i > 0 && letter) ? i : -1;
 	}
     }
     return -1;
@@ -5167,6 +5172,7 @@ AnnotWordInit(Tcl_Interp *interp)
 {
     static const char *const lsearchPreps[] = {"~", "eq", "==", NULL};
     static const char *const putsAdvs[] = {"-nonewline", NULL};
+    static const char *const execAdvs[] = {"&", NULL};	/* {&}exec */
     static const char *const holders[] = {
 	"set", "list", "lappend", "linsert", "lreplace", "lset", "type",
 	"annot", "annotate", "annotated", "note",
@@ -5183,6 +5189,7 @@ AnnotWordInit(Tcl_Interp *interp)
     }
     AdmitByName(interp, "lsearch", lsearchPreps, NULL, 0);
     AdmitByName(interp, "puts", NULL, putsAdvs, 0);
+    AdmitByName(interp, "exec", TclPipeHeads, execAdvs, 0);	/* TIP 1 § 4 */
 }
 
 void

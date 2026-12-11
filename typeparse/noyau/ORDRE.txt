@@ -93,3 +93,5 @@ etiquette-mot.patch
 sans-expiration.patch
 parse-prefixes.patch
 annot-guillemets.patch
+exec-strict.patch
+exec-fond.patch

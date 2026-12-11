@@ -35,7 +35,8 @@ jamais rencontrer un nom de type ou de note). Un préfixe **local** peut conteni
 | `{-v}` | local | option locale (caractère refusé par la grammaire des types) | lot 764 | existant |
 | `{~}` `{eq}` `{==}` | local | sorte de motif : regexp, chaîne exacte, numérique (§ 3) | lot 764 | prototype |
 | `{-nonewline}puts` | local, premier mot | adverbe : modifie le verbe (§ 3.8) | — | proposé |
-| `{\|}` `{<}` `{>}` `{>>}` `{2>}` `{<<}` | local, `exec` | étape de tube, redirections (§ 4) | lot 764 | proposé |
+| `{&}exec` | local, premier mot | adverbe : en arrière-plan (§ 4.2) | — | prototype |
+| `{\|}` `{<}` `{>}` `{>>}` `{2>}` `{<<}` `{>@}`… | local, `exec` | étape de tube, redirections (§ 4) | lot 764 | prototype |
 | `{<}` `{==}` `{>}`… | local, `switch` | branches de comparaison (§ 6) | — | piste |
 
 Écartés : `{=}` (un seul mot : remplacé par `[(…)]`), le texte brut `{"}FIN` (trop de
@@ -367,38 +368,73 @@ attend, étape par étape :
 
 ### 4.2 La forme : `{|}` en tête de chaque étape
 
-    set top [{|}cut "-d " -f1 access.log \
-             {|}sort {>}trie.txt \
+    set top [exec cut "-d " -f1 access.log \
+             {|}sort \
              {|}uniq -c \
-             {|}sort -rn {>}top.txt {>}@result]
+             {|}sort -rn {>}top.txt]
 
-* Le premier `{|}` remplace `exec` (annotation du premier mot, § 5 bis). Une étape va d'un
-  `{|}` au suivant ; ses autres mots sont des arguments **littéraux**.
-* Compatibilité : `exec` garde sa syntaxe ; mélange possible (`exec cut … {|}sort`) ; dès
-  qu'un `{|}` apparaît, lecture stricte pour toute la commande.
+* `exec` garde son nom. Une étape va d'un `{|}` au suivant (`{|}` sur le premier programme
+  est permis) ; ses autres mots sont des arguments **littéraux**.
+* **Lecture stricte** : un seul mot à tête suffit, et les têtes deviennent la seule
+  syntaxe de toute la commande. `>`, `<x`, `|`, `2>@1` et un `&` final sont alors des
+  arguments ; une valeur substituée (`$v` qui vaut `>`) reste une donnée ; un mot à tête
+  n'est jamais une option d'`exec` (`exec {--}-prog`). Sans tête, l'ancienne syntaxe ne
+  change pas ; les options (`-keepnewline`, `-ignorestderr`) se mêlent aux deux.
+* Une erreur de syntaxe (redirection en double, `{|&}` sans étape avant, pas de programme)
+  est vue avant d'ouvrir quoi que ce soit : aucun fichier créé.
+* **Arrière-plan : l'adverbe `{&}exec`** (§ 3.8). « Exécuter en arrière-plan » modifie le
+  verbe : la tête va sur le premier mot, où elle appartient à l'appel, au lieu d'un `&`
+  final qu'il faut deviner dans les données. `{&}exec cut … {|}sort {>}f` rend la liste
+  des pid, comme `exec … &`. Les deux syntaxes l'acceptent ; le `&` final reste lu par
+  l'ancienne (compatibilité), jamais par la stricte. En arrière-plan il n'y a pas de
+  résultat : `{>@}result`, `{2>@}result`, `{>&@}result` sont des erreurs de syntaxe.
+  `{&}` référence de variable (table du § 1) ne gêne pas : la position est le receveur
+  (§ 5 bis) ; sur le premier mot, c'est l'adverbe. `{|&}` garde son seul sens.
+* Plus tard : `{|}` en tête du premier mot à la place d'`exec` (registre du premier mot,
+  § 5 bis) ; l'arrière-plan y demandera deux adverbes sur un mot (`{&|}prog` ?, point A6).
 * (Attention : `-d" "` coupe en `-d"` et `"` en Tcl ; écrire `"-d "`.)
-* Arrière-plan : question ouverte, `{|&}cut …` ou garder `exec … &`.
 
 ### 4.3 Les redirections et les destinations nommées
 
-| Écriture | Destination |
-|---|---|
-| `{>}fichier`, `{>>}fichier` | un fichier (écraser, ajouter) |
-| `{<}fichier`, `{<<}$texte` | l'entrée |
-| `{>}@$canal` | un canal Tcl (le `>@` actuel) |
-| `{>}@result` | le résultat (le défaut de stdout) |
-| `{2>}@error` | une erreur Tcl de ce texte (le défaut de stderr) |
-| `{2>}@result` | joint au résultat (`2>@1`) |
-| `{2>}@stderr` | la sortie d'erreur de l'interpréteur, sans échec |
-| `{2>}@null` | jeté |
+La tête porte toute la syntaxe ; la valeur n'est qu'une donnée : un nom de fichier
+(toujours, même `@x`), un texte, ou un nom de canal.
 
-`@result`, `@error`, `@null` ne peuvent pas être des noms de canaux (Tcl génère `file3`,
-`sock5`…). En réserve : `{2>$}var` (un flux dans une variable).
+| Écriture | Destination | Aujourd'hui |
+|---|---|---|
+| `{<}$f`, `{<<}$texte`, `{<@}$canal` | l'entrée de la première étape | `<`, `<<`, `<@` |
+| `{>}$f`, `{>>}$f`, `{>@}$canal` | la sortie de la dernière (écraser, ajouter, canal) | `>`, `>>`, `>@` |
+| `{2>}$f`, `{2>>}$f`, `{2>@}$canal` | la sortie d'erreur de toutes | `2>`, `2>>`, `2>@` |
+| `{>&}$f`, `{>>&}$f`, `{>&@}$canal` | sortie et erreur ensemble | `>&`, `>>&`, `>&@` |
+| `{\|&}prog` | l'erreur de l'étape précédente entre dans le tube | `\|&` |
+| `{>@}result` | le résultat (le défaut de stdout) | — |
+| `{2>@}result` | l'erreur jointe au résultat | `2>@1` |
+| `{>@}null`, `{2>@}null`, `{<@}null` | le périphérique nul | — |
+| (défaut de stderr) | une erreur Tcl de ce texte | idem |
 
-**Le `tee`.** Une redirection placée dans une étape s'applique à cette étape ; si l'étape est
-aussi suivie d'un `{|}`, sa sortie va aux deux. Plusieurs redirections d'un même flux le
-dupliquent. Coût : Tcl s'interpose (`chan pipe`, copies `fcopy`) au lieu de relier les
-descripteurs ; portable, Windows compris ; seules les étapes qui dupliquent paient.
+`result` et `null` sont réservés comme noms de canal : Tcl ne nomme jamais un canal ainsi
+(`file3`, `sock5`, `stdout`…), et la place réservée est celle d'un nom de canal, jamais
+celle d'un chemin. `{2>@}stderr` est le `2>@stderr` actuel. En réserve : `{2>@}error`
+explicite, `{2>$}var` (un flux dans une variable).
+
+Comme aujourd'hui, une entrée, une sortie et une erreur pour tout le tube. Un flux se
+redirige **une fois** : une seconde redirection est une erreur, la place est gardée au tee.
+
+**Le `tee`** (à venir, avec `{|#!tcl}`, qui demande la même mécanique). Une redirection
+placée dans une étape s'appliquera à cette étape ; si l'étape est aussi suivie d'un `{|}`,
+sa sortie ira aux deux. Plusieurs redirections d'un même flux le dupliqueront. Coût : Tcl
+s'interpose (`chan pipe`, copies `fcopy`) au lieu de relier les descripteurs ; portable,
+Windows compris ; seules les étapes qui dupliquent paient.
+
+*Réalisation* (patch `exec-strict`) : `TclCreatePipeline` est découpée en une lecture et un
+lancement. La lecture classique (`ClassicRedirections`, le code d'origine déplacé tel quel,
+puis `ClassicStages`, la coupe sur `|`) ou stricte (`StrictRedirections` : la syntaxe
+d'abord, sans rien ouvrir, puis la plomberie) remplit une description (`PipeIO` : entrée,
+sortie, erreur ; `PipeStage` : les étapes en indices, non plus en chaînes `|`) ; `PipeRun`
+complète les défauts et crée un processus par étape. `exec` passe en lecture stricte dès
+qu'un mot porte une tête (`TclOpenCommandChannelObjv`) ; sa rection admet les têtes de
+`TclPipeHeads` et l'adverbe `&` (patch `exec-fond` : lu sur `objv[0]` comme celui de
+`puts` ; sans `TCL_STDOUT`, la lecture stricte refuse `result`). Tests : `exec.test`
+(exec-23.1 à 23.24), t177.
 
 ### 4.4 Comparaison avec aujourd'hui (vérifiée)
 

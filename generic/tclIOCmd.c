@@ -931,7 +931,9 @@ Tcl_ExecObjCmd(
     const char *string;
     Tcl_Channel chan;
     int argc, background, i, index, keepNewline, result, skip, ignoreStderr;
+    int strict, adverb;
     Tcl_Size length;
+    static const char *const execAdverbs[] = {"&", NULL};
     static const char *const options[] = {
 	"-ignorestderr", "-keepnewline", "-encoding", "--", NULL
     };
@@ -947,6 +949,9 @@ Tcl_ExecObjCmd(
     keepNewline = 0;
     ignoreStderr = 0;
     for (skip = 1; skip < objc; skip++) {
+	if (TCL_WORD_P(objv[skip])) {
+	    break;			/* a word with a head is no option */
+	}
 	string = TclGetString(objv[skip]);
 	if (string[0] != '-') {
 	    break;
@@ -990,12 +995,27 @@ Tcl_ExecObjCmd(
     }
 
     /*
+     * TIP 1 § 4: one word with a head ({|}prog, {>}file...) and the heads
+     * are the only syntax of the command; every other word is a literal
+     * argument, a final "&" too.
+     */
+
+    strict = 0;
+    for (i = skip; i < objc && !strict; i++) {
+	strict = TCL_WORD_P(objv[i]);
+    }
+
+    /*
      * See if the command is to be run in background.
      */
 
-    background = 0;
+    if (TclGetAnnotationFromObj(interp, objv[0], execAdverbs, "adverb", 0,
+	    &adverb) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    background = (adverb == 0);		/* {&}exec : TIP 1 § 4.2 */
     string = TclGetString(objv[objc - 1]);
-    if ((string[0] == '&') && (string[1] == '\0')) {
+    if (!strict && (string[0] == '&') && (string[1] == '\0')) {
 	objc--;
 	background = 1;
     }
@@ -1004,6 +1024,13 @@ Tcl_ExecObjCmd(
      * Create the string argument array "argv". Make sure argv is large enough
      * to hold the argc arguments plus 1 extra for the zero end-of-argv word.
      */
+
+    if (strict) {
+	chan = TclOpenCommandChannelObjv(interp, objc - skip, objv + skip,
+		(background ? 0 :
+		ignoreStderr ? TCL_STDOUT : TCL_STDOUT|TCL_STDERR));
+	goto opened;
+    }
 
     argc = objc - skip;
     argv = (const char **)TclStackAlloc(interp, (argc + 1) * sizeof(char *));
@@ -1026,6 +1053,7 @@ Tcl_ExecObjCmd(
 
     TclStackFree(interp, (void *) argv);
 
+  opened:
     if (chan == NULL) {
 	return TCL_ERROR;
     }

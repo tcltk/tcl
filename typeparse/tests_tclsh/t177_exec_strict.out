@@ -1,0 +1,37 @@
+-- les étapes
+classique, inchangé                      a b
+deux étapes                              b a
+{|} sur le premier programme             x
+trois étapes                             1
+-- les mots restent des données
+> < 2>@1 | & littéraux                   > < 2>@1 | &
+valeur substituée                        >
+{--} : pas une option                    couldn't execute "-keepnewline"
+-- les redirections
+{>} puis {<}                             x
+{>>}                                     x|y
+fichier nommé @x                         z
+{<<} texte                               un > deux
+stderr : erreur par défaut               ERREUR out err|err
+{2>@}result                              out err|err
+{2>@}null                                out err
+{2>} fichier                             err
+{>&} fichier                             err|out err
+{|&} étape suivante                      err|out err
+{<@}null                                 0
+{>@}null                                 
+-keepnewline mêlé                        2
+-- l'arrière-plan : l'adverbe {&}exec
+un pid par étape                         2
+  sortie (& littéral)                    a &
+syntaxe classique                        1
+  sortie                                 ancien
+{2>@}result refusé                       ERREUR {2>@}result: a command in background has no result
+adverbe inconnu                          ERREUR unknown adverb "%": must be &
+-- les erreurs, sans effet de bord
+sortie deux fois                         1 {standard output redirected twice} 0
+{|&} en premier                          ERREUR illegal use of {|&}: no program before it
+sans programme                           ERREUR no program to run in command
+tête inconnue                            ERREUR unknown annotation "%": must be |, |&, <, <<, <@, >, >>, >@, >&, >>&, >&@, 2>, 2>> or 2>@
+{<@}result                               ERREUR {<@}result: the result is not an input
+canal inconnu                            ERREUR can not find channel named "canal99"
