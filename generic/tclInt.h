@@ -2258,6 +2258,10 @@ typedef struct Interp {
  *			script in progress has been canceled thereby allowing
  *			the evaluation stack for the interp to be fully
  *			unwound.
+ * ERR_STACK_LOGGED:	The errorStack already describes the
+ *			current command (an error in its execution
+ *			trace), so TclLogCommandInfo only adds to
+ *			errorInfo.
  *
  * WARNING: For the sake of some extensions that have made use of former
  * internal values, do not re-use the flag values 2 (formerly ERR_IN_PROGRESS)
@@ -2274,6 +2278,7 @@ typedef struct Interp {
 #define INTERP_ALTERNATE_WRONG_ARGS	 0x400
 #define ERR_LEGACY_COPY			 0x800
 #define CANCELED			0x1000
+#define ERR_STACK_LOGGED		0x2000
 
 /*
  * Maximum number of levels of nesting permitted in Tcl commands (used to
