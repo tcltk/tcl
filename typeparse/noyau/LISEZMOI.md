@@ -3201,3 +3201,20 @@ après `exec-strict`).
 * `tests/exec.test` : exec-23.19 à 23.24.
 Rien à faire pour Windows ni MSVC. Côté types : `tclAnnotObj.c` (rection d'`exec` : l'adverbe
 `&`).
+
+L'encodage de `<<` et du résultat (11 décembre, TIP 1 § 3.9 et 4.3) : `exec-encodage.patch`
+(dans `ORDRE.txt`, après `exec-fond`).
+* `tclPipe.c` : `TclPipeParams` (les paramètres d'une tête qualifiée : `enc=X`, `binary`
+  sur `{<<}` et `{>@}result`, aucun ailleurs ; vérifiés avant toute ouverture),
+  `TclPipeParam` ; `PipeIO` reçoit le texte, son encodage ou le drapeau binaire ;
+  `PipeRun` prépare les octets puis les écrit tels quels.
+* `tclIOCmd.c` : `exec` lit les paramètres de `{>@}result` (`-encoding` du canal, ou
+  `-translation binary` et le saut de ligne gardé) ; ils excluent l'option `-encoding`.
+* `unix/tclUnixPipe.c`, `win/tclWinPipe.c` : `TclpCreateTempFileBytes` (comme
+  `TclpCreateTempFile`, des octets déjà encodés ; sous Windows, `\n` → `\r\n` pour un texte,
+  rien pour `binary`). **La version Windows n'a pas pu être compilée ici** : elle reprend
+  ligne à ligne `TclpCreateTempFile`.
+* `tclInt.h` : les déclarations. `tests/exec.test` : exec-23.25 à 23.36.
+Rien à faire pour MSVC (pas de fichier nouveau). Côté types : `tclAnnotObj.c` et
+`tclTypes.h` (les têtes qualifiées : `TclGetAnnotationParams`, `TclWordHeadCore`,
+`annot NOM -params`).

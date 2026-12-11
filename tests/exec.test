@@ -932,6 +932,47 @@ test exec-23.23 {{&}exec: no result in background} -constraints {exec} -body {
 test exec-23.24 {exec: unknown adverb} -constraints {exec} -body {
     {%}exec [interpreter] $path(echo) a
 } -returnCodes error -result {unknown adverb "%": must be &}
+# TIP 1 § 3.9 and 4.3: the parameters of a qualified head, {{<<}enc=X},
+# {{<<}binary}, {{>@}enc=X}result, {{>@}binary}result.
+test exec-23.25 {{{<<}binary} and {{>@}binary}result: bytes as they are} {exec stdio} {
+    set b [binary decode hex 000d0a0dff800a]
+    expr {[exec [interpreter] $path(cat) {{<<}binary}$b {{>@}binary}result] eq $b}
+} 1
+test exec-23.26 {{{<<}enc=X}: the encoding of the text} {exec stdio} {
+    binary encode hex [exec [interpreter] $path(cat) {{<<}enc=utf-16le}aé \
+	{{>@}binary}result]
+} 6100e900
+test exec-23.27 {{{>@}enc=X}result: the encoding of the result} {exec stdio} {
+    exec [interpreter] $path(cat) {{<<}binary}\xe9 {{>@}enc=iso8859-1}result
+} \xe9
+test exec-23.28 {{{>@}binary}result keeps the final newline} {exec stdio} {
+    string length [exec [interpreter] $path(cat) {{<<}binary}a\n {{>@}binary}result]
+} 2
+test exec-23.29 {{{<<}binary}: bytes only} -constraints {exec} -body {
+    exec [interpreter] $path(cat) {{<<}binary}€
+} -returnCodes error -match glob -result {expected code point values below 0xff*}
+test exec-23.30 {{{<<}enc=X}: a character it cannot encode} -constraints {exec} -body {
+    exec [interpreter] $path(cat) {{<<}enc=iso8859-1}€
+} -returnCodes error -match glob -result {unexpected character at index 0*}
+test exec-23.31 {qualified heads: unknown encoding} -constraints {exec} -body {
+    exec [interpreter] $path(cat) {{<<}enc=gorp}x
+} -returnCodes error -result {unknown encoding "gorp"}
+test exec-23.32 {qualified heads: unknown parameter} -constraints {exec} -body {
+    exec [interpreter] $path(cat) {{<<}gorp=1}x
+} -returnCodes error -result {unknown parameter "gorp" on {<<}: must be binary or enc=encoding}
+test exec-23.33 {qualified heads: binary and enc} -constraints {exec} -body {
+    exec [interpreter] $path(cat) {{<<}binary,enc=utf-8}x
+} -returnCodes error -result {{<<}: binary and enc exclude each other}
+test exec-23.34 {qualified heads: {>} takes no parameter} -constraints {exec} -body {
+    exec [interpreter] $path(cat) {{>}enc=utf-8}gorp.file
+} -returnCodes error -result {unknown parameter "enc" on {>}: it accepts none}
+test exec-23.35 {qualified heads: -encoding and {{>@}enc=X}result} -constraints {exec} -body {
+    exec -encoding utf-8 [interpreter] $path(cat) {{>@}enc=utf-8}result
+} -returnCodes error -result {-encoding and the parameters of {>@}result exclude each other}
+test exec-23.36 {qualified heads: the substituted form} {exec stdio} {
+    set e utf-16le
+    binary encode hex [exec [interpreter] $path(cat) "{<<}enc=$e"a {{>@}binary}result]
+} 6100
 
 foreach cmdBuiltin {
     assoc call cd cls color copy date del dir echo

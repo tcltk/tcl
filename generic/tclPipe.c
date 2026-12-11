@@ -388,6 +388,9 @@ typedef struct {
     int errorClose;
     int errorRelease;
     int errorToOutput;		/* 2 : stderr joins the output (2>@1). */
+    Tcl_Obj *inputObj;		/* {{<<}enc=X}, {{<<}binary} : the text, */
+    Tcl_Encoding inputEncoding;	/* its encoding (NULL : system), */
+    int inputBinary;		/* or its bytes (TIP 1 § 4.3). */
 } PipeIO;
 
 typedef struct {
@@ -415,6 +418,14 @@ static void
 PipeIOFree(
     PipeIO *io)
 {
+    if (io->inputObj != NULL) {
+	Tcl_DecrRefCount(io->inputObj);
+	io->inputObj = NULL;
+    }
+    if (io->inputEncoding != NULL) {
+	Tcl_FreeEncoding(io->inputEncoding);
+	io->inputEncoding = NULL;
+    }
     if (io->inputClose) {
 	TclpCloseFile(io->inputFile);
     } else if (io->inputRelease) {
@@ -783,6 +794,94 @@ StrictTarget(
 	    closePtr, releasePtr);
 }
 
+/*
+ * The parameters of a qualified head (TIP 1 § 3.9 : {{<<}enc=utf-8}$t) :
+ * {<<} and {>@}result take enc=NAME or binary (the encoding of the text,
+ * or its bytes); the other heads, none. *paramsPtr : a dict (with a
+ * reference) or NULL.
+ */
+
+/* dict get, the key from a C string (NULL : absent). */
+Tcl_Obj *
+TclPipeParam(
+    Tcl_Obj *dict,
+    const char *key)
+{
+    Tcl_Obj *k = Tcl_NewStringObj(key, -1), *v = NULL;
+
+    Tcl_IncrRefCount(k);
+    Tcl_DictObjGet(NULL, dict, k, &v);
+    Tcl_DecrRefCount(k);
+    return v;
+}
+
+int
+TclPipeParams(
+    Tcl_Interp *interp,
+    Tcl_Obj *word,
+    int k,
+    Tcl_Obj **paramsPtr)
+{
+    Tcl_Obj *d, *key, *value;
+    Tcl_DictSearch search;
+    Tcl_Size n;
+    int done, takes, hasEnc = 0, hasBinary = 0;
+
+    *paramsPtr = NULL;
+    if (TclGetAnnotationParams(interp, word, &d) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(d);
+    Tcl_DictObjSize(NULL, d, &n);
+    if (n == 0) {
+	Tcl_DecrRefCount(d);
+	return TCL_OK;
+    }
+    takes = (k == PH_INLIT) || (k == PH_OUTCHAN && strcmp(TclGetString(
+	    TCL_WORD_CONTENT(word)), "result") == 0);
+    Tcl_DictObjFirst(NULL, d, &search, &key, &value, &done);
+    for (; !done; Tcl_DictObjNext(&search, &key, &value, &done)) {
+	const char *ks = TclGetString(key);
+
+	if (takes && strcmp(ks, "enc") == 0) {
+	    Tcl_Encoding e = Tcl_GetEncoding(interp, TclGetString(value));
+
+	    if (e == NULL) {
+		goto fail;
+	    }
+	    Tcl_FreeEncoding(e);
+	    hasEnc = 1;
+	} else if (takes && strcmp(ks, "binary") == 0
+		&& TclGetString(value)[0] == '\0') {
+	    hasBinary = 1;
+	} else {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "unknown parameter \"%s\" on {%s}%s", ks, TclPipeHeads[k],
+		    takes ? ": must be binary or enc=encoding"
+		    : ": it accepts none"));
+	    Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC", "PIPESYNTAX",
+		    (char *)NULL);
+	    goto fail;
+	}
+    }
+    Tcl_DictObjDone(&search);
+    if (hasEnc && hasBinary) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		"{%s}: binary and enc exclude each other", TclPipeHeads[k]));
+	Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC", "PIPESYNTAX",
+		(char *)NULL);
+	Tcl_DecrRefCount(d);
+	return TCL_ERROR;
+    }
+    *paramsPtr = d;
+    return TCL_OK;
+
+  fail:
+    Tcl_DictObjDone(&search);
+    Tcl_DecrRefCount(d);
+    return TCL_ERROR;
+}
+
 static int
 RedirectedTwice(
     Tcl_Interp *interp,
@@ -840,8 +939,18 @@ StrictRedirections(
 	int k = -1;
 
 	if (TCL_WORD_P(objv[i]) && TclGetAnnotationFromObj(interp, objv[i],
-		TclPipeHeads, "redirection", 0, &k) != TCL_OK) {
+		TclPipeHeads, "redirection", TCL_ANNOT_PARAMS, &k) != TCL_OK) {
 	    return TCL_ERROR;
+	}
+	if (k >= 0) {
+	    Tcl_Obj *params;
+
+	    if (TclPipeParams(interp, objv[i], k, &params) != TCL_OK) {
+		return TCL_ERROR;
+	    }
+	    if (params != NULL) {
+		Tcl_DecrRefCount(params);
+	    }
 	}
 	if (!(flags & TCL_STDOUT) && (k == PH_OUTCHAN || k == PH_OUTERRCHAN
 		|| k == PH_ERRCHAN)
@@ -909,7 +1018,7 @@ StrictRedirections(
 
 	if (TCL_WORD_P(objPtr)) {
 	    (void) TclGetAnnotationFromObj(NULL, objPtr, TclPipeHeads,
-		    "redirection", 0, &k);
+		    "redirection", TCL_ANNOT_PARAMS, &k);
 	    objPtr = TCL_WORD_CONTENT(objPtr);
 	}
 	name = TclGetString(objPtr);
@@ -939,7 +1048,23 @@ StrictRedirections(
 	case PH_INLIT:
 	case PH_INCHAN:
 	    if (k == PH_INLIT) {
+		Tcl_Obj *params;
+
 		io->inputLiteral = name;
+		(void) TclPipeParams(NULL, objv[i], k, &params);
+		if (params != NULL) {
+		    Tcl_Obj *v;
+
+		    io->inputObj = objPtr;
+		    Tcl_IncrRefCount(objPtr);
+		    v = TclPipeParam(params, "enc");
+		    if (v != NULL) {
+			io->inputEncoding = Tcl_GetEncoding(NULL,
+				TclGetString(v));
+		    }
+		    io->inputBinary = (TclPipeParam(params, "binary") != NULL);
+		    Tcl_DecrRefCount(params);
+		}
 		break;
 	    }
 	    io->inputFile = StrictTarget(interp, TclPipeHeads[k], name,
@@ -1038,7 +1163,45 @@ PipeRun(
     Tcl_DStringInit(&execBuffer);
 
     if (io->inputFile == NULL) {
-	if (io->inputLiteral != NULL) {
+	if (io->inputObj != NULL) {
+	    /*
+	     * {{<<}enc=X}text or {{<<}binary}bytes : the bytes are prepared
+	     * here, then written as they are.
+	     */
+
+	    Tcl_DString ds;
+	    Tcl_Size len;
+
+	    Tcl_DStringInit(&ds);
+	    if (io->inputBinary) {
+		const unsigned char *b = Tcl_GetBytesFromObj(interp,
+			io->inputObj, &len);
+
+		if (b == NULL) {
+		    goto error;
+		}
+		Tcl_DStringAppend(&ds, (const char *) b, len);
+	    } else {
+		const char *text = TclGetStringFromObj(io->inputObj, &len);
+
+		if (Tcl_UtfToExternalDStringEx(interp, io->inputEncoding, text,
+			len, TCL_ENCODING_PROFILE_STRICT, &ds, NULL)
+			!= TCL_OK) {
+		    Tcl_DStringFree(&ds);
+		    goto error;
+		}
+	    }
+	    io->inputFile = TclpCreateTempFileBytes(Tcl_DStringValue(&ds),
+		    Tcl_DStringLength(&ds), !io->inputBinary);
+	    Tcl_DStringFree(&ds);
+	    if (io->inputFile == NULL) {
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"couldn't create input file for command: %s",
+			Tcl_PosixError(interp)));
+		goto error;
+	    }
+	    io->inputClose = 1;
+	} else if (io->inputLiteral != NULL) {
 	    /*
 	     * The input for the first process is immediate data coming from
 	     * Tcl. Create a temporary file for it and put the data into the

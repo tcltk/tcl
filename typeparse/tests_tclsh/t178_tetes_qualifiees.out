@@ -1,0 +1,32 @@
+-- la récursion
+{{<<}enc=utf-8}x                         {{<<}enc=utf-8} << {enc utf-8}
+deux paramètres, un drapeau              {{<<}enc=utf-8, binary} << {enc utf-8 binary {}}
+deux couches                             {{{<<}enc=utf-8}nl=lf} << {enc utf-8 nl lf}
+sans paramètre                           << << {}
+sans tête                                {} {} {}
+forme substituée                         {{<<}enc=latin1} << {enc latin1}
+compilé                                  {{~}x=1} ~ {x 1}
+la rection lit le noyau                  ERREUR unknown annotation "{%}a=1": must be << or ~
+paramètres mal écrits                    ERREUR bad notes "=x": name expected at 0
+-- un paramètre que la commande ne lit pas : une erreur
+lsearch {{~}nocase}                      ERREUR unknown parameter "nocase" on {~}: it accepts none
+{{-nonewline}x=1}puts                    ERREUR unknown parameter "x" on {-nonewline}: it accepts none
+{{&}x}exec                               ERREUR unknown parameter "x" on {&}: it accepts none
+-- les formes voisines, inchangées
+somme anonyme                            sum<i:int;s:string;>/i
+note {{}u=kg}                            kg
+dépliage {{*}T}                          1 2
+-- exec : l'encodage de << et du résultat
+binaire aller-retour                     1
+{{<<}enc=utf-16le}                       6100e900
+{{<<}enc=iso8859-1}                      e9
+{{>@}enc=iso8859-1}result                é
+binary garde le saut de ligne            2
+binary : octets seulement                ERREUR expected code point values below 0xff but value at byte offset 0 was 0x20ac
+enc : caractère inencodable              ERREUR unexpected character at index 0: 'U+0020AC'
+encodage inconnu                         ERREUR unknown encoding "zork"
+paramètre inconnu                        ERREUR unknown parameter "zz" on {<<}: must be binary or enc=encoding
+binary et enc                            ERREUR {<<}: binary and enc exclude each other
+{>} n'en prend pas                       ERREUR unknown parameter "enc" on {>}: it accepts none
+-encoding et paramètres                  ERREUR -encoding and the parameters of {>@}result exclude each other
+forme substituée                         6100

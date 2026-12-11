@@ -231,6 +231,39 @@ TclpCreateTempFile(
 }
 
 /*
+ * TclpCreateTempFileBytes --
+ *	As TclpCreateTempFile, the contents being bytes already encoded,
+ *	written as they are (TIP 1 § 4.3 : {{<<}enc=...}, {{<<}binary}). No line
+ *	translation on Unix.
+ */
+
+TclFile
+TclpCreateTempFileBytes(
+    const char *bytes,
+    Tcl_Size length,
+    TCL_UNUSED(int) /*crlf*/)
+{
+    int fd = TclUnixOpenTemporaryFile(NULL, NULL, NULL, NULL);
+
+    if (fd == -1) {
+	return NULL;
+    }
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    while (length > 0) {
+	ssize_t n = write(fd, bytes, length);
+
+	if (n == -1) {
+	    close(fd);
+	    return NULL;
+	}
+	bytes += n;
+	length -= n;
+    }
+    TclOSseek(fd, 0, SEEK_SET);
+    return MakeFile(fd);
+}
+
+/*
  *----------------------------------------------------------------------
  *
  * TclpTempFileName --

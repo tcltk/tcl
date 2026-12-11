@@ -101,6 +101,9 @@ elle en a besoin, **par le nom** du paramètre (`$motif` est un pronom, il ne la
   ou `{--}`) ; `annot NOM TABLE` : la même, vérifiée comme une option contre ce que cet
   argument admet (`annot liste {}` : aucune) — « unknown annotation "~" on liste: it
   accepts none » ; `annot` sans argument : l'adverbe de l'appel de la procédure (§ 3.8).
+  Une tête qualifiée (§ 3.9) : `annot NOM` rend le texte complet (`{<<}enc=utf-8`),
+  `annot NOM TABLE` vérifie et rend le noyau (`<<`), `annot NOM -params` ses paramètres
+  (un dict ; un drapeau nu vaut `""`).
 * Pas de rection par place : la rection du verbe est globale ; une préposition admise
   par le verbe mais écrite sur un autre argument est sans effet (vérifié : ni copie, ni
   conversion, ni trace après l'appel), et la commande la rapporte si elle le veut, comme
@@ -335,6 +338,36 @@ Limites :
    préfixe générique et un adverbe sur le même mot.
 5. Les accesseurs de liste et l'interface V3 (`contentProc`) à travers la troisième couche.
 
+### 3.9 Les têtes qualifiées : `{{X}p}mot`
+
+Une préposition peut avoir besoin d'un complément : l'encodage d'un `<<`, la machine d'une
+étape. Une tête est un mot ; elle peut donc porter une tête :
+
+    exec prog {{<<}enc=utf-8}$texte
+    exec prog {{<<}binary}$octets {{>@}binary}result
+
+* La recherche descend, couche par couche, jusqu'au **noyau** (`<<`) ; chaque couche porte
+  des **paramètres**, dans la syntaxe des notes (`clé=valeur`, drapeaux nus, séparés par
+  des virgules), la plus intérieure d'abord : `{{{<<}enc=utf-8}nl=lf}` vaut
+  `{{<<}enc=utf-8, nl=lf}`.
+* Le verbe régit le noyau (la rection) ; les paramètres, c'est la commande qui les lit et
+  les vérifie, comme une option. Ils ne voyagent pas : ils appartiennent à l'appel.
+* Une commande C qui ne lit pas de paramètres les refuse (règle stricte) :
+  `lsearch {{~}nocase}^a $L` → « unknown parameter "nocase" on {~}: it accepts none ».
+  `TclGetAnnotationFromObj` les refuse sauf avec le drapeau `TCL_ANNOT_PARAMS` (`exec`
+  l'a). Une procédure les lit par `annot NOM -params` ; `annot NOM TABLE` ne vérifie que
+  le noyau.
+* Le parseur ne change pas (un jeton `annot` dont le texte est `{<<}enc=utf-8`) ; la forme
+  substituée vient seule : `"{<<}enc=$e"$texte` (§ 3.7).
+* **Les formes voisines restent ce qu'elles sont.** Une tête n'est qualifiée que si son
+  noyau n'est pas un type et que le texte entier n'en est pas un : `{{int}i, {string}s}`
+  reste une somme anonyme, `{{}u=kg}` une note (noyau vide), `{{*}T}` et `{{**}T}` le
+  dépliage d'un type de retour.
+* Elle généralise la note : `{{}u=kg}5` a déjà cette forme, avec un noyau vide (le type
+  vide) ; la tête qualifiée dit que le noyau peut être une préposition.
+* En C : `TclGetAnnotationFromObj` compare le noyau ; `TclGetAnnotationParams` rend les
+  paramètres (un dict) ; `TclWordHeadCore` le noyau.
+
 ## 4. Cas 2 — `exec` : rendre explicite ce qui est deviné
 
 *La TIP montre que la possibilité existe et esquisse les outils ; l'implantation complète est
@@ -415,6 +448,21 @@ La tête porte toute la syntaxe ; la valeur n'est qu'une donnée : un nom de fic
 (`file3`, `sock5`, `stdout`…), et la place réservée est celle d'un nom de canal, jamais
 celle d'un chemin. `{2>@}stderr` est le `2>@stderr` actuel. En réserve : `{2>@}error`
 explicite, `{2>$}var` (un flux dans une variable).
+
+**L'encodage** (têtes qualifiées, § 3.9). `<<` et le résultat sont les deux seuls endroits
+où Tcl convertit entre texte et octets ; leur tête prend un paramètre :
+
+| Écriture | Sens |
+|---|---|
+| `{{<<}enc=X}$texte` | le texte, encodé en X (strict : un caractère inencodable est une erreur) |
+| `{{<<}binary}$octets` | les octets tels quels (un caractère au-delà de 0xFF est une erreur) |
+| `{{>@}enc=X}result` | le résultat, décodé depuis X |
+| `{{>@}binary}result` | le résultat en octets : ni traduction de fin de ligne, ni saut de ligne final retiré |
+
+Sans paramètre, rien ne change : l'encodage système pour `<<`, `-encoding` (TIP 716) pour
+le résultat. `-encoding` et les paramètres de `{>@}result` s'excluent ; `binary` et `enc`
+aussi. Les autres têtes n'en prennent pas (un fichier, un canal passent des octets).
+La TIP 716 avait exclu `<<` de `-encoding` à dessein : c'est le mot qui porte son encodage.
 
 Comme aujourd'hui, une entrée, une sortie et une erreur pour tout le tube. Un flux se
 redirige **une fois** : une seconde redirection est une erreur, la place est gardée au tee.

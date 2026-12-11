@@ -4631,6 +4631,195 @@ TclNewWordEnvelope(Tcl_Obj *head, Tcl_Obj *content, int fresh)
  * données), les formes anciennes {T@n}, la marque vide
  * {}, et un texte à accolades ({{*}list.int} : un type composé).
  */
+static int IsWordHead(Tcl_Interp *interp, Tcl_Obj *text);
+extern int TclTypeParsesQuietly(Tcl_Interp *interp, const char *tt,
+	Tcl_Size tl);			/* tclTypeFamily.c */
+
+/*
+ * Les têtes qualifiées (TIP 1 § 3.9) : {{X}p}mot, la tête d'une tête. La
+ * recherche descend, couche par couche, jusqu'au noyau X ; chaque couche
+ * porte des paramètres (la syntaxe des notes : clé=valeur, drapeaux nus,
+ * séparés par des virgules), la plus intérieure d'abord. Le texte de tête
+ * (sans les accolades du mot) est donc {X}p, ou {{X}p}q...
+ */
+
+/* L'accolade fermante qui répond à t[0] == '{', ou -1. */
+static Tcl_Size
+HeadBrace(const char *t, Tcl_Size len)
+{
+    Tcl_Size i;
+    int depth = 0;
+
+    for (i = 0; i < len; i++) {
+	if (t[i] == '{') {
+	    depth++;
+	} else if (t[i] == '}' && --depth == 0) {
+	    return i;
+	}
+    }
+    return -1;
+}
+
+/* Le noyau d'un texte de tête : le nombre de couches traversées (0 : le
+ * texte est son propre noyau). */
+static int
+HeadCore(const char *t, Tcl_Size len, const char **coreP, Tcl_Size *coreLenP)
+{
+    int layers = 0;
+
+    while (len > 1 && t[0] == '{') {
+	Tcl_Size c = HeadBrace(t, len);
+
+	if (c < 0) {
+	    break;
+	}
+	t++;
+	len = c - 1;
+	layers++;
+    }
+    *coreP = t;
+    *coreLenP = len;
+    return layers;
+}
+
+/*
+ * Une tête qualifiée ? Le noyau doit être une tête simple et non un type, et
+ * le texte entier non plus : {{int}i, {string}s} reste une somme anonyme,
+ * {{*}list.int} un type composé, {{}u=kg} une note.
+ */
+static int
+QualifiedHead(Tcl_Interp *interp, const char *t, Tcl_Size len)
+{
+    const char *core;
+    Tcl_Size cl, i;
+    Tcl_Obj *co;
+    int ok;
+
+    if (HeadCore(t, len, &core, &cl) == 0 || cl == 0
+	    || strspn(core, "*") >= (size_t) cl) {
+	return 0;			/* {{*}T}, {{**}T} : le dépliage */
+    }
+    for (i = 0; i < cl; i++) {
+	if (strchr("{}[]$\"\\ \t\n\r", core[i]) != NULL) {
+	    return 0;
+	}
+    }
+    co = Tcl_NewStringObj(core, cl);
+    Tcl_IncrRefCount(co);
+    ok = IsWordHead(interp, co);
+    Tcl_DecrRefCount(co);
+    return ok && !TclTypeParsesQuietly(interp, core, cl)
+	    && !TclTypeParsesQuietly(interp, t, len);
+}
+
+/* Le noyau de la tête d'un mot (pointe dans son texte). Une tête de mot ne
+ * commence par une accolade que si elle est qualifiée. */
+const char *
+TclWordHeadCore(Tcl_Obj *head, Tcl_Size *lenPtr)
+{
+    Tcl_Size len, cl;
+    const char *t = Tcl_GetStringFromObj(head, &len), *core;
+
+    if (len > 2 && t[0] == '{' && HeadCore(t, len, &core, &cl) > 0) {
+	*lenPtr = cl;
+	return core;
+    }
+    *lenPtr = len;
+    return t;
+}
+
+/* Le noyau en objet (neuf, sans référence, si la tête est qualifiée). */
+static Tcl_Obj *
+WordHeadCoreObj(Tcl_Obj *head)
+{
+    Tcl_Size cl;
+    const char *core = TclWordHeadCore(head, &cl);
+
+    return (cl == head->length && core == head->bytes) ? head
+	    : Tcl_NewStringObj(core, cl);
+}
+
+static int
+HeadCoreIs(Tcl_Obj *head, const char *s)
+{
+    Tcl_Size cl;
+    const char *core = TclWordHeadCore(head, &cl);
+
+    return (Tcl_Size) strlen(s) == cl && memcmp(core, s, cl) == 0;
+}
+
+/* Les paramètres des couches de t, la plus intérieure d'abord, dans dict. */
+static int
+HeadParams(Tcl_Interp *interp, const char *t, Tcl_Size len, Tcl_Obj *dict)
+{
+    Tcl_Size c, n, i;
+    Tcl_Obj *text, *leaves, **lv;
+
+    if (len < 2 || t[0] != '{' || (c = HeadBrace(t, len)) < 0) {
+	return TCL_OK;
+    }
+    if (HeadParams(interp, t + 1, c - 1, dict) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    text = Tcl_NewStringObj(t + c + 1, len - c - 1);
+    Tcl_IncrRefCount(text);
+    leaves = TclAnnotNotesParse(interp, text);
+    Tcl_DecrRefCount(text);
+    if (leaves == NULL) {
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(leaves);
+    Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
+    for (i = 0; i < n; i++) {
+	Tcl_Obj **f, *key, **pv;
+	Tcl_Size nf, np, j;
+	int has = 0;
+
+	Tcl_ListObjGetElements(NULL, lv[i], &nf, &f);
+	if (nf < 3) {
+	    continue;
+	}
+	Tcl_ListObjGetElements(NULL, f[0], &np, &pv);
+	key = Tcl_NewObj();
+	for (j = 0; j < np; j++) {
+	    if (j > 0) {
+		Tcl_AppendToObj(key, ".", 1);
+	    }
+	    Tcl_AppendObjToObj(key, pv[j]);
+	}
+	Tcl_GetBooleanFromObj(NULL, f[1], &has);
+	Tcl_DictObjPut(NULL, dict, key, has ? f[2] : Tcl_NewObj());
+    }
+    Tcl_DecrRefCount(leaves);
+    return TCL_OK;
+}
+
+/*
+ * Les paramètres de la tête qualifiée d'un mot ({{<<}enc=utf-8}$t) : un dict
+ * neuf, sans référence (vide si la tête n'en a pas, ou si le mot n'a pas de
+ * tête). TCL_ERROR : des paramètres mal écrits.
+ */
+int
+TclGetAnnotationParams(Tcl_Interp *interp, Tcl_Obj *objPtr,
+	Tcl_Obj **paramsPtr)
+{
+    Tcl_Obj *dict = Tcl_NewDictObj();
+    Tcl_Size len;
+    const char *t;
+
+    *paramsPtr = dict;
+    if (!TCL_WORD_P(objPtr)) {
+	return TCL_OK;
+    }
+    t = Tcl_GetStringFromObj(TCL_WORD_HEAD(objPtr), &len);
+    if (HeadParams(interp, t, len, dict) != TCL_OK) {
+	Tcl_DecrRefCount(dict);		/* refCount 0 -> libéré */
+	*paramsPtr = NULL;
+	return TCL_ERROR;
+    }
+    return TCL_OK;
+}
+
 static int
 IsWordHead(Tcl_Interp *interp, Tcl_Obj *text)
 {
@@ -4639,6 +4828,10 @@ IsWordHead(Tcl_Interp *interp, Tcl_Obj *text)
     Tcl_Obj *sn = NULL;
     int sec;
 
+    if (interp != NULL && len > 2 && t[0] == '{'
+	    && QualifiedHead(interp, t, len)) {
+	return 1;			/* {{<<}enc=utf-8}$t : TIP 1 § 3.9 */
+    }
     if (interp == NULL || len == 0
 	    || TclAnnotLegacyAt(t, len) >= 0 || t[0] == '@'
 	    || t[len - 1] == ':'
@@ -4727,11 +4920,21 @@ TclAnnotateWord(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *value,
     /* une tête : l'enveloppe de mot ; sa tête garde la pile que les
      * lecteurs liront (le texte brut d'un littéral, ou la tête en attente
      * au-dessus des types et notes d'une valeur substituée) */
-    if (literal) {
-	pile = TclNewRawAnnotation(tt, value);
-    } else if (TclAnnotateValue(interp, text, value, &pile) != TCL_OK) {
-	Tcl_DecrRefCount(tt);
-	return TCL_ERROR;
+    {
+	/* une tête qualifiée : la pile porte le noyau ({<<}enc=utf-8 : <<) */
+	Tcl_Obj *core = WordHeadCoreObj(tt);
+	int qualified = (core != tt);
+
+	Tcl_IncrRefCount(core);
+	if (literal || qualified) {
+	    pile = qualified ? TclNewRawAnnotation(core, value)
+		    : TclNewRawAnnotation(tt, value);
+	} else if (TclAnnotateValue(interp, text, value, &pile) != TCL_OK) {
+	    Tcl_DecrRefCount(core);
+	    Tcl_DecrRefCount(tt);
+	    return TCL_ERROR;
+	}
+	Tcl_DecrRefCount(core);
     }
     hs = Tcl_GetStringFromObj(tt, &hl);
     head = Tcl_NewStringObj(hs, hl);
@@ -4790,7 +4993,6 @@ TclGetAnnotationFromObj(Tcl_Interp *interp, Tcl_Obj *objPtr,
     const char *h;
     int i;
 
-    (void) flags;
     *indexPtr = -1;
     if (!TCL_WORD_P(objPtr)) {
 	if (TclIsAnnotated(objPtr)) {
@@ -4808,16 +5010,44 @@ TclGetAnnotationFromObj(Tcl_Interp *interp, Tcl_Obj *objPtr,
 	}
 	return TCL_OK;
     }
-    h = Tcl_GetString(TCL_WORD_HEAD(objPtr));
-    if (strcmp(h, "--") == 0) {
+    if (HeadCoreIs(TCL_WORD_HEAD(objPtr), "--")) {
 	return TCL_OK;			/* {--} : admis partout, sans sens ici */
     }
     for (i = 0; table[i] != NULL; i++) {
-	if (strcmp(h, table[i]) == 0) {
-	    *indexPtr = i;
+	if (HeadCoreIs(TCL_WORD_HEAD(objPtr), table[i])) {
+	    *indexPtr = i;		/* le noyau d'une tête qualifiée */
+	    if (!(flags & TCL_ANNOT_PARAMS)
+		    && Tcl_GetString(TCL_WORD_HEAD(objPtr))[0] == '{') {
+		/* des paramètres que la commande ne lit pas : une erreur,
+		 * pas un passager ignoré (règle stricte) */
+		Tcl_Obj *d, *key, *value;
+		Tcl_DictSearch search;
+		int done;
+
+		if (TclGetAnnotationParams(interp, objPtr, &d) != TCL_OK) {
+		    return TCL_ERROR;
+		}
+		Tcl_IncrRefCount(d);
+		Tcl_DictObjFirst(NULL, d, &search, &key, &value, &done);
+		if (!done) {
+		    if (interp != NULL) {
+			Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+				"unknown parameter \"%s\" on {%s}: it accepts none",
+				Tcl_GetString(key), table[i]));
+			Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION",
+				table[i], (char *) NULL);
+		    }
+		    Tcl_DictObjDone(&search);
+		    Tcl_DecrRefCount(d);
+		    return TCL_ERROR;
+		}
+		Tcl_DictObjDone(&search);
+		Tcl_DecrRefCount(d);
+	    }
 	    return TCL_OK;
 	}
     }
+    h = Tcl_GetString(TCL_WORD_HEAD(objPtr));
     if (interp != NULL) {
 	Tcl_Obj *m = Tcl_ObjPrintf("unknown %s \"%s\": must be ", msg, h);
 
@@ -4930,9 +5160,9 @@ TclSetCommandAnnotations(Tcl_Interp *interp, Tcl_Command cmd,
 }
 
 static int
-InList(Tcl_Obj *list, const char *h)
+InListN(Tcl_Obj *list, const char *h, Tcl_Size hl)
 {
-    Tcl_Size n, i;
+    Tcl_Size n, i, l;
     Tcl_Obj **v;
 
     if (list == NULL
@@ -4940,12 +5170,16 @@ InList(Tcl_Obj *list, const char *h)
 	return 0;
     }
     for (i = 0; i < n; i++) {
-	if (strcmp(Tcl_GetString(v[i]), h) == 0) {
+	const char *e = Tcl_GetStringFromObj(v[i], &l);
+
+	if (l == hl && memcmp(e, h, hl) == 0) {
 	    return 1;
 	}
     }
     return 0;
 }
+
+
 
 /* Les définisseurs créés après l'interpréteur (TclOO) : reconnus par leur
  * nom, sur le seul chemin d'erreur. */
@@ -4990,7 +5224,8 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 
     for (i = 0; i < objc; i++) {
 	Tcl_Obj *o = objv[i];
-	const char *h;
+	const char *h, *core;
+	Tcl_Size cl;
 
 	if (!TCL_WORD_P(o)) {
 	    continue;
@@ -4999,9 +5234,12 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 	    TCL_WORD_UNFRESH(o);
 	}
 	h = Tcl_GetString(TCL_WORD_HEAD(o));
-	if (i > 0 && strcmp(h, "--") == 0) {
+	if (i > 0 && HeadCoreIs(TCL_WORD_HEAD(o), "--")) {
 	    continue;
 	}
+	/* une tête qualifiée : le verbe régit son noyau ; ses paramètres,
+	 * c'est la commande qui les lit (comme une option) */
+	core = TclWordHeadCore(TCL_WORD_HEAD(o), &cl);
 	if (!looked) {
 	    Tcl_HashTable *t = RectionTable(interp, 0);
 	    Tcl_HashEntry *e = t ? Tcl_FindHashEntry(t, (char *) cmdPtr) : NULL;
@@ -5014,7 +5252,8 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 		}
 	    }
 	}
-	if (r != NULL && (r->any || InList(i == 0 ? r->advs : r->preps, h))) {
+	if (r != NULL && (r->any
+		|| InListN(i == 0 ? r->advs : r->preps, core, cl))) {
 	    continue;
 	} else if (r == NULL && i > 0 && TclIsProc(cmdPtr) != NULL
 		&& TclIsProc(cmdPtr)->typedSig != NULL) {
@@ -5081,14 +5320,29 @@ AnnotObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_SetObjResult(interp, h ? h : Tcl_NewObj());
 	return TCL_OK;
     }
+    if (objc == 3 && strcmp(Tcl_GetString(objv[2]), "-params") == 0) {
+	/* annot NOM -params : les paramètres de sa tête qualifiée, un dict
+	 * ({{<<}enc=utf-8}$t : enc utf-8 ; un drapeau nu vaut "") */
+	Tcl_Obj *d;
+
+	v = Tcl_ObjGetVar2(interp, objv[1], NULL, TCL_LEAVE_ERR_MSG);
+	if (v == NULL || TclGetAnnotationParams(interp, v, &d) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	Tcl_SetObjResult(interp, d);
+	return TCL_OK;
+    }
     if (objc == 2 || (objc == 3 && strcmp(Tcl_GetString(objv[1]), "admit"))) {
 	v = Tcl_ObjGetVar2(interp, objv[1], NULL, TCL_LEAVE_ERR_MSG);
 	if (v == NULL) {
 	    return TCL_ERROR;
 	}
 	h = TclGetLocalAnnotation(v);
-	if (h != NULL && strcmp(Tcl_GetString(h), "--") == 0) {
+	if (h != NULL && HeadCoreIs(h, "--")) {
 	    h = NULL;			/* {--} : « pas une option », rien à lire */
+	}
+	if (objc == 3 && h != NULL) {
+	    h = WordHeadCoreObj(h);	/* TABLE : le noyau, vérifié et rendu */
 	}
 	if (objc == 3 && h != NULL) {
 	    /* annot NOM TABLE : comme une option, la préposition de cet

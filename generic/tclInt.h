@@ -3376,6 +3376,14 @@ MODULE_SCOPE int	TclChannelGetBlockingMode(Tcl_Channel chan);
 MODULE_SCOPE int	TclCheckArrayTraces(Tcl_Interp *interp, Var *varPtr,
 			    Var *arrayPtr, Tcl_Obj *name, int index);
 MODULE_SCOPE int	TclCheckEmptyString(Tcl_Obj *objPtr);
+MODULE_SCOPE const char *const TclPipeHeads[];
+MODULE_SCOPE int	TclPipeParams(Tcl_Interp *interp, Tcl_Obj *word,
+			    int k, Tcl_Obj **paramsPtr);
+MODULE_SCOPE Tcl_Obj *	TclPipeParam(Tcl_Obj *dict, const char *key);
+MODULE_SCOPE TclFile	TclpCreateTempFileBytes(const char *bytes,
+			    Tcl_Size length, int crlf);
+MODULE_SCOPE Tcl_Channel TclOpenCommandChannelObjv(Tcl_Interp *interp,
+			    Tcl_Size objc, Tcl_Obj *const objv[], int flags);
 MODULE_SCOPE int	TclChanCaughtErrorBypass(Tcl_Interp *interp,
 			    Tcl_Channel chan);
 MODULE_SCOPE Tcl_ObjCmdProc TclChannelNamesCmd;

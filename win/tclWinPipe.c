@@ -734,6 +734,62 @@ TclpCreateTempFile(
 }
 
 /*
+ * TclpCreateTempFileBytes --
+ *	As TclpCreateTempFile, the contents being bytes already encoded,
+ *	written as they are (TIP 1 § 4.3 : {{<<}enc=...}, {{<<}binary}); crlf :
+ *	translate \n into \r\n (text), as TclpCreateTempFile does.
+ */
+
+TclFile
+TclpCreateTempFileBytes(
+    const char *bytes,
+    Tcl_Size length,
+    int crlf)
+{
+    WCHAR name[MAX_PATH];
+    HANDLE handle;
+    DWORD result;
+    const char *p, *start = bytes;
+
+    if (TempFileName(name) == 0) {
+	return NULL;
+    }
+    handle = CreateFileW(name,
+	    GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+	    FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+	Tcl_WinConvertError(GetLastError());
+	return NULL;
+    }
+    for (p = bytes; p < bytes + length; p++) {
+	if (crlf && *p == '\n') {
+	    if (p > start && !WriteFile(handle, start, (DWORD) (p - start),
+		    &result, NULL)) {
+		goto error;
+	    }
+	    if (!WriteFile(handle, "\r\n", 2, &result, NULL)) {
+		goto error;
+	    }
+	    start = p + 1;
+	}
+    }
+    if (p > start && !WriteFile(handle, start, (DWORD) (p - start), &result,
+	    NULL)) {
+	goto error;
+    }
+    if (SetFilePointer(handle, 0, NULL, FILE_BEGIN) == 0xFFFFFFFF) {
+	goto error;
+    }
+    return TclWinMakeFile(handle);
+
+  error:
+    Tcl_WinConvertError(GetLastError());
+    CloseHandle(handle);
+    DeleteFileW(name);
+    return NULL;
+}
+
+/*
  *----------------------------------------------------------------------
  *
  * TclpTempFileName --

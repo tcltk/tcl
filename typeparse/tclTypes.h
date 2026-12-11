@@ -361,6 +361,11 @@ MODULE_SCOPE int	TclHasPrepositionWord(Tcl_Interp *interp,
 			    struct Tcl_Parse *parsePtr);
 MODULE_SCOPE int	TclAnnotCheckRection(Tcl_Interp *interp, void *cmdPtr,
 			    Tcl_Size objc, Tcl_Obj *const objv[]);
+#define TCL_ANNOT_PARAMS 1	/* TclGetAnnotationFromObj : la commande lit les
+				 * paramètres d'une tête qualifiée (§ 3.9) */
+MODULE_SCOPE int	TclGetAnnotationParams(Tcl_Interp *interp,
+			    Tcl_Obj *objPtr, Tcl_Obj **paramsPtr);
+MODULE_SCOPE const char *TclWordHeadCore(Tcl_Obj *head, Tcl_Size *lenPtr);
 MODULE_SCOPE int	TclGetAnnotationFromObj(Tcl_Interp *interp,
 			    Tcl_Obj *objPtr, const char *const *table,
 			    const char *msg, int flags, int *indexPtr);

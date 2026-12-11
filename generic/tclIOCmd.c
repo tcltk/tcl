@@ -932,6 +932,7 @@ Tcl_ExecObjCmd(
     Tcl_Channel chan;
     int argc, background, i, index, keepNewline, result, skip, ignoreStderr;
     int strict, adverb;
+    Tcl_Obj *resultWord = NULL;	/* {{>@}enc=X}result, {{>@}binary}result */
     Tcl_Size length;
     static const char *const execAdverbs[] = {"&", NULL};
     static const char *const options[] = {
@@ -1006,6 +1007,47 @@ Tcl_ExecObjCmd(
     }
 
     /*
+     * The parameters of {>@}result (TIP 1 § 4.3) : the encoding of the
+     * result, or its bytes. They exclude -encoding; binary keeps the final
+     * newline (a byte like any other).
+     */
+
+    for (i = skip; strict && i < objc; i++) {
+	Tcl_Obj *params;
+	Tcl_Size cl;
+	const char *core;
+
+	if (!TCL_WORD_P(objv[i])) {
+	    continue;
+	}
+	core = TclWordHeadCore(TCL_WORD_HEAD(objv[i]), &cl);
+	if (cl != 2 || memcmp(core, ">@", 2) != 0) {
+	    continue;
+	}
+	if (TclPipeParams(interp, objv[i], 7 /* PH_OUTCHAN */, &params)
+		!= TCL_OK) {
+	    return TCL_ERROR;
+	}
+	if (params == NULL) {
+	    continue;
+	}
+	if (encodingObj != NULL) {
+	    Tcl_DecrRefCount(params);
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		    "-encoding and the parameters of {>@}result exclude each"
+		    " other", -1));
+	    Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC", "PIPESYNTAX",
+		    (char *)NULL);
+	    return TCL_ERROR;
+	}
+	if (TclPipeParam(params, "binary") != NULL) {
+	    keepNewline = 1;
+	}
+	Tcl_DecrRefCount(params);
+	resultWord = objv[i];
+    }
+
+    /*
      * See if the command is to be run in background.
      */
 
@@ -1074,6 +1116,25 @@ Tcl_ExecObjCmd(
     /* Bug [0f1ddc0df7] - encoding errors - use replace profile */
     if (Tcl_SetChannelOption(interp, chan, "-profile", "replace") != TCL_OK) {
 	goto errorWithOpenChannel;
+    }
+
+    if (resultWord != NULL) {
+	Tcl_Obj *params, *v;
+	int code = TCL_OK;
+
+	(void) TclPipeParams(NULL, resultWord, 7, &params);
+	if ((v = TclPipeParam(params, "enc")) != NULL) {
+	    code = Tcl_SetChannelOption(interp, chan, "-encoding",
+		    TclGetString(v));
+	}
+	if (code == TCL_OK && TclPipeParam(params, "binary") != NULL) {
+	    code = Tcl_SetChannelOption(interp, chan, "-translation",
+		    "binary");
+	}
+	Tcl_DecrRefCount(params);
+	if (code != TCL_OK) {
+	    goto errorWithOpenChannel;
+	}
     }
 
     /* TIP 716 */

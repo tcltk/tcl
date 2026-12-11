@@ -1,0 +1,484 @@
+diff -ruN a/generic/tclIOCmd.c b/generic/tclIOCmd.c
+--- a/generic/tclIOCmd.c	2026-12-11 11:11:14.948412460 +0100
++++ b/generic/tclIOCmd.c	2026-12-11 11:11:14.950336994 +0100
+@@ -932,6 +932,7 @@
+     Tcl_Channel chan;
+     int argc, background, i, index, keepNewline, result, skip, ignoreStderr;
+     int strict, adverb;
++    Tcl_Obj *resultWord = NULL;	/* {{>@}enc=X}result, {{>@}binary}result */
+     Tcl_Size length;
+     static const char *const execAdverbs[] = {"&", NULL};
+     static const char *const options[] = {
+@@ -1006,6 +1007,47 @@
+     }
+ 
+     /*
++     * The parameters of {>@}result (TIP 1 § 4.3) : the encoding of the
++     * result, or its bytes. They exclude -encoding; binary keeps the final
++     * newline (a byte like any other).
++     */
++
++    for (i = skip; strict && i < objc; i++) {
++	Tcl_Obj *params;
++	Tcl_Size cl;
++	const char *core;
++
++	if (!TCL_WORD_P(objv[i])) {
++	    continue;
++	}
++	core = TclWordHeadCore(TCL_WORD_HEAD(objv[i]), &cl);
++	if (cl != 2 || memcmp(core, ">@", 2) != 0) {
++	    continue;
++	}
++	if (TclPipeParams(interp, objv[i], 7 /* PH_OUTCHAN */, &params)
++		!= TCL_OK) {
++	    return TCL_ERROR;
++	}
++	if (params == NULL) {
++	    continue;
++	}
++	if (encodingObj != NULL) {
++	    Tcl_DecrRefCount(params);
++	    Tcl_SetObjResult(interp, Tcl_NewStringObj(
++		    "-encoding and the parameters of {>@}result exclude each"
++		    " other", -1));
++	    Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC", "PIPESYNTAX",
++		    (char *)NULL);
++	    return TCL_ERROR;
++	}
++	if (TclPipeParam(params, "binary") != NULL) {
++	    keepNewline = 1;
++	}
++	Tcl_DecrRefCount(params);
++	resultWord = objv[i];
++    }
++
++    /*
+      * See if the command is to be run in background.
+      */
+ 
+@@ -1076,6 +1118,25 @@
+ 	goto errorWithOpenChannel;
+     }
+ 
++    if (resultWord != NULL) {
++	Tcl_Obj *params, *v;
++	int code = TCL_OK;
++
++	(void) TclPipeParams(NULL, resultWord, 7, &params);
++	if ((v = TclPipeParam(params, "enc")) != NULL) {
++	    code = Tcl_SetChannelOption(interp, chan, "-encoding",
++		    TclGetString(v));
++	}
++	if (code == TCL_OK && TclPipeParam(params, "binary") != NULL) {
++	    code = Tcl_SetChannelOption(interp, chan, "-translation",
++		    "binary");
++	}
++	Tcl_DecrRefCount(params);
++	if (code != TCL_OK) {
++	    goto errorWithOpenChannel;
++	}
++    }
++
+     /* TIP 716 */
+     if (encodingObj &&
+ 	Tcl_SetChannelOption(interp, chan, "-encoding",
+diff -ruN a/generic/tclInt.h b/generic/tclInt.h
+--- a/generic/tclInt.h	2026-12-11 11:11:14.952307038 +0100
++++ b/generic/tclInt.h	2026-12-11 11:11:14.954336994 +0100
+@@ -3377,6 +3377,11 @@
+ 			    Var *arrayPtr, Tcl_Obj *name, int index);
+ MODULE_SCOPE int	TclCheckEmptyString(Tcl_Obj *objPtr);
+ MODULE_SCOPE const char *const TclPipeHeads[];
++MODULE_SCOPE int	TclPipeParams(Tcl_Interp *interp, Tcl_Obj *word,
++			    int k, Tcl_Obj **paramsPtr);
++MODULE_SCOPE Tcl_Obj *	TclPipeParam(Tcl_Obj *dict, const char *key);
++MODULE_SCOPE TclFile	TclpCreateTempFileBytes(const char *bytes,
++			    Tcl_Size length, int crlf);
+ MODULE_SCOPE Tcl_Channel TclOpenCommandChannelObjv(Tcl_Interp *interp,
+ 			    Tcl_Size objc, Tcl_Obj *const objv[], int flags);
+ MODULE_SCOPE int	TclChanCaughtErrorBypass(Tcl_Interp *interp,
+diff -ruN a/generic/tclPipe.c b/generic/tclPipe.c
+--- a/generic/tclPipe.c	2026-12-11 11:11:14.943671433 +0100
++++ b/generic/tclPipe.c	2026-12-11 11:12:40.655659451 +0100
+@@ -388,6 +388,9 @@
+     int errorClose;
+     int errorRelease;
+     int errorToOutput;		/* 2 : stderr joins the output (2>@1). */
++    Tcl_Obj *inputObj;		/* {{<<}enc=X}, {{<<}binary} : the text, */
++    Tcl_Encoding inputEncoding;	/* its encoding (NULL : system), */
++    int inputBinary;		/* or its bytes (TIP 1 § 4.3). */
+ } PipeIO;
+ 
+ typedef struct {
+@@ -415,6 +418,14 @@
+ PipeIOFree(
+     PipeIO *io)
+ {
++    if (io->inputObj != NULL) {
++	Tcl_DecrRefCount(io->inputObj);
++	io->inputObj = NULL;
++    }
++    if (io->inputEncoding != NULL) {
++	Tcl_FreeEncoding(io->inputEncoding);
++	io->inputEncoding = NULL;
++    }
+     if (io->inputClose) {
+ 	TclpCloseFile(io->inputFile);
+     } else if (io->inputRelease) {
+@@ -783,6 +794,94 @@
+ 	    closePtr, releasePtr);
+ }
+ 
++/*
++ * The parameters of a qualified head (TIP 1 § 3.9 : {{<<}enc=utf-8}$t) :
++ * {<<} and {>@}result take enc=NAME or binary (the encoding of the text,
++ * or its bytes); the other heads, none. *paramsPtr : a dict (with a
++ * reference) or NULL.
++ */
++
++/* dict get, the key from a C string (NULL : absent). */
++Tcl_Obj *
++TclPipeParam(
++    Tcl_Obj *dict,
++    const char *key)
++{
++    Tcl_Obj *k = Tcl_NewStringObj(key, -1), *v = NULL;
++
++    Tcl_IncrRefCount(k);
++    Tcl_DictObjGet(NULL, dict, k, &v);
++    Tcl_DecrRefCount(k);
++    return v;
++}
++
++int
++TclPipeParams(
++    Tcl_Interp *interp,
++    Tcl_Obj *word,
++    int k,
++    Tcl_Obj **paramsPtr)
++{
++    Tcl_Obj *d, *key, *value;
++    Tcl_DictSearch search;
++    Tcl_Size n;
++    int done, takes, hasEnc = 0, hasBinary = 0;
++
++    *paramsPtr = NULL;
++    if (TclGetAnnotationParams(interp, word, &d) != TCL_OK) {
++	return TCL_ERROR;
++    }
++    Tcl_IncrRefCount(d);
++    Tcl_DictObjSize(NULL, d, &n);
++    if (n == 0) {
++	Tcl_DecrRefCount(d);
++	return TCL_OK;
++    }
++    takes = (k == PH_INLIT) || (k == PH_OUTCHAN && strcmp(TclGetString(
++	    TCL_WORD_CONTENT(word)), "result") == 0);
++    Tcl_DictObjFirst(NULL, d, &search, &key, &value, &done);
++    for (; !done; Tcl_DictObjNext(&search, &key, &value, &done)) {
++	const char *ks = TclGetString(key);
++
++	if (takes && strcmp(ks, "enc") == 0) {
++	    Tcl_Encoding e = Tcl_GetEncoding(interp, TclGetString(value));
++
++	    if (e == NULL) {
++		goto fail;
++	    }
++	    Tcl_FreeEncoding(e);
++	    hasEnc = 1;
++	} else if (takes && strcmp(ks, "binary") == 0
++		&& TclGetString(value)[0] == '\0') {
++	    hasBinary = 1;
++	} else {
++	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++		    "unknown parameter \"%s\" on {%s}%s", ks, TclPipeHeads[k],
++		    takes ? ": must be binary or enc=encoding"
++		    : ": it accepts none"));
++	    Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC", "PIPESYNTAX",
++		    (char *)NULL);
++	    goto fail;
++	}
++    }
++    Tcl_DictObjDone(&search);
++    if (hasEnc && hasBinary) {
++	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++		"{%s}: binary and enc exclude each other", TclPipeHeads[k]));
++	Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC", "PIPESYNTAX",
++		(char *)NULL);
++	Tcl_DecrRefCount(d);
++	return TCL_ERROR;
++    }
++    *paramsPtr = d;
++    return TCL_OK;
++
++  fail:
++    Tcl_DictObjDone(&search);
++    Tcl_DecrRefCount(d);
++    return TCL_ERROR;
++}
++
+ static int
+ RedirectedTwice(
+     Tcl_Interp *interp,
+@@ -840,9 +939,19 @@
+ 	int k = -1;
+ 
+ 	if (TCL_WORD_P(objv[i]) && TclGetAnnotationFromObj(interp, objv[i],
+-		TclPipeHeads, "redirection", 0, &k) != TCL_OK) {
++		TclPipeHeads, "redirection", TCL_ANNOT_PARAMS, &k) != TCL_OK) {
+ 	    return TCL_ERROR;
+ 	}
++	if (k >= 0) {
++	    Tcl_Obj *params;
++
++	    if (TclPipeParams(interp, objv[i], k, &params) != TCL_OK) {
++		return TCL_ERROR;
++	    }
++	    if (params != NULL) {
++		Tcl_DecrRefCount(params);
++	    }
++	}
+ 	if (!(flags & TCL_STDOUT) && (k == PH_OUTCHAN || k == PH_OUTERRCHAN
+ 		|| k == PH_ERRCHAN)
+ 		&& strcmp(TclGetString(TCL_WORD_CONTENT(objv[i])),
+@@ -909,7 +1018,7 @@
+ 
+ 	if (TCL_WORD_P(objPtr)) {
+ 	    (void) TclGetAnnotationFromObj(NULL, objPtr, TclPipeHeads,
+-		    "redirection", 0, &k);
++		    "redirection", TCL_ANNOT_PARAMS, &k);
+ 	    objPtr = TCL_WORD_CONTENT(objPtr);
+ 	}
+ 	name = TclGetString(objPtr);
+@@ -939,7 +1048,23 @@
+ 	case PH_INLIT:
+ 	case PH_INCHAN:
+ 	    if (k == PH_INLIT) {
++		Tcl_Obj *params;
++
+ 		io->inputLiteral = name;
++		(void) TclPipeParams(NULL, objv[i], k, &params);
++		if (params != NULL) {
++		    Tcl_Obj *v;
++
++		    io->inputObj = objPtr;
++		    Tcl_IncrRefCount(objPtr);
++		    v = TclPipeParam(params, "enc");
++		    if (v != NULL) {
++			io->inputEncoding = Tcl_GetEncoding(NULL,
++				TclGetString(v));
++		    }
++		    io->inputBinary = (TclPipeParam(params, "binary") != NULL);
++		    Tcl_DecrRefCount(params);
++		}
+ 		break;
+ 	    }
+ 	    io->inputFile = StrictTarget(interp, TclPipeHeads[k], name,
+@@ -1038,7 +1163,45 @@
+     Tcl_DStringInit(&execBuffer);
+ 
+     if (io->inputFile == NULL) {
+-	if (io->inputLiteral != NULL) {
++	if (io->inputObj != NULL) {
++	    /*
++	     * {{<<}enc=X}text or {{<<}binary}bytes : the bytes are prepared
++	     * here, then written as they are.
++	     */
++
++	    Tcl_DString ds;
++	    Tcl_Size len;
++
++	    Tcl_DStringInit(&ds);
++	    if (io->inputBinary) {
++		const unsigned char *b = Tcl_GetBytesFromObj(interp,
++			io->inputObj, &len);
++
++		if (b == NULL) {
++		    goto error;
++		}
++		Tcl_DStringAppend(&ds, (const char *) b, len);
++	    } else {
++		const char *text = TclGetStringFromObj(io->inputObj, &len);
++
++		if (Tcl_UtfToExternalDStringEx(interp, io->inputEncoding, text,
++			len, TCL_ENCODING_PROFILE_STRICT, &ds, NULL)
++			!= TCL_OK) {
++		    Tcl_DStringFree(&ds);
++		    goto error;
++		}
++	    }
++	    io->inputFile = TclpCreateTempFileBytes(Tcl_DStringValue(&ds),
++		    Tcl_DStringLength(&ds), !io->inputBinary);
++	    Tcl_DStringFree(&ds);
++	    if (io->inputFile == NULL) {
++		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++			"couldn't create input file for command: %s",
++			Tcl_PosixError(interp)));
++		goto error;
++	    }
++	    io->inputClose = 1;
++	} else if (io->inputLiteral != NULL) {
+ 	    /*
+ 	     * The input for the first process is immediate data coming from
+ 	     * Tcl. Create a temporary file for it and put the data into the
+diff -ruN a/tests/exec.test b/tests/exec.test
+--- a/tests/exec.test	2026-12-11 11:11:14.965016369 +0100
++++ b/tests/exec.test	2026-12-11 11:11:14.968847126 +0100
+@@ -932,6 +932,47 @@
+ test exec-23.24 {exec: unknown adverb} -constraints {exec} -body {
+     {%}exec [interpreter] $path(echo) a
+ } -returnCodes error -result {unknown adverb "%": must be &}
++# TIP 1 § 3.9 and 4.3: the parameters of a qualified head, {{<<}enc=X},
++# {{<<}binary}, {{>@}enc=X}result, {{>@}binary}result.
++test exec-23.25 {{{<<}binary} and {{>@}binary}result: bytes as they are} {exec stdio} {
++    set b [binary decode hex 000d0a0dff800a]
++    expr {[exec [interpreter] $path(cat) {{<<}binary}$b {{>@}binary}result] eq $b}
++} 1
++test exec-23.26 {{{<<}enc=X}: the encoding of the text} {exec stdio} {
++    binary encode hex [exec [interpreter] $path(cat) {{<<}enc=utf-16le}aé \
++	{{>@}binary}result]
++} 6100e900
++test exec-23.27 {{{>@}enc=X}result: the encoding of the result} {exec stdio} {
++    exec [interpreter] $path(cat) {{<<}binary}\xe9 {{>@}enc=iso8859-1}result
++} \xe9
++test exec-23.28 {{{>@}binary}result keeps the final newline} {exec stdio} {
++    string length [exec [interpreter] $path(cat) {{<<}binary}a\n {{>@}binary}result]
++} 2
++test exec-23.29 {{{<<}binary}: bytes only} -constraints {exec} -body {
++    exec [interpreter] $path(cat) {{<<}binary}€
++} -returnCodes error -match glob -result {expected code point values below 0xff*}
++test exec-23.30 {{{<<}enc=X}: a character it cannot encode} -constraints {exec} -body {
++    exec [interpreter] $path(cat) {{<<}enc=iso8859-1}€
++} -returnCodes error -match glob -result {unexpected character at index 0*}
++test exec-23.31 {qualified heads: unknown encoding} -constraints {exec} -body {
++    exec [interpreter] $path(cat) {{<<}enc=gorp}x
++} -returnCodes error -result {unknown encoding "gorp"}
++test exec-23.32 {qualified heads: unknown parameter} -constraints {exec} -body {
++    exec [interpreter] $path(cat) {{<<}gorp=1}x
++} -returnCodes error -result {unknown parameter "gorp" on {<<}: must be binary or enc=encoding}
++test exec-23.33 {qualified heads: binary and enc} -constraints {exec} -body {
++    exec [interpreter] $path(cat) {{<<}binary,enc=utf-8}x
++} -returnCodes error -result {{<<}: binary and enc exclude each other}
++test exec-23.34 {qualified heads: {>} takes no parameter} -constraints {exec} -body {
++    exec [interpreter] $path(cat) {{>}enc=utf-8}gorp.file
++} -returnCodes error -result {unknown parameter "enc" on {>}: it accepts none}
++test exec-23.35 {qualified heads: -encoding and {{>@}enc=X}result} -constraints {exec} -body {
++    exec -encoding utf-8 [interpreter] $path(cat) {{>@}enc=utf-8}result
++} -returnCodes error -result {-encoding and the parameters of {>@}result exclude each other}
++test exec-23.36 {qualified heads: the substituted form} {exec stdio} {
++    set e utf-16le
++    binary encode hex [exec [interpreter] $path(cat) "{<<}enc=$e"a {{>@}binary}result]
++} 6100
+ 
+ foreach cmdBuiltin {
+     assoc call cd cls color copy date del dir echo
+diff -ruN a/unix/tclUnixPipe.c b/unix/tclUnixPipe.c
+--- a/unix/tclUnixPipe.c	2026-12-11 11:11:14.956155625 +0100
++++ b/unix/tclUnixPipe.c	2026-12-11 11:11:14.958063273 +0100
+@@ -231,6 +231,39 @@
+ }
+ 
+ /*
++ * TclpCreateTempFileBytes --
++ *	As TclpCreateTempFile, the contents being bytes already encoded,
++ *	written as they are (TIP 1 § 4.3 : {{<<}enc=...}, {{<<}binary}). No line
++ *	translation on Unix.
++ */
++
++TclFile
++TclpCreateTempFileBytes(
++    const char *bytes,
++    Tcl_Size length,
++    TCL_UNUSED(int) /*crlf*/)
++{
++    int fd = TclUnixOpenTemporaryFile(NULL, NULL, NULL, NULL);
++
++    if (fd == -1) {
++	return NULL;
++    }
++    fcntl(fd, F_SETFD, FD_CLOEXEC);
++    while (length > 0) {
++	ssize_t n = write(fd, bytes, length);
++
++	if (n == -1) {
++	    close(fd);
++	    return NULL;
++	}
++	bytes += n;
++	length -= n;
++    }
++    TclOSseek(fd, 0, SEEK_SET);
++    return MakeFile(fd);
++}
++
++/*
+  *----------------------------------------------------------------------
+  *
+  * TclpTempFileName --
+diff -ruN a/win/tclWinPipe.c b/win/tclWinPipe.c
+--- a/win/tclWinPipe.c	2026-12-11 11:11:14.961074332 +0100
++++ b/win/tclWinPipe.c	2026-12-11 11:11:14.963345141 +0100
+@@ -734,6 +734,62 @@
+ }
+ 
+ /*
++ * TclpCreateTempFileBytes --
++ *	As TclpCreateTempFile, the contents being bytes already encoded,
++ *	written as they are (TIP 1 § 4.3 : {{<<}enc=...}, {{<<}binary}); crlf :
++ *	translate \n into \r\n (text), as TclpCreateTempFile does.
++ */
++
++TclFile
++TclpCreateTempFileBytes(
++    const char *bytes,
++    Tcl_Size length,
++    int crlf)
++{
++    WCHAR name[MAX_PATH];
++    HANDLE handle;
++    DWORD result;
++    const char *p, *start = bytes;
++
++    if (TempFileName(name) == 0) {
++	return NULL;
++    }
++    handle = CreateFileW(name,
++	    GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
++	    FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE, NULL);
++    if (handle == INVALID_HANDLE_VALUE) {
++	Tcl_WinConvertError(GetLastError());
++	return NULL;
++    }
++    for (p = bytes; p < bytes + length; p++) {
++	if (crlf && *p == '\n') {
++	    if (p > start && !WriteFile(handle, start, (DWORD) (p - start),
++		    &result, NULL)) {
++		goto error;
++	    }
++	    if (!WriteFile(handle, "\r\n", 2, &result, NULL)) {
++		goto error;
++	    }
++	    start = p + 1;
++	}
++    }
++    if (p > start && !WriteFile(handle, start, (DWORD) (p - start), &result,
++	    NULL)) {
++	goto error;
++    }
++    if (SetFilePointer(handle, 0, NULL, FILE_BEGIN) == 0xFFFFFFFF) {
++	goto error;
++    }
++    return TclWinMakeFile(handle);
++
++  error:
++    Tcl_WinConvertError(GetLastError());
++    CloseHandle(handle);
++    DeleteFileW(name);
++    return NULL;
++}
++
++/*
+  *----------------------------------------------------------------------
+  *
+  * TclpTempFileName --

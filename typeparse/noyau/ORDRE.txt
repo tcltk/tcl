@@ -95,3 +95,4 @@ parse-prefixes.patch
 annot-guillemets.patch
 exec-strict.patch
 exec-fond.patch
+exec-encodage.patch
