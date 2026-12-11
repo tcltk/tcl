@@ -172,6 +172,281 @@ TclParseInit(
 /*
  *----------------------------------------------------------------------
  *
+ * ParsePrefixKind --
+ *
+ *	The braces just parsed by Tcl_ParseCommand (token prefixIdx) are a
+ *	word prefix when they are the only token so far and more word text
+ *	follows, without white space: {*}word, {X}word. Returns the kind;
+ *	the generic prefixes of TIP 1 ({#}, {|<}, the conjunctions...) are
+ *	to be added here, one kind each.
+ *
+ *	*typePtr receives the type of the character after the braces.
+ *
+ *----------------------------------------------------------------------
+ */
+
+enum {
+    PREFIX_NONE,		/* not a prefix: an ordinary brace word */
+    PREFIX_EXPAND,		/* {*} : TCL_TOKEN_EXPAND_WORD */
+    PREFIX_ANNOT		/* {X} : TCL_TOKEN_ANNOT (TIP 1) */
+};
+
+static int
+ParsePrefixKind(
+    Tcl_Parse *parsePtr,
+    Tcl_Size prefixIdx,		/* Index of the token inside the braces. */
+    const char *termPtr,	/* First character after the braces. */
+    Tcl_Size numBytes,		/* Bytes left from termPtr. */
+    int prefixed,		/* A prefix was already seen for this word. */
+    int *typePtr)
+{
+    Tcl_Token *expPtr = &parsePtr->tokenPtr[prefixIdx];
+
+    if (prefixed
+	    || (prefixIdx + 1 != parsePtr->numTokens)	/* one token only */
+	    || (numBytes <= 0)
+	    || (0 != ParseWhiteSpace(termPtr, numBytes,
+		    &parsePtr->incomplete, typePtr))	/* text follows */
+	    || (*typePtr == TYPE_COMMAND_END)) {
+	return PREFIX_NONE;
+    }
+    if ((1 == expPtr->size) && (expPtr->start[0] == '*')) {
+	return PREFIX_EXPAND;
+    }
+
+    /*
+     * v16y : no annotation before a closing character or an operator,
+     * which cannot begin a value: {...}] stays the classic error "extra
+     * characters after close-brace" (a misplaced brace). « ^ » is allowed:
+     * {~}^a (TIP 1 § 3).
+     */
+
+    if ((expPtr->type == TCL_TOKEN_TEXT)
+	    && (strchr("]})=<>!&|?,;~%", *termPtr) == NULL)) {
+	return PREFIX_ANNOT;
+    }
+    return PREFIX_NONE;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * AnnotParenWordLength --
+ *
+ *	After an annotation, {T}nom(...) : the word runs to the BALANCED
+ *	close parenthesis, spaces and tabs included (set {rect}R(A.x, A.y)
+ *	1 2). Only on one line; otherwise the usual rule applies. Tcl itself
+ *	rejects any {T}word, so no valid script changes meaning.
+ *
+ * Results:
+ *	The length of such a word, or 0 when the usual rule applies.
+ *
+ *----------------------------------------------------------------------
+ */
+
+static Tcl_Size
+AnnotParenWordLength(
+    const char *src,
+    Tcl_Size numBytes,
+    int terminators)
+{
+    const char *p = src, *lim = src + numBytes;
+
+    while (p < lim && (isalnum(UCHAR(*p)) || *p == '_' || *p == ':')) {
+	p++;
+    }
+    if (p > src && p < lim && *p == '(') {
+	int depth = 0;
+	int spaced = 0;
+
+	for (; p < lim; p++) {
+	    if (*p == '\\' && p + 1 < lim && p[1] != '\n') {
+		p++;
+	    } else if (*p == '(') {
+		depth++;
+	    } else if (*p == ')') {
+		if (--depth == 0) {
+		    break;
+		}
+	    } else if (*p == ' ' || *p == '\t') {
+		spaced = 1;
+	    } else if (*p == '\n' || *p == ';' || *p == '\r') {
+		break;
+	    }
+	}
+	if (spaced && p < lim && *p == ')' && depth == 0
+		&& (p + 1 == lim || (CHAR_TYPE(p[1])
+			& (TYPE_SPACE|terminators)))) {
+	    return (p + 1) - src;
+	}
+    }
+    return 0;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * ExpandWord --
+ *
+ *	Finishes the word at wordIndex that carried the prefix {*}.
+ *
+ *	When a command includes a word that is an expanded literal; for
+ *	example, {*}{1 2 3}, the parser performs that expansion immediately,
+ *	generating several TCL_TOKEN_SIMPLE_WORDs instead of a single
+ *	TCL_TOKEN_EXPAND_WORD that the Tcl_ParseCommand() caller might have
+ *	to expand. This notably makes it simpler for those callers that wish
+ *	to track line endings, such as those that implement key parts of
+ *	TIP 280. Otherwise the word is marked TCL_TOKEN_EXPAND_WORD and the
+ *	expansion is deferred to compile/eval time.
+ *
+ *----------------------------------------------------------------------
+ */
+
+static void
+ExpandWord(
+    Tcl_Parse *parsePtr,
+    Tcl_Size wordIndex)
+{
+    Tcl_Token *tokenPtr = &parsePtr->tokenPtr[wordIndex];
+    Tcl_Size i;
+    int isLiteral = 1;
+
+    /*
+     * First check whether the thing to be expanded is a literal,
+     * in the sense of being composed entirely of TCL_TOKEN_TEXT
+     * tokens.
+     */
+
+    for (i = 1; i <= tokenPtr->numComponents; i++) {
+	if (tokenPtr[i].type != TCL_TOKEN_TEXT) {
+	    isLiteral = 0;
+	    break;
+	}
+    }
+
+    if (isLiteral) {
+	Tcl_Size elemCount = 0;
+	int code = TCL_OK, literal = 1;
+	const char *nextElem, *listEnd, *elemStart;
+
+	/*
+	 * The word to be expanded is a literal, so determine the
+	 * boundaries of the literal string to be treated as a list
+	 * and expanded. That literal string starts at
+	 * tokenPtr[1].start, and includes all bytes up to, but not
+	 * including (tokenPtr[tokenPtr->numComponents].start +
+	 * tokenPtr[tokenPtr->numComponents].size)
+	 */
+
+	listEnd = (tokenPtr[tokenPtr->numComponents].start +
+		tokenPtr[tokenPtr->numComponents].size);
+	nextElem = tokenPtr[1].start;
+
+	/*
+	 * Step through the literal string, parsing and counting list
+	 * elements.
+	 */
+
+	while (nextElem < listEnd) {
+	    Tcl_Size size;
+
+	    code = TclFindElement(NULL, nextElem, listEnd - nextElem,
+		    &elemStart, &nextElem, &size, &literal);
+	    if ((code != TCL_OK) || !literal) {
+		break;
+	    }
+	    if (elemStart < listEnd) {
+		elemCount++;
+	    }
+	}
+
+	if ((code != TCL_OK) || !literal) {
+	    /*
+	     * Some list element could not be parsed, or is not
+	     * present as a literal substring of the script.  The
+	     * compiler cannot handle list elements that get generated
+	     * by a call to TclCopyAndCollapse(). Defer  the
+	     * handling of  this to  compile/eval time, where  code is
+	     * already  in place to  report the  "attempt to  expand a
+	     * non-list" error or expand lists that require
+	     * substitution.
+	     */
+
+	    tokenPtr->type = TCL_TOKEN_EXPAND_WORD;
+	} else if (elemCount == 0) {
+	    /*
+	     * We are expanding a literal empty list. This means that
+	     * the expanding word completely disappears, leaving no
+	     * word generated this pass through the loop. Adjust
+	     * accounting appropriately.
+	     */
+
+	    parsePtr->numWords--;
+	    parsePtr->numTokens = wordIndex;
+	} else {
+	    /*
+	     * Recalculate the number of Tcl_Tokens needed to store
+	     * tokens representing the expanded list.
+	     */
+
+	    const char *listStart;
+	    Tcl_Size growthNeeded = wordIndex + 2*elemCount
+		    - parsePtr->numTokens;
+
+	    parsePtr->numWords += elemCount - 1;
+	    if (growthNeeded > 0) {
+		TclGrowParseTokenArray(parsePtr, growthNeeded);
+		tokenPtr = &parsePtr->tokenPtr[wordIndex];
+	    }
+	    parsePtr->numTokens = wordIndex + 2*elemCount;
+
+	    /*
+	     * Generate a TCL_TOKEN_SIMPLE_WORD token sequence for
+	     * each element of the literal list we are expanding in
+	     * place. Take care with the start and size fields of each
+	     * token so they point to the right literal characters in
+	     * the original script to represent the right expanded
+	     * word value.
+	     */
+
+	    listStart = nextElem = tokenPtr[1].start;
+	    while (nextElem < listEnd) {
+		int quoted;
+
+		tokenPtr->type = TCL_TOKEN_SIMPLE_WORD;
+		tokenPtr->numComponents = 1;
+
+		tokenPtr++;
+		tokenPtr->type = TCL_TOKEN_TEXT;
+		tokenPtr->numComponents = 0;
+		TclFindElement(NULL, nextElem, listEnd - nextElem,
+			&(tokenPtr->start), &nextElem,
+			&(tokenPtr->size), NULL);
+
+		quoted = (tokenPtr->start[-1] == '{'
+			|| tokenPtr->start[-1] == '"')
+			&& tokenPtr->start > listStart;
+		tokenPtr[-1].start = tokenPtr->start - quoted;
+		tokenPtr[-1].size = tokenPtr->start + tokenPtr->size
+			- tokenPtr[-1].start + quoted;
+
+		tokenPtr++;
+	    }
+	}
+    } else {
+	/*
+	 * The word to be expanded is not a literal, so defer
+	 * expansion to compile/eval time by marking with a
+	 * TCL_TOKEN_EXPAND_WORD token.
+	 */
+
+	tokenPtr->type = TCL_TOKEN_EXPAND_WORD;
+    }
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
  * Tcl_ParseCommand --
  *
  *	Given a string, this function parses the first Tcl command in the
@@ -364,7 +639,6 @@ Tcl_ParseCommand(
 	    numBytes = parsePtr->end - src;
 	} else if (*src == '{') {
 	    Tcl_Size expIdx = wordIndex + 1;
-	    Tcl_Token *expPtr;
 
 	    if (Tcl_ParseBraces(interp, src, numBytes, parsePtr, 1,
 		    &termPtr) != TCL_OK) {
@@ -374,52 +648,23 @@ Tcl_ParseCommand(
 	    numBytes = parsePtr->end - src;
 
 	    /*
-	     * Check whether the braces contained the word expansion prefix
-	     * {*}
+	     * A brace group followed by more word text is a word prefix:
+	     * {*} (expansion) or an annotation {X} (TIP 1). ParsePrefixKind
+	     * decides; each kind is one case here.
 	     */
 
-	    expPtr = &parsePtr->tokenPtr[expIdx];
-	    if ((0 == expandWord)
-		    /* Haven't seen prefix already */
-		    && (expIdx + 1 == parsePtr->numTokens)
-		    /* Only one token */
-		    && (((1 == expPtr->size)
-			    /* Same length as prefix */
-			    && (expPtr->start[0] == '*')))
-			    /* Is the prefix */
-		    && (numBytes > 0) && (0 == ParseWhiteSpace(termPtr,
-			    numBytes, &parsePtr->incomplete, &type))
-		    && (type != TYPE_COMMAND_END)
-		    /* Non-whitespace follows */) {
+	    switch (ParsePrefixKind(parsePtr, expIdx, termPtr, numBytes,
+		    expandWord || annotWord, &type)) {
+	    case PREFIX_EXPAND:
 		expandWord = 1;
 		parsePtr->numTokens--;
 		goto parseWord;
-	    }
-
-	    /*
-	     * A brace group immediately followed by more word text is a type
-	     * annotation, {int}x or {list.int}$name: the braces become a
-	     * TCL_TOKEN_ANNOT token (the type text, literal) and the rest of
-	     * the word is parsed as usual.
-	     */
-
-	    /*
-	     * v16y : no annotation before a closing character or an operator,
-	     * which cannot begin a value: {...}] stays the classic error
-	     * "extra characters after close-brace" (a misplaced brace).
-	     */
-
-	    if ((0 == expandWord) && (0 == annotWord)
-		    && (expIdx + 1 == parsePtr->numTokens)
-		    && (expPtr->type == TCL_TOKEN_TEXT)
-		    && (numBytes > 0) && (0 == ParseWhiteSpace(termPtr,
-			    numBytes, &parsePtr->incomplete, &type))
-		    && (type != TYPE_COMMAND_END)
-		    && (strchr("]})=<>!&|?,;~%", *termPtr) == NULL)) {
-					/* « ^ » permis : {~}^a (TIP 1 § 3) */
+	    case PREFIX_ANNOT:
 		annotWord = 1;
-		expPtr->type = TCL_TOKEN_ANNOT;
+		parsePtr->tokenPtr[expIdx].type = TCL_TOKEN_ANNOT;
 		goto parseWord;
+	    default:
+		break;
 	    }
 	} else {
 	    /*
@@ -433,41 +678,9 @@ Tcl_ParseCommand(
 	     * valid script changes meaning.
 	     */
 
-	    Tcl_Size annotLen = 0;
+	    Tcl_Size annotLen = annotWord
+		    ? AnnotParenWordLength(src, numBytes, terminators) : 0;
 
-	    if (annotWord) {
-		const char *p = src, *lim = src + numBytes;
-
-		while (p < lim && (isalnum(UCHAR(*p)) || *p == '_'
-			|| *p == ':')) {
-		    p++;
-		}
-		if (p > src && p < lim && *p == '(') {
-		    int depth = 0;
-		    int spaced = 0;
-
-		    for (; p < lim; p++) {
-			if (*p == '\\' && p + 1 < lim && p[1] != '\n') {
-			    p++;
-			} else if (*p == '(') {
-			    depth++;
-			} else if (*p == ')') {
-			    if (--depth == 0) {
-				break;
-			    }
-			} else if (*p == ' ' || *p == '\t') {
-			    spaced = 1;
-			} else if (*p == '\n' || *p == ';' || *p == '\r') {
-			    break;
-			}
-		    }
-		    if (spaced && p < lim && *p == ')' && depth == 0
-			    && (p + 1 == lim || (CHAR_TYPE(p[1])
-				    & (TYPE_SPACE|terminators)))) {
-			annotLen = (p + 1) - src;
-		    }
-		}
-	    }
 	    if (annotLen > 0) {
 		if (ParseTokens(src, annotLen, 0, TCL_SUBST_ALL, parsePtr)
 			!= TCL_OK) {
@@ -494,148 +707,7 @@ Tcl_ParseCommand(
 	tokenPtr->size = src - tokenPtr->start;
 	tokenPtr->numComponents = parsePtr->numTokens - (wordIndex + 1);
 	if (expandWord) {
-	    Tcl_Size i;
-	    int isLiteral = 1;
-
-	    /*
-	     * When a command includes a word that is an expanded literal; for
-	     * example, {*}{1 2 3}, the parser performs that expansion
-	     * immediately, generating several TCL_TOKEN_SIMPLE_WORDs instead
-	     * of a single TCL_TOKEN_EXPAND_WORD that the Tcl_ParseCommand()
-	     * caller might have to expand. This notably makes it simpler for
-	     * those callers that wish to track line endings, such as those
-	     * that implement key parts of TIP 280.
-	     *
-	     * First check whether the thing to be expanded is a literal,
-	     * in the sense of being composed entirely of TCL_TOKEN_TEXT
-	     * tokens.
-	     */
-
-	    for (i = 1; i <= tokenPtr->numComponents; i++) {
-		if (tokenPtr[i].type != TCL_TOKEN_TEXT) {
-		    isLiteral = 0;
-		    break;
-		}
-	    }
-
-	    if (isLiteral) {
-		Tcl_Size elemCount = 0;
-		int code = TCL_OK, literal = 1;
-		const char *nextElem, *listEnd, *elemStart;
-
-		/*
-		 * The word to be expanded is a literal, so determine the
-		 * boundaries of the literal string to be treated as a list
-		 * and expanded. That literal string starts at
-		 * tokenPtr[1].start, and includes all bytes up to, but not
-		 * including (tokenPtr[tokenPtr->numComponents].start +
-		 * tokenPtr[tokenPtr->numComponents].size)
-		 */
-
-		listEnd = (tokenPtr[tokenPtr->numComponents].start +
-			tokenPtr[tokenPtr->numComponents].size);
-		nextElem = tokenPtr[1].start;
-
-		/*
-		 * Step through the literal string, parsing and counting list
-		 * elements.
-		 */
-
-		while (nextElem < listEnd) {
-		    Tcl_Size size;
-
-		    code = TclFindElement(NULL, nextElem, listEnd - nextElem,
-			    &elemStart, &nextElem, &size, &literal);
-		    if ((code != TCL_OK) || !literal) {
-			break;
-		    }
-		    if (elemStart < listEnd) {
-			elemCount++;
-		    }
-		}
-
-		if ((code != TCL_OK) || !literal) {
-		    /*
-		     * Some list element could not be parsed, or is not
-		     * present as a literal substring of the script.  The
-		     * compiler cannot handle list elements that get generated
-		     * by a call to TclCopyAndCollapse(). Defer  the
-		     * handling of  this to  compile/eval time, where  code is
-		     * already  in place to  report the  "attempt to  expand a
-		     * non-list" error or expand lists that require
-		     * substitution.
-		     */
-
-		    tokenPtr->type = TCL_TOKEN_EXPAND_WORD;
-		} else if (elemCount == 0) {
-		    /*
-		     * We are expanding a literal empty list. This means that
-		     * the expanding word completely disappears, leaving no
-		     * word generated this pass through the loop. Adjust
-		     * accounting appropriately.
-		     */
-
-		    parsePtr->numWords--;
-		    parsePtr->numTokens = wordIndex;
-		} else {
-		    /*
-		     * Recalculate the number of Tcl_Tokens needed to store
-		     * tokens representing the expanded list.
-		     */
-
-		    const char *listStart;
-		    Tcl_Size growthNeeded = wordIndex + 2*elemCount
-			    - parsePtr->numTokens;
-
-		    parsePtr->numWords += elemCount - 1;
-		    if (growthNeeded > 0) {
-			TclGrowParseTokenArray(parsePtr, growthNeeded);
-			tokenPtr = &parsePtr->tokenPtr[wordIndex];
-		    }
-		    parsePtr->numTokens = wordIndex + 2*elemCount;
-
-		    /*
-		     * Generate a TCL_TOKEN_SIMPLE_WORD token sequence for
-		     * each element of the literal list we are expanding in
-		     * place. Take care with the start and size fields of each
-		     * token so they point to the right literal characters in
-		     * the original script to represent the right expanded
-		     * word value.
-		     */
-
-		    listStart = nextElem = tokenPtr[1].start;
-		    while (nextElem < listEnd) {
-			int quoted;
-
-			tokenPtr->type = TCL_TOKEN_SIMPLE_WORD;
-			tokenPtr->numComponents = 1;
-
-			tokenPtr++;
-			tokenPtr->type = TCL_TOKEN_TEXT;
-			tokenPtr->numComponents = 0;
-			TclFindElement(NULL, nextElem, listEnd - nextElem,
-				&(tokenPtr->start), &nextElem,
-				&(tokenPtr->size), NULL);
-
-			quoted = (tokenPtr->start[-1] == '{'
-				|| tokenPtr->start[-1] == '"')
-				&& tokenPtr->start > listStart;
-			tokenPtr[-1].start = tokenPtr->start - quoted;
-			tokenPtr[-1].size = tokenPtr->start + tokenPtr->size
-				- tokenPtr[-1].start + quoted;
-
-			tokenPtr++;
-		    }
-		}
-	    } else {
-		/*
-		 * The word to be expanded is not a literal, so defer
-		 * expansion to compile/eval time by marking with a
-		 * TCL_TOKEN_EXPAND_WORD token.
-		 */
-
-		tokenPtr->type = TCL_TOKEN_EXPAND_WORD;
-	    }
+	    ExpandWord(parsePtr, wordIndex);
 	} else if ((tokenPtr->numComponents == 1)
 		&& (tokenPtr[1].type == TCL_TOKEN_TEXT)) {
 	    tokenPtr->type = TCL_TOKEN_SIMPLE_WORD;
