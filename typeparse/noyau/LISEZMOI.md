@@ -3134,3 +3134,13 @@ L'étiquette de somme en enveloppe de mot (10 décembre) : `etiquette-mot.patch`
 `ORDRE.txt`). `tclVar.c` : `set` ne retire pas une étiquette `{/v}` (elle est pour le
 contrat d'un `set` typé), ne la prend pas pour une note, et ne range le contenu nu que
 pour un nom sans type. Rien à faire pour Windows ni MSVC.
+
+Plus d'expiration différée (10 décembre) : `sans-expiration.patch` (dans `ORDRE.txt`).
+* `tclCompile.h`, `tclCompile.c` : les instructions `annotMark`, `annotExpire` sont
+  retirées (et leur émission autour d'une commande à mot annoté) ;
+* `tclExecute.c` : leur exécution, et la marque du bytecode (`TD->annotMark`) ; à la fin
+  d'un bytecode imbriqué, seul `TclAnnotReturnLabel` reste (un `return {/v}$x` sous
+  `eval` dans une procédure typée) ;
+* `tclBasic.c` : la marque de `TclEvalEx`, même chose.
+Les commandes `::tcl::annotmark` et `::tcl::annotexpire` disparaissent (`tclAnnotObj.c`).
+Rien à faire pour Windows ni MSVC.

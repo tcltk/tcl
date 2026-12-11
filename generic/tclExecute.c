@@ -119,8 +119,6 @@ typedef struct {
 				/* -----------------------------------------*/
     Tcl_Obj **catchTop;		/* These fields are used on return TO this */
     Tcl_Obj *auxObjList;	/* level: they record the state when a new */
-    Tcl_Size annotMark;		/* v16m : annotations inscrites avant ce
-				 * bytecode (tclAnnotObj.c) */
     CmdFrame cmdFrame;		/* codePtr was received for NR execution. */
     Tcl_Obj *stack[1];		/* Start of the actual combined catch and obj
 				 * stacks; the struct will be expanded as
@@ -1950,7 +1948,6 @@ TclNRExecuteByteCode(
     TD->codePtr     = codePtr;
     TD->catchTop    = initCatchTop;
     TD->auxObjList  = NULL;
-    TD->annotMark   = TclAnnotFreshMark(interp);
 
     /*
      * TIP #280: Initialize the frame. Do not push it yet: it will be pushed
@@ -3058,31 +3055,6 @@ TEBCresume(
 	objResultPtr = tupPtr;
 	TRACE_APPEND(("\"%.30s\"\n", O2S(objResultPtr)));
 	NEXT_INST_V(1, 3, -1);
-    }
-
-    case INST_ANNOT_MARK:
-	/* v16m, piste B (tclAnnotObj.c) */
-	TclNewIntObj(objResultPtr, TclAnnotFreshMark(interp));
-	TRACE_WITH_OBJ(("=> "), objResultPtr);
-	NEXT_INST_F(1, 0, 1);
-	break;
-
-    case INST_ANNOT_EXPIRE: {
-	Tcl_WideInt mark;
-
-	objPtr = OBJ_UNDER_TOS;
-	if (TclGetWideIntFromObj(NULL, objPtr, &mark) == TCL_OK
-		&& TclAnnotFreshMark(interp) > (Tcl_Size) mark) {
-	    DECACHE_STACK_INFO();
-	    TclAnnotExpireFrom(interp, (Tcl_Size) mark);
-	    CACHE_STACK_INFO();
-	}
-	OBJ_UNDER_TOS = OBJ_AT_TOS;
-	tosPtr--;
-	TclDecrRefCount(objPtr);
-	TRACE_WITH_OBJ(("=> "), OBJ_AT_TOS);
-	NEXT_INST_F(1, 0, 0);
-	break;
     }
 
     case INST_ANNOT_SETTLE: {
@@ -8235,14 +8207,11 @@ TEBCresume(
 			result);
 	    }
 	}
-	/* v16m, piste B : ce que ce bytecode a annoté expire avec lui (return
-	 * {T}$x, une commande sortie en erreur ou par break). v16x : un
-	 * bytecode imbriqué (eval, switch -matchvar) sorti par return {v:}
-	 * dans une procédure typée rend d'abord le type de retour. */
-	if (isBody) {
-	    TclAnnotExpireFrom(interp, TD->annotMark);
-	} else {
-	    result = TclAnnotExpireFromRet(interp, TD->annotMark, result);
+	/* v16x : un bytecode imbriqué (eval, switch -matchvar) sorti par
+	 * return {/v}$x dans une procédure typée rend d'abord le type de
+	 * retour (rien n'expire : TIP 1 § 3.8) */
+	if (!isBody && result == TCL_RETURN) {
+	    result = TclAnnotReturnLabel(interp, result);
 	}
     }
     TclReleaseByteCode(codePtr);

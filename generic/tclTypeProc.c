@@ -3609,6 +3609,12 @@ TclTypedProcReturn(Tcl_Interp *interp, void *sigv, int result)
     Tcl_IncrRefCount(pushed);
     rc = TclAnnotSettle(interp, pushed, NULL, 0, &out);
     if (rc == TCL_OK) {
+	if (out != pushed && TclAnnotHasFresh(out)) {
+	    /* ce que le réglage n'a pas lu (l'étiquette en double d'un mot)
+	     * ne passe pas le retour : rien n'expire plus après (TIP 1
+	     * § 3.8) ; l'objet est neuf */
+	    TclAnnotExpire(interp, out);
+	}
 	TclTypeSetRet(interp, sig, out);
     } else {
 	Tcl_Obj *msg;

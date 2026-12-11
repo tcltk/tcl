@@ -693,14 +693,6 @@ InstructionDesc const tclInstructionTable[] = {
 	 * path of the list paths, the name at that path in names receives
 	 * the element at the same path of the content ("" if absent).
 	 * Stack: ... names value paths => ... content */
-    {"annotMark",	  1,   +1,	   0,	{OPERAND_NONE}},
-	/* v16m: the mark of the annotations of the words of the command that
-	 * follows.
-	 * Stack: ... => ... mark */
-    {"annotExpire",	  1,   -1,	   0,	{OPERAND_NONE}},
-	/* v16m: the annotations of the words of the command expire (in
-	 * place) when it is done; its result stays.
-	 * Stack: ... mark result => ... result */
     {"annotSettle",	  1,    0,	   0,	{OPERAND_NONE}},
 	/* v16m: a value argument of a loop command: its pending annotation
 	 * is resolved, as by a constructor without context.
@@ -2151,14 +2143,10 @@ CompileCommandTokens(
     }
 
     /*
-     * v16m, piste B : une commande qui a un mot annoté est encadrée,
-     *	annotMark <commande> annotExpire
-     * pour que les annotations de ses mots expirent quand elle finit.
+     * TIP 1 § 3.8 (10 décembre) : une commande qui a un mot annoté ; un mot
+     * à tête est une enveloppe de mot, rien n'expire
      */
     annotWrap = TclHasAnnotatedWord(parsePtr);
-    if (annotWrap) {
-	TclEmitOpcode(INST_ANNOT_MARK, envPtr);
-    }
 
     /* TIP 1 § 3.8 : une préposition écrite passe par l'appel (la rection
      * du verbe y est vérifiée) ; set la range lui-même */
@@ -2188,9 +2176,6 @@ CompileCommandTokens(
 
     Tcl_DecrRefCount(cmdObj);
 
-    if (annotWrap) {
-	TclEmitOpcode(INST_ANNOT_EXPIRE, envPtr);
-    }
     TclEmitOpcode(INST_POP, envPtr);
     EnterCmdExtentData(envPtr, cmdIdx,
 	    parsePtr->term - parsePtr->commandStart,

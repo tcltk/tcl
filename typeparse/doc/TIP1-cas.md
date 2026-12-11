@@ -265,9 +265,14 @@ changement ; le pronom rend la valeur d'origine.
   sections. `set x {~}v` range le contenu ; `set {S}v {/i}5` laisse l'étiquette au
   contrat. Une procédure non typée refuse une étiquette ; pour la relayer :
   `[::tcl::annotate [annot s] $s]`.
-  **Reste** inscrit comme frais (et donc `INST_ANNOT_MARK`/`EXPIRE`) : la commande
-  publique `annotate` (le relais de l'ancien modèle) et ce qu'un constructeur laisse non
-  lu (`TclAnnotSettle`). À revoir avec l'API publique.
+  Plus de registre, plus de marque : `INST_ANNOT_MARK`/`EXPIRE`, `::tcl::annotmark`,
+  `::tcl::annotexpire` et la marque de `TclEvalEx` et du bytecode sont retirés (patch
+  `sans-expiration`). `annotate X $v` ≡ `{X}$v` : une enveloppe de mot qui passe le retour
+  d'appel une fois et va au verbe qui reçoit le mot ; plusieurs textes : des données. Ce
+  qu'un constructeur laisse non lu est changé en note sur place, au point final (le
+  retour typé), par `TclAnnotExpire` — une expiration immédiate, plus différée. Le retour
+  étiqueté sous `eval`, `uplevel`, `switch -matchvar` (`TclAnnotReturnLabel`) reste.
+  Gain : jusqu'à −2,4 % d'instructions (appels récursifs, appels de procédure).
 * Les trois enveloppes (annotation, type, mot) sont contiguës : `TCL_ANNOT_P` et
   `TclIsAnnotated` sont un test d'intervalle.
 * Coût mesuré (instructions, cachegrind, démarrage retiré) : −0,6 % à +0,4 % selon le banc

@@ -1240,8 +1240,21 @@ AnnotatePush(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *texts)
     Tcl_Obj **tv, *cur = v, *next = NULL;
     Tcl_Size n, i;
 
-    Tcl_IncrRefCount(cur);
     Tcl_ListObjGetElements(NULL, texts, &n, &tv);
+    if (n == 1) {
+	/* une tête : le mot écrit [annotate X $v] ≡ {X}$v, une enveloppe de
+	 * mot qui passe le retour d'appel une fois et va au verbe qui reçoit
+	 * ce mot (TIP 1 § 3.8 : rien n'expire) */
+	if (TclAnnotateWord(interp, tv[0], v, 0, &next) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	if (TCL_WORD_P(next)) {
+	    TclFreshWord = next;
+	}
+	Tcl_SetObjResult(interp, next);
+	return TCL_OK;
+    }
+    Tcl_IncrRefCount(cur);
     for (i = 0; i < n; i++) {
 	if (TclAnnotateValue(interp, tv[i], cur, &next) != TCL_OK) {
 	    Tcl_DecrRefCount(cur);
@@ -1251,11 +1264,7 @@ AnnotatePush(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *texts)
 	Tcl_DecrRefCount(cur);
 	cur = next;
     }
-    TclAnnotRegisterFresh(interp, cur);
     Tcl_SetObjResult(interp, cur);
-    if (cur->typePtr == &tclAnnotatedObjType) {
-	TclAnnotRefData(interp)->handOff = cur;
-    }
     Tcl_DecrRefCount(cur);
     return TCL_OK;
 }

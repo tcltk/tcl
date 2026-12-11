@@ -93,12 +93,6 @@ DeleteRefData(void *clientData, Tcl_Interp *interp)
 	Tcl_DecrRefCount(t);
     }
     Tcl_DeleteHashTable(&rd->refs);
-    while (rd->nFresh > 0) {
-	Tcl_DecrRefCount(rd->fresh[--rd->nFresh]);
-    }
-    if (rd->fresh != NULL) {
-	Tcl_Free(rd->fresh);
-    }
     Tcl_Free(rd);
 }
 
@@ -110,9 +104,6 @@ TclAnnotRefData(Tcl_Interp *interp)
     if (rd == NULL) {
 	rd = (RefData *) Tcl_Alloc(sizeof(RefData));
 	Tcl_InitHashTable(&rd->refs, TCL_STRING_KEYS);
-	rd->fresh = NULL;
-	rd->nFresh = rd->capFresh = 0;
-	rd->handOff = NULL;
 	Tcl_SetAssocData(interp, "tclTypeRefs", DeleteRefData, rd);
 	((Interp *) interp)->typeRefsData = rd;
     }
@@ -3329,12 +3320,6 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
     }
     Tcl_DecrRefCount(remaining);
     Tcl_DecrRefCount(pend);
-    if (interp != NULL && res != objPtr && TclAnnotHasFresh(res)) {
-	/* v16m, piste B : ce que le constructeur n'a pas résolu (une note,
-	 * une étiquette qu'il lira ensuite) expire avec la commande, même
-	 * rangé dans une variable : la valeur neuve est inscrite. */
-	TclAnnotRegisterFresh(interp, res);
-    }
     for (i = 0; i < nany; i++) {
 	if (TclTypeMetaCheck(interp, anyT[i], res) != TCL_OK) {
 	    TclDiscard(res);
@@ -3427,23 +3412,15 @@ AnnotLocalObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 }
 
 /* --------------------------------------------------------------------
- * v16m, piste B : une annotation expire après la commande qui reçoit le mot
+ * Annotations en attente et expiration IMMÉDIATE
  * --------------------------------------------------------------------
  *
- * Chaque valeur annotée par un mot ({T}mot) est inscrite dans une liste par
- * interpréteur. Le code compilé encadre une commande qui a un mot annoté :
- *
- *	::tcl::annotexpire [::tcl::annotmark] <la commande>
- *
- * annotmark rend la longueur de la liste ; annotexpire fait expirer tout ce
- * qui a été inscrit depuis, et rend le résultat de la commande. Expirer, c'est
- * changer EN PLACE l'état de l'objet créé par le mot : ce qu'il porte encore
- * en attente (un type non résolu, une note) devient une note expirée, une
- * métadonnée que plus aucun constructeur ne résout ; une étiquette {nom:} et
- * une annotation locale disparaissent. Le changement en place atteint toutes
- * les copies par référence : le résultat d'une commande qui rend son
- * argument (concat, return), un élément rangé dans une liste ou un dict, une
- * valeur rangée dans une variable.
+ * Une annotation en attente (un type non résolu, une note pas encore
+ * donnée) peut être changée en note sur place par TclAnnotExpire, au moment
+ * où un receveur décide qu'elle n'est plus pour lui (rangement, retour). Il
+ * n'y a plus d'expiration différée à la fin d'une commande (10 décembre,
+ * TIP 1 § 3.8) : un mot écrit est une enveloppe de mot, que la substitution
+ * défait et que le verbe lit ; aucune inscription, aucune marque.
  */
 
 /* L'objet a-t-il une annotation encore en attente (texte brut, note) ? */
@@ -3807,93 +3784,15 @@ TclAnnotCastText(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
     return TCL_OK;
 }
 
-/* Inscrit une valeur annotée par un mot. */
-void
-TclAnnotRegisterFresh(Tcl_Interp *interp, Tcl_Obj *objPtr)
-{
-    RefData *rd;
-    Tcl_Size i, j;
-
-    if (interp == NULL || objPtr->typePtr != &tclAnnotatedObjType) {
-	return;
-    }
-    rd = TclAnnotRefData(interp);
-    if (rd->nFresh >= rd->capFresh) {
-	/* Les inscrits que plus rien ne tient (refCount 1) s'en vont. Une
-	 * commande en erreur ne fait pas expirer les siens : l'encadrement
-	 * suivant, plus extérieur, s'en charge ; sinon ils restent ici. */
-	for (i = j = 0; i < rd->nFresh; i++) {
-	    if (rd->fresh[i]->refCount <= 1) {
-		Tcl_DecrRefCount(rd->fresh[i]);
-	    } else {
-		rd->fresh[j++] = rd->fresh[i];
-	    }
-	}
-	rd->nFresh = j;
-	if (rd->nFresh >= rd->capFresh / 2) {
-	    rd->capFresh = rd->capFresh ? 2 * rd->capFresh : 32;
-	    rd->fresh = (Tcl_Obj **) Tcl_Realloc(rd->fresh,
-		    rd->capFresh * sizeof(Tcl_Obj *));
-	}
-    }
-    Tcl_IncrRefCount(objPtr);
-    rd->fresh[rd->nFresh++] = objPtr;
-}
-
-Tcl_Size
-TclAnnotFreshMark(Tcl_Interp *interp)
-{
-    RefData *rd = (RefData *) ((Interp *) interp)->typeRefsData;
-
-    return rd == NULL ? 0 : rd->nFresh;
-}
-
-void
-TclAnnotExpireFrom(Tcl_Interp *interp, Tcl_Size mark)
-{
-    RefData *rd = (RefData *) ((Interp *) interp)->typeRefsData;
-    Tcl_Obj *o;
-
-    if (rd == NULL || mark < 0) {
-	return;
-    }
-    if (rd->handOff != NULL && rd->nFresh > mark
-	    && rd->fresh[rd->nFresh - 1] == rd->handOff
-	    && rd->handOff == Tcl_GetObjResult(interp)) {
-	/* v18h : [annotate ...] : son résultat n'expire pas avec lui ; il
-	 * reste inscrit, sous la marque de la commande qui le reçoit (celle
-	 * qui évalue ce mot), et expirera avec elle. */
-	Tcl_Obj *keep = rd->fresh[--rd->nFresh];
-
-	rd->handOff = NULL;
-	TclAnnotExpireFrom(interp, mark);
-	rd->fresh[rd->nFresh++] = keep;	/* capacité : la place était là */
-	return;
-    }
-    rd->handOff = NULL;
-    while (rd->nFresh > mark) {
-	o = rd->fresh[--rd->nFresh];
-	/* Rien d'autre ne le tient, ni lui ni son état (une copie le
-	 * partagerait) : il part sans expirer. */
-	if (o->refCount > 1 || o->typePtr != &tclAnnotatedObjType
-		|| (TCL_ANNOT_S(o))->refCount > 1) {
-	    TclAnnotExpire(interp, o);
-	}
-	Tcl_DecrRefCount(o);
-    }
-}
-
 /*
- * v16x : la même expiration, à la fin d'une commande ou d'un script non
- * compilé (TclEvalEx) ou d'un bytecode qui n'est pas le corps de la
- * procédure. Sorti par TCL_RETURN dans une procédure typée (return {/v}$x
- * sous eval, uplevel, switch -matchvar), un résultat étiqueté est d'abord
- * rendu dans le type de retour de la procédure, comme le ferait son corps
- * compilé : l'étiquette est lue avant d'expirer. Rend le code (TCL_ERROR
- * si le résultat n'entre pas dans le type de retour).
+ * v16x : sorti par TCL_RETURN dans une procédure typée (return {/v}$x sous
+ * eval, uplevel, switch -matchvar), un résultat étiqueté est rendu dans le
+ * type de retour de la procédure, comme le ferait son corps compilé. Rend le
+ * code (TCL_ERROR si le résultat n'entre pas dans le type de retour).
+ * (10 décembre : plus d'expiration ; ne reste que ce retour.)
  */
 int
-TclAnnotExpireFromRet(Tcl_Interp *interp, Tcl_Size mark, int code)
+TclAnnotReturnLabel(Tcl_Interp *interp, int code)
 {
     Interp *iPtr = (Interp *) interp;
     Tcl_Obj *res, *lab;
@@ -3913,41 +3812,7 @@ TclAnnotExpireFromRet(Tcl_Interp *interp, Tcl_Size mark, int code)
 		    code);
 	}
     }
-    TclAnnotExpireFrom(interp, mark);
     return code;
-}
-
-static int
-AnnotMarkObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
-	Tcl_Obj *const objv[])
-{
-    (void) clientData;
-    (void) objv;
-    if (objc != 1) {
-	Tcl_WrongNumArgs(interp, 1, objv, NULL);
-	return TCL_ERROR;
-    }
-    Tcl_SetObjResult(interp, Tcl_NewWideIntObj(TclAnnotFreshMark(interp)));
-    return TCL_OK;
-}
-
-static int
-AnnotExpireObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
-	Tcl_Obj *const objv[])
-{
-    Tcl_WideInt mark;
-
-    (void) clientData;
-    if (objc != 3) {
-	Tcl_WrongNumArgs(interp, 1, objv, "mark value");
-	return TCL_ERROR;
-    }
-    if (Tcl_GetWideIntFromObj(interp, objv[1], &mark) != TCL_OK) {
-	return TCL_ERROR;
-    }
-    TclAnnotExpireFrom(interp, (Tcl_Size) mark);
-    Tcl_SetObjResult(interp, objv[2]);
-    return TCL_OK;
 }
 
 /* ::tcl::annotate type value : l'équivalent exécutable de {type}valeur,
@@ -5284,10 +5149,6 @@ TclAnnotInit(Tcl_Interp *interp)
     Tcl_CreateObjCommand2(interp, "annotated", TclAnnotatedObjCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tcl::annotate", AnnotateObjCmd, NULL,
 	    NULL);
-    Tcl_CreateObjCommand2(interp, "::tcl::annotmark", AnnotMarkObjCmd, NULL,
-	    NULL);
-    Tcl_CreateObjCommand2(interp, "::tcl::annotexpire", AnnotExpireObjCmd,
-	    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tcl::annotraw", AnnotRawObjCmd, NULL,
 	    NULL);
     Tcl_CreateObjCommand2(interp, "::tcl::annotlocal", AnnotLocalObjCmd, NULL,

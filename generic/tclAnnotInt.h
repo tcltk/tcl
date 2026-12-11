@@ -134,14 +134,6 @@ TclTypedRef(Tcl_Obj *o)
 
 typedef struct RefData {
     Tcl_HashTable refs;		/* "%p/%d" -> Tcl_Obj* (compté) */
-    Tcl_Obj **fresh;		/* v16m : valeurs annotées par un mot, en
-				 * attente de la fin de la commande qui les
-				 * reçoit (comptées) */
-    Tcl_Size nFresh, capFresh;
-    Tcl_Obj *handOff;		/* v18h : le résultat de annotate : il
-				 * survit à la fin de sa propre commande et
-				 * expire avec celle qui le reçoit (non
-				 * compté, comparé par adresse) */
 } RefData;
 
 #define TclIsCompact(v) ((v) != NULL && (v)->typePtr == &tclCompactListType)

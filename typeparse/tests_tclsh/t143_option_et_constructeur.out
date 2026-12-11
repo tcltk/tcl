@@ -28,7 +28,7 @@ sans relais : ambigu               ERREUR value "2.0" fits variants cote and nom
 paramètre typé : constructeur      cote
 == annotate, annotated
 annotate T $v = {T}$v              mm {}
-annotate dans list : une note      {} mm
+annotate dans list : une note      {} {}
 annotate, nom inconnu              1
 annotate {} : retirer le type      {} {}
 annotate list(2).int               list(2)<int>
