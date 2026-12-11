@@ -1,0 +1,371 @@
+diff -ruN a/generic/tclCompCmds.c b/generic/tclCompCmds.c
+--- a/generic/tclCompCmds.c	2026-12-11 06:09:39.162413218 +0100
++++ b/generic/tclCompCmds.c	2026-12-11 06:09:39.164652928 +0100
+@@ -1698,7 +1698,8 @@
+      */
+ 
+     if (dictTokenPtr->numComponents > 1
+-	    && dictTokenPtr[1].type == TCL_TOKEN_ANNOT) {
++	    && dictTokenPtr[1].type == TCL_TOKEN_ANNOT
++	    && dictTokenPtr[1].numComponents == 0) {
+ 	/* v16m : dict for {k v} {dict}$p : la boucle reçoit le mot et caste
+ 	 * sa valeur une fois. */
+ 	SetLineInformation(2);
+@@ -2946,7 +2947,8 @@
+ 	    } else if (i == numWords-1) {
+ 		PushLiteral(envPtr, tokenPtr[1].start, tokenPtr[1].size);
+ 	    } else if (tokenPtr->numComponents > 1
+-		    && tokenPtr[1].type == TCL_TOKEN_ANNOT) {
++		    && tokenPtr[1].type == TCL_TOKEN_ANNOT
++		    && tokenPtr[1].numComponents == 0) {
+ 		SetLineInformation(i);
+ 		PushLiteral(envPtr, tokenPtr[1].start, tokenPtr[1].size);
+ 		TclCompileTokens(interp, tokenPtr + 2,
+@@ -2988,7 +2990,8 @@
+ 	    i++, tokenPtr = TokenAfter(tokenPtr)) {
+ 	if ((i%2 == 0) && (i > 0)) {
+ 	    if (tokenPtr->numComponents > 1
+-		    && tokenPtr[1].type == TCL_TOKEN_ANNOT) {
++		    && tokenPtr[1].type == TCL_TOKEN_ANNOT
++		    && tokenPtr[1].numComponents == 0) {
+ 		/* v16m : foreach {a b} {list}$p : la boucle reçoit le mot et
+ 		 * caste sa valeur une fois, sans valeur annotée entre les
+ 		 * deux. */
+diff -ruN a/generic/tclCompCmdsSZ.c b/generic/tclCompCmdsSZ.c
+--- a/generic/tclCompCmdsSZ.c	2026-12-11 06:09:39.166717563 +0100
++++ b/generic/tclCompCmdsSZ.c	2026-12-11 06:09:39.168681488 +0100
+@@ -144,7 +144,8 @@
+ 	Tcl_Token *w = TokenAfter(parsePtr->tokenPtr);
+ 
+ 	if (w->type == TCL_TOKEN_WORD && w->numComponents == 2
+-		&& w[1].type == TCL_TOKEN_ANNOT && w[2].type == TCL_TOKEN_TEXT
++		&& w[1].type == TCL_TOKEN_ANNOT && w[1].numComponents == 0
++		&& w[2].type == TCL_TOKEN_TEXT
+ 		&& w[2].size > 0) {
+ 	    const char *p = w[2].start, *e = p + w[2].size;
+ 
+diff -ruN a/generic/tclCompile.c b/generic/tclCompile.c
+--- a/generic/tclCompile.c	2026-12-11 06:09:39.158080272 +0100
++++ b/generic/tclCompile.c	2026-12-11 06:09:39.160491319 +0100
+@@ -2579,16 +2579,22 @@
+      */
+ 
+     if (tokenPtr->type == TCL_TOKEN_ANNOT) {
+-	if (TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1)) {
++	Tcl_Size hk = tokenPtr->numComponents;	/* "X"word : TIP 1 § 3.7 */
++
++	if (hk == 0 && TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1)) {
+ 	    TclEmitPush(TclRegisterLiteral(envPtr, "::tcl::annotraw", 15, 0),
+ 		    envPtr);			/* {int}5 : annotation brute */
+ 	} else {
+ 	    TclEmitPush(TclRegisterLiteral(envPtr, "::tcl::annotate", 15, 0),
+ 		    envPtr);
+ 	}
+-	TclEmitPush(TclRegisterLiteral(envPtr, tokenPtr->start,
+-		tokenPtr->size, 0), envPtr);
+-	TclCompileTokens(interp, tokenPtr + 1, count - 1, envPtr);
++	if (hk > 0) {
++	    TclCompileTokens(interp, tokenPtr + 1, hk, envPtr);
++	} else {
++	    TclEmitPush(TclRegisterLiteral(envPtr, tokenPtr->start,
++		    tokenPtr->size, 0), envPtr);
++	}
++	TclCompileTokens(interp, tokenPtr + 1 + hk, count - 1 - hk, envPtr);
+ 	TclEmitInvoke(envPtr, INST_INVOKE_STK1, 3);
+ 	TclCheckStackDepth(depth+1, envPtr);
+ 	return;
+diff -ruN a/generic/tclParse.c b/generic/tclParse.c
+--- a/generic/tclParse.c	2026-12-11 06:09:39.153620063 +0100
++++ b/generic/tclParse.c	2026-12-11 06:09:39.155872346 +0100
+@@ -188,9 +188,31 @@
+ enum {
+     PREFIX_NONE,		/* not a prefix: an ordinary brace word */
+     PREFIX_EXPAND,		/* {*} : TCL_TOKEN_EXPAND_WORD */
+-    PREFIX_ANNOT		/* {X} : TCL_TOKEN_ANNOT (TIP 1) */
++    PREFIX_ANNOT,		/* {X} : TCL_TOKEN_ANNOT (TIP 1) */
++    PREFIX_ANNOT_SUBST		/* "X" : TCL_TOKEN_ANNOT with components, the
++				 * annotation substituted (TIP 1 § 3.7) */
+ };
+ 
++/*
++ * Does a value follow, without white space, at termPtr? (the condition of
++ * every word prefix). v16y : not a closing character or an operator, which
++ * cannot begin a value: {...}] stays the classic error "extra characters
++ * after close-brace". « ^ » is allowed: {~}^a (TIP 1 § 3).
++ */
++
++static int
++PrefixFollows(
++    Tcl_Parse *parsePtr,
++    const char *termPtr,
++    Tcl_Size numBytes,
++    int *typePtr)
++{
++    return (numBytes > 0)
++	    && (0 == ParseWhiteSpace(termPtr, numBytes,
++		    &parsePtr->incomplete, typePtr))
++	    && (*typePtr != TYPE_COMMAND_END);
++}
++
+ static int
+ ParsePrefixKind(
+     Tcl_Parse *parsePtr,
+@@ -204,23 +226,12 @@
+ 
+     if (prefixed
+ 	    || (prefixIdx + 1 != parsePtr->numTokens)	/* one token only */
+-	    || (numBytes <= 0)
+-	    || (0 != ParseWhiteSpace(termPtr, numBytes,
+-		    &parsePtr->incomplete, typePtr))	/* text follows */
+-	    || (*typePtr == TYPE_COMMAND_END)) {
++	    || !PrefixFollows(parsePtr, termPtr, numBytes, typePtr)) {
+ 	return PREFIX_NONE;
+     }
+     if ((1 == expPtr->size) && (expPtr->start[0] == '*')) {
+ 	return PREFIX_EXPAND;
+     }
+-
+-    /*
+-     * v16y : no annotation before a closing character or an operator,
+-     * which cannot begin a value: {...}] stays the classic error "extra
+-     * characters after close-brace" (a misplaced brace). « ^ » is allowed:
+-     * {~}^a (TIP 1 § 3).
+-     */
+-
+     if ((expPtr->type == TCL_TOKEN_TEXT)
+ 	    && (strchr("]})=<>!&|?,;~%", *termPtr) == NULL)) {
+ 	return PREFIX_ANNOT;
+@@ -231,6 +242,55 @@
+ /*
+  *----------------------------------------------------------------------
+  *
++ * QuotedPrefix --
++ *
++ *	The quoted string just parsed by Tcl_ParseCommand ("..." from quote,
++ *	its tokens from firstTok) is an annotation when a value follows
++ *	without white space: "$kind"word, "[annot motif]"$motif (TIP 1 § 3.7).
++ *	Inserts the TCL_TOKEN_ANNOT token before the quoted tokens, with
++ *	numComponents = their number (a brace annotation has none). An empty
++ *	string ""word is not an annotation ({}word is the empty one): it stays
++ *	the error "extra characters after close-quote".
++ *
++ * Results:
++ *	PREFIX_ANNOT_SUBST or PREFIX_NONE.
++ *
++ *----------------------------------------------------------------------
++ */
++
++static int
++QuotedPrefix(
++    Tcl_Parse *parsePtr,
++    const char *quote,		/* The opening quote. */
++    Tcl_Size firstTok,		/* First token of the quoted string. */
++    const char *termPtr,	/* First character after the close quote. */
++    Tcl_Size numBytes,
++    int prefixed,
++    int *typePtr)
++{
++    Tcl_Size k = parsePtr->numTokens - firstTok;
++    Tcl_Token *a;
++
++    if (prefixed || k == 0 || termPtr - quote <= 2
++	    || !PrefixFollows(parsePtr, termPtr, numBytes, typePtr)
++	    || (strchr("]})=<>!&|?,;~%", *termPtr) != NULL)) {
++	return PREFIX_NONE;
++    }
++    TclGrowParseTokenArray(parsePtr, 1);
++    memmove(&parsePtr->tokenPtr[firstTok + 1], &parsePtr->tokenPtr[firstTok],
++	    k * sizeof(Tcl_Token));
++    a = &parsePtr->tokenPtr[firstTok];
++    a->type = TCL_TOKEN_ANNOT;
++    a->start = quote + 1;
++    a->size = (termPtr - 1) - a->start;
++    a->numComponents = k;
++    parsePtr->numTokens++;
++    return PREFIX_ANNOT_SUBST;
++}
++
++/*
++ *----------------------------------------------------------------------
++ *
+  * AnnotParenWordLength --
+  *
+  *	After an annotation, {T}nom(...) : the word runs to the BALANCED
+@@ -631,12 +691,20 @@
+ 
+     parseWord:
+ 	if (*src == '"') {
++	    const char *quote = src;
++	    Tcl_Size firstTok = parsePtr->numTokens;
++
+ 	    if (Tcl_ParseQuotedString(interp, src, numBytes, parsePtr, 1,
+ 		    &termPtr) != TCL_OK) {
+ 		goto error;
+ 	    }
+ 	    src = termPtr;
+ 	    numBytes = parsePtr->end - src;
++	    if (QuotedPrefix(parsePtr, quote, firstTok, termPtr, numBytes,
++		    expandWord || annotWord, &type) == PREFIX_ANNOT_SUBST) {
++		annotWord = 1;		/* "X"word : TIP 1 § 3.7 */
++		goto parseWord;
++	    }
+ 	} else if (*src == '{') {
+ 	    Tcl_Size expIdx = wordIndex + 1;
+ 
+@@ -2618,15 +2686,27 @@
+      */
+ 
+     if (tokenPtr->type == TCL_TOKEN_ANNOT) {
+-	Tcl_Obj *typeText = Tcl_NewStringObj(tokenPtr->start, tokenPtr->size);
++	Tcl_Size hk = tokenPtr->numComponents;	/* "X"word : substituée */
++	Tcl_Obj *typeText;
+ 	Tcl_Obj *annotated = NULL;
+ 
++	if (hk > 0) {
++	    code = TclSubstTokens(interp, tokenPtr + 1, hk, NULL, line, NULL,
++		    NULL);
++	    if (code != TCL_OK) {
++		return code;
++	    }
++	    typeText = Tcl_GetObjResult(interp);
++	} else {
++	    typeText = Tcl_NewStringObj(tokenPtr->start, tokenPtr->size);
++	}
+ 	Tcl_IncrRefCount(typeText);
+-	code = TclSubstTokens(interp, tokenPtr + 1, count - 1, tokensLeftPtr,
+-		line, clNextOuter, outerScript);
++	code = TclSubstTokens(interp, tokenPtr + 1 + hk, count - 1 - hk,
++		tokensLeftPtr, line, clNextOuter, outerScript);
+ 	if (code == TCL_OK) {
+ 	    code = TclAnnotateWord(interp, typeText, Tcl_GetObjResult(interp),
+-		    TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1), &annotated);
++		    hk == 0 && TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1),
++		    &annotated);
+ 	    if (code == TCL_OK) {
+ 		Tcl_SetObjResult(interp, annotated);
+ 	    }
+diff -ruN a/tests/compExpr-old.test b/tests/compExpr-old.test
+--- a/tests/compExpr-old.test	2026-12-11 06:09:39.170231648 +0100
++++ b/tests/compExpr-old.test	2026-12-11 06:09:39.172271075 +0100
+@@ -145,7 +145,7 @@
+     expr "0005"
+ } 5
+ test compExpr-old-1.6 {TclCompileExprCmd: quoted expression word} {
+-    catch {expr "0005"zxy} msg
++    catch {expr "0005"=zxy} msg
+     set msg
+ } {extra characters after close-quote}
+ test compExpr-old-1.7 {TclCompileExprCmd: expression word in braces} {
+diff -ruN a/tests/expr.test b/tests/expr.test
+--- a/tests/expr.test	2026-12-11 06:09:39.173845378 +0100
++++ b/tests/expr.test	2026-12-11 06:09:39.176263862 +0100
+@@ -152,7 +152,7 @@
+     expr "0005"
+ } 5
+ test expr-1.6 {TclCompileExprCmd: quoted expression word} {
+-    catch {expr "0005"zxy} msg
++    catch {expr "0005"=zxy} msg
+     set msg
+ } {extra characters after close-quote}
+ test expr-1.7 {TclCompileExprCmd: expression word in braces} {
+diff -ruN a/tests/incr.test b/tests/incr.test
+--- a/tests/incr.test	2026-12-11 06:09:39.185613980 +0100
++++ b/tests/incr.test	2026-12-11 06:09:39.187350553 +0100
+@@ -33,7 +33,7 @@
+ } {11 11}
+ test incr-1.3 {TclCompileIncrCmd: error compiling variable name} -body {
+     set i 10
+-    incr "i"xxx
++    incr "i"=xxx
+ } -returnCodes error -result {extra characters after close-quote}
+ test incr-1.4 {TclCompileIncrCmd: simple variable name in quotes} {
+     set i 17
+@@ -319,7 +319,7 @@
+ test incr-2.3 {incr command (not compiled): error compiling variable name} -body {
+     set z incr
+     set i 10
+-    $z "i"xxx
++    $z "i"=xxx
+ } -returnCodes error -result {extra characters after close-quote}
+ test incr-2.4 {incr command (not compiled): simple variable name in quotes} {
+     set z incr
+diff -ruN a/tests/parse.test b/tests/parse.test
+--- a/tests/parse.test	2026-12-11 06:09:39.178534914 +0100
++++ b/tests/parse.test	2026-12-11 06:09:39.180827019 +0100
+@@ -138,12 +138,19 @@
+ test parse-5.5 {Tcl_ParseCommand procedure, word terminator is end of string} testparser {
+     testparser "\"foo\" bar" 5
+ } {- {"foo"} 1 simple {"foo"} 1 text foo 0 { bar}}
++# TIP 1: "q"x is a substituted annotation; "=" cannot begin an annotated value
+ test parse-5.6 {Tcl_ParseCommand procedure, junk after close quote} testparser {
+-    list [catch {testparser {foo "bar"x} 0} msg] $msg $::errorInfo
++    list [catch {testparser {foo "bar"=x} 0} msg] $msg $::errorInfo
+ } {1 {extra characters after close-quote} {extra characters after close-quote
+-    (remainder of script: "x")
++    (remainder of script: "=x")
+     invoked from within
+-"testparser {foo "bar"x} 0"}}
++"testparser {foo "bar"=x} 0"}}
++test parse-5.6.1 {Tcl_ParseCommand procedure, substituted annotation "q"x (TIP 1)} testparser {
++    testparser {foo "$k"x} 0
++} {- {foo "$k"x} 2 simple foo 1 text foo 0 word {"$k"x} 4 annot {$k} 2 variable {$k} 1 text k 0 text x 0 {}}
++test parse-5.6.2 {Tcl_ParseCommand procedure, ""x is not an annotation} testparser {
++    list [catch {testparser {foo ""x} 0} msg] $msg
++} {1 {extra characters after close-quote}}
+ test parse-5.7 {Tcl_ParseCommand procedure, backslash-newline after close quote} testparser {
+     testparser "foo \"bar\"\\\nx" 0
+ } {- foo\ \"bar\"\\\nx 3 simple foo 1 text foo 0 simple {"bar"} 1 text bar 0 simple x 1 text x 0 {}}
+@@ -771,12 +778,13 @@
+ test parse-15.3 {Tcl_ParseQuotedString procedure, word is quoted string} testparser {
+     testparser {foo "a b c" d "efg";} 0
+ } {- {foo "a b c" d "efg";} 4 simple foo 1 text foo 0 simple {"a b c"} 1 text {a b c} 0 simple d 1 text d 0 simple {"efg"} 1 text efg 0 {}}
++# TIP 1: "q"x is a substituted annotation; "=" cannot begin an annotated value
+ test parse-15.4 {Tcl_ParseQuotedString procedure, garbage after quoted string} testparser {
+-    list [catch {testparser {foo "a b c"d} 0} msg] $msg $::errorInfo
++    list [catch {testparser {foo "a b c"=d} 0} msg] $msg $::errorInfo
+ } {1 {extra characters after close-quote} {extra characters after close-quote
+-    (remainder of script: "d")
++    (remainder of script: "=d")
+     invoked from within
+-"testparser {foo "a b c"d} 0"}}
++"testparser {foo "a b c"=d} 0"}}
+ 
+ test parse-15.5 {CommandComplete procedure} {
+     info complete ""
+diff -ruN a/tests/parseOld.test b/tests/parseOld.test
+--- a/tests/parseOld.test	2026-12-11 06:09:39.182333014 +0100
++++ b/tests/parseOld.test	2026-12-11 06:09:39.184100694 +0100
+@@ -322,9 +322,10 @@
+ 	set msg
+ } {missing "}
+ #" Emacs formatting >:^(
+-test parseOld-10.5 {syntax errors} {catch {set a "bcd"xy} msg} 1
++# TIP 1: "q"x is a substituted annotation; "=" cannot begin an annotated value
++test parseOld-10.5 {syntax errors} {catch {set a "bcd"=xy} msg} 1
+ test parseOld-10.6 {syntax errors} {
+-	catch {set a "bcd"xy} msg
++	catch {set a "bcd"=xy} msg
+ 	set msg
+ } {extra characters after close-quote}
+ # TIP 764: {bcd}xy is an annotated word; {bcd}=xy keeps the error
+diff -ruN a/tests/set.test b/tests/set.test
+--- a/tests/set.test	2026-12-11 06:09:39.188880158 +0100
++++ b/tests/set.test	2026-12-11 06:09:39.190364331 +0100
+@@ -32,7 +32,7 @@
+ } {10 10}
+ test set-1.3 {TclCompileSetCmd: error compiling variable name} {
+     set i 10
+-    catch {set "i"xxx} msg
++    catch {set "i"=xxx} msg
+     set msg
+ } {extra characters after close-quote}
+ test set-1.4 {TclCompileSetCmd: simple variable name in quotes} {
+@@ -301,7 +301,7 @@
+ test set-3.3 {uncompiled set command: error compiling variable name} {
+     set z set
+     $z i 10
+-    catch {$z "i"xxx} msg
++    catch {$z "i"=xxx} msg
+     $z msg
+ } {extra characters after close-quote}
+ test set-3.4 {uncompiled set command: simple variable name in quotes} {

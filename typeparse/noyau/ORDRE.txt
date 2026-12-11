@@ -91,3 +91,5 @@ enveloppe-mot.patch
 mot-complet.patch
 etiquette-mot.patch
 sans-expiration.patch
+parse-prefixes.patch
+annot-guillemets.patch

@@ -3362,7 +3362,8 @@ TclAnnotLocalWordText(Tcl_Interp *interp, Tcl_Token *wordTokenPtr)
     int local;
 
     if (wordTokenPtr->type != TCL_TOKEN_WORD || wordTokenPtr->numComponents < 1
-	    || wordTokenPtr[1].type != TCL_TOKEN_ANNOT) {
+	    || wordTokenPtr[1].type != TCL_TOKEN_ANNOT
+	    || wordTokenPtr[1].numComponents > 0) {	/* "X"word : dynamique */
 	return NULL;
     }
     saved = Tcl_GetObjResult(interp);
@@ -4657,6 +4658,12 @@ TclHasPrepositionWord(Tcl_Interp *interp, Tcl_Parse *parsePtr)
 
     for (i = 0; i < parsePtr->numWords && !found; i++) {
 	if (tokenPtr->type == TCL_TOKEN_WORD && tokenPtr->numComponents > 0
+		&& tokenPtr[1].type == TCL_TOKEN_ANNOT
+		&& tokenPtr[1].numComponents > 0) {
+	    found = 1;			/* "X"word : la tête n'est connue qu'à
+					 * l'exécution */
+	} else if (tokenPtr->type == TCL_TOKEN_WORD
+		&& tokenPtr->numComponents > 0
 		&& tokenPtr[1].type == TCL_TOKEN_ANNOT) {
 	    Tcl_Obj *text = Tcl_NewStringObj(tokenPtr[1].start,
 		    tokenPtr[1].size);

@@ -188,8 +188,30 @@ TclParseInit(
 enum {
     PREFIX_NONE,		/* not a prefix: an ordinary brace word */
     PREFIX_EXPAND,		/* {*} : TCL_TOKEN_EXPAND_WORD */
-    PREFIX_ANNOT		/* {X} : TCL_TOKEN_ANNOT (TIP 1) */
+    PREFIX_ANNOT,		/* {X} : TCL_TOKEN_ANNOT (TIP 1) */
+    PREFIX_ANNOT_SUBST		/* "X" : TCL_TOKEN_ANNOT with components, the
+				 * annotation substituted (TIP 1 § 3.7) */
 };
+
+/*
+ * Does a value follow, without white space, at termPtr? (the condition of
+ * every word prefix). v16y : not a closing character or an operator, which
+ * cannot begin a value: {...}] stays the classic error "extra characters
+ * after close-brace". « ^ » is allowed: {~}^a (TIP 1 § 3).
+ */
+
+static int
+PrefixFollows(
+    Tcl_Parse *parsePtr,
+    const char *termPtr,
+    Tcl_Size numBytes,
+    int *typePtr)
+{
+    return (numBytes > 0)
+	    && (0 == ParseWhiteSpace(termPtr, numBytes,
+		    &parsePtr->incomplete, typePtr))
+	    && (*typePtr != TYPE_COMMAND_END);
+}
 
 static int
 ParsePrefixKind(
@@ -204,28 +226,66 @@ ParsePrefixKind(
 
     if (prefixed
 	    || (prefixIdx + 1 != parsePtr->numTokens)	/* one token only */
-	    || (numBytes <= 0)
-	    || (0 != ParseWhiteSpace(termPtr, numBytes,
-		    &parsePtr->incomplete, typePtr))	/* text follows */
-	    || (*typePtr == TYPE_COMMAND_END)) {
+	    || !PrefixFollows(parsePtr, termPtr, numBytes, typePtr)) {
 	return PREFIX_NONE;
     }
     if ((1 == expPtr->size) && (expPtr->start[0] == '*')) {
 	return PREFIX_EXPAND;
     }
-
-    /*
-     * v16y : no annotation before a closing character or an operator,
-     * which cannot begin a value: {...}] stays the classic error "extra
-     * characters after close-brace" (a misplaced brace). « ^ » is allowed:
-     * {~}^a (TIP 1 § 3).
-     */
-
     if ((expPtr->type == TCL_TOKEN_TEXT)
 	    && (strchr("]})=<>!&|?,;~%", *termPtr) == NULL)) {
 	return PREFIX_ANNOT;
     }
     return PREFIX_NONE;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * QuotedPrefix --
+ *
+ *	The quoted string just parsed by Tcl_ParseCommand ("..." from quote,
+ *	its tokens from firstTok) is an annotation when a value follows
+ *	without white space: "$kind"word, "[annot motif]"$motif (TIP 1 § 3.7).
+ *	Inserts the TCL_TOKEN_ANNOT token before the quoted tokens, with
+ *	numComponents = their number (a brace annotation has none). An empty
+ *	string ""word is not an annotation ({}word is the empty one): it stays
+ *	the error "extra characters after close-quote".
+ *
+ * Results:
+ *	PREFIX_ANNOT_SUBST or PREFIX_NONE.
+ *
+ *----------------------------------------------------------------------
+ */
+
+static int
+QuotedPrefix(
+    Tcl_Parse *parsePtr,
+    const char *quote,		/* The opening quote. */
+    Tcl_Size firstTok,		/* First token of the quoted string. */
+    const char *termPtr,	/* First character after the close quote. */
+    Tcl_Size numBytes,
+    int prefixed,
+    int *typePtr)
+{
+    Tcl_Size k = parsePtr->numTokens - firstTok;
+    Tcl_Token *a;
+
+    if (prefixed || k == 0 || termPtr - quote <= 2
+	    || !PrefixFollows(parsePtr, termPtr, numBytes, typePtr)
+	    || (strchr("]})=<>!&|?,;~%", *termPtr) != NULL)) {
+	return PREFIX_NONE;
+    }
+    TclGrowParseTokenArray(parsePtr, 1);
+    memmove(&parsePtr->tokenPtr[firstTok + 1], &parsePtr->tokenPtr[firstTok],
+	    k * sizeof(Tcl_Token));
+    a = &parsePtr->tokenPtr[firstTok];
+    a->type = TCL_TOKEN_ANNOT;
+    a->start = quote + 1;
+    a->size = (termPtr - 1) - a->start;
+    a->numComponents = k;
+    parsePtr->numTokens++;
+    return PREFIX_ANNOT_SUBST;
 }
 
 /*
@@ -631,12 +691,20 @@ Tcl_ParseCommand(
 
     parseWord:
 	if (*src == '"') {
+	    const char *quote = src;
+	    Tcl_Size firstTok = parsePtr->numTokens;
+
 	    if (Tcl_ParseQuotedString(interp, src, numBytes, parsePtr, 1,
 		    &termPtr) != TCL_OK) {
 		goto error;
 	    }
 	    src = termPtr;
 	    numBytes = parsePtr->end - src;
+	    if (QuotedPrefix(parsePtr, quote, firstTok, termPtr, numBytes,
+		    expandWord || annotWord, &type) == PREFIX_ANNOT_SUBST) {
+		annotWord = 1;		/* "X"word : TIP 1 § 3.7 */
+		goto parseWord;
+	    }
 	} else if (*src == '{') {
 	    Tcl_Size expIdx = wordIndex + 1;
 
@@ -2618,15 +2686,27 @@ TclSubstTokens(
      */
 
     if (tokenPtr->type == TCL_TOKEN_ANNOT) {
-	Tcl_Obj *typeText = Tcl_NewStringObj(tokenPtr->start, tokenPtr->size);
+	Tcl_Size hk = tokenPtr->numComponents;	/* "X"word : substituée */
+	Tcl_Obj *typeText;
 	Tcl_Obj *annotated = NULL;
 
+	if (hk > 0) {
+	    code = TclSubstTokens(interp, tokenPtr + 1, hk, NULL, line, NULL,
+		    NULL);
+	    if (code != TCL_OK) {
+		return code;
+	    }
+	    typeText = Tcl_GetObjResult(interp);
+	} else {
+	    typeText = Tcl_NewStringObj(tokenPtr->start, tokenPtr->size);
+	}
 	Tcl_IncrRefCount(typeText);
-	code = TclSubstTokens(interp, tokenPtr + 1, count - 1, tokensLeftPtr,
-		line, clNextOuter, outerScript);
+	code = TclSubstTokens(interp, tokenPtr + 1 + hk, count - 1 - hk,
+		tokensLeftPtr, line, clNextOuter, outerScript);
 	if (code == TCL_OK) {
 	    code = TclAnnotateWord(interp, typeText, Tcl_GetObjResult(interp),
-		    TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1), &annotated);
+		    hk == 0 && TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1),
+		    &annotated);
 	    if (code == TCL_OK) {
 		Tcl_SetObjResult(interp, annotated);
 	    }

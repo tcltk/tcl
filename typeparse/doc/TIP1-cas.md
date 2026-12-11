@@ -143,16 +143,35 @@ chaîne par expression régulière, `string(~…)`) : plus tard, TIP 2.
 
 ### 3.7 L'annotation substituée : `"…"mot`
 
-Aujourd'hui `"abc"x` est une erreur (« extra characters after close-quote ») : seconde zone
+En Tcl, `"abc"x` est une erreur (« extra characters after close-quote ») : seconde zone
 libre. Comme dans Tcl, les accolades gardent le texte, les guillemets substituent :
 
-    set y "$unite"$x            ;# le type vient d'une variable
+    set y "$unite{}"$x          ;# le type vient d'une variable
     set v "{}couleur=$c"$x      ;# une note à valeur substituée
     lsearch $L "$sorte"$motif   ;# relayer une option déballée
+    cherche "[annot motif]"$motif $L   ;# relayer la préposition reçue
 
-Remplace `annotate $T $v` dans la plupart des usages ; permet de retirer l'exception v18j
-(`=$nom`, `=[script]` substitués dans un préfixe entre accolades). Préciser dans la TIP que
-`"a"b` ne concatène pas (contrairement au shell).
+* La tête est connue à l'exécution seulement ; elle suit ensuite les mêmes règles que
+  `{X}` (rection, règle stricte, étiquettes, sections, notes).
+* Le mot suivant suit les règles d'un mot à préfixe : pas de second préfixe
+  (`{~}"eq"x`, `"q"{*}x` restent des erreurs), pas de `]})=<>!&|?,;~%` juste après
+  (`"q"=x` reste l'erreur classique).
+* `""x` n'est pas une tête (l'annotation vide s'écrit `{}x`) : il reste une erreur.
+  Une tête substituée vide (`"[annot motif]"` sans préposition reçue) ne pose rien.
+* `subst` et l'intérieur d'une chaîne ne sont pas concernés : seule une tête de mot l'est.
+* Remplace `annotate $T $v` et `[::tcl::annotate …]` dans la plupart des usages ; permettra
+  de retirer l'exception v18j (`=$nom`, `=[script]` substitués dans un préfixe entre
+  accolades). Préciser dans la TIP que `"a"b` ne concatène pas (contrairement au shell).
+
+*Réalisation* (patch `annot-guillemets`) : après une chaîne entre guillemets,
+`Tcl_ParseCommand` demande à `QuotedPrefix` si une valeur suit (le même test que
+`ParsePrefixKind`, `PrefixFollows`) ; si oui, un jeton `TCL_TOKEN_ANNOT` est inséré devant
+les jetons de la chaîne, avec `numComponents` = leur nombre (une tête entre accolades en a
+zéro). Les lecteurs du jeton sautent ces composantes : la compilation pousse la tête
+substituée puis appelle `::tcl::annotate` ; `TclSubstTokens` fait de même ; les
+compilations en ligne de `set`, `foreach`, `lmap`, `dict for` laissent un tel mot à
+l'exécution. Les 9 tests du cœur qui attendaient l'erreur après un guillemet écrivent
+`"q"=x` (comme `{q}=x` pour les accolades). Test : t176.
 
 ### 3.8 La grammaire de l'appel
 
@@ -276,7 +295,7 @@ changement ; le pronom rend la valeur d'origine.
   de variante, champ nommé, argument nommé, retour, éléments d'une liste typée), ni
   sections. `set x {~}v` range le contenu ; `set {S}v {/i}5` laisse l'étiquette au
   contrat. Une procédure non typée refuse une étiquette ; pour la relayer :
-  `[::tcl::annotate [annot s] $s]`.
+  `"[annot s]"$s` (§ 3.7).
   Plus de registre, plus de marque : `INST_ANNOT_MARK`/`EXPIRE`, `::tcl::annotmark`,
   `::tcl::annotexpire` et la marque de `TclEvalEx` et du bytecode sont retirés (patch
   `sans-expiration`). `annotate X $v` ≡ `{X}$v` : une enveloppe de mot qui passe le retour
@@ -296,7 +315,6 @@ changement ; le pronom rend la valeur d'origine.
 
 Limites :
 
-* le mot `"…"mot` (§ 3.7) n'existe pas encore : relayer par `[::tcl::annotate …]` ;
 * les autres instructions compilées qui rendent un élément (`dict get`, `lrange`…) ne
   défont pas encore l'enveloppe ;
 * les ensembles ne transmettent pas encore l'adverbe au verbe final ;
@@ -767,6 +785,13 @@ Les points 1 et 2 d'abord : sans le 1, la règle stricte ne s'applique pas aux c
 cœur ; le 2 est la première objection.
 
 ## 7. Suite
+
+*Le parseur* : la reconnaissance des préfixes est une fonction, `ParsePrefixKind`
+(`tclParse.c`), qui rend une sorte par préfixe (`PREFIX_EXPAND` pour `{*}`, `PREFIX_ANNOT`
+pour `{X}`) ; `Tcl_ParseCommand` en traite chacune par un `case`. Le même test (« une valeur
+suit », `PrefixFollows`) sert à la tête entre guillemets (`QuotedPrefix`, § 3.7). Les préfixes génériques
+de la table (`{#}`, `{|<}`, `{&}`, les conjonctions, le registre du premier mot) s'y
+ajoutent un à un, sans toucher la boucle.
 
 1. Relecture de cette note.
 2. Prototype du § 3.8 : les deux enveloppes, la livraison (substitution, citation),

@@ -144,7 +144,8 @@ TclCompileSetCmd(
 	Tcl_Token *w = TokenAfter(parsePtr->tokenPtr);
 
 	if (w->type == TCL_TOKEN_WORD && w->numComponents == 2
-		&& w[1].type == TCL_TOKEN_ANNOT && w[2].type == TCL_TOKEN_TEXT
+		&& w[1].type == TCL_TOKEN_ANNOT && w[1].numComponents == 0
+		&& w[2].type == TCL_TOKEN_TEXT
 		&& w[2].size > 0) {
 	    const char *p = w[2].start, *e = p + w[2].size;
 

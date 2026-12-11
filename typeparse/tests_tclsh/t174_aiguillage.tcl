@@ -48,7 +48,7 @@ montre {cherche {--}a1 $L  ({--} : rien)} {cherche {--}a1 $L}
 puts "\n2. Le pronom ne porte pas la préposition ; le relais est écrit"
 proc trouve {motif liste} {
     list sans-relais [cherche $motif $liste] \
-         relais [cherche [::tcl::annotate [annot motif] $motif] $liste]
+         relais [cherche "[annot motif]"$motif $liste]
 }
 annot admit trouve {~ eq ==}
 montre {trouve {~}^a $L}             {trouve {~}^a $L}

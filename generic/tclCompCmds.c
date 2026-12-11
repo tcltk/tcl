@@ -1698,7 +1698,8 @@ CompileDictEachCmd(
      */
 
     if (dictTokenPtr->numComponents > 1
-	    && dictTokenPtr[1].type == TCL_TOKEN_ANNOT) {
+	    && dictTokenPtr[1].type == TCL_TOKEN_ANNOT
+	    && dictTokenPtr[1].numComponents == 0) {
 	/* v16m : dict for {k v} {dict}$p : la boucle reçoit le mot et caste
 	 * sa valeur une fois. */
 	SetLineInformation(2);
@@ -2946,7 +2947,8 @@ CompileEachloopCmd(
 	    } else if (i == numWords-1) {
 		PushLiteral(envPtr, tokenPtr[1].start, tokenPtr[1].size);
 	    } else if (tokenPtr->numComponents > 1
-		    && tokenPtr[1].type == TCL_TOKEN_ANNOT) {
+		    && tokenPtr[1].type == TCL_TOKEN_ANNOT
+		    && tokenPtr[1].numComponents == 0) {
 		SetLineInformation(i);
 		PushLiteral(envPtr, tokenPtr[1].start, tokenPtr[1].size);
 		TclCompileTokens(interp, tokenPtr + 2,
@@ -2988,7 +2990,8 @@ CompileEachloopCmd(
 	    i++, tokenPtr = TokenAfter(tokenPtr)) {
 	if ((i%2 == 0) && (i > 0)) {
 	    if (tokenPtr->numComponents > 1
-		    && tokenPtr[1].type == TCL_TOKEN_ANNOT) {
+		    && tokenPtr[1].type == TCL_TOKEN_ANNOT
+		    && tokenPtr[1].numComponents == 0) {
 		/* v16m : foreach {a b} {list}$p : la boucle reçoit le mot et
 		 * caste sa valeur une fois, sans valeur annotée entre les
 		 * deux. */

@@ -1,0 +1,25 @@
+-- la tête substituée
+lsearch "$k"^a                           0 1 3
+lsearch "[string index ~x 0]"^a          0 1 3
+lsearch "eq"a1 (littérale)               1
+même résultat que {~}^a                  1
+la tête est vérifiée (rection)           ERREUR unknown annotation "%": must be ~, eq or ==
+erreur dans la tête                      ERREUR boum
+-- le relais d'une préposition
+trouve {~}^a                             0 1 3
+trouve {eq}a1                            1
+trouve a* (sans tête)                    0 1 3
+-- compilé dans une procédure
+p ~ ^a                                   0 1 3
+p eq a1                                  1 3
+-- le type et les notes substitués
+set {int}y "$unite"$x                    int
+set y "$unite{}"$x                       int
+set v "{}couleur=$c"$x                   5 rouge
+note substituée, compilée                kg
+-- les mots restent des mots
+"" n'est pas une tête                    ERREUR extra characters after close-quote
+"q"= reste une erreur                    ERREUR extra characters after close-quote
+pas de double tête                       ERREUR extra characters after close-quote
+subst ne voit pas de tête                "a"b
+info complete                            1

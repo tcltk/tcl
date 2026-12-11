@@ -138,12 +138,19 @@ test parse-5.4 {Tcl_ParseCommand procedure, word terminator is command terminato
 test parse-5.5 {Tcl_ParseCommand procedure, word terminator is end of string} testparser {
     testparser "\"foo\" bar" 5
 } {- {"foo"} 1 simple {"foo"} 1 text foo 0 { bar}}
+# TIP 1: "q"x is a substituted annotation; "=" cannot begin an annotated value
 test parse-5.6 {Tcl_ParseCommand procedure, junk after close quote} testparser {
-    list [catch {testparser {foo "bar"x} 0} msg] $msg $::errorInfo
+    list [catch {testparser {foo "bar"=x} 0} msg] $msg $::errorInfo
 } {1 {extra characters after close-quote} {extra characters after close-quote
-    (remainder of script: "x")
+    (remainder of script: "=x")
     invoked from within
-"testparser {foo "bar"x} 0"}}
+"testparser {foo "bar"=x} 0"}}
+test parse-5.6.1 {Tcl_ParseCommand procedure, substituted annotation "q"x (TIP 1)} testparser {
+    testparser {foo "$k"x} 0
+} {- {foo "$k"x} 2 simple foo 1 text foo 0 word {"$k"x} 4 annot {$k} 2 variable {$k} 1 text k 0 text x 0 {}}
+test parse-5.6.2 {Tcl_ParseCommand procedure, ""x is not an annotation} testparser {
+    list [catch {testparser {foo ""x} 0} msg] $msg
+} {1 {extra characters after close-quote}}
 test parse-5.7 {Tcl_ParseCommand procedure, backslash-newline after close quote} testparser {
     testparser "foo \"bar\"\\\nx" 0
 } {- foo\ \"bar\"\\\nx 3 simple foo 1 text foo 0 simple {"bar"} 1 text bar 0 simple x 1 text x 0 {}}
@@ -771,12 +778,13 @@ test parse-15.2 {Tcl_ParseQuotedString procedure, computing string length} testp
 test parse-15.3 {Tcl_ParseQuotedString procedure, word is quoted string} testparser {
     testparser {foo "a b c" d "efg";} 0
 } {- {foo "a b c" d "efg";} 4 simple foo 1 text foo 0 simple {"a b c"} 1 text {a b c} 0 simple d 1 text d 0 simple {"efg"} 1 text efg 0 {}}
+# TIP 1: "q"x is a substituted annotation; "=" cannot begin an annotated value
 test parse-15.4 {Tcl_ParseQuotedString procedure, garbage after quoted string} testparser {
-    list [catch {testparser {foo "a b c"d} 0} msg] $msg $::errorInfo
+    list [catch {testparser {foo "a b c"=d} 0} msg] $msg $::errorInfo
 } {1 {extra characters after close-quote} {extra characters after close-quote
-    (remainder of script: "d")
+    (remainder of script: "=d")
     invoked from within
-"testparser {foo "a b c"d} 0"}}
+"testparser {foo "a b c"=d} 0"}}
 
 test parse-15.5 {CommandComplete procedure} {
     info complete ""

@@ -145,7 +145,7 @@ test compExpr-old-1.5 {TclCompileExprCmd: quoted expression word} {
     expr "0005"
 } 5
 test compExpr-old-1.6 {TclCompileExprCmd: quoted expression word} {
-    catch {expr "0005"zxy} msg
+    catch {expr "0005"=zxy} msg
     set msg
 } {extra characters after close-quote}
 test compExpr-old-1.7 {TclCompileExprCmd: expression word in braces} {

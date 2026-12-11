@@ -2579,16 +2579,22 @@ TclCompileTokens(
      */
 
     if (tokenPtr->type == TCL_TOKEN_ANNOT) {
-	if (TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1)) {
+	Tcl_Size hk = tokenPtr->numComponents;	/* "X"word : TIP 1 § 3.7 */
+
+	if (hk == 0 && TclAnnotSuffixIsLiteral(tokenPtr + 1, count - 1)) {
 	    TclEmitPush(TclRegisterLiteral(envPtr, "::tcl::annotraw", 15, 0),
 		    envPtr);			/* {int}5 : annotation brute */
 	} else {
 	    TclEmitPush(TclRegisterLiteral(envPtr, "::tcl::annotate", 15, 0),
 		    envPtr);
 	}
-	TclEmitPush(TclRegisterLiteral(envPtr, tokenPtr->start,
-		tokenPtr->size, 0), envPtr);
-	TclCompileTokens(interp, tokenPtr + 1, count - 1, envPtr);
+	if (hk > 0) {
+	    TclCompileTokens(interp, tokenPtr + 1, hk, envPtr);
+	} else {
+	    TclEmitPush(TclRegisterLiteral(envPtr, tokenPtr->start,
+		    tokenPtr->size, 0), envPtr);
+	}
+	TclCompileTokens(interp, tokenPtr + 1 + hk, count - 1 - hk, envPtr);
 	TclEmitInvoke(envPtr, INST_INVOKE_STK1, 3);
 	TclCheckStackDepth(depth+1, envPtr);
 	return;

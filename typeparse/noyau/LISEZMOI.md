@@ -3144,3 +3144,31 @@ Plus d'expiration différée (10 décembre) : `sans-expiration.patch` (dans `ORD
 * `tclBasic.c` : la marque de `TclEvalEx`, même chose.
 Les commandes `::tcl::annotmark` et `::tcl::annotexpire` disparaissent (`tclAnnotObj.c`).
 Rien à faire pour Windows ni MSVC.
+
+Le parseur réorganisé (11 décembre) : `parse-prefixes.patch` (dans `ORDRE.txt`).
+`tclParse.c` : la boucle des mots de `Tcl_ParseCommand` passe de 454 à 251 lignes ; trois
+fonctions statiques en sortent :
+* `ParsePrefixKind` : les accolades lues forment-elles un préfixe (`{*}` → `PREFIX_EXPAND`,
+  `{X}` → `PREFIX_ANNOT`) ; la place des préfixes génériques à venir de la TIP 1 ;
+* `ExpandWord` : la fin d'un mot `{*}` (le bloc d'origine de Tcl, déplacé tel quel) ;
+* `AnnotParenWordLength` : le mot `{T}nom(a, b)`.
+Comportement identique : jetons comparés à l'octet sur 388 843 lignes (tests du cœur,
+tests_tclsh, library, exemples) et sur des cas limites (`outils/jetons_parseur.tcl`,
+`outils/jetons_cas_limites.tcl`). Rien à faire pour Windows ni MSVC.
+
+L'annotation substituée `"…"mot` (11 décembre, TIP 1 § 3.7) : `annot-guillemets.patch`
+(dans `ORDRE.txt`, après `parse-prefixes`).
+* `tclParse.c` : `PrefixFollows` (le test « une valeur suit sans blanc », sorti de
+  `ParsePrefixKind`) ; `QuotedPrefix` : après `"…"`, si une valeur suit, insère un jeton
+  `TCL_TOKEN_ANNOT` devant les jetons de la chaîne, `numComponents` = leur nombre ;
+  `TclSubstTokens` substitue la tête avant le mot.
+* `tclCompile.c` : `TclCompileTokens` pousse la tête substituée (au lieu du littéral) et
+  appelle `::tcl::annotate`.
+* `tclCompCmds.c`, `tclCompCmdsSZ.c` : `foreach`, `lmap`, `dict for` et `set` ne compilent
+  en ligne que les têtes littérales (`numComponents == 0`).
+* Tests du cœur : `parse.test` (parse-5.6, 15.4 ; nouveaux 5.6.1, 5.6.2), `parseOld.test`,
+  `set.test`, `incr.test`, `expr.test`, `compExpr-old.test` : `"q"x` → `"q"=x` (l'erreur
+  attendue reste « extra characters after close-quote »).
+Jetons identiques à l'octet sur le corpus (seul `""x` et `"q"x` changent, qui étaient des
+erreurs). Rien à faire pour Windows ni MSVC. Côté types : `tclAnnotObj.c` (une tête
+substituée n'est pas lue à la compilation).
