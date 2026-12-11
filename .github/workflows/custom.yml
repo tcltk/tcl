@@ -132,7 +132,7 @@ jobs:
         if: ${{ matrix.toolchain == 'msys' && matrix.arch == 'x86'}}
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW32
+          msystem: UCRT64
           pacboy: "git: make: gcc:p"
           path-type: minimal
           release: true
