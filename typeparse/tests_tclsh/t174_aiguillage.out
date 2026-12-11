@@ -4,6 +4,8 @@
   cherche {==}3 $L                             4 5
   cherche a* $L                                0 1 3
   cherche {%}x $L  (hors rection)              ERREUR : unknown annotation "%": must be ~, eq or ==
+  cherche a* {~}$L  (mauvaise place)           ERREUR : unknown annotation "~" on liste: it accepts none
+  cherche {--}a1 $L  ({--} : rien)             1
 
 2. Le pronom ne porte pas la préposition ; le relais est écrit
   trouve {~}^a $L                              sans-relais {} relais {0 1 3}

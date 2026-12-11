@@ -1,6 +1,12 @@
 # aiguillage.tcl — une procédure qui lit les annotations de ses arguments
 # pour choisir ce qu'elle fait (TIP 1 § 3.8, 10 décembre).
 #
+# Une annotation se traite comme une option : la rection du verbe dit
+# lesquelles il admet ; la commande elle-même vérifie, argument par
+# argument, celles qui ont un sens à cette place (« annot NOM TABLE ») et
+# rapporte une annotation illégale. Le manuel de la commande dit laquelle
+# vaut pour quel argument.
+#
 # La grammaire : le verbe (la procédure) régit ses prépositions ({~}motif) et
 # ses adverbes ({-detail}verbe). Il les lit par le NOM du paramètre :
 # « annot motif » ; « $motif » est un pronom, il rend la valeur sans la
@@ -17,7 +23,8 @@ puts "1. Une préposition sur un argument : la sorte de motif"
 #    cherche {~}^a $L    (regexp)      cherche {eq}a1 $L   (égalité)
 #    cherche {==}3 $L    (numérique)   cherche a* $L       (glob, par défaut)
 proc cherche {motif liste} {
-    switch -- [annot motif] {
+    annot liste {}                      ;# la liste n'en admet aucune
+    switch -- [annot motif {~ eq ==}] {
         ~       { lsearch -all -regexp $liste $motif }
         eq      { lsearch -all -exact $liste $motif }
         ==      { set r {}; set i 0
@@ -26,7 +33,6 @@ proc cherche {motif liste} {
                       incr i }
                   set r }
         ""      { lsearch -all $liste $motif }
-        default { error "cherche : préposition {[annot motif]} inconnue" }
     }
 }
 annot admit cherche {~ eq ==}
@@ -36,6 +42,8 @@ montre {cherche {eq}a1 $L}           {cherche {eq}a1 $L}
 montre {cherche {==}3 $L}            {cherche {==}3 $L}
 montre {cherche a* $L}               {cherche a* $L}
 montre {cherche {%}x $L  (hors rection)} {cherche {%}x $L}
+montre {cherche a* {~}$L  (mauvaise place)} {cherche a* {~}$L}
+montre {cherche {--}a1 $L  ({--} : rien)} {cherche {--}a1 $L}
 
 puts "\n2. Le pronom ne porte pas la préposition ; le relais est écrit"
 proc trouve {motif liste} {

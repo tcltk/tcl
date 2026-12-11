@@ -96,8 +96,20 @@ elle en a besoin, **par le nom** du paramètre (`$motif` est un pronom, il ne la
         lsearch {*}$args                  ;# relais explicite : la citation
     }
 
-* `annot NOM` : la préposition de l'actant rangé dans `NOM` (vide s'il n'y en a pas) ;
-  `annot` sans argument : l'adverbe de l'appel de la procédure (§ 3.8).
+* `annot NOM` : la préposition de l'actant rangé dans `NOM` (vide s'il n'y en a pas,
+  ou `{--}`) ; `annot NOM TABLE` : la même, vérifiée comme une option contre ce que cet
+  argument admet (`annot liste {}` : aucune) — « unknown annotation "~" on liste: it
+  accepts none » ; `annot` sans argument : l'adverbe de l'appel de la procédure (§ 3.8).
+* Pas de rection par place : la rection du verbe est globale ; une préposition admise
+  par le verbe mais écrite sur un autre argument est sans effet (vérifié : ni copie, ni
+  conversion, ni trace après l'appel), et la commande la rapporte si elle le veut, comme
+  une option illégale. Le manuel de la commande dit quelle annotation vaut pour quel
+  argument.
+* Tête ou note : ce qui appartient à la phrase (« chercher ce motif-ci en regexp ») est
+  une tête de mot, qui ne voyage pas ; ce qui appartient à la valeur est une note, qui
+  la suit (elle passe `set`, les arguments, `return`, les listes et dicts, et même
+  `string cat`, `format`, `regsub` sans changement — l'objet d'origine rendu — mais pas
+  un calcul neuf ni un fichier).
 * Relayer, c'est réécrire la préposition : `lsearch "[annot motif]"$motif $L` (§ 3.7), ou
   citer : `{*}$args`.
 * Pas de déclaration par paramètre. La rection d'une procédure (ce qu'elle admet) est une

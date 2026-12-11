@@ -5040,6 +5040,9 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 /*
  * annot NOM		la préposition de l'actant rangé dans NOM (par le nom :
  *			$NOM est un pronom, il ne la porte pas)
+ * annot NOM TABLE	la même, vérifiée contre TABLE (liste des prépositions
+ *			admises pour cet argument ; vide : aucune) : erreur
+ *			« unknown annotation "x" on NOM: must be … »
  * annot		l'adverbe de l'appel de la procédure courante
  * annot admit CMD PREPOSITIONS ?ADVERBES?
  *			la rection d'une commande ("*" : tout admis)
@@ -5066,12 +5069,47 @@ AnnotObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_SetObjResult(interp, h ? h : Tcl_NewObj());
 	return TCL_OK;
     }
-    if (objc == 2) {
+    if (objc == 2 || (objc == 3 && strcmp(Tcl_GetString(objv[1]), "admit"))) {
 	v = Tcl_ObjGetVar2(interp, objv[1], NULL, TCL_LEAVE_ERR_MSG);
 	if (v == NULL) {
 	    return TCL_ERROR;
 	}
 	h = TclGetLocalAnnotation(v);
+	if (h != NULL && strcmp(Tcl_GetString(h), "--") == 0) {
+	    h = NULL;			/* {--} : « pas une option », rien à lire */
+	}
+	if (objc == 3 && h != NULL) {
+	    /* annot NOM TABLE : comme une option, la préposition de cet
+	     * argument est vérifiée contre ce qu'il admet (la commande elle-même
+	     * rapporte une annotation illégale ; la rection du verbe reste
+	     * globale) */
+	    Tcl_Size n, i;
+	    Tcl_Obj **tv;
+
+	    if (Tcl_ListObjGetElements(interp, objv[2], &n, &tv) != TCL_OK) {
+		return TCL_ERROR;
+	    }
+	    for (i = 0; i < n; i++) {
+		if (strcmp(Tcl_GetString(tv[i]), Tcl_GetString(h)) == 0) {
+		    break;
+		}
+	    }
+	    if (i == n) {
+		Tcl_Obj *m = Tcl_ObjPrintf("unknown annotation \"%s\" on %s: ",
+			Tcl_GetString(h), Tcl_GetString(objv[1]));
+
+		if (n == 0) {
+		    Tcl_AppendToObj(m, "it accepts none", -1);
+		} else {
+		    Tcl_AppendToObj(m, "must be ", -1);
+		    AppendChoices(m, NULL, objv[2]);
+		}
+		Tcl_SetObjResult(interp, m);
+		Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION",
+			Tcl_GetString(h), (char *) NULL);
+		return TCL_ERROR;
+	    }
+	}
 	Tcl_SetObjResult(interp, h ? h : Tcl_NewObj());
 	return TCL_OK;
     }
@@ -5102,7 +5140,7 @@ AnnotObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	return TCL_OK;
     }
     Tcl_WrongNumArgs(interp, 1, objv,
-	    "?varName? | admit command prepositions ?adverbs?");
+	    "?varName ?table?? | admit command prepositions ?adverbs?");
     return TCL_ERROR;
 }
 
