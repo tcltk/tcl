@@ -327,7 +327,7 @@ section | number of documents | initial conversion | final conversion
 --------|---------------------|--------------------|-----------------
 1       | 1                   | 0                  | 0
 3       | 87                  | 0                  | 0
-n       | 93                  | 93                 | 57
+n       | 93                  | 93                 | 67
 
 Final conversion of these files in the n section is currently done:
 
@@ -388,6 +388,16 @@ Final conversion of these files in the n section is currently done:
 55. scrollbar
 56. selection
 57. send
+58. spinbox
+59. sysnotify
+60. systray
+61. text (still some syntax descriptions not unified)
+62. tk
+63. tk_mac (clarify what the dots mean in certains arguments, doesn't seemto an .optdot)
+64. tkerror
+65. tkvars
+66. tkwait
+67. toplevel
 
 # Open issues
 This section lists the shortcoming which are still present in the pages that already have an initial markdown version.

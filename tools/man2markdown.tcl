@@ -611,6 +611,7 @@ namespace eval ::ndoc {
 		scale		{label variable}
 		scrollbar	{set}
 		selection	{string}
+		spinbox         {focus}
 		string          {lower print}
 		tcltest		{error Tcl}
 		tclvars         {Tcl split}
@@ -2802,6 +2803,11 @@ proc ::ndoc::mdExceptions {md} {
 		tclvars {
 			set md [string map {
 				{running [interp debug][interp] **{} -frame 1**} {running `interp debug {} -frame 1`}
+			} $md]
+		}
+		text {
+			set md [string map {
+				"\[pathName\]{.ins}\n: Indicates the position" "*pathName*\n: Indicates the position"
 			} $md]
 		}
 		tm {
