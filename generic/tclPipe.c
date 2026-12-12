@@ -406,13 +406,61 @@ typedef struct {
 
 const char *const TclPipeHeads[] = {
     "|", "|&", "<", "<<", "<@", ">", ">>", ">@", ">&", ">>&", ">&@",
-    "2>", "2>>", "2>@", NULL
+    "2>", "2>>", "2>@", "\"", "%", "-raw", NULL
 };
 enum PipeHeads {
     PH_BAR, PH_BARERR, PH_IN, PH_INLIT, PH_INCHAN, PH_OUT, PH_APPEND,
     PH_OUTCHAN, PH_OUTERR, PH_APPENDERR, PH_OUTERRCHAN, PH_ERR, PH_ERRAPPEND,
-    PH_ERRCHAN
+    PH_ERRCHAN,
+    PH_QUOTE, PH_ENV, PH_RAW		/* arguments, for the Windows command
+					 * line (TIP 1 § 4.4) */
 };
+
+/*
+ * The arguments with a head ({"}word, {%}NAME, {-raw}text) : checked before
+ * anything is opened. On Unix a program receives an array : {"} is plain
+ * data, {%} and {-raw} have no meaning.
+ */
+
+static int
+ArgumentHead(
+    Tcl_Interp *interp,
+    int k,
+    const char *text)
+{
+    const char *msg = NULL;
+
+    switch (k) {
+    case PH_QUOTE:
+	if (strchr(text, '"') != NULL) {
+	    msg = "{\"}: the word contains a quote (use {-raw})";
+	} else if (*text != '\0' && text[strlen(text) - 1] == '\\') {
+	    msg = "{\"}: the word ends with a backslash (use {-raw})";
+	}
+	break;
+    case PH_ENV:
+#ifndef _WIN32
+	msg = "{%}: only for a batch file (.bat, .cmd)";
+#else
+	if (*text == '\0' || strpbrk(text, "%\"&|<>^ \t\r\n") != NULL) {
+	    msg = "{%}: a variable name, without % \" & | < > ^ or blanks";
+	}
+#endif
+	break;
+    case PH_RAW:
+#ifndef _WIN32
+	msg = "{-raw}: only on Windows (a command line)";
+#endif
+	break;
+    }
+    if (msg != NULL) {
+	Tcl_SetObjResult(interp, Tcl_NewStringObj(msg, -1));
+	Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC", "PIPESYNTAX",
+		(char *)NULL);
+	return TCL_ERROR;
+    }
+    return TCL_OK;
+}
 
 static void
 PipeIOFree(
@@ -921,6 +969,7 @@ StrictRedirections(
     Tcl_Size objc,
     Tcl_Obj *const objv[],
     const char **argv,		/* Room for 2*objc+1 entries. */
+    unsigned char *kinds,	/* The same : TCL_ARG_* of each argument. */
     PipeStage *stages,		/* Room for objc entries. */
     Tcl_Size *numStagesPtr,
     PipeIO *io,
@@ -976,6 +1025,21 @@ StrictRedirections(
 	case PH_BAR:
 	case -1:
 	    program = 1;
+	    break;
+	case PH_QUOTE:
+	case PH_ENV:
+	case PH_RAW:
+	    if (!program) {
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"{%s}: no program before it", TclPipeHeads[k]));
+		Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
+			"PIPESYNTAX", (char *)NULL);
+		return TCL_ERROR;
+	    }
+	    if (ArgumentHead(interp, k, TclGetString(TCL_WORD_CONTENT(objv[i])))
+		    != TCL_OK) {
+		return TCL_ERROR;
+	    }
 	    break;
 	case PH_IN: case PH_INLIT: case PH_INCHAN:
 	    if (inSet++) {
@@ -1034,14 +1098,21 @@ StrictRedirections(
 	    stages[n].first = argc;
 	    stages[n].joinError = 0;
 	    n++;
+	    kinds[argc] = TCL_ARG_DATA;
 	    argv[argc++] = name;
 	    break;
 	case -1:			/* a literal argument */
+	case PH_QUOTE:
+	case PH_ENV:
+	case PH_RAW:
 	    if (n == 0) {
 		stages[0].first = argc;
 		stages[0].joinError = 0;
 		n = 1;
 	    }
+	    kinds[argc] = (k == PH_QUOTE) ? TCL_ARG_QUOTE
+		    : (k == PH_ENV) ? TCL_ARG_ENV
+		    : (k == PH_RAW) ? TCL_ARG_RAW : TCL_ARG_DATA;
 	    argv[argc++] = name;
 	    break;
 	case PH_IN:
@@ -1142,6 +1213,7 @@ static Tcl_Size
 PipeRun(
     Tcl_Interp *interp,
     const char **argv,
+    const unsigned char *kinds,	/* NULL : the historical syntax. */
     const PipeStage *stages,
     Tcl_Size numStages,
     PipeIO *io,
@@ -1366,8 +1438,13 @@ PipeRun(
 
 	oldName = argv[i];
 	argv[i] = Tcl_DStringValue(&execBuffer);
-	result = TclpCreateProcess(interp, stages[s].count, argv + i,
-		curInFile, curOutFile, curErrFile, &pid);
+	if (kinds != NULL) {
+	    result = TclpCreateProcessEx(interp, stages[s].count, argv + i,
+		    kinds + i, curInFile, curOutFile, curErrFile, &pid);
+	} else {
+	    result = TclpCreateProcess(interp, stages[s].count, argv + i,
+		    curInFile, curOutFile, curErrFile, &pid);
+	}
 	argv[i] = oldName;
 	if (result != TCL_OK) {
 	    goto error;
@@ -1529,8 +1606,8 @@ TclCreatePipeline(
     }
     stages = (PipeStage *)Tcl_Alloc((argc + 1) * sizeof(PipeStage));
     numStages = ClassicStages(argc, argv, stages);
-    numPids = PipeRun(interp, argv, stages, numStages, &io, pidArrayPtr,
-	    inPipePtr, outPipePtr, errFilePtr);
+    numPids = PipeRun(interp, argv, NULL, stages, numStages, &io,
+	    pidArrayPtr, inPipePtr, outPipePtr, errFilePtr);
     Tcl_Free(stages);
     return numPids;
 }
@@ -1554,6 +1631,7 @@ CreateStrictPipeline(
     PipeIO io;
     PipeStage *stages;
     const char **argv;
+    unsigned char *kinds;
     Tcl_Size numStages = 0, numPids = -1;
 
     if (inPipePtr != NULL) {
@@ -1567,15 +1645,17 @@ CreateStrictPipeline(
     }
     memset(&io, 0, sizeof(io));
     argv = (const char **)Tcl_Alloc((2 * objc + 1) * sizeof(char *));
+    kinds = (unsigned char *)Tcl_Alloc(2 * objc + 1);
     stages = (PipeStage *)Tcl_Alloc((objc + 1) * sizeof(PipeStage));
-    if (StrictRedirections(interp, objc, objv, argv, stages, &numStages,
-	    &io, flags) != TCL_OK) {
+    if (StrictRedirections(interp, objc, objv, argv, kinds, stages,
+	    &numStages, &io, flags) != TCL_OK) {
 	PipeIOFree(&io);
     } else {
-	numPids = PipeRun(interp, argv, stages, numStages, &io, pidArrayPtr,
-		inPipePtr, outPipePtr, errFilePtr);
+	numPids = PipeRun(interp, argv, kinds, stages, numStages, &io,
+		pidArrayPtr, inPipePtr, outPipePtr, errFilePtr);
     }
     Tcl_Free(stages);
+    Tcl_Free(kinds);
     Tcl_Free((void *)argv);
     return numPids;
 }

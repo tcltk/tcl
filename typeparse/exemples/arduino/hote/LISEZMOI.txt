@@ -1,0 +1,9 @@
+FR : Le VRAI code C de arduino.ino, compilé sur le PC avec un faux Arduino
+     (Arduino_mock.h : Serial = stdin/stdout). Tcl lui parle par un tube :
+     on vérifie que les types Tcl et les struct C s'accordent, sans carte.
+EN : The REAL C code of arduino.ino, compiled on the PC with a fake Arduino
+     (Arduino_mock.h: Serial = stdin/stdout). Tcl talks to it through a pipe:
+     checks that the Tcl types and the C structs agree, without a board.
+
+    g++ -Wall -x c++ hote.cpp -o ard_host
+    tclsh test_hote.tcl

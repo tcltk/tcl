@@ -1,0 +1,15 @@
+-- dict : la forme simple est dict create
+dict {--}a 1 b 2                         a 1 b 2
+dict seul : un dict vide                 {}
+une clé nommée comme une sous-cmde       get 1 keys 2
+sans marque : la sous-commande           1
+une donnée substituée reste donnée       get 1
+compilé dans une procédure               x 7 y 2
+nombre impair                            ERREUR wrong # args: should be "dict ?key value ...?"
+la configuration                         ::tcl::dict::create
+-- un ensemble à soi
+log {--}level x                          message : level x
+log level 3                              niveau 3
+log seul                                 message : 
+{--} sans forme simple                   ERREUR {--}a: "sansforme" has no simple form, only subcommands
+sans marque                              A

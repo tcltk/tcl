@@ -3,6 +3,165 @@
 *6 décembre 2026, soir. Note de travail : les décisions prises, les pistes, ce qui reste à
 trancher. Elle précède le texte de la TIP.*
 
+## 0. Ce que les annotations apportent (synthèse)
+
+Une annotation est un **canal d'information séparé des données**, attaché à un mot. Deux
+axes la caractérisent : **qui la lit** (le verbe, l'argument) et **combien de temps elle
+vit** (l'appel, ou la valeur).
+
+| Forme | Durée | Lue par | Ce qu'elle permet |
+|---|---|---|---|
+| Adverbe `{-x}cmd` | l'appel | le verbe | faire évoluer une commande sans toucher à son arité ; options par appel (`{&}exec`, `{-nonewline}puts`, `dict "-default=$v"get`) |
+| Préposition `{x}arg` | l'appel | la commande, pour cet argument | un mode par argument (`{~}motif`) ; séparer la syntaxe des données (`{>}`, `{--}`, `{"}`) |
+| Tête qualifiée `{{x}p}arg` | l'appel | la commande | paramétrer une préposition (`{{<<}enc=X}`) |
+| Type `{int}x` | le contrat | la variable, la procédure | vérification, conversion, sommes, étiquettes |
+| Note `{{}k=v}` | la valeur | quiconque la reçoit | des métadonnées qui voyagent : NULL, unités, provenance |
+| Préfixe générique `{*}`, `{\|}`… | l'appel | le parseur | des traits de langage sans syntaxe nouvelle |
+
+Deux garanties transversales : **la règle stricte** (une tête non régie est une erreur,
+jamais un sens deviné ; un interpréteur ancien refuse une tête inconnue au lieu de la mal
+lire, ce qui rend toute évolution future sûre) et **le coût nul** sans annotation (moins de
+1 %, mesuré).
+
+**Opportunités** (les quatre premières sont les arguments les plus forts devant le TCT :
+outillage, performance, migration, sécurité) :
+
+1. *Analyse statique.* Les têtes sont dans les jetons du parseur : un vérificateur
+   (Nagelfar) contrôle types et rection sans exécuter ; la documentation lit les
+   signatures.
+2. *Performance.* Un type déclaré spécialise le bytecode (arithmétique entière sans
+   passage par la chaîne) ; une préposition littérale choisit le code à la compilation
+   (`lsearch {eq}x`) ; dispositions de données (AoSoA).
+3. *Migration.* Un adverbe demande le comportement nouveau d'une commande pour un appel,
+   sans casser l'ancien (la lecture stricte d'`exec` en est l'exemple).
+4. *Sécurité.* « La donnée ne choisit jamais » (redirections, ligne de commande Windows,
+   sous-commandes) ; une note de provenance (`{}source=reseau`) suivrait la valeur, et
+   `exec {-raw}`, `eval`, `uplevel` pourraient refuser une donnée ainsi marquée.
+5. *Interfaces C (FFI).* `proc {int}f {{double}x}` est déjà une signature C (critcl,
+   cffi, Ffidl).
+6. *Passage par référence.* `{&}` (réservé) : une variable passée sans `upvar`.
+7. *Arguments nommés.* Les étiquettes `{/nom}`, des sommes aux procédures et commandes C.
+8. *Internationalisation.* Une marque des chaînes à traduire (`{msg}"Bonjour"`), extraite
+   par des outils.
+9. *Unités.* `{}unit=kg`, vérification des dimensions.
+10. *Le besoin existe déjà.* Expect a inventé ses options par motif (`-re`, `-gl`, `-ex`) ;
+    les langages dédiés (Tk, configuration, gabarits) gagnent une troisième dimension de
+    syntaxe sans parseur ; tdbc : paramètres typés, NULL distinct de la chaîne vide ;
+    littéraux typés (`{date}2026-12-11`, une expression régulière compilée une fois).
+
+### 0 bis. Au-delà des variables : les autres structures de Tcl
+
+En Tcl, toute structure s'atteint par un **nom** (une chaîne). Le type d'une variable est
+un contrat sur ce que contient un nom ; ses analogues sont de deux sortes : un **contrat sur
+la structure**, déclaré par une tête sur le mot qui la nomme à sa création (comme
+`set {int}i`), et un **type de référence**, qui vérifie qu'un nom désigne une structure
+vivante de la bonne espèce.
+
+| Structure | Analogue du type | État |
+|---|---|---|
+| variable scalaire | `set {int}i 0` | fait |
+| lien de variable | `{var.T}n` (argument : `upvar` automatique, cible vérifiée) | fait ; `upvar 1 {int}x y`, `global {int}g`, `variable {int}n` : pistes |
+| tableau | type des éléments, domaine des clés | piste |
+| procédure, méthode TclOO | signature : arguments et retour typés | fait (v16p, v17j) |
+| commande C | la rection (forme de l'appel) ; la signature déclarée manque | rection faite |
+| rappel (`after`, `trace`, `chan event`, `-command`) | type fonction (`fn(SIGNATURE -> R)`, notation à fixer) : l'arité vérifiée à l'enregistrement, pas dans `bgerror` | piste |
+| objet TclOO | la classe comme type, `{Compte}c` ; sous-typage par héritage | piste (`CONCEPTION-facettes.md` § 6) |
+| sorte d'objet (métaclasse) | **facettes** : une sorte (`meta.class`) fixe les domaines qu'une classe doit déclarer (propriétés, références, étants, actants…), une classe est une valeur de sa sorte et le type de ses instances | conçu, prototype en Tcl dans VolɷDuctus (`CONCEPTION-facettes.md`) |
+| espace de noms | l'interface : exports et variables typées ; un espace scellé | piste |
+| cadre d'appel | les locales typées (la signature) ; le niveau en adverbe `{#0}uplevel` | en partie |
+| coroutine | le type de ce qu'elle rend par `yield` | piste |
+| canal | le contrat de contenu (encodage, binaire) à l'ouverture, `{-encoding=utf-8}open` | fait pour `exec` (§ 4.3) |
+| dict, table de hachage | types de clé (déjà en C) ; les produits servent d'enregistrements | en partie |
+| représentation interne (`Tcl_ObjType`) | remontée au script par le système de types | la base |
+| interpréteur | ses capacités : quelles têtes et quels préfixes il admet | § 6 bis, point 5 |
+| traces | un type est une trace d'écriture déclarative ; `{@…}` une note d'instrumentation | rapprochement |
+
+**Les références généralisées.** État du prototype :
+
+* `var.T` est une vraie référence : la valeur est le nom qualifié de la variable
+  (`set {var.int}r B` range `::B`), le type porte le contrat de la cible, les chemins la
+  suivent à la lecture, `type deref` en prend un instantané ; en argument, `{var.int}v`
+  fait l'`upvar` et vérifie la cible (« expected integer but got "abc" »). Comme `upvar`,
+  un lien vers une variable absente est accepté ; la lecture échoue.
+* `*(origine,repr,null=…)` : les liens à l'intérieur des structures binaires (décalages,
+  lien nul) ; la distinction présente / nulle / inexistante reste à faire (MANUEL).
+* `cmd` n'est pas un type de valeur : seulement le prédicat `expr {$c is cmd}` et la sorte
+  d'un paramètre de type générique.
+* `chan`, `ns`, `class`, `object`, `fn` : rien encore ; `{&}` est réservé.
+
+Le cœur a déjà, en interne, des références typées qui mettent en cache une résolution :
+`cmdName` (commande, avec époque), `nsName` (espace de noms), `localVarName`,
+`parsedVarName`. Une famille de références sur le modèle de `var.T` les exposerait : une
+valeur est un nom, qualifié à la création ; le type dit l'espèce de structure et le
+contrat sur elle ; on la suit, on la vérifie. Questions : vérifier l'existence à la
+création ou à l'usage (`var` : à l'usage, comme Tcl) ; suivre le **nom** ou l'**identité**
+(un `Tcl_Command` survit à `rename`, un nom non) ; qualifier un rappel à son
+enregistrement, ce qui réglerait le défaut classique d'un `after 100 foo` résolu dans
+l'espace global (aujourd'hui `namespace code`).
+
+### 0 ter. Les arguments exécutables : commande, verbe, expression
+
+Beaucoup de commandes prennent du **code** en argument : un script (`proc`, `apply`,
+`foreach`, `lmap`, `catch`, `try`, `uplevel`, `namespace eval`, les corps de `switch`),
+une expression (`if`, `while`, `for`, `expr`), ou un rappel (`after`, `trace`,
+`chan event`, `lsort -command`, les options `-command`). Aujourd'hui, seul le compilateur
+le sait, commande par commande, en dur ; une procédure écrite en Tcl qui prend un corps
+(une structure de contrôle maison) reçoit une chaîne et l'évalue par `uplevel`. Typer ces
+arguments rend la chose **déclarative** : les outils savent quels mots sont du code, une
+procédure peut déclarer `{script}corps` ou `{expr}condition`, le code se compile et se
+vérifie une fois.
+
+Deux niveaux :
+
+* **L'appel complet** (la phrase) : le type `command` du script structuré (§ 6 quater),
+  fait. Variantes `/l` (une liste déjà construite), `/s` (un morceau de script), `/e`
+  (**une expression**, bytecode gardé sur l'objet) ; `script` est une liste de
+  commandes.
+* **Le verbe** (nom à fixer : `verb`, qui reprend la grammaire du § 3.8, ou `callable` ;
+  `cmd` prête à confusion avec `command`) : le verbe et ses premiers arguments, un
+  **préfixe** que l'appelant complète. C'est le rappel.
+
+**Les espèces de verbes.** C'est une somme dont la variante n'est pas déclarée mais
+**constatée à l'entrée** : pour un nom, `info cmdtype` (TIP 426) donne déjà `proc`,
+`native`, `alias`, `ensemble`, `coroutine`, `object`, `import` (vérifié), et une
+extension enregistre les siens (`Tcl_RegisterCommandTypeName`) ; ce qui n'a pas de nom,
+un préfixe `apply {args corps ?ns?}`, est une `lambda`. L'espèce est un visa, comme un
+prédicat : une procédure redéfinie ensuite en alias ne change pas la valeur déjà
+certifiée.
+
+* **Restreindre** : `{verb/coroutine}gen` (un générateur), `{verb/object}o` (que
+  `obj(Classe)` restreindra, voir les facettes).
+* **Qualifier selon l'espèce**, dans l'espace de noms de celui qui écrit (pour un
+  paramètre : l'appelant) : un nom devient pleinement qualifié (`tic` écrit dans
+  `::minuterie` → `::minuterie::tic`) ; une lambda reçoit son espace de noms s'il manque
+  (`apply {{x} {f $x}}` → `apply {{x} {f $x} ::ns}`). C'est ce que font aujourd'hui
+  `namespace code`, et dans TclOO `callback`/`mymethod` (repris de snit et ooutil, et qui
+  ne vérifie pas que la méthode existe) : le besoin existe trois fois.
+* **Vérifier l'arité là où le code finit en bytecode** : une procédure et une lambda
+  connaissent leurs arguments (l'arité du préfixe complété se vérifie à
+  l'enregistrement, pas dans `bgerror`) ; une coroutine attend 0 ou 1 argument ; un
+  alias se suit jusqu'à sa cible ; un ensemble vérifie la sous-commande si le préfixe la
+  contient ; une commande C n'a que sa rection, sauf signature déclarée.
+* **Une commande introuvable est une erreur à l'entrée** (règle stricte). Question : un
+  rappel enregistré avant la définition de sa procédure ; accepter sans vérification un
+  nom déjà pleinement qualifié ?
+
+**Les expressions.** `{expr}condition` : une procédure qui prend une condition la reçoit
+compilée une fois (le bytecode reste sur l'objet, comme `/e`) ; les outils savent que
+c'est une expression ; une expression est aussi un verbe sans argument ajouté (une
+fonction de `tcl::mathfunc` est une commande).
+
+Usage :
+
+    proc toutes {{int}ms; {verb}rappel} { after $ms $rappel }
+    namespace eval minuterie { toutes 1000 tic }        ;# ::minuterie::tic, vérifié ici
+    proc quand {{string}evenement; {verb}g} { lappend ::gestionnaires($evenement) $g }
+    proc appliquer {{verb}f; {list}L} { lmap x $L {{*}$f $x} }
+    proc tant_que {{expr}c; {script}corps} { … }         ;# une structure de contrôle maison
+
+Ordre de réalisation envisagé : les espèces nommées et la qualification des lambdas, puis
+l'arité pour `proc` et `lambda`, puis `{script}` et `{expr}` en paramètres.
+
 ## 1. Deux niveaux de préfixes
 
 Un mot peut porter un préfixe `{…}` collé (`{X}mot`). Deux niveaux, à ne pas confondre :
@@ -16,6 +175,88 @@ Un mot peut porter un préfixe `{…}` collé (`{X}mot`). Deux niveaux, à ne pa
 Règle des signes : un préfixe **générique** est fait de ponctuation seulement (il ne doit
 jamais rencontrer un nom de type ou de note). Un préfixe **local** peut contenir des lettres
 (`{eq}`) : le receveur lit le texte brut avant toute résolution de type.
+
+## 1 bis. Ce que l'arité bloque (motivation)
+
+Quand la syntaxe d'une commande tient au **nombre** et à la **place** de ses mots, plus
+aucun mot ne peut devenir une option : n'importe quel mot peut être une donnée. Beaucoup de
+commandes de Tcl sont figées pour cette seule raison. Les annotations ouvrent deux places
+nouvelles, qui ne sont jamais des données :
+
+* **l'adverbe**, sur le mot qui nomme le verbe : une option de la commande (`{-x}cmd`) ;
+* **la préposition**, sur un argument : une option de cet argument (`{x}arg`).
+
+Le type accolé au nom de variable relève du même principe : sans annotation, on aurait
+écrit `set -type int -- i 0`, ce que `set` ne peut pas accepter (`set -x 1` crée une
+variable `-x`). `set {int}i 0` met l'information sur le mot qu'elle qualifie.
+
+La TIP 1 apporte le **mécanisme** ; chaque évolution de commande qu'il rend possible est
+une TIP à part (des dizaines). Celles qu'on montre ici servent de preuve : `set` (les
+types), `lsearch` (les prépositions), `puts` (l'adverbe), `exec` (tout : redirections,
+arrière-plan, encodage, ligne de commande Windows). Les écritures ci-dessous sont des
+illustrations ; *(vérifié)* : constaté sur l'arbre.
+
+**1. Une suite de données en fin de commande : aucune option possible.**
+
+* `dict get d ?clé…?` : pour un défaut, il a fallu une sous-commande nouvelle, `dict getdef`
+  / `getwithdefault` (TIP 342). Avec un adverbe : `dict "-default=$v"get $D k0 k1`.
+* `lindex liste ?indice…?` : même besoin, même blocage : `{-default=x}lindex $l 5`.
+* `lappend`, `append`, `list`, `concat`, `string cat` : `lappend v -unique a` ajoute le mot
+  `-unique` *(vérifié)* ; `{-unique}lappend v a`.
+* `lset var ?indice…? valeur` : pas de mode « créer les niveaux manquants ».
+* `eval`, `uplevel`, `namespace eval`, `after ms script…`, `expr` : arguments concaténés,
+  aucune option possible (`{-repeat}after 1000 cmd`).
+
+**2. Un argument optionnel qui se confond avec une donnée.**
+
+* `uplevel ?niveau? cmd`, `upvar ?niveau? …` : le manuel l'écrit (« Level cannot be
+  defaulted if the first command argument is an integer or starts with # ») ; `uplevel $c`
+  avec `c = 2` donne « bad level "2" » *(vérifié)*. Le niveau en adverbe : `{#0}uplevel $s`.
+* `puts ?-nonewline? ?canal? texte` : `puts -nonewline` seul affiche « -nonewline »
+  *(vérifié)* ; aucune option nouvelle possible (`-encoding`). `{-nonewline}puts` (§ 3.8).
+* `set var ?valeur?`, `incr var ?n?` : l'arité distingue lecture et écriture ; pas de place
+  pour une lecture avec défaut : `{-default=0}set v`.
+* `read ?-nonewline? canal` / `read canal n` : arité et option mêlées.
+* `switch ?options? chaîne motif corps…` : `--` obligatoire si la chaîne commence par un
+  tiret, un seul mode pour tous les motifs ; avec des prépositions, le mode par motif :
+  `switch $x {~}^a {…} {eq}b {…}` (la forme à corps entre accolades est une liste : A2).
+
+**3. Une arité fixe, sans place pour une option.**
+
+* `proc nom args corps` : les procédures typées passent déjà par une tête sur le nom
+  (`proc {T}nom`) ; c'est la place des évolutions (arguments nommés…).
+* `foreach`, `lmap`, `while`, `for` : `{-index=i}foreach x $l {…}`.
+* `open nom ?accès? ?permissions?` : l'encodage ne se règle qu'après coup :
+  `{-encoding=utf-8}open $f`.
+
+**4. Des options de commande qui concernent un argument.**
+
+* `lsearch`, `string match`, `regexp`, `regsub` : le mode vaut pour la commande, `--` est
+  obligatoire devant un motif en tiret ; la préposition attache le mode au motif (`{~}`,
+  `{eq}`, fait pour `lsearch`), `{--}` vaut pour un mot.
+* `file delete -force -- $f`, `glob` : même `--` défensif, remplacé par `{--}`.
+* `exec` : la démonstration complète (§ 4).
+
+**Des besoins concrets : appeler Python.** Les écueils d'un appel de programme externe
+précisent les besoins. Sous Windows, `python.exe` peut être un alias d'exécution du
+Microsoft Store, qu'`exec` ne sait pas lancer (ticket Tcl 4f0b5767ac), ou le redirecteur
+qui propose d'installer Python. Jusqu'à Python 3.14, stdin et stdout suivent la locale
+(cp1252 sous Windows) : `{{<<}enc=cp1252}`, `{{>@}enc=cp1252}result` (§ 4.3) ; Python 3.15
+(octobre 2026) passe à l'UTF-8. Un dialogue par `open |python` reste muet sans `-u` ou
+`PYTHONUNBUFFERED=1`. Les avertissements sur stderr font échouer `exec` (`{2>@}stderr`).
+`python -c "…"` traverse la ligne de commande Windows intact en lecture stricte
+(§ 4.3 bis). D'où un besoin que rien ne couvre : **l'environnement par appel**. Régler
+`PYTHONUTF8` ou `PYTHONUNBUFFERED` pour un seul appel oblige aujourd'hui à modifier
+`::env`, donc l'environnement de tout le processus ; une section de tête le dirait sur
+l'appel, `{|{}env=PYTHONUTF8=1}python …` (une TIP à part, comme le délai).
+Le Mac donne le même besoin, plus pressant : une application lancée depuis le Finder ou
+le Dock (un `wish` empaqueté) reçoit le `PATH` réduit de `launchd`
+(`/usr/bin:/bin:/usr/sbin:/sbin`), sans `/opt/homebrew/bin` ni `/usr/local/bin` ; le même
+`exec python3` marche depuis le Terminal et échoue (ou trouve un autre programme) depuis
+l'application. Un `PATH` par appel (`{|{}env=PATH=…}`) ou un chemin complet le règlent.
+
+**5. Les ensembles.** L'adverbe va sur le dernier mot du nom, celui qui nomme le verbe :
+`dict "-default=$v"get $D k0 k1` (voir § 6 bis, point 4).
 
 ## 2. Table de réservation
 
@@ -226,8 +467,9 @@ structuré) déclare `b`. `set m {~}^a` range `^a` ; `lsearch $m $L` fait un glo
 tiret ne gêne plus. La résolution du nom se fait sur le **contenu** du premier mot (le
 littéral garde son cache `cmdName`). Les préfixes génériques du premier mot (`{!}`, `{^}`,
 `{::ns}`, `{->}`, § 5 bis) agissent sur l'appel et sont traités avant la résolution ; tout
-autre préfixe du premier mot est un adverbe, livré au verbe. Dans un ensemble
-(`{-x}dict keys`), l'adverbe va au verbe final.
+autre préfixe du premier mot est un adverbe, livré au verbe. Dans un ensemble,
+l'adverbe va sur le dernier mot du nom, celui qui nomme le verbe :
+`dict "-default=$v"get $D k0 k1` (§ 6 bis, point 4).
 
 **Côté C.**
 
@@ -423,6 +665,23 @@ attend, étape par étape :
   résultat : `{>@}result`, `{2>@}result`, `{>&@}result` sont des erreurs de syntaxe.
   `{&}` référence de variable (table du § 1) ne gêne pas : la position est le receveur
   (§ 5 bis) ; sur le premier mot, c'est l'adverbe. `{|&}` garde son seul sens.
+* **D'autres adverbes, pour d'autres TIP.** `{&}exec` suffit à montrer qu'un préfixe sur le
+  premier mot est possible : la tête appartient à l'appel, la rection la vérifie, la
+  commande la lit. Le délai maximal, `{-timeout=2000}exec …` (en ms, comme `vwait
+  -timeout` et `after`), relève d'une TIP à part entière. Questions déjà relevées :
+  une règle `-nom=valeur` dans une tête en tiret (noyau `-nom`, la valeur lue par la
+  commande ; la forme qualifiée `{{-timeout}ms=2000}` marche déjà) ; à l'expiration,
+  tuer les processus du tube et lever `CHILDTIMEOUT` avec la sortie déjà reçue ; tuer
+  aussi les petits-enfants (groupe de processus sous Unix, « job object » sous Windows)
+  ou seulement les processus lancés par `exec` ; attendre sans boucle d'événements ;
+  `{&}` et `-timeout` s'excluent. Le cœur n'a pas de primitive pour tuer un processus.
+* **Petits défauts d'`exec` relevés en chemin** (hors TIP, idées possibles, vérifiés sous
+  Linux en lecture classique) : un caractère NUL tronque un argument sans rien dire
+  (`exec printf %s a\0b` reçoit `a`) ; `|x` en dernier mot donne « illegal use of | »
+  alors qu'au milieu il passe comme argument ; la sortie est décodée avec le profil
+  `replace` (un octet invalide devient un caractère, sans erreur), même avec un
+  encodage nommé `{{>@}enc=X}result` ; `open |` n'a pas de lecture stricte (un `>` de la
+  liste reste une redirection ; rejoint la forme chaîne d'une liste de mots, A2).
 * Plus tard : `{|}` en tête du premier mot à la place d'`exec` (registre du premier mot,
   § 5 bis) ; l'arrière-plan y demandera deux adverbes sur un mot (`{&|}prog` ?, point A6).
 * (Attention : `-d" "` coupe en `-d"` et `"` en Tcl ; écrire `"-d "`.)
@@ -483,6 +742,51 @@ qu'un mot porte une tête (`TclOpenCommandChannelObjv`) ; sa rection admet les t
 `TclPipeHeads` et l'adverbe `&` (patch `exec-fond` : lu sur `objv[0]` comme celui de
 `puts` ; sans `TCL_STDOUT`, la lecture stricte refuse `result`). Tests : `exec.test`
 (exec-23.1 à 23.24), t177.
+
+### 4.3 bis La ligne de commande Windows
+
+Sous Unix, un programme reçoit un tableau d'arguments : rien n'est reconstruit. Sous
+Windows, il reçoit **une seule ligne**, que chaque programme redécoupe à sa façon ; un
+`.bat` ou un `.cmd` passe par `cmd.exe`, qui développe `%NOM%` (même entre guillemets) et
+`!NOM!`, et lit `& | < > ^` comme des opérateurs. Le manuel d'`exec` l'assume pour `%`
+(retiré en 8.6.14, « une solution par paramètres de commande est envisagée ») ; c'est la
+famille « BatBadBut » (2024 : Rust, Node, PHP…).
+
+**La règle : une liste d'arguments Tcl reste une liste.** En lecture stricte, `exec`
+reconstruit la ligne pour que le programme reçoive exactement cette liste :
+
+* un `.exe` : la règle inverse de la bibliothèque C de Microsoft (guillemets si blanc ou
+  guillemet, antislashs doublés devant un guillemet) ;
+* un `.bat`, un `.cmd` : `cmd.exe /d /e:ON /v:OFF /c "…"`, lancé par son chemin complet ;
+  chaque argument entre guillemets, `%` → `%%cd:~,%` (une sous-chaîne vide : pas de
+  développement), `"` → `""`, antislashs doublés devant un guillemet ou la fin ; un saut
+  de ligne est refusé (`cmd` termine la ligne). `/d` coupe l'`AutoRun` du registre,
+  `/v:OFF` l'expansion retardée (`!`) quel que soit le registre. Un batch qui active
+  lui-même l'expansion retardée puis lit `%1` réinterprète ses arguments : c'est son
+  affaire, comme un script shell qui ferait `eval "$1"`.
+
+Trois têtes, pour dire ce que Tcl ne peut pas deviner :
+
+| Tête | Sens | Sous Unix |
+|---|---|---|
+| `{%}NOM` | `"%NOM%"`, développé par `cmd` : un batch seulement ; pour une variable ordinaire `$::env(NOM)` suffit, `{%}` sert aux variables de `cmd` (`%CD%`, `%DATE%`, `%RANDOM%`, `%PATH:~0,10%`) | erreur |
+| `{"}mot` | `"mot"` tel quel, sans échappement : les programmes dont les guillemets sont de la syntaxe (`find /c {"}Test f`) ; un `"` dedans ou un `\` final est une erreur | sans effet (le mot est une donnée) |
+| `{-raw}texte` | inséré tel quel dans la ligne : l'auteur écrit la syntaxe de la cible (`explorer {-raw}/select,"$chemin"`, `msiexec {-raw}PROP="a b"`) | erreur |
+
+La lecture classique (sans tête) ne change pas : `BuildCommandLine` et ses heuristiques.
+
+*Limite constatée sous Windows* : un guillemet dans un argument de `.bat` est transmis
+sans danger (`""`, rien n'est exécuté), mais sa valeur n'est pas définie : `cmd.exe` n'a
+pas de règle pour le décoder, et un programme relayé par le batch le lit selon sa
+bibliothèque C (`msvcrt.dll` referme les guillemets après `""`, UCRT non). L'aller-retour
+exact vaut pour tout le reste (`%`, `&`, `!`, `^`, `|`, `<`, `>`, l'antislash final).
+
+*Réalisation* (patch `exec-windows`) : `tclPipe.c` lit les trois têtes (vérifiées avant
+toute ouverture ; `{%}` et `{-raw}` refusés hors Windows) et donne à chaque argument sa
+nature (`TCL_ARG_DATA`, `QUOTE`, `ENV`, `RAW`) ; `TclpCreateProcessEx` la transmet ;
+`win/tclWinPipe.c` reconstruit la ligne (`StrictCommandLine`, `ArgvQuote`, `BatQuote`).
+Tests : `exec.test` (exec-23.37 à 23.45, dont 4 sous Windows), t179 (qui se vérifie
+lui-même : « ok » partout, la même sortie sous Unix et sous Windows).
 
 ### 4.4 Comparaison avec aujourd'hui (vérifiée)
 
@@ -856,9 +1160,39 @@ Les deux types sont intégrés (réservés : ni masqués ni redéfinis).
 3. **Introspection.** Les annotations d'un appel en cours (`info frame`, `info level 0`
    avec l'adverbe) ; la rection d'une commande ; le texte source d'un mot annoté dans
    `info body` et `errorInfo` (montrer `{~}^a`, pas seulement `^a`).
-4. **Sous-commandes.** `dict {~}keys`, `string {eq}…` : un préfixe sur le mot de la
-   sous-commande est un adverbe du verbe final ; le relais de l'ensemble livre adverbes et
-   prépositions à l'implémentation (§ 3.8).
+4. **Sous-commandes.** L'adverbe va sur le dernier mot du nom, celui qui nomme le verbe :
+   `dict "-default=$v"get $D k0 k1`, `string {-nocase}match …`. Le relais de l'ensemble
+   livre adverbes et prépositions à l'implémentation (§ 3.8).
+   *Un nom simple et ses noms composés sous le même mot.* Aujourd'hui, une commande ne peut
+   pas être à la fois simple (`log $message`) et un ensemble (`log level debug`) : dès que
+   `log` est un ensemble, son premier argument est lu comme un nom de sous-commande. C'est
+   encore la donnée qui décide (comme les redirections d'`exec`) : `-unknown` permet un
+   repli, mais un message qui vaut `level` est pris pour la sous-commande. `after` vit
+   déjà avec ce mélange (`after 100`, `after cancel id`), en le tranchant sur la forme de
+   la donnée (un entier ou un nom), `oo::define` sur l'arité (`objc == 3` : un script).
+   Dans le cœur, `list` n'a jamais pu avoir de sous-commandes, d'où les 17 commandes
+   `l…` ; `dict`, ensemble d'emblée, a dû prendre `dict create` pour constructeur ;
+   `chan` double `open`, `gets`, `seek`… sans pouvoir les ranger.
+   **Deux régimes.** Une commande neuve (ou récente, comme `dict`) marque la donnée :
+   `{--}`, qui dit déjà « ce mot n'est pas une option », dit aussi « ni une
+   sous-commande ». Une commande ancienne comme `list` marquerait la sous-commande,
+   `list {::}index $L` (`{::}` se lit `list::index`), pour que `list a b c` garde son
+   sens ; pure illustration, le changement serait trop ancré pour être accepté.
+   *Réalisé pour le premier régime* (patch `ensemble-simple`) : une option d'ensemble
+   `-simple préfixe`, la commande de la forme simple, appelée sans argument ou quand le
+   premier porte `{--}` ; un mot sans marque reste toujours un nom de sous-commande (la
+   donnée ne choisit jamais) ; `{--}` sur un ensemble sans forme simple est une erreur.
+   `dict` en est la démonstration : `dict {--}a 1 b 2` vaut `dict create a 1 b 2`, `dict`
+   seul un dict vide, `dict {--}get 1` une clé nommée `get`. Un `-unknown` qui renvoie
+   vers la forme simple n'y suffisait pas : pas d'appel sans argument, et une donnée qui
+   vaut un nom de sous-commande était prise pour elle. Tests : `dict.test` (dict-1.1 à
+   1.7), `namespace.test` (namespace-58.x, et `-simple` dans la configuration listée :
+   45.1, 47.5, 48.1), t180.
+   *Écarté* : greffer à l'appel une sous-commande d'un autre espace de noms,
+   `string {::textutil}adjust $t`. Possible, sans effet global ni collision (à la
+   différence de `-map`, global, où deux paquets qui greffent le même nom s'écrasent
+   sans rien dire), mais le gain est de lisibilité seulement : c'est
+   `::textutil::adjust $t`.
 5. **Interpréteurs sûrs.** `{#!bash}` vaut `exec`, `{^}` vaut `uplevel` : registre de
    préfixes par interpréteur, avec une politique (refuser, filtrer).
 6. **Coût nul sans annotation.** Garantie à écrire et à mesurer : fait pour les types

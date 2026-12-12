@@ -1,0 +1,1276 @@
+diff -ruN a/generic/tclAnnotObj.c b/generic/tclAnnotObj.c
+--- a/generic/tclAnnotObj.c	2026-10-18 16:49:49.474128753 +0200
++++ b/generic/tclAnnotObj.c	2026-10-18 17:20:26.951386941 +0200
+@@ -231,6 +231,10 @@
+  */
+ 
+ static int RawIsLocal(Tcl_Interp *interp);
++enum { ANN_TYPE, ANN_VARIANT, ANN_UNKNOWN, ANN_LOCAL, ANN_BAD };
++static int LastErrorCodeIs(Tcl_Interp *interp, const char *what);
++static int ClassifyAnnot(Tcl_Interp *interp, Tcl_Obj *textObj,
++	const TclType *ctx, TclType **tpPtr, int *variantPtr);
+ static Tcl_FreeInternalRepProc	FreeAnnotState;
+ static Tcl_DupInternalRepProc	DupAnnotState;
+ static Tcl_UpdateStringProc	UpdateStringOfAnnotState;
+@@ -397,6 +401,11 @@
+ 	    if (len > 0) {
+ 		raw = t;
+ 		t = NULL;
++	    } else {
++		/* Marque {} posée hors constructeur : le type ET la pile ont
++		 * été effacés ; on annote le contenu nu. */
++		t = NULL;
++		n = NULL;
+ 	    }
+ 	}
+     }
+@@ -1068,7 +1077,7 @@
+ {
+     Tcl_Obj *vPtr, *rawPtr = NULL;
+     TclType *tp = NULL;
+-    int variant = -1, kind;
++    int variant = -1, kind, badVariant = 0;
+     const char *text;
+     Tcl_Size len, idx;
+ 
+@@ -1109,6 +1118,15 @@
+ 	*statusPtr = TCLA_EMPTY;		/* le type vide {} */
+ 	return TCL_OK;
+     }
++    if (interp == NULL) {
++	/*
++	 * Sans interpréteur, pas de table des types (Tcl_GetNumberFromObj
++	 * (NULL, ...)) : une annotation en attente se lit comme son contenu,
++	 * sans validation.
++	 */
++	*statusPtr = TCLA_PLAIN;
++	return TCL_OK;
++    }
+     if (ctx != NULL && ctx->kind == TCLT_SUM) {
+ 	idx = TclTypeFieldIndex(ctx, text);
+ 	if (idx >= 0 && ctx->fields[idx].type != NULL) {
+@@ -1144,6 +1162,7 @@
+ 		    *variantPtr = (int) idx;
+ 		    return TCL_OK;
+ 		}
++		badVariant = 1;		/* Val.zz : pas d'indulgence */
+ 	    }
+ 	}
+     }
+@@ -1162,7 +1181,20 @@
+ 	    Tcl_IncrRefCount(saved);
+ 	}
+ 	tp = TclTypeParse(interp, text, len);
+-	if (tp == NULL && saved != NULL && RawIsLocal(interp)) {
++	if (tp == NULL && saved != NULL && (RawIsLocal(interp)
++		|| (!badVariant && LastErrorCodeIs(interp, "UNKNOWN")))) {
++	    /*
++	     * Un nom pas encore défini est une NOTE en attente : elle ne
++	     * gêne aucun lecteur, la valeur se lit comme son contenu. (Le nom
++	     * d'une variable, lui, doit être un type : TclSetAnnotatedCmd le
++	     * vérifie à part.)
++	     */
++	    if (!RawIsLocal(interp)) {
++		Tcl_SetObjResult(interp, saved);
++		Tcl_DecrRefCount(saved);
++		*statusPtr = TCLA_PLAIN;
++		return TCL_OK;
++	    }
+ 	    /*
+ 	     * Annotation LOCALE ({-v}, {what?}) : un caractère que la grammaire
+ 	     * des types refuse, donc jamais un type ni un nom de variante. Elle
+@@ -1355,49 +1387,401 @@
+ 	Tcl_Obj **resultPtr)
+ {
+     Tcl_Size len;
+-    const char *text = Tcl_GetStringFromObj(typeText, &len);
+-    TclType *tp, *vtp = NULL;
+-    int kind, vvar = -1, variant = -1;
+-    Tcl_Obj *vcontent = NULL, *copy;
++    int kind;
++    Tcl_Obj *vcontent = NULL;
+ 
+-    kind = TclAnnotInfo(value, &vcontent, &vtp, &vvar, NULL);
++    (void) Tcl_GetStringFromObj(typeText, &len);
++    kind = TclAnnotInfo(value, &vcontent, NULL, NULL, NULL);
+     if (kind == 0) {
+ 	vcontent = value;
+     }
+-    if (len == 0) {				/* {}$x : retire le type, garde les notes */
++    if (len == 0) {
++	/*
++	 * {}$x : marque « type vide ». Un constructeur qui la reçoit retire
++	 * le type résolu et garde la pile ; tout autre lecteur voit le
++	 * contenu nu (type et pile effacés).
++	 */
+ 	*resultPtr = AnnotClearType(value);
+ 	return TCL_OK;
+     }
++    if (ClassifyAnnot(interp, typeText, NULL, NULL, NULL) == ANN_LOCAL) {
++	/* {-v} : locale, éphémère, lue par la commande appelée seule. */
++	*resultPtr = TclNewRawAnnotation(typeText, vcontent);
++	return TCL_OK;
++    }
++    /*
++     * Hors constructeur, une annotation ne valide ni ne caste rien, même
++     * si elle nomme un type connu : elle est empilée. Le premier
++     * constructeur que la valeur traverse la résoudra (TclAnnotSettle).
++     */
++    *resultPtr = AnnotAddNote(value, typeText);
++    return TCL_OK;
++}
++
++/* --------------------------------------------------------------------
++ * Le résolveur des constructeurs
++ * -------------------------------------------------------------------- */
++
++/* Dernier élément du code d'erreur de l'interpréteur (objet à libérer), ou
++ * NULL. */
++static int
++LastErrorCodeIs(Tcl_Interp *interp, const char *what)
++{
++    Tcl_Obj *opts, *key, *code = NULL, *last = NULL;
++    Tcl_Size n;
++    int is = 0;
++
++    if (interp == NULL) {
++	return 0;
++    }
++    opts = Tcl_GetReturnOptions(interp, TCL_ERROR);
++    Tcl_IncrRefCount(opts);
++    key = Tcl_NewStringObj("-errorcode", -1);
++    Tcl_IncrRefCount(key);
++    if (Tcl_DictObjGet(NULL, opts, key, &code) == TCL_OK && code != NULL
++	    && Tcl_ListObjLength(NULL, code, &n) == TCL_OK && n > 0
++	    && Tcl_ListObjIndex(NULL, code, n - 1, &last) == TCL_OK
++	    && last != NULL) {
++	is = (strcmp(Tcl_GetString(last), what) == 0);
++    }
++    Tcl_DecrRefCount(key);
++    Tcl_DecrRefCount(opts);
++    return is;
++}
++
++/*
++ * Ce que désigne le texte d'une annotation, sans toucher au résultat de
++ * l'interpréteur (sauf ANN_BAD, qui y laisse le message d'erreur) :
++ *   ANN_TYPE    : un type connu (*tpPtr), éventuellement une variante
++ *                 désignée par Val.i (*variantPtr) ;
++ *   ANN_VARIANT : un nom de variante de la somme ctx (*variantPtr) ;
++ *   ANN_UNKNOWN : un nom pas (encore) défini, list.zz... : une note ;
++ *   ANN_LOCAL   : un caractère que les noms refusent ({-v}, {what?}) ;
++ *   ANN_BAD     : un texte de type mal formé (int( ...).
++ */
++static int
++ClassifyAnnot(Tcl_Interp *interp, Tcl_Obj *textObj, const TclType *ctx,
++	TclType **tpPtr, int *variantPtr)
++{
++    Tcl_Size len, idx;
++    const char *text = Tcl_GetStringFromObj(textObj, &len);
++    Tcl_Obj *saved = NULL;
++    TclType *tp;
++    int res;
++
++    if (tpPtr != NULL) {
++	*tpPtr = NULL;
++    }
++    if (variantPtr != NULL) {
++	*variantPtr = -1;
++    }
++    if (ctx != NULL && ctx->kind == TCLT_SUM) {
++	idx = TclTypeFieldIndex(ctx, text);
++	if (idx >= 0 && ctx->fields[idx].type != NULL) {
++	    if (variantPtr != NULL) {
++		*variantPtr = (int) idx;
++	    }
++	    return ANN_VARIANT;
++	}
++    }
++    if (interp == NULL) {
++	return ANN_UNKNOWN;
++    }
++    saved = Tcl_GetObjResult(interp);
++    Tcl_IncrRefCount(saved);
++    /* Val.i : la somme Val, variante i. */
++    {
++	const char *dot = (const char *) memchr(text, '.', len);
++
++	if (dot != NULL && dot > text && dot + 1 < text + len) {
++	    TclType *sum = TclTypeParse(interp, text, dot - text);
++
++	    if (sum != NULL && sum->kind == TCLT_SUM) {
++		char *vname = (char *) Tcl_Alloc(len - (dot - text));
++
++		memcpy(vname, dot + 1, len - (dot - text) - 1);
++		vname[len - (dot - text) - 1] = '\0';
++		idx = TclTypeFieldIndex(sum, vname);
++		Tcl_Free(vname);
++		if (idx >= 0 && sum->fields[idx].type != NULL) {
++		    Tcl_SetObjResult(interp, saved);
++		    Tcl_DecrRefCount(saved);
++		    if (tpPtr != NULL) {
++			*tpPtr = sum;
++		    }
++		    if (variantPtr != NULL) {
++			*variantPtr = (int) idx;
++		    }
++		    return ANN_TYPE;
++		}
++		/* Val.zz, Val connu : une faute sur la variante, pas une
++		 * note. */
++		Tcl_SetObjResult(interp, saved);
++		Tcl_DecrRefCount(saved);
++		return ANN_BAD;
++	    }
++	}
++    }
+     tp = TclTypeParse(interp, text, len);
+-    if (tp == NULL) {
+-	int local = RawIsLocal(interp);
++    if (tp != NULL) {
++	res = ANN_TYPE;
++	if (tpPtr != NULL) {
++	    *tpPtr = tp;
++	}
++    } else if (LastErrorCodeIs(interp, "BADCHAR")) {
++	res = ANN_LOCAL;
++    } else if (LastErrorCodeIs(interp, "UNKNOWN")
++	    || LastErrorCodeIs(interp, "RESERVED")) {
++	res = ANN_UNKNOWN;
++    } else {
++	res = ANN_BAD;		/* l'appelant refait l'analyse pour le message */
++    }
++    Tcl_SetObjResult(interp, saved);
++    Tcl_DecrRefCount(saved);
++    return res;
++}
++
++/* Le dernier élément du code d'erreur est-il WHAT ? (BADCHAR, UNKNOWN) */
++int
++TclAnnotErrorCodeIs(Tcl_Interp *interp, const char *what)
++{
++    return LastErrorCodeIs(interp, what);
++}
+ 
+-	Tcl_ResetResult(interp);
+-	if (local) {				/* {-v} : locale, éphémère */
+-	    *resultPtr = TclNewRawAnnotation(typeText, vcontent);
+-	} else {				/* nom inconnu : une NOTE */
+-	    *resultPtr = AnnotAddNote(value, typeText);
++/* Valeur A' = valeur avec typeText empilé (la plus récente). */
++Tcl_Obj *
++TclAnnotPush(Tcl_Obj *value, Tcl_Obj *typeText)
++{
++    return AnnotAddNote(value, typeText);
++}
++
++int
++TclAnnotIsCleared(Tcl_Obj *objPtr)
++{
++    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
++    Tcl_Obj *t, *n;
++    Tcl_Size len;
++
++    if (ir == NULL) {
++	return 0;
++    }
++    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
++    if (t == NULL || IsTypeRef(t)) {
++	return 0;
++    }
++    Tcl_GetStringFromObj(t, &len);
++    return len == 0;
++}
++
++/*
++ * La pile complète d'une valeur, constructeur compris : un texte brut non
++ * vide (annotation littérale {int}5) en est le fond, puis les notes.
++ * withCleared : garder la pile sous une marque {} (lecture d'un
++ * constructeur) ; sinon une valeur marquée n'a pas de pile.
++ */
++static Tcl_Obj *
++PendingOf(Tcl_Obj *objPtr, int withCleared)
++{
++    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
++    Tcl_Obj *t, *n, *res, **elv;
++    Tcl_Size len, nn, i;
++
++    res = Tcl_NewListObj(0, NULL);
++    if (ir == NULL) {
++	return res;
++    }
++    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
++    if (t != NULL && !IsTypeRef(t)) {
++	Tcl_GetStringFromObj(t, &len);
++	if (len == 0 && !withCleared) {
++	    return res;
++	}
++	if (len > 0) {
++	    Tcl_ListObjAppendElement(NULL, res, Tcl_DuplicateObj(t));
+ 	}
++    }
++    if (n != NULL && Tcl_ListObjGetElements(NULL, n, &nn, &elv) == TCL_OK) {
++	for (i = 0; i < nn; i++) {
++	    Tcl_ListObjAppendElement(NULL, res, Tcl_DuplicateObj(elv[i]));
++	}
++    }
++    return res;
++}
++
++Tcl_Obj *
++TclAnnotPending(Tcl_Obj *objPtr)
++{
++    return PendingOf(objPtr, 0);
++}
++
++/* res (valeur typée fraîche, sans pile) + la pile donnée. */
++Tcl_Obj *
++TclAnnotWithPending(Tcl_Obj *res, Tcl_Obj *pending)
++{
++    return AnnotWithNotes(res, pending);
++}
++
++#define SETTLE_MAX 64
++
++int
++TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
++	int flags, Tcl_Obj **resultPtr)
++{
++    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(objPtr, &annotatedObjType);
++    Tcl_Obj *content, *t, *n, *pend, **elv, *remaining, *val = NULL, *res;
++    TclType *cur = NULL, *rt[SETTLE_MAX], *tp;
++    int curVar = -1, rv[SETTLE_MAX], nr = 0, changed = 0, stopped = 0;
++    int cls, v, variant = -1;
++    char keep[SETTLE_MAX * 4];
++    Tcl_Size np, i, j;
++
++    *resultPtr = objPtr;
++    if (ir == NULL) {
+ 	return TCL_OK;
+     }
+-    if (kind == 1) {				/* valeur typée : cast */
+-	if (TclTypeCast(interp, value, tp, resultPtr) != TCL_OK) {
++    content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
++    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
++    if (t != NULL && IsTypeRef(t)) {
++	Tcl_ObjInternalRep *tir = Tcl_FetchInternalRep(t, &typeRefObjType);
++
++	cur = (TclType *) tir->twoPtrValue.ptr1;
++	curVar = (int) (intptr_t) tir->twoPtrValue.ptr2 - 1;
++    } else if (t != NULL) {
++	changed = 1;			/* texte brut ou marque {} : à replier */
++    }
++    if (flags & TCLA_SETTLE_KEEP) {
++	if (cur != NULL) {
++	    changed = 1;		/* set {}y $x : le type résolu part */
++	}
++	cur = NULL;
++    }
++    pend = PendingOf(objPtr, 1);
++    Tcl_IncrRefCount(pend);
++    Tcl_ListObjGetElements(NULL, pend, &np, &elv);
++    if (np > (Tcl_Size) sizeof(keep)) {
++	np = (Tcl_Size) sizeof(keep);
++    }
++
++    /* Dépilement depuis le sommet. */
++    for (i = np - 1; i >= 0; i--) {
++	keep[i] = 1;
++	if (stopped) {
++	    continue;
++	}
++	cls = ClassifyAnnot(interp, elv[i], ctx, &tp, &v);
++	if (cls == ANN_LOCAL) {
++	    keep[i] = 0;		/* éphémère : jamais rangée */
++	    changed = 1;
++	    continue;
++	}
++	if (flags & TCLA_SETTLE_KEEP) {
++	    continue;			/* rien n'est résolu */
++	}
++	if (cls == ANN_TYPE && nr < SETTLE_MAX) {
++	    rt[nr] = tp;
++	    rv[nr] = v;
++	    nr++;
++	    keep[i] = 0;
++	    changed = 1;
++	    continue;
++	}
++	if (cls == ANN_BAD) {
++	    Tcl_Size bl;
++	    const char *bt = Tcl_GetStringFromObj(elv[i], &bl);
++
++	    (void) TclTypeParse(interp, bt, bl);	/* le message d'erreur */
++	    Tcl_DecrRefCount(pend);
+ 	    return TCL_ERROR;
+ 	}
+-	if (*resultPtr == value) {
+-	    /* Même type : INST_ANNOTATE dépile la valeur avant de pousser le
+-	     * résultat, qui ne doit donc pas être cet objet. */
+-	    *resultPtr = Tcl_DuplicateObj(value);
++	stopped = 1;			/* nom inconnu, ou variante de ctx */
++    }
++
++    if (!changed) {
++	Tcl_DecrRefCount(pend);
++	return TCL_OK;			/* rien à faire : la valeur telle quelle */
++    }
++
++    /* Cohérence : la plus récente doit entrer dans chacune des autres. */
++    for (j = 1; j < nr; j++) {
++	if (!TclTypeEnters(rt[j], rt[0])) {
++	    if (interp != NULL) {
++		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++			"contradictory annotations %s and %s",
++			rt[0]->name, rt[j]->name));
++		Tcl_SetErrorCode(interp, "TCL", "TYPE", "CONTRADICT",
++			(char *) NULL);
++	    }
++	    Tcl_DecrRefCount(pend);
++	    return TCL_ERROR;
+ 	}
+-	return TCL_OK;
+     }
+-    copy = Tcl_DuplicateObj(vcontent);
+-    if (TclTypeValidate(interp, tp, copy, -1, &variant) != TCL_OK) {
+-	TclDiscard(copy);
+-	return TCL_ERROR;
++
++    /* Le cast. */
++    if (nr > 0 && cur != NULL) {
++	Tcl_Obj *base = MakeAnnotated(Tcl_DuplicateObj(content),
++		TypeRefObj(interp, cur, curVar));
++
++	Tcl_IncrRefCount(base);
++	if (TclTypeCast(interp, base, rt[0], &val) != TCL_OK) {
++	    Tcl_DecrRefCount(base);
++	    Tcl_DecrRefCount(pend);
++	    return TCL_ERROR;
++	}
++	if (val == base) {
++	    val = MakeAnnotated(Tcl_DuplicateObj(content),
++		    TypeRefObj(interp, cur, curVar));
++	}
++	Tcl_IncrRefCount(val);
++	Tcl_DecrRefCount(base);
++    } else if (nr > 0) {
++	Tcl_Obj *copy = Tcl_DuplicateObj(content);
++
++	Tcl_IncrRefCount(copy);
++	if (TclTypeComplete(interp, rt[0], copy, rv[0], &variant) != TCL_OK) {
++	    Tcl_DecrRefCount(copy);
++	    Tcl_DecrRefCount(pend);
++	    return TCL_ERROR;
++	}
++	val = TclNewAnnotated(interp, rt[0], variant, copy);
++	Tcl_IncrRefCount(val);
++	Tcl_DecrRefCount(copy);
++    } else if (cur != NULL) {
++	val = MakeAnnotated(Tcl_DuplicateObj(content),
++		TypeRefObj(interp, cur, curVar));
++	Tcl_IncrRefCount(val);
++    }
++
++    /* La pile restante, dans l'ordre. */
++    remaining = Tcl_NewListObj(0, NULL);
++    Tcl_IncrRefCount(remaining);
++    for (i = 0; i < np; i++) {
++	if (keep[i]) {
++	    Tcl_ListObjAppendElement(NULL, remaining, elv[i]);
++	}
++    }
++    Tcl_ListObjLength(NULL, remaining, &np);
++    if (val != NULL) {
++	Tcl_ObjInternalRep *vir = Tcl_FetchInternalRep(val, &annotatedObjType);
++
++	res = (np == 0) ? val : MakeAnnotated(
++		(Tcl_Obj *) vir->twoPtrValue.ptr1,
++		StateObj((Tcl_Obj *) vir->twoPtrValue.ptr2, remaining));
++	if (res != val) {
++	    Tcl_IncrRefCount(res);
++	    Tcl_DecrRefCount(val);
++	}
++	/* res tient une référence ; on la rend « sans référence propre » en
++	 * la confiant au résultat (l'appelant l'incrémente). */
++	res->refCount--;
++    } else if (np > 0) {
++	res = MakeAnnotated(Tcl_DuplicateObj(content), StateObj(NULL,
++		remaining));
++    } else {
++	res = Tcl_DuplicateObj(content);	/* plus rien : valeur ordinaire */
+     }
+-    *resultPtr = TclNewAnnotated(interp, tp, variant, copy);
+-    TclDiscard(copy);
++    Tcl_DecrRefCount(remaining);
++    Tcl_DecrRefCount(pend);
++    *resultPtr = res;
+     return TCL_OK;
+ }
+ 
+@@ -1550,16 +1934,26 @@
+ 		Tcl_AppendToObj(res, ".", 1);
+ 		Tcl_AppendObjToObj(res, tp->fields[variant].name);
+ 	    }
+-	} else if (kind == 2 && t != NULL) {
+-	    Tcl_AppendObjToObj(res, raw);
+ 	}
+-	notes = n;
+-	if (withNotes && notes != NULL) {
+-	    j = NotesJoined(notes);
+-	    Tcl_AppendToObj(res, "@", 1);
+-	    Tcl_AppendObjToObj(res, j);
+-	    TclDiscard(j);
++	/* Une annotation en attente (même un type connu, pas encore résolu
++	 * par un constructeur) appartient à la pile, pas au type. */
++	(void) t;
++	(void) n;
++	(void) raw;
++	notes = PendingOf(norm, 0);
++	Tcl_IncrRefCount(notes);
++	if (withNotes) {
++	    Tcl_Size nn = 0;
++
++	    Tcl_ListObjLength(NULL, notes, &nn);
++	    if (nn > 0) {
++		j = NotesJoined(notes);
++		Tcl_AppendToObj(res, "@", 1);
++		Tcl_AppendObjToObj(res, j);
++		TclDiscard(j);
++	    }
+ 	}
++	Tcl_DecrRefCount(notes);
+     }
+     Tcl_DecrRefCount(norm);
+     return res;
+@@ -1586,9 +1980,10 @@
+ 	return TCL_ERROR;
+     }
+     sub = Tcl_GetString(objv[1]);
+-    norm = TclAnnotNormalize(interp, objv[2]);
++    norm = objv[2];
+     Tcl_IncrRefCount(norm);
+-    notes = TclAnnotNotes(norm);
++    notes = PendingOf(norm, 0);		/* la pile, vue d'un lecteur */
++    Tcl_IncrRefCount(notes);
+     if (strcmp(sub, "get") == 0 && objc == 3) {
+ 	Tcl_Obj *j = NotesJoined(notes);
+ 
+@@ -1611,14 +2006,20 @@
+ 	Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(norm, &annotatedObjType);
+ 	Tcl_Obj *t, *nl, *newN, *content, *res;
+ 
+-	if (ir == NULL || notes == NULL) {
++	Tcl_Size pn = 0;
++
++	Tcl_ListObjLength(NULL, notes, &pn);
++	if (ir == NULL || pn == 0) {
+ 	    Tcl_SetObjResult(interp, objv[2]);	/* rien à retirer */
+ 	} else {
+ 	    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &nl);
++	    if (t != NULL && !IsTypeRef(t)) {
++		t = NULL;			/* texte brut : il est dans la pile */
++	    }
+ 	    content = (Tcl_Obj *) ir->twoPtrValue.ptr1;
+ 	    newN = Tcl_NewListObj(0, NULL);
+ 	    if (objc == 4) {
+-		Tcl_ListObjGetElements(NULL, nl, &n, &elv);
++		Tcl_ListObjGetElements(NULL, notes, &n, &elv);
+ 		for (i = 0; i < n; i++) {
+ 		    if (strcmp(Tcl_GetString(elv[i]),
+ 			    Tcl_GetString(objv[3])) != 0) {
+@@ -1648,6 +2049,7 @@
+ 	Tcl_WrongNumArgs(interp, 1, objv, "get|has|delete value ?name?");
+ 	rc = TCL_ERROR;
+     }
++    Tcl_DecrRefCount(notes);
+     Tcl_DecrRefCount(norm);
+     return rc;
+ }
+diff -ruN a/generic/tclProc.c b/generic/tclProc.c
+--- a/generic/tclProc.c	2026-10-18 16:49:49.501570114 +0200
++++ b/generic/tclProc.c	2026-10-18 16:49:49.505587089 +0200
+@@ -1424,8 +1424,9 @@
+ 	varPtr->flags = 0;
+ 	varPtr->value.objPtr = objPtr;
+ 	Tcl_IncrRefCount(objPtr);	/* Local var is a reference. */
+-	if (TclIsAnnotated(objPtr)) {
+-	    TclTypedVarAfterStore(varPtr);	/* l'argument typé reste typé */
++	if (TclIsAnnotated(objPtr)
++		&& TclTypedVarBindArg(interp, varPtr) != TCL_OK) {
++	    goto argError;		/* la liaison est un constructeur */
+ 	}
+     }
+     for (; i < numArgs-1; i++, varPtr++, defPtr ? defPtr++ : defPtr) {
+@@ -1460,8 +1461,9 @@
+ 
+ 	varPtr->value.objPtr = objPtr;
+ 	Tcl_IncrRefCount(objPtr);	/* Local var is a reference. */
+-	if (TclIsAnnotated(objPtr)) {
+-	    TclTypedVarAfterStore(varPtr);
++	if (TclIsAnnotated(objPtr)
++		&& TclTypedVarBindArg(interp, varPtr) != TCL_OK) {
++	    goto argError;
+ 	}
+     } else if ((argCt < numArgs) && defPtr && defPtr->value.objPtr) {
+ 	Tcl_Obj *objPtr = defPtr->value.objPtr;
+@@ -1494,6 +1496,17 @@
+      * Initialise all compiled locals to avoid problems at DeleteLocalVars.
+      */
+ 
++    /*
++     * Un argument que le résolveur refuse ({mm}abc) : la variable courante
++     * est initialisée, les suivantes doivent l'être pour DeleteLocalVars.
++     */
++
++  argError:
++    varPtr++;
++    memset(varPtr, 0,
++	    ((framePtr->compiledLocals + localCt)-varPtr) * sizeof(Var));
++    return TCL_ERROR;
++
+   incorrectArgs:
+     if ((skip != 1) &&
+ 	    TclInitRewriteEnsemble(interp, skip-1, 0, framePtr->objv)) {
+diff -ruN a/generic/tclTypeGeneric.c b/generic/tclTypeGeneric.c
+--- a/generic/tclTypeGeneric.c	2026-10-18 17:20:26.949120969 +0200
++++ b/generic/tclTypeGeneric.c	2026-10-18 17:20:26.946578288 +0200
+@@ -922,7 +922,14 @@
+ 	}
+ 	g->nparams = i + 1;
+ 	p = Tcl_GetString(g->params[i].name);
+-	if (!WordOccurs(body, bodyLen, p, (Tcl_Size) strlen(p))) {
++	/*
++	 * Un paramètre absent du corps est FANTÔME : il ne change pas la
++	 * représentation mais distingue les instances, qui sont des
++	 * nominaux différents (grandeur(L,0.001) et grandeur(L,1.0) sont
++	 * deux types). Il n'a de sens que pour type def : l'instance d'un
++	 * alias est le corps lui-même, le paramètre y serait perdu.
++	 */
++	if (alias && !WordOccurs(body, bodyLen, p, (Tcl_Size) strlen(p))) {
+ 	    ERR(interp, "PARAM", "parameter \"%s\" is never used in the "
+ 		    "definition of %s", p, baseName);
+ 	    goto fail;
+diff -ruN a/generic/tclTypedVar.c b/generic/tclTypedVar.c
+--- a/generic/tclTypedVar.c	2026-10-18 16:49:49.481933615 +0200
++++ b/generic/tclTypedVar.c	2026-10-18 17:20:26.953331162 +0200
+@@ -32,15 +32,44 @@
+ }
+ 
+ /*
++ * set {}y $x range la valeur sans rien résoudre : pendant cette écriture,
++ * le chemin d'écriture ne doit pas appeler le résolveur. Compteur propre
++ * au thread (un interpréteur ne quitte pas son thread).
++ */
++typedef struct {
++    int suspended;
++} SettleState;
++static Tcl_ThreadDataKey settleKey;
++
++static int
++SettleSuspended(void)
++{
++    SettleState *st = (SettleState *) Tcl_GetThreadData(&settleKey,
++	    sizeof(SettleState));
++
++    return st->suspended > 0;
++}
++
++static void
++SettleSuspend(int delta)
++{
++    SettleState *st = (SettleState *) Tcl_GetThreadData(&settleKey,
++	    sizeof(SettleState));
++
++    st->suspended += delta;
++}
++
++/*
+  * Fabrique, à partir de "arg", une valeur annotée de type tp (objet neuf,
+  * refcount 0) ou NULL. Sert aux écritures sous contrat.
+  */
+ static Tcl_Obj *
+ MakeTyped(Tcl_Interp *interp, TclType *tp, Tcl_Obj *arg)
+ {
+-    int status, variant = -1, outVariant = -1;
++    int status, variant = -1, outVariant = -1, dropTop = 0;
+     TclType *at;
+-    Tcl_Obj *content, *copy, *res;
++    Tcl_Obj *content, *copy, *res, *pend, *rest;
++    Tcl_Size np = 0;
+ 
+     if (TclAnnotResolve(interp, arg, tp, &status, &at, &variant, &content)
+ 	    != TCL_OK) {
+@@ -50,18 +79,20 @@
+ 	if (TclTypeSame(at, tp)) {
+ 	    return Tcl_DuplicateObj(arg);
+ 	}
+-	if (!TclTypeAssignable(tp, at)) {
++	/* Élargissement (int(u,8) -> int), ou nominal qui s'efface devant le
++	 * générique (px -> int, dist -> mm) : même contenu, type du contrat. */
++	if (!TclTypeEnters(tp, at)) {
+ 	    Mismatch(interp, tp, at);
+ 	    return NULL;
+ 	}
+-	/* Élargissement (int(u,8) -> int) : même contenu, type de la cible. */
+     }
+     if (status == TCLA_RAW) {
+-	if (!TclTypeAssignable(tp, at)) {
++	if (!TclTypeEnters(tp, at)) {
+ 	    Mismatch(interp, tp, at);
+ 	    return NULL;
+ 	}
+ 	outVariant = variant;		/* balise explicite, ou -1 */
++	dropTop = TclAnnotIsNoteOnly(arg);	/* {d}$v : la note est lue */
+     }
+     copy = Tcl_DuplicateObj(content);
+     /* Valide (arité, clés) et ajoute les valeurs par défaut des clés
+@@ -72,6 +103,22 @@
+     }
+     res = TclNewAnnotated(interp, tp, variant, copy);
+     TclDiscard(copy);
++    /* La pile d'annotations non résolues suit la valeur (int@px). */
++    pend = TclAnnotPending(arg);
++    Tcl_IncrRefCount(pend);
++    Tcl_ListObjLength(NULL, pend, &np);
++    if (dropTop && np > 0) {
++	Tcl_ListObjReplace(NULL, pend, np - 1, 1, 0, NULL);
++	np--;
++    }
++    if (np > 0) {
++	rest = TclAnnotWithPending(res, pend);
++	if (rest != res) {
++	    TclDiscard(res);
++	    res = rest;
++	}
++    }
++    Tcl_DecrRefCount(pend);
+     return res;
+ }
+ 
+@@ -103,45 +150,36 @@
+ 	}
+     }
+ 
+-    if (contract == NULL) {
+-	/* Variable sans type : adoption d'une valeur typée. */
+-	if (!TclIsAnnotated(value)) {
+-	    return TCL_OK;
+-	}
+-	{
+-	    /* Un nom qui ne se résout pas est une NOTE : la variable la garde. */
+-	    Tcl_Obj *norm = TclAnnotNormalize(interp, value);
+-
+-	    if (TclAnnotIsNoteOnly(norm)) {
+-		if (norm != value) {
+-		    Tcl_IncrRefCount(norm);
+-		    *valuePtrPtr = norm;
+-		    *tmpPtrPtr = norm;
+-		}
+-		return TCL_OK;
+-	    }
+-	    TclDiscard(norm == value ? NULL : norm);
+-	}
+-	if (TclAnnotResolve(interp, value, NULL, &status, &at, &avar, &content)
+-		!= TCL_OK) {
++    /*
++     * Le constructeur résout la pile de la valeur (TclAnnotSettle) : les
++     * annotations qui se résolvent sont dépilées depuis la plus récente,
++     * la plus récente donne le cast. set {}y $x l'a déjà fait sans rien
++     * résoudre (SettleSuspended).
++     */
++    if (TclIsAnnotated(value) && !(*flagsPtr & TCL_APPEND_VALUE)
++	    && !SettleSuspended()) {
++	Tcl_Obj *settled;
++
++	if (TclAnnotSettle(interp, value, contract, 0, &settled) != TCL_OK) {
+ 	    return TCL_ERROR;
+ 	}
+-	if (status == TCLA_TYPED) {
+-	    return TCL_OK;			/* stockée telle quelle */
++	if (settled != value) {
++	    Tcl_IncrRefCount(settled);
++	    value = settled;
++	    *valuePtrPtr = settled;
++	    *tmpPtrPtr = settled;
+ 	}
+-	if (status == TCLA_EMPTY || status == TCLA_PLAIN) {
+-	    /* {}$x : on retire le type. PLAIN : annotation locale ({-v}), qui
+-	     * s'adressait à la commande appelée : on range le contenu seul. */
+-	    res = Tcl_DuplicateObj(content);
+-	} else {
+-	    res = MakeTyped(interp, at, value);
+-	    if (res == NULL) {
+-		return TCL_ERROR;
+-	    }
+-	}
+-	Tcl_IncrRefCount(res);
+-	*valuePtrPtr = res;
+-	*tmpPtrPtr = res;
++    }
++
++    if (contract == NULL) {
++	/*
++	 * Variable sans type : elle adopte le type de la valeur (s'il y en
++	 * a un), qui devient son contrat ; la pile restante suit la valeur.
++	 */
++	(void) status;
++	(void) at;
++	(void) avar;
++	(void) content;
+ 	return TCL_OK;
+     }
+ 
+@@ -187,15 +225,45 @@
+     } else {
+ 	res = MakeTyped(interp, contract, value);
+ 	if (res == NULL) {
++	    if (*tmpPtrPtr != NULL) {
++		Tcl_DecrRefCount(*tmpPtrPtr);
++		*tmpPtrPtr = NULL;
++	    }
+ 	    return TCL_ERROR;
+ 	}
+     }
+     Tcl_IncrRefCount(res);
++    if (*tmpPtrPtr != NULL) {
++	Tcl_DecrRefCount(*tmpPtrPtr);	/* la valeur résolue, remplacée */
++    }
+     *valuePtrPtr = res;
+     *tmpPtrPtr = res;
+     return TCL_OK;
+ }
+ 
++/*
++ * Liaison d'un argument de procédure (tclProc.c) : c'est un constructeur.
++ * La valeur reçue passe par le résolveur, puis le bit suit la valeur.
++ */
++int
++TclTypedVarBindArg(Tcl_Interp *interp, Var *varPtr)
++{
++    Tcl_Obj *v = varPtr->value.objPtr, *settled;
++
++    if (v != NULL && TclIsAnnotated(v)) {
++	if (TclAnnotSettle(interp, v, NULL, 0, &settled) != TCL_OK) {
++	    return TCL_ERROR;
++	}
++	if (settled != v) {
++	    Tcl_IncrRefCount(settled);
++	    varPtr->value.objPtr = settled;
++	    Tcl_DecrRefCount(v);
++	}
++    }
++    TclTypedVarAfterStore(varPtr);
++    return TCL_OK;
++}
++
+ /* Après le stockage : le bit suit la valeur effectivement stockée. */
+ void
+ TclTypedVarAfterStore(Var *varPtr)
+@@ -271,7 +339,7 @@
+ 	return NULL;
+     }
+     if ((status == TCLA_TYPED || status == TCLA_RAW)
+-	    && !TclTypeAssignable(tp, at)
++	    && !TclTypeEnters(tp, at)
+ 	    && !TclTypeIsPlainString(tp) && !TclTypeIsAny(tp)) {
+ 	Mismatch(interp, tp, at);
+ 	return NULL;
+@@ -961,9 +1029,9 @@
+ TclSetAnnotatedCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+ {
+     Tcl_Obj *nameObj, *baseObj = NULL, *c = NULL, *valueA = NULL;
+-    Tcl_Obj *res;
++    Tcl_Obj *res, **sa = NULL, *pend = NULL;
+     TclType *tp;
+-    Tcl_Size nargs = objc - 2;
++    Tcl_Size nargs = objc - 2, i, np = 0;
+     int status, avar, variant = -1, forced = -1, hadBit, rc = TCL_ERROR;
+     const char *name;
+     Var *varPtr, *arrayPtr = NULL;
+@@ -972,6 +1040,34 @@
+ 	    != TCL_OK) {
+ 	return TCL_ERROR;
+     }
++    if (status != TCLA_EMPTY && tp == NULL) {
++	/*
++	 * Le nom d'une variable attend un TYPE : un nom inconnu n'y est pas
++	 * une note, et une annotation locale ({-v}) n'y a pas de sens.
++	 */
++	Tcl_Obj *raw = NULL;
++	Tcl_Size rl;
++	const char *rt;
++
++	TclAnnotInfo(objv[1], NULL, NULL, NULL, &raw);
++	rt = (raw != NULL) ? Tcl_GetStringFromObj(raw, &rl) : "";
++	if (raw == NULL) {
++	    rl = 0;
++	}
++	if (TclTypeParse(interp, rt, rl) == NULL
++		&& TclAnnotErrorCodeIs(interp, "BADCHAR")) {
++	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++		    "local annotation {%s} cannot declare a variable: a "
++		    "variable name takes a type", rt));
++	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "LOCALANNOT",
++		    (char *) NULL);
++	} else if (Tcl_GetCharLength(Tcl_GetObjResult(interp)) == 0) {
++	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++		    "unknown type \"%s\"", rt));
++	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "UNKNOWN", (char *) NULL);
++	}
++	return TCL_ERROR;
++    }
+     name = Tcl_GetString(nameObj);
+ 
+     /* Somme : set {U}x(d) 5 choisit la variante d comme un champ. */
+@@ -1005,21 +1101,56 @@
+ 
+     /* Valeur à stocker. */
+     if (status == TCLA_EMPTY) {			/* set {}j 10 : sans type */
+-	int st2, av2;
+-	TclType *t2;
+-	Tcl_Obj *ct2;
+-
+ 	if (nargs != 1) {
+ 	    WrongArgs(interp, "should be \"set {}varName value\"");
+ 	    goto done;
+ 	}
+-	if (TclAnnotResolve(interp, objv[2], NULL, &st2, &t2, &av2, &ct2)
++	/* Le contrat est levé ; la valeur perd son type résolu et garde sa
++	 * pile, sans que rien n'y soit résolu (le constructeur suivant le
++	 * fera). */
++	if (TclAnnotSettle(interp, objv[2], NULL, TCLA_SETTLE_KEEP, &valueA)
+ 		!= TCL_OK) {
++	    valueA = NULL;
+ 	    goto done;
+ 	}
+-	valueA = Tcl_DuplicateObj(ct2);		/* valeur ordinaire */
++	if (valueA == objv[2] && TclAnnotInfo(valueA, NULL, NULL, NULL,
++		NULL) == 1) {
++	    valueA = Tcl_DuplicateObj(TCL_ANNOT_CONTENT(objv[2]));
++	}
+     } else {
+-	if (BuildValue(interp, tp, forced, nargs, objv + 2, &c, &variant)
++	/* Chaque valeur passe par le résolveur, dans le contexte du type
++	 * déclaré quand il n'y en a qu'une. */
++	sa = (Tcl_Obj **) Tcl_Alloc((nargs > 0 ? nargs : 1)
++		* sizeof(Tcl_Obj *));
++	for (i = 0; i < nargs; i++) {
++	    Tcl_Obj *one;
++
++	    if (TclAnnotSettle(interp, objv[2 + i], nargs == 1 ? tp : NULL,
++		    0, &one) != TCL_OK) {
++		nargs = i;		/* libérer seulement les précédents */
++		goto done;
++	    }
++	    Tcl_IncrRefCount(one);
++	    sa[i] = one;
++	}
++	if (nargs == 1) {
++	    pend = TclAnnotPending(sa[0]);
++	    Tcl_IncrRefCount(pend);
++	    Tcl_ListObjLength(NULL, pend, &np);
++	    if (np > 0 && tp->kind == TCLT_SUM
++		    && TclAnnotInfo(sa[0], NULL, NULL, NULL, NULL) != 1) {
++		Tcl_Obj *top = NULL;
++
++		Tcl_ListObjIndex(NULL, pend, np - 1, &top);
++		if (top != NULL && TclTypeFieldIndex(tp,
++			Tcl_GetString(top)) >= 0) {
++		    /* {circle}$x : la variante choisie est lue, pas gardée. */
++		    Tcl_ListObjReplace(NULL, pend, np - 1, 1, 0, NULL);
++		    np--;
++		}
++	    }
++	}
++	if (BuildValue(interp, tp, forced, nargs, sa, &c, &variant)
+ 		!= TCL_OK) {
+ 	    goto done;
+ 	}
+@@ -1036,6 +1167,14 @@
+ 	}
+ 	valueA = TclNewAnnotated(interp, tp, variant, c);
+ 	TclDiscard(c);
++	if (np > 0) {
++	    Tcl_Obj *withP = TclAnnotWithPending(valueA, pend);
++
++	    if (withP != valueA) {
++		TclDiscard(valueA);
++		valueA = withP;
++	    }
++	}
+     }
+     Tcl_IncrRefCount(valueA);
+ 
+@@ -1066,7 +1205,9 @@
+      */
+     hadBit = varPtr->flags & VAR_TYPED;
+     varPtr->flags &= ~VAR_TYPED;
++    SettleSuspend(1);			/* valueA est déjà résolue */
+     res = Tcl_ObjSetVar2(interp, baseObj, NULL, valueA, TCL_LEAVE_ERR_MSG);
++    SettleSuspend(-1);
+     if (res == NULL) {
+ 	if (hadBit) {
+ 	    varPtr->flags |= VAR_TYPED;
+@@ -1080,6 +1221,15 @@
+     if (valueA != NULL) {
+ 	Tcl_DecrRefCount(valueA);
+     }
++    if (sa != NULL) {
++	for (i = 0; i < nargs; i++) {
++	    Tcl_DecrRefCount(sa[i]);
++	}
++	Tcl_Free(sa);
++    }
++    if (pend != NULL) {
++	Tcl_DecrRefCount(pend);
++    }
+     Tcl_DecrRefCount(baseObj);
+     return rc;
+ }
+diff -ruN a/generic/tclTypes.c b/generic/tclTypes.c
+--- a/generic/tclTypes.c	2026-10-18 16:49:49.485588884 +0200
++++ b/generic/tclTypes.c	2026-10-18 17:20:26.955315533 +0200
+@@ -367,6 +367,52 @@
+     }
+ }
+ 
++/*
++ * Type GÉNÉRIQUE d'un nominal scalaire : on suit la chaîne des bases
++ * (dist -> mm -> double ; port -> int(u,16)). Un type structurel, un
++ * raffinement, ou un nominal composé (produit, liste...), est son propre
++ * générique.
++ */
++const TclType *
++TclTypeGenericOf(const TclType *tp)
++{
++    int depth;
++
++    /* Un raffinement (int(u,8), bitarray(8)) est une contrainte de plage,
++     * pas un nominal d'auteur : la chaîne s'y arrête. */
++    for (depth = 0; tp != NULL && tp->nominal && !tp->refine
++	    && tp->under != NULL && depth < 64; depth++) {
++	tp = tp->under;
++    }
++    return tp;
++}
++
++/*
++ * Un type GOT entre-t-il dans le contrat EXPECTED ? Oui s'il y est
++ * assignable (même type, élargissement d'un raffinement), ou si l'un des
++ * types de sa chaîne de bases l'est : un nominal s'efface devant sa base
++ * (dist -> mm -> double, px -> int, port -> int(u,16) -> int). Deux
++ * nominaux sans lien de chaîne ne sont jamais équivalents, même s'ils ont
++ * le même générique (mm et kg) : il faut une conversion déclarée.
++ */
++int
++TclTypeEnters(const TclType *expected, const TclType *got)
++{
++    const TclType *b;
++    int depth;
++
++    for (b = got, depth = 0; b != NULL && depth < 64; b = b->under,
++	    depth++) {
++	if (TclTypeAssignable(expected, b)) {
++	    return 1;
++	}
++	if (!b->nominal || b->refine) {
++	    break;		/* fin de la chaîne : un type structurel */
++	}
++    }
++    return 0;
++}
++
+ /* list(N).elem : exactement N éléments. arity < 0 : liste ordinaire,
+  * extensible. */
+ TclType *
+@@ -2107,10 +2153,29 @@
+ 	    goto validate;
+ 	}
+     }
+-    /* Nominal <-> sous-jacent : même représentation. */
+-    if (from != NULL && (target->under == from || from->under == target)) {
+-	res = Tcl_DuplicateObj(content);
+-	goto validate;
++    /* Nominal <-> une de ses bases (toute la chaîne) : même représentation. */
++    if (from != NULL) {
++	const TclType *b;
++	int depth;
++
++	for (b = from, depth = 0; b != NULL && depth < 64; b = b->under,
++		depth++) {
++	    if (b == target) {
++		break;
++	    }
++	}
++	if (b == NULL) {
++	    for (b = target, depth = 0; b != NULL && depth < 64;
++		    b = b->under, depth++) {
++		if (b == from) {
++		    break;
++		}
++	    }
++	}
++	if (b != NULL) {
++	    res = Tcl_DuplicateObj(content);
++	    goto validate;
++	}
+     }
+     /* Variante d'une somme dont le type est exactement celui de la source. */
+     if (target->kind == TCLT_SUM && from != NULL) {
+@@ -2122,6 +2187,36 @@
+ 	    }
+ 	}
+     }
++    /*
++     * Pas de règle spécifique : on se ramène aux types GÉNÉRIQUES. D'abord
++     * une conversion déclarée entre eux, puis les conversions intégrées
++     * entre scalaires.
++     */
++    if (from != NULL) {
++	const TclType *gf = TclTypeGenericOf(from);
++	const TclType *gt = TclTypeGenericOf(target);
++
++	if (gf != from || gt != target) {
++	    snprintf(key, sizeof(key), "%s\1%s", gf->name, gt->name);
++	    hPtr = Tcl_FindHashEntry(&d->converts, key);
++	    if (hPtr != NULL) {
++		res = ApplyConvert(interp,
++			(Tcl_Obj *) Tcl_GetHashValue(hPtr), content);
++		goto validate;
++	    }
++	}
++    }
++    /*
++     * Deux nominaux d'auteur sans lien (mm et kg, mm et px) : seule une
++     * conversion déclarée les relie. Les conversions intégrées ne valent
++     * que si l'un des deux côtés est structurel (mm -> int, double -> mm).
++     */
++    if (from != NULL && from->nominal && !from->refine && target->nominal
++	    && !target->refine) {
++	ERR(interp, "CAST", "unknown way to cast the value from %s to %s",
++		from->name, target->name);
++	return TCL_ERROR;
++    }
+     /* Conversions intégrées entre scalaires. */
+     {
+ 	TclTypeKind fk = (from != NULL) ? from->kind : TCLT_STRING;
+@@ -2149,8 +2244,8 @@
+ 	    goto validate;
+ 	}
+     }
+-    ERR(interp, "CAST", "can't cast %s to %s", from ? from->name : "string",
+-	    target->name);
++    ERR(interp, "CAST", "unknown way to cast the value from %s to %s",
++	    from ? from->name : "string", target->name);
+     return TCL_ERROR;
+ 
+   validate:
+@@ -3286,6 +3381,36 @@
+     if (strcmp(sub, "get") == 0) {
+ 	return TypeGetCmd(interp, objc, objv);
+     }
++    if (strcmp(sub, "cast") == 0) {
++	/*
++	 * type cast T valeur : le résolveur d'un constructeur, sans
++	 * variable. T est empilé sur la valeur, puis la pile est résolue
++	 * comme dans "set y {T}$valeur".
++	 */
++	Tcl_Obj *pushed, *res = NULL;
++	int rc;
++
++	if (objc != 4) {
++	    Tcl_WrongNumArgs(interp, 2, objv, "type value");
++	    return TCL_ERROR;
++	}
++	{
++	    Tcl_Size tl;
++	    const char *tt = Tcl_GetStringFromObj(objv[2], &tl);
++
++	    if (TclTypeParse(interp, tt, tl) == NULL) {
++		return TCL_ERROR;
++	    }
++	}
++	pushed = TclAnnotPush(objv[3], objv[2]);
++	Tcl_IncrRefCount(pushed);
++	rc = TclAnnotSettle(interp, pushed, NULL, 0, &res);
++	if (rc == TCL_OK) {
++	    Tcl_SetObjResult(interp, res);
++	}
++	Tcl_DecrRefCount(pushed);
++	return rc;
++    }
+     if (strcmp(sub, "deref") == 0) {
+ 	return TypeDerefCmd(interp, objc, objv);
+     }
+@@ -3293,7 +3418,7 @@
+ 	return TypeBinaryCmd(interp, objc, objv);
+     }
+     ERR(interp, "SUBCMD", "bad subcommand \"%s\": must be def, alias, "
+-	    "convert, deref, get or binary", sub);
++	    "cast, convert, deref, get or binary", sub);
+     return TCL_ERROR;
+ }
+ 
+@@ -3450,7 +3575,7 @@
+ 	Tcl_DecrRefCount(typed);
+ 	return TCL_ERROR;
+     }
+-    Tcl_SetObjResult(interp, typed);
++    Tcl_SetObjResult(interp, res);	/* la valeur rangée, résolue */
+     Tcl_DecrRefCount(typed);
+     return TCL_OK;
+ }
+diff -ruN a/generic/tclTypes.h b/generic/tclTypes.h
+--- a/generic/tclTypes.h	2026-10-18 16:49:49.494010743 +0200
++++ b/generic/tclTypes.h	2026-10-18 17:20:26.957205170 +0200
+@@ -212,6 +212,30 @@
+ int	TclAnnotSuffixIsLiteral(struct Tcl_Token *tokenPtr, Tcl_Size count);
+ int	TclAnnotateValue(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
+ 	    Tcl_Obj **resultPtr);
++/*
++ * Le résolveur des constructeurs (patch cast-constructeur). Hors d'un
++ * constructeur, {A}$x ne fait qu'empiler A (TclAnnotPush) ; un constructeur
++ * appelle TclAnnotSettle sur la valeur qu'il range : les annotations sont
++ * dépilées depuis la plus récente tant qu'elles se résolvent (type connu),
++ * la première qui ne se résout pas arrête tout, celles dépilées doivent
++ * être cohérentes, et la plus récente donne le cast. ctx : le contrat de la
++ * cible (une somme : ses noms de variantes restent à la cible). Le
++ * résultat (*resultPtr, sans référence propre, éventuellement objPtr
++ * lui-même) a un type résolu ou aucun, et la pile restante.
++ * TCLA_SETTLE_KEEP : ne rien résoudre (set {}y $x), seulement retirer le
++ * type résolu et les annotations locales.
++ */
++#define TCLA_SETTLE_KEEP	1
++Tcl_Obj	*TclAnnotPush(Tcl_Obj *value, Tcl_Obj *typeText);
++int	TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
++	    int flags, Tcl_Obj **resultPtr);
++/* La pile d'annotations non résolues (liste neuve, de la plus ancienne à la
++ * plus récente), vide pour une valeur dont le type a été effacé par {}. */
++Tcl_Obj	*TclAnnotPending(Tcl_Obj *objPtr);
++Tcl_Obj	*TclAnnotWithPending(Tcl_Obj *res, Tcl_Obj *pending);
++/* Vrai si la valeur porte la marque {} (type vide) posée hors constructeur. */
++int	TclAnnotIsCleared(Tcl_Obj *objPtr);
++int	TclAnnotErrorCodeIs(Tcl_Interp *interp, const char *what);
+ 
+ /* tclCompAnnot.c */
+ struct Tcl_Parse;
+@@ -257,6 +281,11 @@
+  * ou un raffinement plus large. L'inverse (rétrécissement) reste refusé. */
+ int	TclTypeAssignable(const TclType *expected, const TclType *got);
+ int	TclTypeSame(const TclType *a, const TclType *b);
++/* Générique d'un nominal scalaire (chaîne des bases), et règle du contrat :
++ * got entre dans expected s'il y est assignable, ou si un type de sa chaîne
++ * de bases l'est ; deux nominaux sans lien ne sont jamais équivalents. */
++const TclType *TclTypeGenericOf(const TclType *tp);
++int	TclTypeEnters(const TclType *expected, const TclType *got);
+ TclType *TclTypeListOf(Tcl_Interp *interp, TclType *elem);
+ TclType *TclTypeCommon(Tcl_Interp *interp, TclType *a, TclType *b);
+ int	TclTypeCast(Tcl_Interp *interp, Tcl_Obj *src, TclType *target,
+@@ -294,6 +323,7 @@
+ int	TclTypedVarPrepareWrite(Tcl_Interp *interp, Var *varPtr,
+ 	    Tcl_Obj **valuePtrPtr, int *flagsPtr, Tcl_Obj **tmpPtrPtr);
+ void	TclTypedVarAfterStore(Var *varPtr);
++int	TclTypedVarBindArg(Tcl_Interp *interp, Var *varPtr);
+ void	TclTypedVarForget(Var *varPtr);
+ void	TclTypedVarForgetByName(Tcl_Interp *interp, Tcl_Obj *nameObj);
+ Tcl_Obj *TclTypedConform(Tcl_Interp *interp, TclType *tp, Tcl_Obj *arg);

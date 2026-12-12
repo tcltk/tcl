@@ -973,6 +973,61 @@ test exec-23.36 {qualified heads: the substituted form} {exec stdio} {
     set e utf-16le
     binary encode hex [exec [interpreter] $path(cat) "{<<}enc=$e"a {{>@}binary}result]
 } 6100
+# TIP 1 § 4.4: the Windows command line. {"}word (enclosed in quotes, as
+# is), {%}NAME (%NAME%, expanded by cmd.exe, batch files only), {-raw}text
+# (inserted as is); a word without a head is data, escaped for the program.
+test exec-23.37 {{"}: a word with a quote} -constraints {exec} -body {
+    exec [interpreter] $path(echo) {"}a"b
+} -returnCodes error -result {{"}: the word contains a quote (use {-raw})}
+test exec-23.38 {{"}: a word ending with a backslash} -constraints {exec} -body {
+    exec [interpreter] $path(echo) {"}a\\
+} -returnCodes error -result {{"}: the word ends with a backslash (use {-raw})}
+test exec-23.39 {{"}: the program receives the word} {exec stdio} {
+    exec [interpreter] $path(echo) {"}"a b" {"}Test
+} {a b Test}
+test exec-23.40 {{%}: no command line on Unix} -constraints {exec unix} -body {
+    exec [interpreter] $path(echo) {%}PATH
+} -returnCodes error -result {{%}: only for a batch file (.bat, .cmd)}
+test exec-23.41 {{-raw}: no command line on Unix} -constraints {exec unix} -body {
+    exec [interpreter] $path(echo) {-raw}x
+} -returnCodes error -result {{-raw}: only on Windows (a command line)}
+test exec-23.42 {strict: a batch file receives its arguments intact} -constraints {exec win} -setup {
+    set args [makeFile {puts -nonewline [list {*}$argv]} gorpargs.tcl]
+    set bat [makeFile "@\"[file nativename [interpreter]]\" \"[file nativename $args]\" \"%~1\" \"%~2\" \"%~3\" \"%~4\" \"%~5\" \"%~6\" \"%~7\" \"%~8\" \"%~9\"" gorp.bat]
+} -body {
+    # without quotes the round trip is exact; a quote has no rule in cmd.exe
+    # (nor in a batch file) and C run-times differ: see exec-23.46
+    set durs [list %PATH% 50% {&echo taken} {dir\\} {a b} a!b {^x} {a|b} {<x>}]
+    set r [exec {|}$bat {*}$durs]	;# {|} : the strict syntax
+    expr {[lrange $r 0 [llength $durs]-1] eq $durs}
+} -cleanup {
+    removeFile gorp.bat
+    removeFile gorpargs.tcl
+} -result 1
+test exec-23.46 {strict: a quote given to a batch file injects nothing} -constraints {exec win} -setup {
+    set args [makeFile {puts -nonewline [list {*}$argv]} gorpargs.tcl]
+    set bat [makeFile "@\"[file nativename [interpreter]]\" \"[file nativename $args]\" \"%~1\" \"%~2\"" gorp.bat]
+} -body {
+    llength [split [string trim [exec {|}$bat {"&echo taken} a"b]] \n]
+} -cleanup {
+    removeFile gorp.bat
+    removeFile gorpargs.tcl
+} -result 1
+test exec-23.43 {strict: {%}NAME expanded by cmd.exe} -constraints {exec win} -setup {
+    set args [makeFile {puts -nonewline [list {*}$argv]} gorpargs.tcl]
+    set bat [makeFile "@\"[file nativename [interpreter]]\" \"[file nativename $args]\" \"%~1\"" gorp.bat]
+} -body {
+    expr {[lindex [exec $bat {%}COMSPEC] 0] eq $env(COMSPEC)}
+} -cleanup {
+    removeFile gorp.bat
+    removeFile gorpargs.tcl
+} -result 1
+test exec-23.44 {strict: {%} only for a batch file} -constraints {exec win} -body {
+    exec [interpreter] $path(echo) {%}PATH
+} -returnCodes error -result {{%}PATH: only for a batch file (.bat, .cmd)}
+test exec-23.45 {strict: {-raw} inserted as is} -constraints {exec win} -body {
+    exec [interpreter] $path(echo) {-raw}{"a b"c}
+} -result {a bc}
 
 foreach cmdBuiltin {
     assoc call cd cls color copy date del dir echo

@@ -3218,3 +3218,52 @@ L'encodage de `<<` et du résultat (11 décembre, TIP 1 § 3.9 et 4.3) : `exec-e
 Rien à faire pour MSVC (pas de fichier nouveau). Côté types : `tclAnnotObj.c` et
 `tclTypes.h` (les têtes qualifiées : `TclGetAnnotationParams`, `TclWordHeadCore`,
 `annot NOM -params`).
+
+La ligne de commande Windows (11 décembre, TIP 1 § 4.3 bis) : `exec-windows.patch` (dans
+`ORDRE.txt`, après `exec-encodage`).
+* `tclPipe.c` : les têtes d'argument `{"}`, `{%}`, `{-raw}` dans `TclPipeHeads`
+  (`ArgumentHead` les vérifie ; `{%}` et `{-raw}` refusés hors Windows) ; un tableau
+  `kinds` (`TCL_ARG_*`) parallèle à `argv`, passé par `PipeRun` à `TclpCreateProcessEx`.
+* `tclInt.h` : `TCL_ARG_DATA/QUOTE/ENV/RAW`, `TclpCreateProcessEx`.
+* `unix/tclUnixPipe.c` : `TclpCreateProcessEx` appelle `TclpCreateProcess`.
+* `win/tclWinPipe.c` : `TclpCreateProcess` devient `CreateProcessImpl(…, kinds)` ;
+  `StrictCommandLine` (`ArgvQuote` pour un `.exe`, `BatQuote` pour un `.bat`/`.cmd`,
+  `cmd.exe /d /e:ON /v:OFF /c` lancé par `GetSystemDirectoryW` + `\cmd.exe`).
+  **Non compilé ici** (pas de compilateur Windows) : relu, et `ArgvQuote`/`BatQuote`
+  testés en natif contre les exemples de Microsoft et les règles de Zig/Rust. t179 et
+  exec-23.42 à 23.45 l'exercent sous Windows.
+* `tests/exec.test` : exec-23.37 à 23.45.
+Rien à faire pour MSVC. Côté types : `tclAnnotObj.c` (`{"}` est une tête de mot).
+
+La forme simple d'un ensemble (11 décembre, TIP 1, note § 6 bis point 4) :
+`ensemble-simple.patch` (dans `ORDRE.txt`, après `exec-windows`).
+* `tclInt.h` : `EnsembleConfig.simplePrefix`, `TclSetEnsembleSimple`.
+* `tclEnsemble.c` : l'option `-simple` (création, configuration, lecture, liste
+  complète) ; dans la répartition, sans argument ou premier argument marqué `{--}` : la
+  forme simple (`EnsembleSimpleForm`, la marque lue puis retirée) ; `{--}` sans forme
+  simple : erreur.
+* `tclDictObj.c` : `dict` reçoit la forme simple `::tcl::dict::create`.
+* Tests : `dict.test` (dict-1.1 change : `dict` seul rend `{}` ; dict-1.3 à 1.7),
+  `namespace.test` (45.1, 47.5, 48.1 listent `-simple {}` ; 58.1 à 58.3).
+Rien à faire pour Windows ni MSVC. Rien côté types.
+
+Correction d'un test Windows (12 décembre) : `exec-windows-test.patch` (dans `ORDRE.txt`,
+après `ensemble-simple`). exec-23.42 appelait le `.bat` sans tête, donc en lecture
+classique, où `%` n'est pas échappé : il passe maintenant par `{|}`. Test seulement.
+
+Un avertissement MinGW (12 décembre) : `exec-windows-fallthrough.patch` (dans `ORDRE.txt`,
+après `exec-windows-test`). Dans `StrictCommandLine` (`win/tclWinPipe.c`), la chute
+volontaire de `{"}` vers les données (pour un batch) est marquée par `TCL_FALLTHROUGH()`
+au lieu d'un commentaire que `-Wimplicit-fallthrough` ne reconnaissait pas. Aucun
+changement de comportement.
+
+Tests Windows, suite (12 décembre) : `exec-windows-test2.patch` (après
+`exec-windows-fallthrough`). Constaté sous Windows (MinGW, `msvcrt.dll`) : un guillemet
+passé à un `.bat` arrive encodé `""` (la méthode de Rust et Zig, sûre pour `cmd.exe`) ;
+relayé par `"%~1"` à un programme lié à `msvcrt.dll`, `""` referme les guillemets (UCRT
+les garde ouverts) et deux arguments se recollent. `cmd.exe` n'a pas de règle pour décoder
+un guillemet, ni un `.bat` : l'aller-retour exact ne vaut que sans guillemet ; ce qui
+compte, rien n'est exécuté, tient. exec-23.42 teste l'aller-retour sans guillemet ;
+exec-23.46 (nouveau) qu'un guillemet n'injecte rien ; exec-23.45 écrit
+`{-raw}{"a b"c}` (`{-raw}"a b"c` était un mot entre guillemets suivi de `c`, refusé par le
+parseur). Tests seulement.

@@ -70,7 +70,7 @@ puts "-- les erreurs, sans effet de bord"
 t {sortie deux fois}                    {list [catch {exec $sh $echo {>}$f.1 {>}$f.2} m] $m [file exists $f.1]}
 t {{|&} en premier}                     {exec {|&}$sh $cat}
 t {sans programme}                      {exec {<<}x}
-t {tête inconnue}                       {exec $sh $echo {%}x}
+t {tête inconnue}                       {exec $sh $echo {~}x}
 t {{<@}result}                          {exec $sh $cat {<@}result}
 t {canal inconnu}                       {exec $sh $echo x {>@}canal99}
 

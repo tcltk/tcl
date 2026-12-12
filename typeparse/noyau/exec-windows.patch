@@ -1,0 +1,602 @@
+diff -ruN a/generic/tclInt.h b/generic/tclInt.h
+--- a/generic/tclInt.h	2026-12-11 12:49:51.630621339 +0100
++++ b/generic/tclInt.h	2026-12-11 12:49:51.632483132 +0100
+@@ -3377,6 +3377,19 @@
+ 			    Var *arrayPtr, Tcl_Obj *name, int index);
+ MODULE_SCOPE int	TclCheckEmptyString(Tcl_Obj *objPtr);
+ MODULE_SCOPE const char *const TclPipeHeads[];
++/*
++ * The nature of an argument of exec in the strict syntax (TIP 1 § 4.4), for
++ * the Windows command line : data (escaped), {"} (enclosed in quotes, as
++ * is), {%} (%NAME%, expanded by cmd.exe), {-raw} (inserted as is).
++ */
++#define TCL_ARG_DATA	0
++#define TCL_ARG_QUOTE	1
++#define TCL_ARG_ENV	2
++#define TCL_ARG_RAW	3
++MODULE_SCOPE int	TclpCreateProcessEx(Tcl_Interp *interp, size_t argc,
++			    const char **argv, const unsigned char *kinds,
++			    TclFile inputFile, TclFile outputFile,
++			    TclFile errorFile, Tcl_Pid *pidPtr);
+ MODULE_SCOPE int	TclPipeParams(Tcl_Interp *interp, Tcl_Obj *word,
+ 			    int k, Tcl_Obj **paramsPtr);
+ MODULE_SCOPE Tcl_Obj *	TclPipeParam(Tcl_Obj *dict, const char *key);
+diff -ruN a/generic/tclPipe.c b/generic/tclPipe.c
+--- a/generic/tclPipe.c	2026-12-11 12:49:51.627379057 +0100
++++ b/generic/tclPipe.c	2026-12-11 12:49:51.628980283 +0100
+@@ -406,14 +406,62 @@
+ 
+ const char *const TclPipeHeads[] = {
+     "|", "|&", "<", "<<", "<@", ">", ">>", ">@", ">&", ">>&", ">&@",
+-    "2>", "2>>", "2>@", NULL
++    "2>", "2>>", "2>@", "\"", "%", "-raw", NULL
+ };
+ enum PipeHeads {
+     PH_BAR, PH_BARERR, PH_IN, PH_INLIT, PH_INCHAN, PH_OUT, PH_APPEND,
+     PH_OUTCHAN, PH_OUTERR, PH_APPENDERR, PH_OUTERRCHAN, PH_ERR, PH_ERRAPPEND,
+-    PH_ERRCHAN
++    PH_ERRCHAN,
++    PH_QUOTE, PH_ENV, PH_RAW		/* arguments, for the Windows command
++					 * line (TIP 1 § 4.4) */
+ };
+ 
++/*
++ * The arguments with a head ({"}word, {%}NAME, {-raw}text) : checked before
++ * anything is opened. On Unix a program receives an array : {"} is plain
++ * data, {%} and {-raw} have no meaning.
++ */
++
++static int
++ArgumentHead(
++    Tcl_Interp *interp,
++    int k,
++    const char *text)
++{
++    const char *msg = NULL;
++
++    switch (k) {
++    case PH_QUOTE:
++	if (strchr(text, '"') != NULL) {
++	    msg = "{\"}: the word contains a quote (use {-raw})";
++	} else if (*text != '\0' && text[strlen(text) - 1] == '\\') {
++	    msg = "{\"}: the word ends with a backslash (use {-raw})";
++	}
++	break;
++    case PH_ENV:
++#ifndef _WIN32
++	msg = "{%}: only for a batch file (.bat, .cmd)";
++#else
++	if (*text == '\0' || strpbrk(text, "%\"&|<>^ \t\r\n") != NULL) {
++	    msg = "{%}: a variable name, without % \" & | < > ^ or blanks";
++	}
++#endif
++	break;
++    case PH_RAW:
++#ifndef _WIN32
++	msg = "{-raw}: only on Windows (a command line)";
++#endif
++	break;
++    }
++    if (msg != NULL) {
++	Tcl_SetObjResult(interp, Tcl_NewStringObj(msg, -1));
++	Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC", "PIPESYNTAX",
++		(char *)NULL);
++	return TCL_ERROR;
++    }
++    return TCL_OK;
++}
++
+ static void
+ PipeIOFree(
+     PipeIO *io)
+@@ -921,6 +969,7 @@
+     Tcl_Size objc,
+     Tcl_Obj *const objv[],
+     const char **argv,		/* Room for 2*objc+1 entries. */
++    unsigned char *kinds,	/* The same : TCL_ARG_* of each argument. */
+     PipeStage *stages,		/* Room for objc entries. */
+     Tcl_Size *numStagesPtr,
+     PipeIO *io,
+@@ -977,6 +1026,21 @@
+ 	case -1:
+ 	    program = 1;
+ 	    break;
++	case PH_QUOTE:
++	case PH_ENV:
++	case PH_RAW:
++	    if (!program) {
++		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++			"{%s}: no program before it", TclPipeHeads[k]));
++		Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
++			"PIPESYNTAX", (char *)NULL);
++		return TCL_ERROR;
++	    }
++	    if (ArgumentHead(interp, k, TclGetString(TCL_WORD_CONTENT(objv[i])))
++		    != TCL_OK) {
++		return TCL_ERROR;
++	    }
++	    break;
+ 	case PH_IN: case PH_INLIT: case PH_INCHAN:
+ 	    if (inSet++) {
+ 		return RedirectedTwice(interp, "input");
+@@ -1034,14 +1098,21 @@
+ 	    stages[n].first = argc;
+ 	    stages[n].joinError = 0;
+ 	    n++;
++	    kinds[argc] = TCL_ARG_DATA;
+ 	    argv[argc++] = name;
+ 	    break;
+ 	case -1:			/* a literal argument */
++	case PH_QUOTE:
++	case PH_ENV:
++	case PH_RAW:
+ 	    if (n == 0) {
+ 		stages[0].first = argc;
+ 		stages[0].joinError = 0;
+ 		n = 1;
+ 	    }
++	    kinds[argc] = (k == PH_QUOTE) ? TCL_ARG_QUOTE
++		    : (k == PH_ENV) ? TCL_ARG_ENV
++		    : (k == PH_RAW) ? TCL_ARG_RAW : TCL_ARG_DATA;
+ 	    argv[argc++] = name;
+ 	    break;
+ 	case PH_IN:
+@@ -1142,6 +1213,7 @@
+ PipeRun(
+     Tcl_Interp *interp,
+     const char **argv,
++    const unsigned char *kinds,	/* NULL : the historical syntax. */
+     const PipeStage *stages,
+     Tcl_Size numStages,
+     PipeIO *io,
+@@ -1366,8 +1438,13 @@
+ 
+ 	oldName = argv[i];
+ 	argv[i] = Tcl_DStringValue(&execBuffer);
+-	result = TclpCreateProcess(interp, stages[s].count, argv + i,
+-		curInFile, curOutFile, curErrFile, &pid);
++	if (kinds != NULL) {
++	    result = TclpCreateProcessEx(interp, stages[s].count, argv + i,
++		    kinds + i, curInFile, curOutFile, curErrFile, &pid);
++	} else {
++	    result = TclpCreateProcess(interp, stages[s].count, argv + i,
++		    curInFile, curOutFile, curErrFile, &pid);
++	}
+ 	argv[i] = oldName;
+ 	if (result != TCL_OK) {
+ 	    goto error;
+@@ -1529,8 +1606,8 @@
+     }
+     stages = (PipeStage *)Tcl_Alloc((argc + 1) * sizeof(PipeStage));
+     numStages = ClassicStages(argc, argv, stages);
+-    numPids = PipeRun(interp, argv, stages, numStages, &io, pidArrayPtr,
+-	    inPipePtr, outPipePtr, errFilePtr);
++    numPids = PipeRun(interp, argv, NULL, stages, numStages, &io,
++	    pidArrayPtr, inPipePtr, outPipePtr, errFilePtr);
+     Tcl_Free(stages);
+     return numPids;
+ }
+@@ -1554,6 +1631,7 @@
+     PipeIO io;
+     PipeStage *stages;
+     const char **argv;
++    unsigned char *kinds;
+     Tcl_Size numStages = 0, numPids = -1;
+ 
+     if (inPipePtr != NULL) {
+@@ -1567,15 +1645,17 @@
+     }
+     memset(&io, 0, sizeof(io));
+     argv = (const char **)Tcl_Alloc((2 * objc + 1) * sizeof(char *));
++    kinds = (unsigned char *)Tcl_Alloc(2 * objc + 1);
+     stages = (PipeStage *)Tcl_Alloc((objc + 1) * sizeof(PipeStage));
+-    if (StrictRedirections(interp, objc, objv, argv, stages, &numStages,
+-	    &io, flags) != TCL_OK) {
++    if (StrictRedirections(interp, objc, objv, argv, kinds, stages,
++	    &numStages, &io, flags) != TCL_OK) {
+ 	PipeIOFree(&io);
+     } else {
+-	numPids = PipeRun(interp, argv, stages, numStages, &io, pidArrayPtr,
+-		inPipePtr, outPipePtr, errFilePtr);
++	numPids = PipeRun(interp, argv, kinds, stages, numStages, &io,
++		pidArrayPtr, inPipePtr, outPipePtr, errFilePtr);
+     }
+     Tcl_Free(stages);
++    Tcl_Free(kinds);
+     Tcl_Free((void *)argv);
+     return numPids;
+ }
+diff -ruN a/tests/exec.test b/tests/exec.test
+--- a/tests/exec.test	2026-12-11 12:49:51.645494494 +0100
++++ b/tests/exec.test	2026-12-11 12:49:51.647072888 +0100
+@@ -973,6 +973,50 @@
+     set e utf-16le
+     binary encode hex [exec [interpreter] $path(cat) "{<<}enc=$e"a {{>@}binary}result]
+ } 6100
++# TIP 1 § 4.4: the Windows command line. {"}word (enclosed in quotes, as
++# is), {%}NAME (%NAME%, expanded by cmd.exe, batch files only), {-raw}text
++# (inserted as is); a word without a head is data, escaped for the program.
++test exec-23.37 {{"}: a word with a quote} -constraints {exec} -body {
++    exec [interpreter] $path(echo) {"}a"b
++} -returnCodes error -result {{"}: the word contains a quote (use {-raw})}
++test exec-23.38 {{"}: a word ending with a backslash} -constraints {exec} -body {
++    exec [interpreter] $path(echo) {"}a\\
++} -returnCodes error -result {{"}: the word ends with a backslash (use {-raw})}
++test exec-23.39 {{"}: the program receives the word} {exec stdio} {
++    exec [interpreter] $path(echo) {"}"a b" {"}Test
++} {a b Test}
++test exec-23.40 {{%}: no command line on Unix} -constraints {exec unix} -body {
++    exec [interpreter] $path(echo) {%}PATH
++} -returnCodes error -result {{%}: only for a batch file (.bat, .cmd)}
++test exec-23.41 {{-raw}: no command line on Unix} -constraints {exec unix} -body {
++    exec [interpreter] $path(echo) {-raw}x
++} -returnCodes error -result {{-raw}: only on Windows (a command line)}
++test exec-23.42 {strict: a batch file receives its arguments intact} -constraints {exec win} -setup {
++    set args [makeFile {puts -nonewline [list {*}$argv]} gorpargs.tcl]
++    set bat [makeFile "@\"[file nativename [interpreter]]\" \"[file nativename $args]\" \"%~1\" \"%~2\" \"%~3\" \"%~4\" \"%~5\" \"%~6\" \"%~7\" \"%~8\" \"%~9\"" gorp.bat]
++} -body {
++    set durs [list %PATH% 50% {a"b} {"&echo taken} {dir\\} {a b} a!b {^x}]
++    set r [exec $bat {*}$durs]
++    expr {[lrange $r 0 [llength $durs]-1] eq $durs}
++} -cleanup {
++    removeFile gorp.bat
++    removeFile gorpargs.tcl
++} -result 1
++test exec-23.43 {strict: {%}NAME expanded by cmd.exe} -constraints {exec win} -setup {
++    set args [makeFile {puts -nonewline [list {*}$argv]} gorpargs.tcl]
++    set bat [makeFile "@\"[file nativename [interpreter]]\" \"[file nativename $args]\" \"%~1\"" gorp.bat]
++} -body {
++    expr {[lindex [exec $bat {%}COMSPEC] 0] eq $env(COMSPEC)}
++} -cleanup {
++    removeFile gorp.bat
++    removeFile gorpargs.tcl
++} -result 1
++test exec-23.44 {strict: {%} only for a batch file} -constraints {exec win} -body {
++    exec [interpreter] $path(echo) {%}PATH
++} -returnCodes error -result {{%}PATH: only for a batch file (.bat, .cmd)}
++test exec-23.45 {strict: {-raw} inserted as is} -constraints {exec win} -body {
++    exec [interpreter] $path(echo) {-raw}"a b"c
++} -result {a bc}
+ 
+ foreach cmdBuiltin {
+     assoc call cd cls color copy date del dir echo
+diff -ruN a/unix/tclUnixPipe.c b/unix/tclUnixPipe.c
+--- a/unix/tclUnixPipe.c	2026-12-11 12:49:51.636548723 +0100
++++ b/unix/tclUnixPipe.c	2026-12-11 12:49:51.640705431 +0100
+@@ -231,6 +231,28 @@
+ }
+ 
+ /*
++ * TclpCreateProcessEx --
++ *	TclpCreateProcess with the nature of each argument (strict exec, TIP 1
++ *	§ 4.4). On Unix a program receives an array: nothing to rebuild, {"}
++ *	is plain data, and {%}, {-raw} are refused before (tclPipe.c).
++ */
++
++int
++TclpCreateProcessEx(
++    Tcl_Interp *interp,
++    size_t argc,
++    const char **argv,
++    TCL_UNUSED(const unsigned char *) /*kinds*/,
++    TclFile inputFile,
++    TclFile outputFile,
++    TclFile errorFile,
++    Tcl_Pid *pidPtr)
++{
++    return TclpCreateProcess(interp, argc, argv, inputFile, outputFile,
++	    errorFile, pidPtr);
++}
++
++/*
+  * TclpCreateTempFileBytes --
+  *	As TclpCreateTempFile, the contents being bytes already encoded,
+  *	written as they are (TIP 1 § 4.3 : {{<<}enc=...}, {{<<}binary}). No line
+diff -ruN a/win/tclWinPipe.c b/win/tclWinPipe.c
+--- a/win/tclWinPipe.c	2026-12-11 12:49:51.642325101 +0100
++++ b/win/tclWinPipe.c	2026-12-11 12:49:51.643989962 +0100
+@@ -174,6 +174,10 @@
+ 
+ static int		ApplicationType(Tcl_Interp *interp,
+ 			    const char *fileName, char *fullName);
++static int		StrictCommandLine(Tcl_Interp *interp,
++			    const char *executable, size_t argc,
++			    const char **argv, const unsigned char *kinds,
++			    int batch, Tcl_DString *linePtr);
+ static void		BuildCommandLine(const char *executable, size_t argc,
+ 			    const char **argv, Tcl_DString *linePtr);
+ static BOOL		HasConsole(void);
+@@ -969,8 +973,47 @@
+  *----------------------------------------------------------------------
+  */
+ 
++static int CreateProcessImpl(Tcl_Interp *interp, size_t argc,
++	const char **argv, const unsigned char *kinds, TclFile inputFile,
++	TclFile outputFile, TclFile errorFile, Tcl_Pid *pidPtr);
++
+ int
+ TclpCreateProcess(
++    Tcl_Interp *interp,
++    size_t argc,
++    const char **argv,
++    TclFile inputFile,
++    TclFile outputFile,
++    TclFile errorFile,
++    Tcl_Pid *pidPtr)
++{
++    return CreateProcessImpl(interp, argc, argv, NULL, inputFile,
++	    outputFile, errorFile, pidPtr);
++}
++
++/*
++ * TclpCreateProcessEx --
++ *	TclpCreateProcess with the nature of each argument (strict exec, TIP 1
++ *	§ 4.4): the command line is rebuilt by StrictCommandLine.
++ */
++
++int
++TclpCreateProcessEx(
++    Tcl_Interp *interp,
++    size_t argc,
++    const char **argv,
++    const unsigned char *kinds,
++    TclFile inputFile,
++    TclFile outputFile,
++    TclFile errorFile,
++    Tcl_Pid *pidPtr)
++{
++    return CreateProcessImpl(interp, argc, argv, kinds, inputFile,
++	    outputFile, errorFile, pidPtr);
++}
++
++static int
++CreateProcessImpl(
+     Tcl_Interp *interp,		/* Interpreter in which to leave errors that
+ 				 * occurred when creating the child process.
+ 				 * Error messages from the child process
+@@ -981,6 +1024,9 @@
+ 				 * native format (using the
+ 				 * Tcl_TranslateFileName call). Additional
+ 				 * arguments have not been converted. */
++    const unsigned char *kinds,	/* NULL : the historical command line;
++				 * else the nature of each argument
++				 * (TCL_ARG_*), strict exec. */
+     TclFile inputFile,		/* If non-NULL, gives the file to use as input
+ 				 * for the child process. If inputFile file is
+ 				 * not readable or is NULL, the child will
+@@ -1007,6 +1053,9 @@
+     HANDLE hProcess, h, inputHandle, outputHandle, errorHandle;
+     char execPath[MAX_PATH * 3];
+     WinFile *filePtr;
++    int batch;			/* strict exec of a .bat/.cmd : cmd.exe
++				 * launched explicitly (/d /e:ON /v:OFF) */
++    WCHAR cmdPath[MAX_PATH + 16];
+ 
+     PipeInit();
+ 
+@@ -1014,6 +1063,18 @@
+     if (applType == APPL_NONE) {
+ 	return TCL_ERROR;
+     }
++    batch = (kinds != NULL && applType == APPL_DOS);
++    if (batch) {
++	UINT n = GetSystemDirectoryW(cmdPath, MAX_PATH);
++
++	if (n == 0 || n >= MAX_PATH) {
++	    Tcl_WinConvertError(GetLastError());
++	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++		    "couldn't find cmd.exe: %s", Tcl_PosixError(interp)));
++	    return TCL_ERROR;
++	}
++	memcpy(cmdPath + n, L"\\cmd.exe", sizeof(L"\\cmd.exe"));
++    }
+ 
+     result = TCL_ERROR;
+     Tcl_DStringInit(&cmdLine);
+@@ -1173,7 +1234,9 @@
+ 	startInfo.wShowWindow = SW_HIDE;
+ 	startInfo.dwFlags |= STARTF_USESHOWWINDOW;
+ 	createFlags = CREATE_NEW_CONSOLE;
+-	TclDStringAppendLiteral(&cmdLine, "cmd.exe /c");
++	if (!batch) {
++	    TclDStringAppendLiteral(&cmdLine, "cmd.exe /c");
++	}
+     } else {
+ 	createFlags = DETACHED_PROCESS;
+     }
+@@ -1196,9 +1259,17 @@
+      * ab~1.def instead of "a b.default").
+      */
+ 
+-    BuildCommandLine(execPath, argc, argv, &cmdLine);
++    if (kinds != NULL) {
++	if (StrictCommandLine(interp, execPath, argc, argv, kinds, batch,
++		&cmdLine) != TCL_OK) {
++	    goto end;
++	}
++    } else {
++	BuildCommandLine(execPath, argc, argv, &cmdLine);
++    }
+ 
+-    if (CreateProcessW(NULL, (WCHAR *) Tcl_DStringValue(&cmdLine),
++    if (CreateProcessW(batch ? cmdPath : NULL,
++	    (WCHAR *) Tcl_DStringValue(&cmdLine),
+ 	    NULL, NULL, TRUE, (DWORD) createFlags, NULL, NULL, &startInfo,
+ 	    &procInfo) == 0) {
+ 	Tcl_WinConvertError(GetLastError());
+@@ -1607,6 +1678,175 @@
+     return special;
+ }
+ 
++/*
++ * The strict command line (TIP 1 § 4.4) : exec in the strict syntax gives a
++ * list of arguments, each with its nature ; the line is rebuilt so that the
++ * program receives exactly that list.
++ *
++ * ArgvQuote : the inverse of the parsing of the C run-time (Microsoft,
++ * "Everyone quotes command line arguments the wrong way").
++ */
++
++static void
++ArgvQuote(
++    Tcl_DString *dsPtr,
++    const char *arg)
++{
++    const char *p;
++
++    if (*arg != '\0' && strpbrk(arg, " \t\n\v\"") == NULL) {
++	Tcl_DStringAppend(dsPtr, arg, TCL_INDEX_NONE);
++	return;
++    }
++    TclDStringAppendLiteral(dsPtr, "\"");
++    for (p = arg; ; p++) {
++	size_t nbs = 0;
++
++	while (*p == '\\') {
++	    p++;
++	    nbs++;
++	}
++	if (*p == '\0') {
++	    while (nbs--) {			/* doubled before the closing quote */
++		TclDStringAppendLiteral(dsPtr, "\\\\");
++	    }
++	    break;
++	} else if (*p == '"') {
++	    while (nbs--) {
++		TclDStringAppendLiteral(dsPtr, "\\\\");
++	    }
++	    TclDStringAppendLiteral(dsPtr, "\\\"");
++	} else {
++	    while (nbs--) {
++		TclDStringAppendLiteral(dsPtr, "\\");
++	    }
++	    Tcl_DStringAppend(dsPtr, p, 1);
++	}
++    }
++    TclDStringAppendLiteral(dsPtr, "\"");
++}
++
++/*
++ * BatQuote : an argument of a batch file, through cmd.exe /d /e:ON /v:OFF /c
++ * (the mitigation of BatBadBut, CVE-2024-24576, as Rust and Zig do) :
++ * % becomes %%cd:~,% (an empty substring : no expansion), backslashes
++ * before a quote or the end are doubled, " becomes "", the whole is
++ * enclosed in quotes. A newline cannot be passed (cmd.exe ends the line).
++ */
++
++static void
++BatQuote(
++    Tcl_DString *dsPtr,
++    const char *arg)
++{
++    const char *p;
++
++    TclDStringAppendLiteral(dsPtr, "\"");
++    for (p = arg; ; p++) {
++	size_t nbs = 0;
++
++	while (*p == '\\') {
++	    p++;
++	    nbs++;
++	}
++	if (*p == '\0' || *p == '"') {
++	    nbs *= 2;
++	}
++	while (nbs--) {
++	    TclDStringAppendLiteral(dsPtr, "\\");
++	}
++	if (*p == '\0') {
++	    break;
++	} else if (*p == '"') {
++	    TclDStringAppendLiteral(dsPtr, "\"\"");
++	} else if (*p == '%') {
++	    TclDStringAppendLiteral(dsPtr, "%%cd:~,%");
++	} else {
++	    Tcl_DStringAppend(dsPtr, p, 1);
++	}
++    }
++    TclDStringAppendLiteral(dsPtr, "\"");
++}
++
++static int
++StrictCommandLine(
++    Tcl_Interp *interp,
++    const char *executable,	/* Full path of the program. */
++    size_t argc,
++    const char **argv,
++    const unsigned char *kinds,	/* TCL_ARG_* of each argument. */
++    int batch,			/* A .bat/.cmd : through cmd.exe. */
++    Tcl_DString *linePtr)	/* Receives the line (WCHAR). */
++{
++    Tcl_DString ds;
++    size_t i;
++
++    Tcl_DStringInit(&ds);
++    if (batch) {
++	TclDStringAppendLiteral(&ds, "cmd.exe /d /e:ON /v:OFF /c \"\"");
++	Tcl_DStringAppend(&ds, executable, TCL_INDEX_NONE);
++	TclDStringAppendLiteral(&ds, "\"");
++    } else {
++	ArgvQuote(&ds, executable);
++    }
++    for (i = 1; i < argc; i++) {
++	const char *arg = argv[i];
++
++	TclDStringAppendLiteral(&ds, " ");
++	switch (kinds[i]) {
++	case TCL_ARG_RAW:			/* {-raw} : as is */
++	    Tcl_DStringAppend(&ds, arg, TCL_INDEX_NONE);
++	    break;
++	case TCL_ARG_ENV:			/* {%}NAME : "%NAME%", for cmd.exe */
++	    if (!batch) {
++		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
++			"{%%}%s: only for a batch file (.bat, .cmd)", arg));
++		Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
++			"PIPESYNTAX", (char *)NULL);
++		Tcl_DStringFree(&ds);
++		return TCL_ERROR;
++	    }
++	    TclDStringAppendLiteral(&ds, "\"%");
++	    Tcl_DStringAppend(&ds, arg, TCL_INDEX_NONE);
++	    TclDStringAppendLiteral(&ds, "%\"");
++	    break;
++	case TCL_ARG_QUOTE:			/* {"}word : "word", as is */
++	    if (!batch) {
++		TclDStringAppendLiteral(&ds, "\"");
++		Tcl_DStringAppend(&ds, arg, TCL_INDEX_NONE);
++		TclDStringAppendLiteral(&ds, "\"");
++		break;
++	    }
++	    /* FALLTHRU : for a batch file, every argument is quoted */
++	default:				/* data */
++	    if (!batch) {
++		ArgvQuote(&ds, arg);
++		break;
++	    }
++	    if (strpbrk(arg, "\r\n") != NULL) {
++		Tcl_SetObjResult(interp, Tcl_NewStringObj(
++			"a batch file cannot receive an argument with a newline",
++			TCL_INDEX_NONE));
++		Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
++			"PIPESYNTAX", (char *)NULL);
++		Tcl_DStringFree(&ds);
++		return TCL_ERROR;
++	    }
++	    BatQuote(&ds, arg);
++	    break;
++	}
++    }
++    if (batch) {
++	TclDStringAppendLiteral(&ds, "\"");
++    }
++    Tcl_DStringFree(linePtr);
++    Tcl_DStringInit(linePtr);
++    Tcl_UtfToWCharDString(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds),
++	    linePtr);
++    Tcl_DStringFree(&ds);
++    return TCL_OK;
++}
++
+ static void
+ BuildCommandLine(
+     const char *executable,	/* Full path of executable (including

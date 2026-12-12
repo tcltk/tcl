@@ -1,0 +1,34 @@
+--- a/generic/tclExecute.c
++++ b/generic/tclExecute.c
+@@ -3021,6 +3021,7 @@
+ 	TclNewIntObj(objResultPtr, TclAnnotFreshMark(interp));
+ 	TRACE_WITH_OBJ(("=> "), objResultPtr);
+ 	NEXT_INST_F(1, 0, 1);
++	break;
+ 
+     case INST_ANNOT_EXPIRE: {
+ 	Tcl_WideInt mark;
+@@ -3037,6 +3038,7 @@
+ 	TclDecrRefCount(objPtr);
+ 	TRACE_WITH_OBJ(("=> "), OBJ_AT_TOS);
+ 	NEXT_INST_F(1, 0, 0);
++	break;
+     }
+ 
+     case INST_ANNOT_SETTLE: {
+@@ -3058,6 +3060,7 @@
+ 	TclDecrRefCount(objPtr);
+ 	TRACE_WITH_OBJ(("=> "), settled);
+ 	NEXT_INST_F(1, 0, 0);
++	break;
+     }
+ 
+     case INST_ANNOT_CAST: {
+@@ -3074,6 +3077,7 @@
+ 	objResultPtr = castPtr;
+ 	TRACE_WITH_OBJ(("=> "), objResultPtr);
+ 	NEXT_INST_F(1, 2, 1);
++	break;
+     }
+ 
+     case INST_LOAD_FIELD_NUM:

@@ -1,0 +1,26 @@
+diff -ru a/unix/Makefile.in b/unix/Makefile.in
+--- a/unix/Makefile.in	2026-12-05 12:55:47.201417417 +0100
++++ b/unix/Makefile.in	2026-12-05 12:55:47.207080149 +0100
+@@ -318,7 +318,7 @@
+ 	tclStrToD.o tclThread.o \
+ 	tclThreadAlloc.o tclThreadJoin.o tclThreadStorage.o tclStubInit.o \
+ 	tclTimer.o tclTrace.o tclUtf.o tclUtil.o tclVar.o tclZlib.o \
+-	tclTypes.o tclTypeParse.o tclTypeGeneric.o tclAnnotObj.o tclTypedVar.o \
++	tclTypes.o tclTypeParse.o tclTypeGeneric.o tclAnnotObj.o tclAnnotNotes.o tclTypedVar.o \
+ 	tclTypePath.o tclVarRef.o \
+ 	tclTomMathInterface.o tclZipfs.o
+ 
+@@ -1582,9 +1582,12 @@
+ tclTypeGeneric.o: $(GENERIC_DIR)/tclTypeGeneric.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h
+ 	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypeGeneric.c
+ 
+-tclAnnotObj.o: $(GENERIC_DIR)/tclAnnotObj.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h
++tclAnnotObj.o: $(GENERIC_DIR)/tclAnnotObj.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclAnnotInt.h
+ 	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclAnnotObj.c
+ 
++tclAnnotNotes.o: $(GENERIC_DIR)/tclAnnotNotes.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h $(GENERIC_DIR)/tclAnnotInt.h
++	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclAnnotNotes.c
++
+ tclTypedVar.o: $(GENERIC_DIR)/tclTypedVar.c $(GENERIC_DIR)/tclTypes.h $(GENERIC_DIR)/tclTypesInt.h
+ 	$(CC) -c $(CC_SWITCHES) $(GENERIC_DIR)/tclTypedVar.c
+ 

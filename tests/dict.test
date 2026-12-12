@@ -36,12 +36,34 @@ if {[testConstraint memory]} {
 }
 
 
-test dict-1.1 {dict command basic syntax} -returnCodes error -body {
+# TIP 1: dict has a simple form (dict create): dict alone is an empty dict
+test dict-1.1 {dict command basic syntax} -body {
     dict
-} -result {wrong # args: should be "dict subcommand ?arg ...?"}
+} -result {}
 test dict-1.2 {dict command basic syntax} -returnCodes error -body {
     dict ?
 } -match glob -result {unknown or ambiguous subcommand "?": must be *}
+# TIP 1: dict {--}k v ... is dict create k v ...; {--} says "data, not a
+# subcommand", so the data never chooses: an unmarked word stays a subcommand.
+test dict-1.3 {dict: the simple form} {
+    dict {--}a 1 b 2
+} {a 1 b 2}
+test dict-1.4 {dict: the simple form, a key named like a subcommand} {
+    dict {--}get 1 keys 2
+} {get 1 keys 2}
+test dict-1.5 {dict: an unmarked word is a subcommand} {
+    dict get {a 1} a
+} 1
+test dict-1.6 {dict: the simple form, compiled} -setup {
+    proc dicttest {v} {dict {--}x $v y 2}
+} -body {
+    dicttest 7
+} -cleanup {
+    rename dicttest {}
+} -result {x 7 y 2}
+test dict-1.7 {dict: the simple form, wrong # args} -returnCodes error -body {
+    dict {--}a
+} -result {wrong # args: should be "dict ?key value ...?"}
 
 test dict-2.1 {dict create command} {
     dict create

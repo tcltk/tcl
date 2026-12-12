@@ -535,6 +535,10 @@ typedef struct EnsembleConfig {
 				 * 0 (if the parameterList field is NULL) or
 				 * the length of the list in the parameterList
 				 * field. */
+    Tcl_Obj *simplePrefix;	/* TIP 1: the command of the simple form,
+				 * called when no argument is given or when
+				 * the first one is marked {--} (data, not a
+				 * subcommand). NULL : none. */
 } EnsembleConfig;
 
 /*
@@ -3377,6 +3381,21 @@ MODULE_SCOPE int	TclCheckArrayTraces(Tcl_Interp *interp, Var *varPtr,
 			    Var *arrayPtr, Tcl_Obj *name, int index);
 MODULE_SCOPE int	TclCheckEmptyString(Tcl_Obj *objPtr);
 MODULE_SCOPE const char *const TclPipeHeads[];
+MODULE_SCOPE int	TclSetEnsembleSimple(Tcl_Interp *interp,
+			    Tcl_Command token, Tcl_Obj *prefixObj);
+/*
+ * The nature of an argument of exec in the strict syntax (TIP 1 § 4.4), for
+ * the Windows command line : data (escaped), {"} (enclosed in quotes, as
+ * is), {%} (%NAME%, expanded by cmd.exe), {-raw} (inserted as is).
+ */
+#define TCL_ARG_DATA	0
+#define TCL_ARG_QUOTE	1
+#define TCL_ARG_ENV	2
+#define TCL_ARG_RAW	3
+MODULE_SCOPE int	TclpCreateProcessEx(Tcl_Interp *interp, size_t argc,
+			    const char **argv, const unsigned char *kinds,
+			    TclFile inputFile, TclFile outputFile,
+			    TclFile errorFile, Tcl_Pid *pidPtr);
 MODULE_SCOPE int	TclPipeParams(Tcl_Interp *interp, Tcl_Obj *word,
 			    int k, Tcl_Obj **paramsPtr);
 MODULE_SCOPE Tcl_Obj *	TclPipeParam(Tcl_Obj *dict, const char *key);

@@ -231,6 +231,28 @@ TclpCreateTempFile(
 }
 
 /*
+ * TclpCreateProcessEx --
+ *	TclpCreateProcess with the nature of each argument (strict exec, TIP 1
+ *	§ 4.4). On Unix a program receives an array: nothing to rebuild, {"}
+ *	is plain data, and {%}, {-raw} are refused before (tclPipe.c).
+ */
+
+int
+TclpCreateProcessEx(
+    Tcl_Interp *interp,
+    size_t argc,
+    const char **argv,
+    TCL_UNUSED(const unsigned char *) /*kinds*/,
+    TclFile inputFile,
+    TclFile outputFile,
+    TclFile errorFile,
+    Tcl_Pid *pidPtr)
+{
+    return TclpCreateProcess(interp, argc, argv, inputFile, outputFile,
+	    errorFile, pidPtr);
+}
+
+/*
  * TclpCreateTempFileBytes --
  *	As TclpCreateTempFile, the contents being bytes already encoded,
  *	written as they are (TIP 1 § 4.3 : {{<<}enc=...}, {{<<}binary}). No line

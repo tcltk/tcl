@@ -1,0 +1,38 @@
+diff -ruN a/tests/exec.test b/tests/exec.test
+--- a/tests/exec.test	2026-12-12 06:49:03.770274962 +0100
++++ b/tests/exec.test	2026-12-12 06:49:03.772094718 +0100
+@@ -995,13 +995,24 @@
+     set args [makeFile {puts -nonewline [list {*}$argv]} gorpargs.tcl]
+     set bat [makeFile "@\"[file nativename [interpreter]]\" \"[file nativename $args]\" \"%~1\" \"%~2\" \"%~3\" \"%~4\" \"%~5\" \"%~6\" \"%~7\" \"%~8\" \"%~9\"" gorp.bat]
+ } -body {
+-    set durs [list %PATH% 50% {a"b} {"&echo taken} {dir\\} {a b} a!b {^x}]
++    # without quotes the round trip is exact; a quote has no rule in cmd.exe
++    # (nor in a batch file) and C run-times differ: see exec-23.46
++    set durs [list %PATH% 50% {&echo taken} {dir\\} {a b} a!b {^x} {a|b} {<x>}]
+     set r [exec {|}$bat {*}$durs]	;# {|} : the strict syntax
+     expr {[lrange $r 0 [llength $durs]-1] eq $durs}
+ } -cleanup {
+     removeFile gorp.bat
+     removeFile gorpargs.tcl
+ } -result 1
++test exec-23.46 {strict: a quote given to a batch file injects nothing} -constraints {exec win} -setup {
++    set args [makeFile {puts -nonewline [list {*}$argv]} gorpargs.tcl]
++    set bat [makeFile "@\"[file nativename [interpreter]]\" \"[file nativename $args]\" \"%~1\" \"%~2\"" gorp.bat]
++} -body {
++    llength [split [string trim [exec {|}$bat {"&echo taken} a"b]] \n]
++} -cleanup {
++    removeFile gorp.bat
++    removeFile gorpargs.tcl
++} -result 1
+ test exec-23.43 {strict: {%}NAME expanded by cmd.exe} -constraints {exec win} -setup {
+     set args [makeFile {puts -nonewline [list {*}$argv]} gorpargs.tcl]
+     set bat [makeFile "@\"[file nativename [interpreter]]\" \"[file nativename $args]\" \"%~1\"" gorp.bat]
+@@ -1015,7 +1026,7 @@
+     exec [interpreter] $path(echo) {%}PATH
+ } -returnCodes error -result {{%}PATH: only for a batch file (.bat, .cmd)}
+ test exec-23.45 {strict: {-raw} inserted as is} -constraints {exec win} -body {
+-    exec [interpreter] $path(echo) {-raw}"a b"c
++    exec [interpreter] $path(echo) {-raw}{"a b"c}
+ } -result {a bc}
+ 
+ foreach cmdBuiltin {

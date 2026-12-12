@@ -1,0 +1,13 @@
+diff -ruN a/win/tclWinPipe.c b/win/tclWinPipe.c
+--- a/win/tclWinPipe.c	2026-12-12 06:46:05.579194973 +0100
++++ b/win/tclWinPipe.c	2026-12-12 06:46:05.581097604 +0100
+@@ -1817,7 +1817,8 @@
+ 		TclDStringAppendLiteral(&ds, "\"");
+ 		break;
+ 	    }
+-	    /* FALLTHRU : for a batch file, every argument is quoted */
++	    /* for a batch file, every argument is quoted : as data */
++	    TCL_FALLTHROUGH();
+ 	default:				/* data */
+ 	    if (!batch) {
+ 		ArgvQuote(&ds, arg);

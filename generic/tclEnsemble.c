@@ -27,6 +27,7 @@ static int		ReadAllEnsembleOptions(Tcl_Interp *interp,
 static int		SetEnsembleConfigOptions(Tcl_Interp *interp,
 			    Tcl_Command token, int objc,
 			    Tcl_Obj *const objv[]);
+static Tcl_Obj *	GetEnsembleSimple(Tcl_Command token);
 static inline int	EnsembleUnknownCallback(Tcl_Interp *interp,
 			    EnsembleConfig *ensemblePtr, int objc,
 			    Tcl_Obj *const objv[], Tcl_Obj **prefixObjPtr);
@@ -62,20 +63,21 @@ enum EnsSubcmds {
 };
 
 static const char *const ensembleCreateOptions[] = {
-    "-command", "-map", "-parameters", "-prefixes", "-subcommands",
-    "-unknown", NULL
+    "-command", "-map", "-parameters", "-prefixes", "-simple",
+    "-subcommands", "-unknown", NULL
 };
 enum EnsCreateOpts {
-    CRT_CMD, CRT_MAP, CRT_PARAM, CRT_PREFIX, CRT_SUBCMDS, CRT_UNKNOWN
+    CRT_CMD, CRT_MAP, CRT_PARAM, CRT_PREFIX, CRT_SIMPLE, CRT_SUBCMDS,
+    CRT_UNKNOWN
 };
 
 static const char *const ensembleConfigOptions[] = {
-    "-map", "-namespace", "-parameters", "-prefixes", "-subcommands",
-    "-unknown", NULL
+    "-map", "-namespace", "-parameters", "-prefixes", "-simple",
+    "-subcommands", "-unknown", NULL
 };
 enum EnsConfigOpts {
-    CONF_MAP, CONF_NAMESPACE, CONF_PARAM, CONF_PREFIX, CONF_SUBCMDS,
-    CONF_UNKNOWN
+    CONF_MAP, CONF_NAMESPACE, CONF_PARAM, CONF_PREFIX, CONF_SIMPLE,
+    CONF_SUBCMDS, CONF_UNKNOWN
 };
 
 /*
@@ -280,6 +282,7 @@ InitEnsembleFromOptions(
     int permitPrefix = 1;
     Tcl_Obj *unknownObj = NULL;
     Tcl_Obj *paramObj = NULL;
+    Tcl_Obj *simpleObj = NULL;
 
     /*
      * Parse the option list, applying type checks as we go. Note that we are
@@ -387,6 +390,12 @@ InitEnsembleFromOptions(
 	    }
 	    unknownObj = (len > 0 ? objv[1] : NULL);
 	    continue;
+	case CRT_SIMPLE:
+	    if (TclListObjLength(interp, objv[1], &len) != TCL_OK) {
+		goto error;
+	    }
+	    simpleObj = (len > 0 ? objv[1] : NULL);
+	    continue;
 	default:
 	    TCL_UNREACHABLE();
 	}
@@ -410,6 +419,7 @@ InitEnsembleFromOptions(
     Tcl_SetEnsembleMappingDict(interp, token, mapObj);
     Tcl_SetEnsembleUnknownHandler(interp, token, unknownObj);
     Tcl_SetEnsembleParameterList(interp, token, paramObj);
+    TclSetEnsembleSimple(interp, token, simpleObj);
     return token;
 
   error:
@@ -487,6 +497,12 @@ ReadOneEnsembleOption(
 	    Tcl_SetObjResult(interp, resultObj);
 	}
 	break;
+    case CONF_SIMPLE:
+	resultObj = GetEnsembleSimple(token);
+	if (resultObj != NULL) {
+	    Tcl_SetObjResult(interp, resultObj);
+	}
+	break;
     default:
 	TCL_UNREACHABLE();
     }
@@ -550,6 +566,14 @@ ReadAllEnsembleOptions(
     Tcl_ListObjAppendElement(NULL, resultObj,
 	    Tcl_NewBooleanObj(flags & TCL_ENSEMBLE_PREFIX));
 
+    /* -simple option (TIP 1) */
+    Tcl_ListObjAppendElement(NULL, resultObj,
+	    Tcl_NewStringObj(ensembleConfigOptions[CONF_SIMPLE],
+		    TCL_AUTO_LENGTH));
+    tmpObj = GetEnsembleSimple(token);
+    Tcl_ListObjAppendElement(NULL, resultObj,
+	    (tmpObj != NULL) ? tmpObj : Tcl_NewObj());
+
     /* -subcommands option */
     Tcl_ListObjAppendElement(NULL, resultObj,
 	    Tcl_NewStringObj(ensembleConfigOptions[CONF_SUBCMDS],
@@ -596,6 +620,7 @@ SetEnsembleConfigOptions(
     int allocatedMapFlag = 0;
     Tcl_Obj *subcmdObj = NULL, *mapObj = NULL, *paramObj = NULL,
 	    *unknownObj = NULL;	/* Defaults, silence gcc 4 warnings */
+    Tcl_Obj *simpleObj;
     Tcl_Obj *listObj;
     Tcl_DictSearch search;
     int permitPrefix, flags = 0;	/* silence gcc 4 warning */
@@ -606,6 +631,7 @@ SetEnsembleConfigOptions(
     Tcl_GetEnsembleMappingDict(NULL, token, &mapObj);
     Tcl_GetEnsembleParameterList(NULL, token, &paramObj);
     Tcl_GetEnsembleUnknownHandler(NULL, token, &unknownObj);
+    simpleObj = GetEnsembleSimple(token);
     Tcl_GetEnsembleFlags(NULL, token, &flags);
     permitPrefix = (flags & TCL_ENSEMBLE_PREFIX) != 0;
 
@@ -719,6 +745,12 @@ SetEnsembleConfigOptions(
 	    }
 	    unknownObj = (len > 0 ? objv[1] : NULL);
 	    continue;
+	case CONF_SIMPLE:
+	    if (TclListObjLength(interp, objv[1], &len) != TCL_OK) {
+		goto freeMapAndError;
+	    }
+	    simpleObj = (len > 0 ? objv[1] : NULL);
+	    continue;
 	default:
 	    TCL_UNREACHABLE();
 	}
@@ -734,6 +766,7 @@ SetEnsembleConfigOptions(
     Tcl_SetEnsembleMappingDict(interp, token, mapObj);
     Tcl_SetEnsembleParameterList(interp, token, paramObj);
     Tcl_SetEnsembleUnknownHandler(interp, token, unknownObj);
+    TclSetEnsembleSimple(interp, token, simpleObj);
     Tcl_SetEnsembleFlags(interp, token, flags);
     return TCL_OK;
 
@@ -790,6 +823,7 @@ TclCreateEnsembleInNs(
     ensemblePtr->numParameters = 0;
     ensemblePtr->parameterList = NULL;
     ensemblePtr->unknownHandler = NULL;
+    ensemblePtr->simplePrefix = NULL;
     ensemblePtr->token = token;
     ensemblePtr->next = (EnsembleConfig *) nsPtr->ensembles;
     nsPtr->ensembles = (Tcl_Ensemble *) ensemblePtr;
@@ -1746,6 +1780,98 @@ TclEnsembleImplementationCmd(
 	    clientData, objc, objv);
 }
 
+/*
+ * TIP 1 : a simple name and its compound names under the same word. An
+ * ensemble with a simple form (-simple prefix) calls it when no argument is
+ * given, or when the first one is marked {--} (« this word is data, not a
+ * subcommand ») : dict {--}a 1 b 2. The data never chooses : an unmarked
+ * word is always a subcommand name.
+ */
+
+static int
+IsDataWord(
+    Tcl_Obj *objPtr)
+{
+    Tcl_Size cl;
+    const char *core;
+
+    if (!TCL_WORD_P(objPtr)) {
+	return 0;
+    }
+    core = TclWordHeadCore(TCL_WORD_HEAD(objPtr), &cl);
+    return cl == 2 && core[0] == '-' && core[1] == '-';
+}
+
+static Tcl_Obj *
+GetEnsembleSimple(
+    Tcl_Command token)
+{
+    EnsembleConfig *ensemblePtr = GetEnsembleFromCommand(NULL, token);
+
+    return ensemblePtr ? ensemblePtr->simplePrefix : NULL;
+}
+
+int
+TclSetEnsembleSimple(
+    Tcl_Interp *interp,
+    Tcl_Command token,
+    Tcl_Obj *prefixObj)		/* NULL or empty : no simple form. */
+{
+    EnsembleConfig *ensemblePtr = GetEnsembleFromCommand(interp, token);
+    Tcl_Obj *old;
+    Tcl_Size len = 0;
+
+    if (ensemblePtr == NULL) {
+	return TCL_ERROR;
+    }
+    if (prefixObj != NULL
+	    && (TclListObjLength(interp, prefixObj, &len) != TCL_OK)) {
+	return TCL_ERROR;
+    }
+    old = ensemblePtr->simplePrefix;
+    ensemblePtr->simplePrefix = (len > 0) ? prefixObj : NULL;
+    if (ensemblePtr->simplePrefix != NULL) {
+	Tcl_IncrRefCount(ensemblePtr->simplePrefix);
+    }
+    if (old != NULL) {
+	Tcl_DecrRefCount(old);
+    }
+    return TCL_OK;
+}
+
+static int
+EnsembleSimpleForm(
+    Tcl_Interp *interp,
+    EnsembleConfig *ensemblePtr,
+    int objc,
+    Tcl_Obj *const objv[],
+    Tcl_Size subIdx)
+{
+    Tcl_Obj *copyPtr, **copyObjv;
+    Tcl_Size copyObjc, prefixObjc, i;
+
+    TclListObjLength(NULL, ensemblePtr->simplePrefix, &prefixObjc);
+    copyPtr = TclListObjCopy(NULL, ensemblePtr->simplePrefix);
+    for (i = 1; i < objc; i++) {
+	Tcl_Obj *o = objv[i];
+
+	if (i == subIdx && TCL_WORD_P(o)) {
+	    o = TCL_WORD_CONTENT(o);	/* {--} : read, it goes no further */
+	}
+	Tcl_ListObjAppendElement(NULL, copyPtr, o);
+    }
+    Tcl_IncrRefCount(copyPtr);
+    TclNRAddCallback(interp, TclNRReleaseValues, copyPtr, NULL, NULL, NULL);
+    if (TclInitRewriteEnsemble(interp, 1, prefixObjc, objv)) {
+	TclNRAddCallback(interp, TclClearRootEnsemble, NULL, NULL, NULL,
+		NULL);
+    }
+    TclSkipTailcall(interp);
+    TclListObjGetElements(NULL, copyPtr, &copyObjc, &copyObjv);
+    ((Interp *) interp)->lookupNsPtr = ensemblePtr->nsPtr;
+    return TclNREvalObjv(interp, copyObjc, copyObjv, TCL_EVAL_INVOKE, NULL);
+}
+
 static int
 NsEnsembleImplementationCmdNR(
     void *clientData,		/* The ensemble this is the impl. of. */
@@ -1773,6 +1899,18 @@ NsEnsembleImplementationCmdNR(
 
   restartEnsembleParse:
     subIdx = 1 + ensemblePtr->numParameters;
+    if (ensemblePtr->simplePrefix != NULL && (objc == subIdx
+	    || IsDataWord(objv[subIdx]))) {
+	return EnsembleSimpleForm(interp, ensemblePtr, objc, objv, subIdx);
+    }
+    if (objc > subIdx && IsDataWord(objv[subIdx])) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		"{--}%s: \"%s\" has no simple form, only subcommands",
+		TclGetString(TCL_WORD_CONTENT(objv[subIdx])),
+		TclGetString(objv[0])));
+	Tcl_SetErrorCode(interp, "TCL", "ENSEMBLE", "NO_SIMPLE", (char *)NULL);
+	return TCL_ERROR;
+    }
     if (objc < subIdx + 1) {
 	/*
 	 * No subcommand argument. Make error message.
@@ -2612,6 +2750,9 @@ DeleteEnsembleConfig(
     }
     if (ensemblePtr->unknownHandler != NULL) {
 	Tcl_DecrRefCount(ensemblePtr->unknownHandler);
+    }
+    if (ensemblePtr->simplePrefix != NULL) {
+	Tcl_DecrRefCount(ensemblePtr->simplePrefix);
     }
 
     /*

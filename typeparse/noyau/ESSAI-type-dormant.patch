@@ -1,0 +1,372 @@
+--- tip-759b_tcl90/generic/tclInt.h	2026-10-18 15:21:01.958608749 +0200
++++ dormant/generic/tclInt.h	2026-10-19 22:03:15.624242272 +0200
+@@ -761,6 +761,7 @@
+ #define VAR_ARRAY		0x1
+ #define VAR_LINK		0x2
+ #define VAR_CONSTANT		0x10000
++#define VAR_CONTRACT		0x40000	/* contract set by an annotation on the name */
+ #define VAR_TYPED		0x20000	/* typed variable: the value carries an
+ 				 * annotation (type contract), see
+ 				 * tclTypedVar.c */
+@@ -824,7 +825,7 @@
+     (varPtr)->flags = ((varPtr)->flags & ~VAR_ARRAY) | VAR_ARRAY_ELEMENT
+ 
+ #define TclSetVarUndefined(varPtr) \
+-    (varPtr)->flags &= ~(VAR_ARRAY|VAR_LINK|VAR_CONSTANT|VAR_TYPED);\
++    (varPtr)->flags &= ~(VAR_ARRAY|VAR_LINK|VAR_CONSTANT|VAR_TYPED|VAR_CONTRACT);\
+     (varPtr)->value.objPtr = NULL
+ 
+ #define TclClearVarUndefined(varPtr)
+--- tip-759b_tcl90/generic/tclTypedVar.c	2026-10-19 03:22:45.578448470 +0200
++++ dormant/generic/tclTypedVar.c	2026-10-19 22:39:27.647161490 +0200
+@@ -38,6 +38,7 @@
+  */
+ typedef struct {
+     int suspended;
++    int declaring;		/* essai dormant : déclaration en cours */
+ } SettleState;
+ static Tcl_ThreadDataKey settleKey;
+ 
+@@ -50,6 +51,16 @@
+     return st->suspended > 0;
+ }
+ 
++static int
++Declaring(int delta)
++{
++    SettleState *st = (SettleState *) Tcl_GetThreadData(&settleKey,
++	    sizeof(SettleState));
++
++    st->declaring += delta;
++    return st->declaring > 0;
++}
++
+ static void
+ SettleSuspend(int delta)
+ {
+@@ -140,12 +151,12 @@
+     int variant = -1, status, avar;
+ 
+     *tmpPtrPtr = NULL;
+-    if (varPtr->flags & VAR_TYPED) {
++    if (varPtr->flags & VAR_CONTRACT) {
+ 	cur = varPtr->value.objPtr;
+ 	if (cur == NULL
+ 		|| TclAnnotInfo(cur, &curContent, &contract, &variant, NULL)
+ 			!= 1) {
+-	    varPtr->flags &= ~VAR_TYPED;	/* bit orphelin : on se répare */
++	    varPtr->flags &= ~(VAR_TYPED|VAR_CONTRACT);	/* bit orphelin */
+ 	    contract = NULL;
+ 	}
+     }
+@@ -156,6 +167,9 @@
+      * la plus récente donne le cast. set {}y $x l'a déjà fait sans rien
+      * résoudre (SettleSuspended).
+      */
++    if (contract == NULL && value == varPtr->value.objPtr) {
++	return TCL_OK;		/* essai : modification en place, déjà pelée */
++    }
+     if (TclIsAnnotated(value) && !(*flagsPtr & TCL_APPEND_VALUE)
+ 	    && !SettleSuspended()) {
+ 	Tcl_Obj *settled;
+@@ -180,6 +194,23 @@
+ 	(void) at;
+ 	(void) avar;
+ 	(void) content;
++	/* Essai "dormant" : une copie dans une variable sans contrat garde
++	 * son type comme note ; une modification en place passe telle quelle. */
++	if (!SettleSuspended() && !Declaring(0) && !(*flagsPtr & TCL_APPEND_VALUE)
++		&& value != varPtr->value.objPtr
++		&& TclAnnotInfo(value, NULL, NULL, NULL, NULL) == 1
++		&& !TclAnnotIsDormant(value)) {
++	    Tcl_Obj *d = TclAnnotMakeDormant(value);
++
++	    if (d != value) {
++		Tcl_IncrRefCount(d);
++		if (*tmpPtrPtr != NULL) {
++		    Tcl_DecrRefCount(*tmpPtrPtr);
++		}
++		*valuePtrPtr = d;
++		*tmpPtrPtr = d;
++	    }
++	}
+ 	return TCL_OK;
+     }
+ 
+@@ -258,6 +289,17 @@
+ 	    Tcl_IncrRefCount(settled);
+ 	    varPtr->value.objPtr = settled;
+ 	    Tcl_DecrRefCount(v);
++	    v = settled;
++	}
++	if (TclAnnotInfo(v, NULL, NULL, NULL, NULL) == 1
++		&& !TclAnnotIsDormant(v)) {
++	    Tcl_Obj *d = TclAnnotMakeDormant(v);
++
++	    if (d != v) {
++		Tcl_IncrRefCount(d);
++		varPtr->value.objPtr = d;
++		Tcl_DecrRefCount(v);
++	    }
+ 	}
+     }
+     TclTypedVarAfterStore(varPtr);
+@@ -273,7 +315,7 @@
+     if (v != NULL && TclAnnotInfo(v, NULL, NULL, NULL, NULL) == 1) {
+ 	varPtr->flags |= VAR_TYPED;
+     } else {
+-	varPtr->flags &= ~VAR_TYPED;
++	varPtr->flags &= ~(VAR_TYPED|VAR_CONTRACT);
+     }
+ }
+ 
+@@ -1265,17 +1307,18 @@
+      * Après un échec, varPtr peut avoir été détruit par une trace ; à
+      * durcir (relire la variable) si les traces sont à supporter.
+      */
+-    hadBit = varPtr->flags & VAR_TYPED;
+-    varPtr->flags &= ~VAR_TYPED;
++    hadBit = varPtr->flags & (VAR_TYPED|VAR_CONTRACT);
++    varPtr->flags &= ~(VAR_TYPED|VAR_CONTRACT);
+     SettleSuspend(1);			/* valueA est déjà résolue */
+     res = Tcl_ObjSetVar2(interp, baseObj, NULL, valueA, TCL_LEAVE_ERR_MSG);
+     SettleSuspend(-1);
+     if (res == NULL) {
+-	if (hadBit) {
+-	    varPtr->flags |= VAR_TYPED;
+-	}
++	varPtr->flags |= hadBit;
+ 	goto done;
+     }
++    if (status != TCLA_EMPTY && (varPtr->flags & VAR_TYPED)) {
++	varPtr->flags |= VAR_CONTRACT;	/* seul le nom donne un contrat */
++    }
+     Tcl_SetObjResult(interp, res);
+     rc = TCL_OK;
+ 
+@@ -1351,3 +1394,37 @@
+  * compiledLocals pendant la vie d'un frame, et la disponibilité de
+  * TclAddLiteralObj.
+  */
++
++/*
++ * "x is T = v" dans expr : comme set {T}x, la déclaration donne le contrat.
++ * typed est la valeur déjà annotée du type T.
++ */
++Tcl_Obj *
++TclTypedVarDeclare(Tcl_Interp *interp, Tcl_Obj *nameObj, Tcl_Obj *typed)
++{
++    Var *varPtr, *arrayPtr;
++    Tcl_Obj *res;
++    int hadBit;
++
++    varPtr = TclObjLookupVarEx(interp, nameObj, NULL, TCL_LEAVE_ERR_MSG,
++	    "set", 1, 0, &arrayPtr);
++    if (varPtr == NULL) {
++	return NULL;
++    }
++    while (TclIsVarLink(varPtr)) {
++	varPtr = varPtr->value.linkPtr;
++    }
++    hadBit = varPtr->flags & (VAR_TYPED|VAR_CONTRACT);
++    varPtr->flags &= ~(VAR_TYPED|VAR_CONTRACT);
++    Declaring(1);
++    res = Tcl_ObjSetVar2(interp, nameObj, NULL, typed, TCL_LEAVE_ERR_MSG);
++    Declaring(-1);
++    if (res == NULL) {
++	varPtr->flags |= hadBit;
++	return NULL;
++    }
++    if (varPtr->flags & VAR_TYPED) {
++	varPtr->flags |= VAR_CONTRACT;
++    }
++    return res;
++}
+--- tip-759b_tcl90/generic/tclTypes.c	2026-10-18 22:44:59.256902319 +0200
++++ dormant/generic/tclTypes.c	2026-10-19 22:38:48.957226284 +0200
+@@ -2904,6 +2904,10 @@
+ 	return TCL_ERROR;
+     }
+     /* Le type résolu seul ; les notes se lisent avec « note get ». */
++    if (getenv("TCL_DORMANT_HIDE") && TclAnnotIsDormant(objv[2])) {
++	Tcl_ResetResult(interp);
++	return TCL_OK;
++    }
+     Tcl_SetObjResult(interp, TclAnnotDisplay(interp, objv[2], 0));
+     return TCL_OK;
+ }
+@@ -4435,7 +4439,7 @@
+ 	return TCL_ERROR;
+     }
+     Tcl_IncrRefCount(typed);
+-    res = Tcl_ObjSetVar2(interp, objv[1], NULL, typed, TCL_LEAVE_ERR_MSG);
++    res = TclTypedVarDeclare(interp, objv[1], typed);
+     if (res == NULL) {
+ 	Tcl_DecrRefCount(typed);
+ 	return TCL_ERROR;
+--- tip-759b_tcl90/generic/tclTypes.h	2026-10-19 03:22:45.578636081 +0200
++++ dormant/generic/tclTypes.h	2026-10-19 22:37:03.585796352 +0200
+@@ -367,4 +367,7 @@
+ int	TclTypedVarSetElement(Tcl_Interp *interp, Tcl_Obj *part1Ptr,
+ 	    Tcl_Obj *part2Ptr, Tcl_Obj *valuePtr, Tcl_Obj **resultPtr);
+ 
++MODULE_SCOPE Tcl_Obj *TclTypedVarDeclare(Tcl_Interp *interp, Tcl_Obj *nameObj, Tcl_Obj *typed);
++MODULE_SCOPE int TclAnnotIsDormant(Tcl_Obj *o);
++MODULE_SCOPE Tcl_Obj *TclAnnotMakeDormant(Tcl_Obj *o);
+ #endif /* TCLTYPES_H */
+--- tip-759b_tcl90/generic/tclAnnotObj.c	2026-10-19 03:22:45.578136603 +0200
++++ dormant/generic/tclAnnotObj.c	2026-10-19 22:38:02.274858395 +0200
+@@ -816,6 +816,109 @@
+     return TCL_OK;
+ }
+ 
++
++/* --------------------------------------------------------------------
++ * Type dormant (essai) : pas de T actif ; la note la plus récente est une
++ * référence de type. Une variable sans contrat range ses valeurs typées
++ * ainsi ; une modification réveille ce qui convient encore.
++ * -------------------------------------------------------------------- */
++
++static Tcl_Obj *
++DormantTop(Tcl_Obj *o, Tcl_Obj **nPtrPtr)
++{
++    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(o, &annotatedObjType);
++    Tcl_Obj *t, *n, *top = NULL;
++    Tcl_Size nn = 0;
++
++    if (ir == NULL) {
++	return NULL;
++    }
++    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
++    if (t != NULL || n == NULL) {
++	return NULL;
++    }
++    Tcl_ListObjLength(NULL, n, &nn);
++    if (nn == 0 || Tcl_ListObjIndex(NULL, n, nn - 1, &top) != TCL_OK
++	    || !IsTypeRef(top)) {
++	return NULL;
++    }
++    if (nPtrPtr != NULL) {
++	*nPtrPtr = n;
++    }
++    return top;
++}
++
++int
++TclAnnotIsDormant(Tcl_Obj *o)
++{
++    return DormantTop(o, NULL) != NULL;
++}
++
++/* Valeur au type actif T -> même contenu, T devenu la note la plus récente.
++ * Rend o lui-même si rien à faire, sinon un objet neuf (refcount 0). */
++Tcl_Obj *
++TclAnnotMakeDormant(Tcl_Obj *o)
++{
++    Tcl_ObjInternalRep *ir = Tcl_FetchInternalRep(o, &annotatedObjType);
++    Tcl_Obj *t, *n, *newN;
++
++    if (ir == NULL) {
++	return o;
++    }
++    SplitT((Tcl_Obj *) ir->twoPtrValue.ptr2, &t, &n);
++    if (t == NULL || !IsTypeRef(t)) {
++	return o;
++    }
++    newN = (n != NULL) ? Tcl_DuplicateObj(n) : Tcl_NewListObj(0, NULL);
++    Tcl_ListObjAppendElement(NULL, newN, t);
++    return MakeAnnotated(Tcl_DuplicateObj((Tcl_Obj *) ir->twoPtrValue.ptr1),
++	    StateObj(NULL, newN));
++}
++
++/* Modification d'une valeur dormante : nouveau contenu w. Réveille le type
++ * s'il convient ; sinon pèle un niveau (list.T -> list + note T, dict.T ->
++ * dict + note T) ; sinon garde la note. Objet neuf (refcount 0). */
++static Tcl_Obj *
++DormantModified(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj *w)
++{
++    Tcl_Obj *n = NULL, *top = DormantTop(aPtr, &n), *others, *res;
++    TclType *tp;
++    int variant;
++    Tcl_Size nn;
++
++    tp = (TclType *) top->internalRep.twoPtrValue.ptr1;
++    variant = -1;
++    others = Tcl_DuplicateObj(n);
++    Tcl_ListObjLength(NULL, others, &nn);
++    Tcl_ListObjReplace(NULL, others, nn - 1, 1, 0, NULL);
++    Tcl_IncrRefCount(others);
++    if (TclTypeValidate(NULL, tp, w, -1, &variant) == TCL_OK) {
++	res = MakeAnnotated(Tcl_DuplicateObj(w),
++		StateObj(NewTypeRefNoCache(tp, variant), others));
++    } else if (interp != NULL && tp->elem != NULL
++	    && (tp->kind == TCLT_LIST || tp->kind == TCLT_DICT)) {
++	TclType *bare = TclTypeParse(interp,
++		tp->kind == TCLT_LIST ? "list" : "dict", 4);
++
++	if (bare != NULL && TclTypeValidate(NULL, bare, w, -1, NULL)
++		== TCL_OK) {
++	    Tcl_ListObjAppendElement(NULL, others,
++		    NewTypeRefNoCache(tp->elem, -1));
++	    res = MakeAnnotated(Tcl_DuplicateObj(w),
++		    StateObj(NewTypeRefNoCache(bare, -1), others));
++	} else {
++	    Tcl_ResetResult(interp);
++	    res = MakeAnnotated(Tcl_DuplicateObj(w),
++		    (Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2);
++	}
++    } else {
++	res = MakeAnnotated(Tcl_DuplicateObj(w),
++		(Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2);
++    }
++    Tcl_DecrRefCount(others);
++    return res;
++}
++
+ /*
+  * Met à jour A avec le nouveau contenu W (objet neuf, refcount 0 ou plus) :
+  * revalidation contre le type, nouvelle variante pour une somme, V et T
+@@ -829,6 +932,10 @@
+     TclType *tp = NULL;
+     Tcl_Obj *content, *nPtr, *oldV, *oldT, *newV, *newT, *keepNotes = NULL;
+ 
++    if (TclAnnotIsDormant(aPtr)) {
++	nPtr = DormantModified(interp, aPtr, wPtr);
++	goto replace;
++    }
+     if (TclAnnotResolve(interp, aPtr, NULL, &status, &tp, &variant,
+ 	    &content) != TCL_OK) {
+ 	return TCL_ERROR;
+@@ -851,6 +958,7 @@
+ 	nPtr = MakeAnnotated(Tcl_DuplicateObj(wPtr),
+ 		(Tcl_Obj *) aPtr->internalRep.twoPtrValue.ptr2);
+     }
++  replace:
+     newV = (Tcl_Obj *) nPtr->internalRep.twoPtrValue.ptr1;
+     newT = (Tcl_Obj *) nPtr->internalRep.twoPtrValue.ptr2;
+     if (keepNotes != NULL) {
+@@ -1738,6 +1846,24 @@
+ 	if (stopped) {
+ 	    continue;
+ 	}
++	if (IsTypeRef(elv[i]) && !(flags & TCLA_SETTLE_KEEP)) {
++	    /* Essai : type dormant, consommé seulement s'il convient. */
++	    Tcl_ObjInternalRep *dir = Tcl_FetchInternalRep(elv[i],
++		    &typeRefObjType);
++	    TclType *dt = (TclType *) dir->twoPtrValue.ptr1;
++
++	    if (nr < SETTLE_MAX && (nr == 0 || TclTypeEnters(dt, rt[0]))
++		    && TclTypeValidate(NULL, dt, content, -1, NULL) == TCL_OK) {
++		rt[nr] = dt;
++		rv[nr] = (int) (intptr_t) dir->twoPtrValue.ptr2 - 1;
++		nr++;
++		keep[i] = 0;
++		changed = 1;
++		continue;
++	    }
++	    stopped = 1;
++	    continue;
++	}
+ 	cls = ClassifyAnnot(interp, elv[i], ctx, &tp, &v);
+ 	if (cls == ANN_LOCAL) {
+ 	    keep[i] = 0;		/* éphémère : jamais rangée */

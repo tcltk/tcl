@@ -4149,7 +4149,21 @@ Tcl_Command
 TclInitDictCmd(
     Tcl_Interp *interp)
 {
-    return TclMakeEnsemble(interp, "dict", implementationMap);
+    Tcl_Command token = TclMakeEnsemble(interp, "dict", implementationMap);
+
+    /*
+     * TIP 1 : dict {--}k v ... is dict create k v ... (the simple form) ;
+     * dict alone, an empty dict.
+     */
+
+    if (token != NULL) {
+	Tcl_Obj *simple = Tcl_NewStringObj("::tcl::dict::create", -1);
+
+	Tcl_IncrRefCount(simple);
+	TclSetEnsembleSimple(interp, token, simple);
+	Tcl_DecrRefCount(simple);
+    }
+    return token;
 }
 
 /*

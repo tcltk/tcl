@@ -2072,7 +2072,7 @@ test namespace-45.1 {ensemble: introspection} {
     }
     namespace delete ns
     set result
-} {-map {} -namespace ::ns -parameters {} -prefixes 1 -subcommands {} -unknown {}}
+} {-map {} -namespace ::ns -parameters {} -prefixes 1 -simple {} -subcommands {} -unknown {}}
 test namespace-45.2 {ensemble: introspection} {
     namespace eval ns {
 	namespace export x
@@ -2283,7 +2283,7 @@ test namespace-47.5 {ensemble: unknown handler} {
     lappend result [catch {foo bar} msg] $msg [namespace ensemble config foo]
     rename foo {}
     set result
-} {{LOG ::foo bar} 1 {unknown subcommand "bar": namespace :: does not export any commands} {LOG ::foo bar} boo hoo 0 {{LOG ::foo bar} 1 {unknown subcommand "bar": namespace :: does not export any commands} {LOG ::foo bar} boo hoo} {-map {} -namespace :: -parameters {} -prefixes 1 -subcommands {} -unknown bar}}
+} {{LOG ::foo bar} 1 {unknown subcommand "bar": namespace :: does not export any commands} {LOG ::foo bar} boo hoo 0 {{LOG ::foo bar} 1 {unknown subcommand "bar": namespace :: does not export any commands} {LOG ::foo bar} boo hoo} {-map {} -namespace :: -parameters {} -prefixes 1 -simple {} -subcommands {} -unknown bar}}
 test namespace-47.6 {ensemble: unknown handler} {
     namespace ensemble create -command foo -unknown bar
     proc bar {args} {
@@ -2350,7 +2350,7 @@ test namespace-48.1 {ensembles and namespace import: unknown handler} {
     bar z 789
     namespace delete foo
     set result
-} {{-map {} -namespace ::foo -parameters {} -prefixes 1 -subcommands x -unknown ::foo::u} XXX 123 ::foo::bar {y 456} YYY 456 ::foo::bar {z 789} ZZZ 789}
+} {{-map {} -namespace ::foo -parameters {} -prefixes 1 -simple {} -subcommands x -unknown ::foo::u} XXX 123 ::foo::bar {y 456} YYY 456 ::foo::bar {z 789} ZZZ 789}
 test namespace-48.2 {ensembles and namespace import: exists} {
     namespace eval foo {
 	namespace ensemble create -command ::foo::bar
@@ -3545,6 +3545,47 @@ catch {unset l}
 catch {unset msg}
 catch {unset trigger}
 namespace delete {*}[namespace children :: test_ns_*]
+# TIP 1: -simple, a simple name and its compound names under the same word.
+test namespace-58.1 {ensemble: -simple, the simple form} -setup {
+    namespace eval ns {
+	namespace export level
+	proc level {n} {return "level $n"}
+	proc msg {args} {return "msg: $args"}
+	namespace ensemble create -command ::nslog -simple ::ns::msg
+    }
+} -body {
+    list [nslog {--}level x] [nslog level 3] [nslog] \
+	[namespace ensemble configure nslog -simple]
+} -cleanup {
+    namespace delete ns
+} -result {{msg: level x} {level 3} {msg: } ::ns::msg}
+test namespace-58.2 {ensemble: {--} without a simple form} -setup {
+    namespace eval ns {
+	namespace export a
+	proc a {} {return A}
+	namespace ensemble create -command ::nsens
+    }
+} -body {
+    nsens {--}a
+} -cleanup {
+    namespace delete ns
+} -returnCodes error -result {{--}a: "nsens" has no simple form, only subcommands}
+test namespace-58.3 {ensemble: -simple configured, then removed} -setup {
+    namespace eval ns {
+	namespace export a
+	proc a {} {return A}
+	proc s {args} {return "S $args"}
+	namespace ensemble create -command ::nsens
+    }
+} -body {
+    namespace ensemble configure nsens -simple ::ns::s
+    set r [list [nsens {--}x]]
+    namespace ensemble configure nsens -simple {}
+    lappend r [catch {nsens {--}x}] [namespace ensemble configure nsens -simple]
+} -cleanup {
+    namespace delete ns
+} -result {{S x} 1 {}}
+
 ::tcltest::cleanupTests
 return
 

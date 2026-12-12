@@ -1,0 +1,12 @@
+diff -ruN a/tests/exec.test b/tests/exec.test
+--- a/tests/exec.test	2026-12-12 06:18:34.059670272 +0100
++++ b/tests/exec.test	2026-12-12 06:18:34.061324281 +0100
+@@ -996,7 +996,7 @@
+     set bat [makeFile "@\"[file nativename [interpreter]]\" \"[file nativename $args]\" \"%~1\" \"%~2\" \"%~3\" \"%~4\" \"%~5\" \"%~6\" \"%~7\" \"%~8\" \"%~9\"" gorp.bat]
+ } -body {
+     set durs [list %PATH% 50% {a"b} {"&echo taken} {dir\\} {a b} a!b {^x}]
+-    set r [exec $bat {*}$durs]
++    set r [exec {|}$bat {*}$durs]	;# {|} : the strict syntax
+     expr {[lrange $r 0 [llength $durs]-1] eq $durs}
+ } -cleanup {
+     removeFile gorp.bat

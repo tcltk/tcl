@@ -1,0 +1,22 @@
+1. Lire : le code ordinaire voit deux chaînes vides
+  dict get $p tel                                
+  dict get $p commentaire                        
+  string length, string equal ""                 0 1
+  la couche les distingue                        tel 1 commentaire 0
+
+2. Relire et réécrire sans y toucher : NULL reste NULL, '' reste ''
+  bd::ecrire 1 $p                                UPDATE personnes SET nom = 'Dupont', tel = NULL, commentaire = '', ville = 'Lyon' WHERE id = 1
+
+3. La note suit la valeur dans le code ordinaire
+  une procédure qui l'ignore                     nom=Dupont tel=- commentaire=- ville=Lyon
+  copie modifiée ailleurs, réécrite              UPDATE personnes SET nom = 'Dupont', tel = NULL, commentaire = '', ville = 'Paris' WHERE id = 1
+  rangée dans une liste, relue                   1
+
+4. Une valeur neuve n'est plus NULL : c'est une modification
+  le téléphone renseigné                         UPDATE personnes SET nom = 'Dupont', tel = '04 78 00 00 00', commentaire = '', ville = 'Paris' WHERE id = 1
+  vidé exprès : une chaîne vide                  UPDATE personnes SET nom = 'Dupont', tel = '', commentaire = '', ville = 'Paris' WHERE id = 1
+  remis à NULL exprès                            UPDATE personnes SET nom = 'Dupont', tel = NULL, commentaire = '', ville = 'Paris' WHERE id = 1
+
+5. Ce qui ne garde pas la note : le texte seul
+  la valeur écrite dans un fichier               0
+  sa forme canonique, elle, l'écrit              {{ }null}{}

@@ -4832,6 +4832,9 @@ IsWordHead(Tcl_Interp *interp, Tcl_Obj *text)
 	    && QualifiedHead(interp, t, len)) {
 	return 1;			/* {{<<}enc=utf-8}$t : TIP 1 § 3.9 */
     }
+    if (interp != NULL && len == 1 && t[0] == '"') {
+	return 1;			/* {"}mot : exec, TIP 1 § 4.4 */
+    }
     if (interp == NULL || len == 0
 	    || TclAnnotLegacyAt(t, len) >= 0 || t[0] == '@'
 	    || t[len - 1] == ':'

@@ -174,6 +174,10 @@ typedef struct {
 
 static int		ApplicationType(Tcl_Interp *interp,
 			    const char *fileName, char *fullName);
+static int		StrictCommandLine(Tcl_Interp *interp,
+			    const char *executable, size_t argc,
+			    const char **argv, const unsigned char *kinds,
+			    int batch, Tcl_DString *linePtr);
 static void		BuildCommandLine(const char *executable, size_t argc,
 			    const char **argv, Tcl_DString *linePtr);
 static BOOL		HasConsole(void);
@@ -969,8 +973,47 @@ TclpGetPid(
  *----------------------------------------------------------------------
  */
 
+static int CreateProcessImpl(Tcl_Interp *interp, size_t argc,
+	const char **argv, const unsigned char *kinds, TclFile inputFile,
+	TclFile outputFile, TclFile errorFile, Tcl_Pid *pidPtr);
+
 int
 TclpCreateProcess(
+    Tcl_Interp *interp,
+    size_t argc,
+    const char **argv,
+    TclFile inputFile,
+    TclFile outputFile,
+    TclFile errorFile,
+    Tcl_Pid *pidPtr)
+{
+    return CreateProcessImpl(interp, argc, argv, NULL, inputFile,
+	    outputFile, errorFile, pidPtr);
+}
+
+/*
+ * TclpCreateProcessEx --
+ *	TclpCreateProcess with the nature of each argument (strict exec, TIP 1
+ *	§ 4.4): the command line is rebuilt by StrictCommandLine.
+ */
+
+int
+TclpCreateProcessEx(
+    Tcl_Interp *interp,
+    size_t argc,
+    const char **argv,
+    const unsigned char *kinds,
+    TclFile inputFile,
+    TclFile outputFile,
+    TclFile errorFile,
+    Tcl_Pid *pidPtr)
+{
+    return CreateProcessImpl(interp, argc, argv, kinds, inputFile,
+	    outputFile, errorFile, pidPtr);
+}
+
+static int
+CreateProcessImpl(
     Tcl_Interp *interp,		/* Interpreter in which to leave errors that
 				 * occurred when creating the child process.
 				 * Error messages from the child process
@@ -981,6 +1024,9 @@ TclpCreateProcess(
 				 * native format (using the
 				 * Tcl_TranslateFileName call). Additional
 				 * arguments have not been converted. */
+    const unsigned char *kinds,	/* NULL : the historical command line;
+				 * else the nature of each argument
+				 * (TCL_ARG_*), strict exec. */
     TclFile inputFile,		/* If non-NULL, gives the file to use as input
 				 * for the child process. If inputFile file is
 				 * not readable or is NULL, the child will
@@ -1007,12 +1053,27 @@ TclpCreateProcess(
     HANDLE hProcess, h, inputHandle, outputHandle, errorHandle;
     char execPath[MAX_PATH * 3];
     WinFile *filePtr;
+    int batch;			/* strict exec of a .bat/.cmd : cmd.exe
+				 * launched explicitly (/d /e:ON /v:OFF) */
+    WCHAR cmdPath[MAX_PATH + 16];
 
     PipeInit();
 
     applType = ApplicationType(interp, argv[0], execPath);
     if (applType == APPL_NONE) {
 	return TCL_ERROR;
+    }
+    batch = (kinds != NULL && applType == APPL_DOS);
+    if (batch) {
+	UINT n = GetSystemDirectoryW(cmdPath, MAX_PATH);
+
+	if (n == 0 || n >= MAX_PATH) {
+	    Tcl_WinConvertError(GetLastError());
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "couldn't find cmd.exe: %s", Tcl_PosixError(interp)));
+	    return TCL_ERROR;
+	}
+	memcpy(cmdPath + n, L"\\cmd.exe", sizeof(L"\\cmd.exe"));
     }
 
     result = TCL_ERROR;
@@ -1173,7 +1234,9 @@ TclpCreateProcess(
 	startInfo.wShowWindow = SW_HIDE;
 	startInfo.dwFlags |= STARTF_USESHOWWINDOW;
 	createFlags = CREATE_NEW_CONSOLE;
-	TclDStringAppendLiteral(&cmdLine, "cmd.exe /c");
+	if (!batch) {
+	    TclDStringAppendLiteral(&cmdLine, "cmd.exe /c");
+	}
     } else {
 	createFlags = DETACHED_PROCESS;
     }
@@ -1196,9 +1259,17 @@ TclpCreateProcess(
      * ab~1.def instead of "a b.default").
      */
 
-    BuildCommandLine(execPath, argc, argv, &cmdLine);
+    if (kinds != NULL) {
+	if (StrictCommandLine(interp, execPath, argc, argv, kinds, batch,
+		&cmdLine) != TCL_OK) {
+	    goto end;
+	}
+    } else {
+	BuildCommandLine(execPath, argc, argv, &cmdLine);
+    }
 
-    if (CreateProcessW(NULL, (WCHAR *) Tcl_DStringValue(&cmdLine),
+    if (CreateProcessW(batch ? cmdPath : NULL,
+	    (WCHAR *) Tcl_DStringValue(&cmdLine),
 	    NULL, NULL, TRUE, (DWORD) createFlags, NULL, NULL, &startInfo,
 	    &procInfo) == 0) {
 	Tcl_WinConvertError(GetLastError());
@@ -1605,6 +1676,176 @@ QuoteCmdLinePart(
     }
     TclDStringAppendLiteral(dsPtr, "\""); /* closing escape quote-char */
     return special;
+}
+
+/*
+ * The strict command line (TIP 1 § 4.4) : exec in the strict syntax gives a
+ * list of arguments, each with its nature ; the line is rebuilt so that the
+ * program receives exactly that list.
+ *
+ * ArgvQuote : the inverse of the parsing of the C run-time (Microsoft,
+ * "Everyone quotes command line arguments the wrong way").
+ */
+
+static void
+ArgvQuote(
+    Tcl_DString *dsPtr,
+    const char *arg)
+{
+    const char *p;
+
+    if (*arg != '\0' && strpbrk(arg, " \t\n\v\"") == NULL) {
+	Tcl_DStringAppend(dsPtr, arg, TCL_INDEX_NONE);
+	return;
+    }
+    TclDStringAppendLiteral(dsPtr, "\"");
+    for (p = arg; ; p++) {
+	size_t nbs = 0;
+
+	while (*p == '\\') {
+	    p++;
+	    nbs++;
+	}
+	if (*p == '\0') {
+	    while (nbs--) {			/* doubled before the closing quote */
+		TclDStringAppendLiteral(dsPtr, "\\\\");
+	    }
+	    break;
+	} else if (*p == '"') {
+	    while (nbs--) {
+		TclDStringAppendLiteral(dsPtr, "\\\\");
+	    }
+	    TclDStringAppendLiteral(dsPtr, "\\\"");
+	} else {
+	    while (nbs--) {
+		TclDStringAppendLiteral(dsPtr, "\\");
+	    }
+	    Tcl_DStringAppend(dsPtr, p, 1);
+	}
+    }
+    TclDStringAppendLiteral(dsPtr, "\"");
+}
+
+/*
+ * BatQuote : an argument of a batch file, through cmd.exe /d /e:ON /v:OFF /c
+ * (the mitigation of BatBadBut, CVE-2024-24576, as Rust and Zig do) :
+ * % becomes %%cd:~,% (an empty substring : no expansion), backslashes
+ * before a quote or the end are doubled, " becomes "", the whole is
+ * enclosed in quotes. A newline cannot be passed (cmd.exe ends the line).
+ */
+
+static void
+BatQuote(
+    Tcl_DString *dsPtr,
+    const char *arg)
+{
+    const char *p;
+
+    TclDStringAppendLiteral(dsPtr, "\"");
+    for (p = arg; ; p++) {
+	size_t nbs = 0;
+
+	while (*p == '\\') {
+	    p++;
+	    nbs++;
+	}
+	if (*p == '\0' || *p == '"') {
+	    nbs *= 2;
+	}
+	while (nbs--) {
+	    TclDStringAppendLiteral(dsPtr, "\\");
+	}
+	if (*p == '\0') {
+	    break;
+	} else if (*p == '"') {
+	    TclDStringAppendLiteral(dsPtr, "\"\"");
+	} else if (*p == '%') {
+	    TclDStringAppendLiteral(dsPtr, "%%cd:~,%");
+	} else {
+	    Tcl_DStringAppend(dsPtr, p, 1);
+	}
+    }
+    TclDStringAppendLiteral(dsPtr, "\"");
+}
+
+static int
+StrictCommandLine(
+    Tcl_Interp *interp,
+    const char *executable,	/* Full path of the program. */
+    size_t argc,
+    const char **argv,
+    const unsigned char *kinds,	/* TCL_ARG_* of each argument. */
+    int batch,			/* A .bat/.cmd : through cmd.exe. */
+    Tcl_DString *linePtr)	/* Receives the line (WCHAR). */
+{
+    Tcl_DString ds;
+    size_t i;
+
+    Tcl_DStringInit(&ds);
+    if (batch) {
+	TclDStringAppendLiteral(&ds, "cmd.exe /d /e:ON /v:OFF /c \"\"");
+	Tcl_DStringAppend(&ds, executable, TCL_INDEX_NONE);
+	TclDStringAppendLiteral(&ds, "\"");
+    } else {
+	ArgvQuote(&ds, executable);
+    }
+    for (i = 1; i < argc; i++) {
+	const char *arg = argv[i];
+
+	TclDStringAppendLiteral(&ds, " ");
+	switch (kinds[i]) {
+	case TCL_ARG_RAW:			/* {-raw} : as is */
+	    Tcl_DStringAppend(&ds, arg, TCL_INDEX_NONE);
+	    break;
+	case TCL_ARG_ENV:			/* {%}NAME : "%NAME%", for cmd.exe */
+	    if (!batch) {
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"{%%}%s: only for a batch file (.bat, .cmd)", arg));
+		Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
+			"PIPESYNTAX", (char *)NULL);
+		Tcl_DStringFree(&ds);
+		return TCL_ERROR;
+	    }
+	    TclDStringAppendLiteral(&ds, "\"%");
+	    Tcl_DStringAppend(&ds, arg, TCL_INDEX_NONE);
+	    TclDStringAppendLiteral(&ds, "%\"");
+	    break;
+	case TCL_ARG_QUOTE:			/* {"}word : "word", as is */
+	    if (!batch) {
+		TclDStringAppendLiteral(&ds, "\"");
+		Tcl_DStringAppend(&ds, arg, TCL_INDEX_NONE);
+		TclDStringAppendLiteral(&ds, "\"");
+		break;
+	    }
+	    /* for a batch file, every argument is quoted : as data */
+	    TCL_FALLTHROUGH();
+	default:				/* data */
+	    if (!batch) {
+		ArgvQuote(&ds, arg);
+		break;
+	    }
+	    if (strpbrk(arg, "\r\n") != NULL) {
+		Tcl_SetObjResult(interp, Tcl_NewStringObj(
+			"a batch file cannot receive an argument with a newline",
+			TCL_INDEX_NONE));
+		Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
+			"PIPESYNTAX", (char *)NULL);
+		Tcl_DStringFree(&ds);
+		return TCL_ERROR;
+	    }
+	    BatQuote(&ds, arg);
+	    break;
+	}
+    }
+    if (batch) {
+	TclDStringAppendLiteral(&ds, "\"");
+    }
+    Tcl_DStringFree(linePtr);
+    Tcl_DStringInit(linePtr);
+    Tcl_UtfToWCharDString(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds),
+	    linePtr);
+    Tcl_DStringFree(&ds);
+    return TCL_OK;
 }
 
 static void
