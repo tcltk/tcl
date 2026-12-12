@@ -1508,8 +1508,9 @@ TclAnnotResolve(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	Tcl_ListObjLength(NULL, nl, &nn);
 	if (nn > 0 && Tcl_ListObjIndex(NULL, nl, nn - 1, &last) == TCL_OK) {
 	    idx = TclAnnotLabelIndex(ctx, Tcl_GetString(last));
-	    if (idx < 0 && TclAnnotOldLabel(interp, ctx, Tcl_GetString(last))) {
-		return TCL_ERROR;		/* {v}$x : écrire {/v} */
+	    if (idx < 0 && TclAnnotBareMember(interp, ctx,
+		    Tcl_GetString(last), &idx) != TCL_OK) {
+		return TCL_ERROR;		/* {v}$x : membre et type */
 	    }
 	    if (idx >= 0 && (ctx->fields[idx].type != NULL
 		    || TclSumStrict(ctx))) {	/* v16w : {none:} */
@@ -1518,6 +1519,20 @@ TclAnnotResolve(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 		*variantPtr = (int) idx;
 		return TCL_OK;
 	    }
+	}
+    }
+    if (kind == 1 && ctx != NULL && ctx->kind == TCLT_SUM && tp != NULL
+	    && TCL_WORD_P(objPtr) && interp != NULL) {
+	/* 12 décembre : {v}x écrit, v à la fois variante de ctx et type
+	 * global : la variante d'abord (erreur si le type diffère) */
+	if (TclAnnotBareMember(interp, ctx, tp->name, &idx) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	if (idx >= 0) {
+	    *statusPtr = TCLA_RAW;
+	    *tpPtr = (TclType *) ctx;
+	    *variantPtr = (int) idx;
+	    return TCL_OK;
 	}
     }
     if (kind == 1) {
@@ -1542,8 +1557,9 @@ TclAnnotResolve(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
     }
     if (ctx != NULL && ctx->kind == TCLT_SUM) {
 	idx = TclAnnotLabelIndex(ctx, text);	/* {/v} (v16l) */
-	if (idx < 0 && TclAnnotOldLabel(interp, ctx, text)) {
-	    return TCL_ERROR;			/* {v} : écrire {/v} */
+	if (idx < 0 && TclAnnotBareMember(interp, ctx, text, &idx)
+		!= TCL_OK) {
+	    return TCL_ERROR;			/* {v} : membre et type */
 	}
 	if (idx >= 0 && (ctx->fields[idx].type != NULL
 		    || TclSumStrict(ctx))) {	/* v16w : {none:} */
@@ -2837,7 +2853,6 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
     int curVar = -1, rv[SETTLE_MAX], nr = 0, changed = 0, stopped = 0;
     int cls, v, variant = -1, nany = 0;
     const TclType *anyT[SETTLE_MAX];
-    Tcl_Obj *atNotes = NULL;		/* v17f : les notes de {T@notes} */
     char keep[SETTLE_MAX * 4];
     Tcl_Size np, i, j;
 
@@ -2975,9 +2990,6 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 
 		if (fi >= 0 && SettleLabelChain(interp, &rt[nr - 1],
 			elv[i]) != TCL_OK) {
-		    if (atNotes != NULL) {
-			Tcl_DecrRefCount(atNotes);
-		    }
 		    Tcl_DecrRefCount(pend);
 		    return TCL_ERROR;
 		}
@@ -3011,12 +3023,28 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	    continue;			/* un rangement sans type : des notes */
 	}
 	if (cls == ANN_UNKNOWN && i == 0 && RawExplicit(t, n)) {
-	    if (atNotes != NULL) {
-		Tcl_DecrRefCount(atNotes);
-	    }
 	    (void) ExplicitUnknown(interp, elv[i]);	/* {X{}} : un type */
 	    Tcl_DecrRefCount(pend);
 	    return TCL_ERROR;
+	}
+	if (cls == ANN_TYPE && nr > 0 && rv[nr - 1] < 0
+		&& rt[nr - 1]->kind == TCLT_SUM && cur == NULL) {
+	    /* 12 décembre : {v} sous une somme nomme d'abord sa variante,
+	     * avant un type global du même nom (erreur s'ils diffèrent) */
+	    Tcl_Size fi;
+
+	    if (TclAnnotBareMember(interp, rt[nr - 1],
+		    Tcl_GetString(elv[i]), &fi) != TCL_OK) {
+		Tcl_DecrRefCount(pend);
+		return TCL_ERROR;
+	    }
+	    if (fi >= 0) {
+		rv[nr - 1] = (int) fi;
+		keep[i] = 0;
+		changed = 1;
+		stopped = 1;
+		continue;
+	    }
 	}
 	if (cls == ANN_TYPE && nr < SETTLE_MAX) {
 	    rt[nr] = tp;
@@ -3050,9 +3078,6 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 		(void) bl;
 		SettleBadMessage(interp, elv[i]);
 	    }					/* le message d'erreur */
-	    if (atNotes != NULL) {
-	        Tcl_DecrRefCount(atNotes);
-	    }
 	    Tcl_DecrRefCount(pend);
 	    return TCL_ERROR;
 	}
@@ -3063,11 +3088,23 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	    Tcl_Size fi = TclAnnotLabelIndex(rt[nr - 1],
 		    Tcl_GetString(elv[i]));	/* {/v} (v16l) */
 
+	    if (fi < 0) {
+		/* 12 décembre : {v}, le nom de la variante */
+		if (TclAnnotBareMember(interp, rt[nr - 1],
+			Tcl_GetString(elv[i]), &fi) != TCL_OK) {
+		    Tcl_DecrRefCount(pend);
+		    return TCL_ERROR;
+		}
+		if (fi >= 0) {
+		    rv[nr - 1] = (int) fi;
+		    keep[i] = 0;
+		    changed = 1;
+		    stopped = 1;
+		    continue;
+		}
+	    }
 	    if (fi >= 0 && SettleLabelChain(interp, &rt[nr - 1], elv[i])
 		    != TCL_OK) {
-		if (atNotes != NULL) {
-		    Tcl_DecrRefCount(atNotes);
-		}
 		Tcl_DecrRefCount(pend);
 		return TCL_ERROR;
 	    }
@@ -3097,9 +3134,6 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 			"must be a known type", ut));
 		Tcl_SetErrorCode(interp, "TCL", "TYPE", "UNKNOWN", ut,
 			(char *) NULL);
-		if (atNotes != NULL) {
-		    Tcl_DecrRefCount(atNotes);
-		}
 		Tcl_DecrRefCount(pend);
 		return TCL_ERROR;
 	    }
@@ -3130,6 +3164,27 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
     }
     nr = (int) j;
 
+    /*
+     * 12 décembre : {S}{S/v}x, la plus récente plus large : une variante de
+     * la somme la plus récente la restreint (return {S/v}$x dans une
+     * procédure {S}, comme return {/v}$x).
+     */
+    for (j = 1; j < nr; j++) {
+	if (TclTypeIsVariant(rt[j]) && rt[j]->variantOf == rt[0]
+		&& rv[0] < 0) {
+	    Tcl_Size k;
+
+	    rt[0] = rt[j];
+	    rv[0] = (int) rt[j]->variantIdx;
+	    for (k = j; k + 1 < nr; k++) {
+		rt[k] = rt[k + 1];
+		rv[k] = rv[k + 1];
+	    }
+	    nr--;
+	    j--;
+	}
+    }
+
     /* Cohérence : la plus récente doit entrer dans chacune des autres. */
     for (j = 1; j < nr; j++) {
 	if (!TclTypeEnters(rt[j], rt[0])) {
@@ -3139,9 +3194,6 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 			rt[0]->name, rt[j]->name));
 		Tcl_SetErrorCode(interp, "TCL", "TYPE", "CONTRADICT",
 			(char *) NULL);
-	    }
-	    if (atNotes != NULL) {
-	        Tcl_DecrRefCount(atNotes);
 	    }
 	    Tcl_DecrRefCount(pend);
 	    return TCL_ERROR;
@@ -3171,17 +3223,11 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 			Tcl_GetString(rt[0]->fields[rv[0]].name)));
 		Tcl_SetErrorCode(interp, "TCL", "TYPE", "MISMATCH", (char *) NULL);
 	    }
-	    if (atNotes != NULL) {
-		Tcl_DecrRefCount(atNotes);
-	    }
 	    Tcl_DecrRefCount(pend);
 	    return TCL_ERROR;
 	}
 	if (TclTypeVariantConvert(interp, cur, curVar, pl, rv[0], &c)
 		!= TCL_OK) {
-	    if (atNotes != NULL) {
-	        Tcl_DecrRefCount(atNotes);
-	    }
 	    Tcl_DecrRefCount(pend);
 	    return TCL_ERROR;
 	}
@@ -3215,9 +3261,6 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	Tcl_IncrRefCount(copy);
 	if (TclTypeComplete(interp, rt[0], copy, rv[0], &variant) != TCL_OK) {
 	    Tcl_DecrRefCount(copy);
-	    if (atNotes != NULL) {
-	        Tcl_DecrRefCount(atNotes);
-	    }
 	    Tcl_DecrRefCount(pend);
 	    return TCL_ERROR;
 	}
@@ -3234,9 +3277,6 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 		: ConstructorCast(interp, base, cur, rt[0], flags, &val))
 		!= TCL_OK) {
 	    Tcl_DecrRefCount(base);
-	    if (atNotes != NULL) {
-	        Tcl_DecrRefCount(atNotes);
-	    }
 	    Tcl_DecrRefCount(pend);
 	    return TCL_ERROR;
 	}
@@ -3252,9 +3292,6 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	Tcl_IncrRefCount(copy);
 	if (TclTypeCompleteBare(interp, rt[0], copy, rv[0], &variant) != TCL_OK) {
 	    Tcl_DecrRefCount(copy);
-	    if (atNotes != NULL) {
-	        Tcl_DecrRefCount(atNotes);
-	    }
 	    Tcl_DecrRefCount(pend);
 	    return TCL_ERROR;
 	}
@@ -3281,22 +3318,6 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	    Tcl_ListObjGetElements(NULL, n, &xn, &xv);
 	    Tcl_ListObjReplace(NULL, remaining, 0, 0, fs, xv);
 	}
-    }
-    if (atNotes != NULL) {
-	/* v17f : les notes écrites avec le type, posées sous la pile restante
-	 * (au fond : elles sont plus anciennes que ce qui reste au-dessus) */
-	Tcl_Obj **av;
-	Tcl_Size ac;
-
-	Tcl_ListObjGetElements(NULL, atNotes, &ac, &av);
-	for (i = 0; i < ac; i++) {
-	    Tcl_ListObjAppendElement(NULL, remaining, av[i]);
-	}
-	/* v18h : des notes écrites avec le type sont des données : expirées
-	 * (sous une marque), jamais en attente pour un constructeur */
-	Tcl_ListObjAppendElement(NULL, remaining, Tcl_NewObj());
-	Tcl_DecrRefCount(atNotes);
-	atNotes = NULL;
     }
     for (i = 0; i < np; i++) {
 	if (keep[i]) {

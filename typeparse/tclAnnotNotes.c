@@ -804,7 +804,7 @@ TclAnnotSections(Tcl_Interp *interp, const char *s, Tcl_Size len,
  * v18k : la valeur v avec, en plus de ses notes, les notes de la liste
  * texts (des données, expirées, jamais lues comme des types) ; la dernière
  * l'emporte. Chaque élément de texts : {arbre texte}. Pour type parse, qui
- * relit {T@notes}. Objet neuf.
+ * relit {T{ }notes}. Objet neuf.
  */
 Tcl_Obj *
 TclAnnotAddNotes(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *texts)

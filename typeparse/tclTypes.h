@@ -475,7 +475,8 @@ int	TclAnnotSettleValueArg(Tcl_Interp *interp, Tcl_Obj *objPtr,
 int	TclAnnotCastWord(Tcl_Interp *interp, Tcl_Obj *objPtr,
 	    Tcl_Obj **resultPtr);
 Tcl_Size TclAnnotLabelIndex(const TclType *tp, const char *text);
-int	TclAnnotOldLabel(Tcl_Interp *interp, const TclType *tp, const char *text);
+int	TclAnnotBareMember(Tcl_Interp *interp, const TclType *tp,
+	    const char *text, Tcl_Size *idxPtr);
 Tcl_Obj *TclAnnotLabelOf(Tcl_Obj *objPtr);
 int	TclAnnotCheckOldLabel(Tcl_Interp *interp, Tcl_Obj *objPtr);
 void	TclAppendPayloadChain(Tcl_Obj *res, const TclType *tp, int variant,

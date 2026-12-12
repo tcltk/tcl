@@ -73,15 +73,15 @@ TypeTextObj(const TclType *tp, int top)
 /*
  * v17c : type canonic ?-notes? VALEUR, type parse TEXTE.
  *
- * La forme canonique d'une valeur typée : {T}contenu, ou {T@n1,n2}contenu
- * avec ses notes (un ensemble : triées, sans doublon, séparées par des
- * virgules ; dans une note, tout caractère ASCII hors lettres, chiffres, _
- * et . s'écrit %XX). T est le texte du type (son nom s'il est nommé, sans
+ * La forme canonique d'une valeur typée : {T}contenu, ou {T{ }n1,n2}contenu
+ * avec ses notes dans une section (un ensemble : triées, sans doublon,
+ * séparées par des virgules ; une note qui ne s'y relit pas telle quelle
+ * est citée). T est le texte du type (son nom s'il est nommé, sans
  * la variante : une somme étiquetée la porte dans son contenu, une union la
  * lit dans le sien). Le contenu est le texte canonique, reconstruit selon
  * le type (listes, dicts, produits, sommes) et mis en forme d'un élément de
- * liste. Une valeur seulement notée s'écrit {@notes}contenu. Avec -notes :
- * T@notes, sans le contenu. type parse relit {…}contenu.
+ * liste. Une valeur seulement notée s'écrit {{ }notes}contenu. Avec -type
+ * -notes : T{ }notes, sans le contenu. type parse relit {…}contenu.
  */
 
 /*
@@ -432,9 +432,9 @@ AppendListWord(Tcl_DString *ds, const char *t)
 /*
  * v18k : le texte canonique de l'élément e d'une structure dont les
  * éléments sont de type et. Sans DEEP : son contenu (comme avant). Avec
- * DEEP : ce que la structure ne dit pas, en préfixe : ses notes ({@n}5),
- * son propre type sous any ({mm}3, {mm@n}3), les notes d'une variante
- * étiquetée ({/celsius@n}1.0) ; un scalaire qui aurait la forme d'un
+ * DEEP : ce que la structure ne dit pas, en préfixe : ses notes
+ * ({{ }n}5), son propre type sous any ({mm}3, {mm{ }n}3), les notes d'une
+ * variante étiquetée ({/celsius{ }n}1.0) ; un scalaire qui aurait la forme d'un
  * préfixe s'écrit {}texte. Compte 0, ou e lui-même.
  */
 static Tcl_Obj *
@@ -520,8 +520,8 @@ CanonElem(const TclType *et, Tcl_Obj *e, int depth, int flags)
 /*
  * v18k (API) : le texte canonique de v selon flags (TCL_CANON_*). VALUE
  * seul : la chaîne ordinaire ; sans VALUE : le préfixe seul (TYPE : le
- * type, NOTES : les notes, les deux : T@N) ; avec VALUE et TYPE ou NOTES :
- * {T@N}contenu, DEEP : aussi les éléments. Compte 0 ; NULL : erreur.
+ * type, NOTES : les notes, les deux : T{ }N) ; avec VALUE et TYPE ou NOTES :
+ * {T{ }N}contenu, DEEP : aussi les éléments. Compte 0 ; NULL : erreur.
  */
 static Tcl_Obj *CanonList(Tcl_Interp *interp, Tcl_Obj *val, int flags);
 
@@ -560,7 +560,7 @@ TclTypeCanonicObj(Tcl_Interp *interp, Tcl_Obj *val, int flags)
     kind = TclAnnotInfo(val, &content, &tp, &variant, NULL);
     if ((kind != 1 || tp == NULL) && (flags & TCL_CANON_DEEP)) {
 	/* v18k : une liste sans type dont des éléments sont annotés (list
-	 * {@a}1 2) s'écrit {list} : sinon ses éléments perdraient leurs
+	 * {{ }a}1 2) s'écrit {list} : sinon ses éléments perdraient leurs
 	 * notes (une valeur nue est sa chaîne) */
 	Tcl_Obj *c0 = TclIsAnnotated(val) ? TCL_ANNOT_CONTENT(val) : val, **ev;
 	Tcl_Size n0, i0;
@@ -839,7 +839,7 @@ ParseList(Tcl_Interp *interp, Tcl_Obj *text, int flags, Tcl_Obj **resPtr)
 	t = Tcl_NewObj();
     }
     if (at != NULL) {
-	/* les notes, décodées par le lecteur commun : {@notes}{} */
+	/* les notes, décodées par le lecteur commun : {{ }notes}{} */
 	Tcl_DStringInit(&ds);
 	Tcl_DStringAppend(&ds, "{", 1);
 	Tcl_DStringAppend(&ds, at, TCL_AUTO_LENGTH);
@@ -1085,8 +1085,8 @@ static int TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj,
 	TclType *ctx, int flags, int depth0);
 
 /*
- * v18k : un élément d'une structure, écrit par CanonElem : {T@n}x, {@n}x,
- * {/v@n}x, {}texte (un scalaire échappé), ou sans préfixe. Rend un objet
+ * v18k : un élément d'une structure, écrit par CanonElem : {T{ }n}x,
+ * {{ }n}x, {/v{ }n}x, {}texte (un scalaire échappé), ou sans préfixe. Rend un objet
  * neuf (compte 0), ou NULL si l'élément reste tel quel.
  */
 static Tcl_Obj *
@@ -1268,9 +1268,9 @@ TclTypeParseCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 }
 
 /*
- * Le texte {T@notes}contenu (ou {@notes}, {}) : résultat dans interp.
+ * Le texte {T{ }notes}contenu (ou {{ }notes}, {}) : résultat dans interp.
  * v18k : ctx, le type des éléments de la structure qui le contient (un
- * élément {@n}5 d'une list.mm : son contenu relu en mm, sans type posé) ;
+ * élément {{ }n}5 d'une list.mm : son contenu relu en mm, sans type posé) ;
  * flags : sans TCL_CANON_TYPE, un type inconnu n'est pas une erreur (le
  * contenu est relu nu).
  */
@@ -1421,7 +1421,7 @@ TypeParseCore(Tcl_Interp *interp, Tcl_Obj *textObj, TclType *ctx, int flags,
 	}
 	hold = typed;			/* les notes s'empilent dessus */
     } else if (depth0 > 0 && (flags & TCL_CANON_DEEP)) {
-	/* v18k : {@n}contenu dans une structure : relu dans le type des
+	/* v18k : {{ }n}contenu dans une structure : relu dans le type des
 	 * éléments (ses propres éléments préfixés ; {}texte, un scalaire
 	 * échappé), le type n'est pas posé */
 	int perr = 0;

@@ -62,7 +62,11 @@ champs. Un produit se construit maintenant de trois façons, sans rien deviner :
 * **étiquettes de champ** : `set {pt}a {/age}12 {/nom}Jean`. L'étiquette
   s'écrit `{/nom}` (v18a ; avant : `{nom:}`, refusé désormais avec un message
   qui donne la nouvelle écriture). La barre la distingue de tout type : un
-  nom de champ ou de variante peut aussi être un nom de type. Ordre libre, les
+  nom de champ ou de variante peut aussi être un nom de type. Là où un type
+  est attendu, la barre peut s'omettre (`set {pt}a {age}12 {nom}Jean`,
+  `return {ok}$r`) : les membres du type attendu passent d'abord ; un type
+  global du même nom qui désigne autre chose rend l'écriture ambiguë, et le
+  message demande `{/nom}`. Ordre libre, les
   champs omis prennent leur défaut. **Tout ou rien** : mélanger étiquettes et
   valeurs positionnelles est une erreur (`can't mix values named by a field
   label ({/field}value) …`), une étiquette inconnue aussi
@@ -336,6 +340,8 @@ s'écrivent tous avec la barre `/`, qu'on parle d'une valeur ou d'un type :
 | écriture | sens |
 |---|---|
 | `{/nom}valeur` | étiquette : la valeur va au champ ou à la variante `nom` du constructeur qui la lit |
+| `{nom}valeur` | la même chose là où un type est attendu, sauf si un type global `nom` désigne autre chose (erreur : écrire `{/nom}`) |
+| `{S/v}valeur` | la forme absolue, admise partout où `{/v}` l'est (`return {S/v}$x` dans une procédure `{S}`) |
 | `P/f` | le type du champ `f` du produit `P` (`type def point/x` → `double`) |
 | `S/v` | la variante `v` de la somme `S` : `{temp/celsius}4`, `type cast temp/fahrenheit $t`, `type get` |
 | `x is S/v` | dans `expr` : la variable `x` est une valeur de `S`, de variante `v` |

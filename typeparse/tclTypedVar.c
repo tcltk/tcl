@@ -2194,6 +2194,7 @@ TclSetAnnotatedCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 	tagNames = (Tcl_Obj **) Tcl_Alloc(nargs * sizeof(Tcl_Obj *));
 	for (i = 0; i < nargs; i++) {
 	    Tcl_Obj *top = NULL, *v = NULL;
+	    int bare = 0;
 	    Tcl_Obj *pd = TclAnnotPending(objv[2 + i]);
 	    Tcl_Size npd = 0;
 
@@ -2204,24 +2205,37 @@ TclSetAnnotatedCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 	    }
 	    if (top != NULL
 		    && TclAnnotLabelIndex(tp, Tcl_GetString(top)) >= 0) {
-		/* v16l : {nom:}valeur, une étiquette de champ */
+		/* v16l : {/nom}valeur, une étiquette de champ */
 		Tcl_Obj *t2 = NULL;
 
 		v = TclAnnotPopTop(objv[2 + i], &t2);
-	    } else if (top != NULL
-		    && TclAnnotOldLabel(interp, tp, Tcl_GetString(top))) {
-		Tcl_DecrRefCount(pd);	/* {nom} : écrire {nom:} */
-		nargs = i;
-		tagNames[i] = tagVals[i] = NULL;
-		goto tagError;
+		bare = 0;
+	    } else if (top != NULL) {
+		/* 12 décembre : {nom}valeur, le nom d'un champ */
+		Tcl_Size bi;
+
+		if (TclAnnotBareMember(interp, tp, Tcl_GetString(top), &bi)
+			!= TCL_OK) {
+		    Tcl_DecrRefCount(pd);
+		    nargs = i;
+		    tagNames[i] = tagVals[i] = NULL;
+		    goto tagError;
+		}
+		if (bi >= 0) {
+		    Tcl_Obj *t2 = NULL;
+
+		    v = TclAnnotPopTop(objv[2 + i], &t2);
+		    bare = 1;
+		}
 	    }
 	    tagVals[i] = v;
 	    if (v != NULL) {
-		/* le nom du champ, sans le « : » final */
+		/* le nom du champ, sans la barre */
 		Tcl_Size tl;
 		const char *tt = Tcl_GetStringFromObj(top, &tl);
 
-		tagNames[i] = Tcl_NewStringObj(tt + 1, tl - 1);
+		tagNames[i] = bare ? Tcl_NewStringObj(tt, tl)
+			: Tcl_NewStringObj(tt + 1, tl - 1);
 	    } else {
 		tagNames[i] = NULL;
 	    }

@@ -1881,36 +1881,62 @@ TclAnnotLabelIndex(const TclType *tp, const char *text)
 }
 
 /*
- * v16l : l'ancienne étiquette {nom} (sans « : ») d'un champ ou d'une
- * variante de tp, quand nom n'est pas un type : une erreur qui donne la
- * nouvelle écriture. Rend 1 (erreur posée) ou 0.
+ * 12 décembre : une tête nue {nom} là où un type est attendu (tp) nomme
+ * d'abord un membre de tp : un champ d'un produit, une variante d'une
+ * somme, comme {/nom}. Un type global du même nom ne l'emporte pas ; s'il
+ * désigne autre chose que le type de ce membre, c'est une erreur qui
+ * demande {/nom}.
+ * Rend TCL_OK avec *idxPtr = l'indice du membre, ou -1 si nom n'en est pas
+ * un ; TCL_ERROR (message posé) en cas d'ambiguïté.
  */
 int
-TclAnnotOldLabel(Tcl_Interp *interp, const TclType *tp, const char *text)
+TclAnnotBareMember(Tcl_Interp *interp, const TclType *tp, const char *text,
+	Tcl_Size *idxPtr)
 {
-    Tcl_Size idx;
-    Tcl_Obj *t;
-    int isType;
+    Tcl_Size len = strlen(text), idx, k;
+    char buf[258];
+    const TclType *mt;
+    TclType *gt;
+    Tcl_Obj *saved;
 
-    if (tp == NULL || interp == NULL
-	    || (tp->kind != TCLT_PRODUCT && tp->kind != TCLT_SUM)) {
-	return 0;
+    *idxPtr = -1;
+    if (tp == NULL || (tp->kind != TCLT_PRODUCT && tp->kind != TCLT_SUM)
+	    || len == 0 || len > 255) {
+	return TCL_OK;
     }
-    idx = TclTypeFieldIndex(tp, text);
-    if (idx < 0 || (tp->kind == TCLT_SUM && tp->fields[idx].type == NULL)) {
-	return 0;
+    for (k = 0; k < len; k++) {		/* un nom simple seulement */
+	if (!(isalnum(UCHAR(text[k])) || text[k] == '_'
+		|| (text[k] & 0x80))) {
+	    return TCL_OK;
+	}
     }
-    t = Tcl_NewStringObj(text, TCL_AUTO_LENGTH);
-    Tcl_IncrRefCount(t);
-    isType = (TclAnnotClassify(interp, t, NULL, NULL, NULL) == ANN_TYPE);
-    Tcl_DecrRefCount(t);
-    if (isType) {
-	return 0;		/* un type, qui l'emporte : pas une étiquette */
+    buf[0] = '/';
+    memcpy(buf + 1, text, len + 1);
+    idx = TclAnnotLabelIndex(tp, buf);
+    if (idx < 0) {
+	return TCL_OK;
     }
-    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
-	    "{%s} is not a type: to name the %s \"%s\" of %s, write {/%s}",
-	    text, tp->kind == TCLT_SUM ? "variant" : "field", text, tp->name,
-	    text));
-    Tcl_SetErrorCode(interp, "TCL", "TYPE", "LABEL", (char *) NULL);
-    return 1;
+    mt = tp->fields[idx].type;
+    if (interp != NULL) {
+	saved = Tcl_GetObjResult(interp);
+	Tcl_IncrRefCount(saved);
+	gt = TclTypeParse(interp, text, len);
+	Tcl_SetObjResult(interp, saved);
+	Tcl_DecrRefCount(saved);
+	if (gt != NULL && gt != mt) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "{%s} names both the %s \"%s\" of %s and a type: "
+		    "write {/%s} for the %s",
+		    text, tp->kind == TCLT_SUM ? "variant" : "field", text,
+		    tp->name, text,
+		    tp->kind == TCLT_SUM ? "variant" : "field"));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "LABEL", "AMBIGUOUS",
+		    (char *) NULL);
+	    return TCL_ERROR;
+	}
+	/* une famille du même nom (elf(n)) n'est pas un type sans ses
+	 * paramètres : TclTypeParse échoue, pas d'ambiguïté */
+    }
+    *idxPtr = idx;
+    return TCL_OK;
 }

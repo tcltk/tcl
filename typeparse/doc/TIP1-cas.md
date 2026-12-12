@@ -16,7 +16,7 @@ vit** (l'appel, ou la valeur).
 | Tête qualifiée `{{x}p}arg` | l'appel | la commande | paramétrer une préposition (`{{<<}enc=X}`) |
 | Type `{int}x` | le contrat | la variable, la procédure | vérification, conversion, sommes, étiquettes |
 | Note `{{}k=v}` | la valeur | quiconque la reçoit | des métadonnées qui voyagent : NULL, unités, provenance |
-| Préfixe générique `{*}`, `{\|}`… | l'appel | le parseur | des traits de langage sans syntaxe nouvelle |
+| Préfixe générique `{*}`, <code>{&#124;}</code>… | l'appel | le parseur | des traits de langage sans syntaxe nouvelle |
 
 Deux garanties transversales : **la règle stricte** (une tête non régie est une erreur,
 jamais un sens deviné ; un interpréteur ancien refuse une tête inconnue au lieu de la mal
@@ -99,7 +99,7 @@ création ou à l'usage (`var` : à l'usage, comme Tcl) ; suivre le **nom** ou l
 enregistrement, ce qui réglerait le défaut classique d'un `after 100 foo` résolu dans
 l'espace global (aujourd'hui `namespace code`).
 
-### 0 ter. Les arguments exécutables : commande, verbe, expression
+### 0 ter. Les arguments exécutables : le verbe et le script
 
 Beaucoup de commandes prennent du **code** en argument : un script (`proc`, `apply`,
 `foreach`, `lmap`, `catch`, `try`, `uplevel`, `namespace eval`, les corps de `switch`),
@@ -111,15 +111,30 @@ arguments rend la chose **déclarative** : les outils savent quels mots sont du 
 procédure peut déclarer `{script}corps` ou `{expr}condition`, le code se compile et se
 vérifie une fois.
 
-Deux niveaux :
+**Deux espèces, pas trois.** Ce qui sépare les arguments exécutables, c'est la façon
+dont celui qui les reçoit s'en sert :
+
+| Espèce | Celui qui la reçoit | Où le code s'exécute |
+|---|---|---|
+| le **verbe** (rappel) | complète le préfixe par ses arguments | là où il l'appelle, souvent au niveau global (`after`, `trace`) |
+| le **script** | l'évalue tel quel | dans un cadre donné, le plus souvent celui de l'appelant |
+
+L'expression n'est pas une troisième espèce. Avec la TIP 759, `(…)` est une commande :
+`apply {{x} {($x*2)}}` est une lambda dont le corps est une expression. Une expression est
+donc un script réduit à une seule commande `(…)`, et `{expr}c` est une **restriction** de
+`script`, comme un prédicat. Elle ne se distingue pas non plus par le flot de contrôle :
+une expression rapporte un `break` par un script imbriqué
+(`while 1 { set v [expr {[break]}] }` sort de la boucle, vérifié).
+
+Deux niveaux pour le script :
 
 * **L'appel complet** (la phrase) : le type `command` du script structuré (§ 6 quater),
   fait. Variantes `/l` (une liste déjà construite), `/s` (un morceau de script), `/e`
-  (**une expression**, bytecode gardé sur l'objet) ; `script` est une liste de
-  commandes.
+  (une expression, bytecode gardé sur l'objet) ; `script` est une liste de commandes.
 * **Le verbe** (nom à fixer : `verb`, qui reprend la grammaire du § 3.8, ou `callable` ;
   `cmd` prête à confusion avec `command`) : le verbe et ses premiers arguments, un
-  **préfixe** que l'appelant complète. C'est le rappel.
+  **préfixe** que l'appelant complète. C'est le rappel. Le tableau plaide pour `verb`,
+  qui s'oppose à `script` ; `callable` conviendrait aussi à une expression.
 
 **Les espèces de verbes.** C'est une somme dont la variante n'est pas déclarée mais
 **constatée à l'entrée** : pour un nom, `info cmdtype` (TIP 426) donne déjà `proc`,
@@ -146,21 +161,60 @@ certifiée.
   rappel enregistré avant la définition de sa procédure ; accepter sans vérification un
   nom déjà pleinement qualifié ?
 
-**Les expressions.** `{expr}condition` : une procédure qui prend une condition la reçoit
-compilée une fois (le bytecode reste sur l'objet, comme `/e`) ; les outils savent que
-c'est une expression ; une expression est aussi un verbe sans argument ajouté (une
-fonction de `tcl::mathfunc` est une commande).
+**L'arbre de l'expression.** Une expression de la TIP 759 se lit en un arbre binaire
+canonique ; c'est déjà ce que compilent les prédicats (`int(($ < 100))`) et le moteur de
+`type map`. Il devient la représentation interne d'une valeur `{expr}`, et d'une lambda
+dont le corps est `(…)`. Le gain le plus net : **vectoriser à travers un verbe**.
+Aujourd'hui `proc appliquer {{verb}f; {list}L} { lmap x $L {{*}$f $x} }` ne se vectorise
+pas, le moteur ne voit qu'un appel opaque ; si l'espèce constatée est une lambda à corps
+`(…)`, `appliquer` peut confier l'arbre au moteur de `type map`, à la vitesse d'une
+boucle écrite en ligne. L'arbre permet aussi de comparer deux expressions par leur
+structure (un visa, un cache).
+
+**Le cadre d'évaluation.** Une structure de contrôle maison écrit aujourd'hui
+`uplevel 1 [list expr $c]` : le `list` reconstruit une chaîne à chaque tour et perd le
+bytecode gardé sur l'objet. Un paramètre `{expr}c` ou `{script}corps` garde le code
+compilé et sait qu'il s'évalue chez l'appelant. Question ouverte : comment le corps le
+déclenche (une commande dédiée, ou `uplevel 1 $c` qui reconnaît le type).
+
+**La TIP 280 et la position du code.** La TIP 280 (`info frame`, lignes de `errorInfo`)
+est citée environ 180 fois dans 17 fichiers de `generic/`. Toute sa complication vient
+d'une seule cause : une commande qui reçoit un mot ne sait pas si c'est du code, et il
+faut pourtant retrouver, quand `uplevel`, `eval`, `catch` ou une structure maison
+l'évalue, de quelle ligne de quel fichier il vient. D'où des tables annexes indexées par
+l'adresse des objets (`lineLAPtr`, `lineLABCPtr`), remplies et vidées autour de chaque
+appel qui a des littéraux (`TclArgumentEnter`, `TclArgumentBCEnter`), la recopie de la
+ligne de chaque corps imbriqué dans les fonctions de compilation en ligne, et le suivi
+des continuations (`ContLineLoc`). Le besoin d'origine n'était pas seulement l'erreur
+tardive : le débogueur et le vérificateur du Tcl Dev Kit. Avec des arguments typés comme
+code, la position peut être **portée par la valeur**, fixée à l'analyse, au lieu d'être
+retrouvée par l'adresse de l'objet. Difficulté : la table des littéraux partage un même
+objet entre les occurrences d'un même texte (c'est pourquoi la TIP 280 passe par des
+tables qu'on remplit et qu'on vide) ; il faudrait un objet par occurrence pour les mots
+typés comme code. À vérifier avec l'enveloppe de mot ; à démontrer avant d'en faire un
+argument.
+
+**Les cousins : les petits langages compilés.** Les expressions régulières (`{~}`, déjà
+là), les motifs de `glob` et `string match`, les gabarits de `format`, `scan`,
+`binary format`/`scan` et `clock format`/`scan` ne sont pas exécutables, mais posent le
+même problème : des chaînes qui se compilent et ne se vérifient qu'à l'usage. Les typer
+permet de compiler une fois et de vérifier à l'entrée, et aux outils de savoir ce qu'ils
+lisent. Points à voir.
 
 Usage :
 
-    proc toutes {{int}ms; {verb}rappel} { after $ms $rappel }
-    namespace eval minuterie { toutes 1000 tic }        ;# ::minuterie::tic, vérifié ici
-    proc quand {{string}evenement; {verb}g} { lappend ::gestionnaires($evenement) $g }
-    proc appliquer {{verb}f; {list}L} { lmap x $L {{*}$f $x} }
-    proc tant_que {{expr}c; {script}corps} { … }         ;# une structure de contrôle maison
+```tcl
+proc toutes {{int}ms; {verb}rappel} { after $ms $rappel }
+namespace eval minuterie { toutes 1000 tic }        ;# ::minuterie::tic, vérifié ici
+proc quand {{string}evenement; {verb}g} { lappend ::gestionnaires($evenement) $g }
+proc appliquer {{verb}f; {list}L} { lmap x $L {{*}$f $x} }
+appliquer {apply {x {($x * 2)}}} $L                  ;# lambda à corps (…) : vectorisable
+proc tant_que {{expr}c; {script}corps} { … }         ;# une structure de contrôle maison
+```
 
 Ordre de réalisation envisagé : les espèces nommées et la qualification des lambdas, puis
-l'arité pour `proc` et `lambda`, puis `{script}` et `{expr}` en paramètres.
+l'arité pour `proc` et `lambda`, puis `{script}` et `{expr}` en paramètres, puis la
+vectorisation à travers `{verb}`.
 
 ## 1. Deux niveaux de préfixes
 
@@ -264,11 +318,11 @@ l'application. Un `PATH` par appel (`{|{}env=PATH=…}`) ou un chemin complet le
 |---|---|---|---|---|
 | `{*}` | générique | développement d'une liste en mots | Tcl 8.5 | existant |
 | `{#}` | générique | mot-commentaire, effacé (scripts et listes) | TIP 401 (L. Hellström) | renvoyé |
-| `{\|<}` | générique | « déplacer » : lire la variable et la vider d'un geste (le K) ; la valeur arrive non partagée | lot 764 | proposé |
+| <code>{&#124;&lt;}</code> | générique | « déplacer » : lire la variable et la vider d'un geste (le K) ; la valeur arrive non partagée | lot 764 | proposé |
 | `{&}` | générique | référence à une variable (un lien `var`) | lot 764 (`tclVarRef.c`) | proposé |
 | `{:}` | générique | étiquette de structure (boucle, branche de `switch`) | à part | réservé (§ 6) |
 | `{?}` | générique | à trancher : mot facultatif (disparaît si la variable n'existe pas), ou conjonction « si » (§ 5 bis) | — | réservé |
-| `{&&}` `{\|\|}` | générique | conjonctions entre propositions : « alors », « sinon » (§ 5 bis) | — | piste |
+| `{&&}` <code>{&#124;&#124;}</code> | générique | conjonctions entre propositions : « alors », « sinon » (§ 5 bis) | — | piste |
 | `{}` | local | « type vide » : retirer le type, garder les notes | lot 764 | existant |
 | `{T}` | local | lu par le contrat du receveur (§ 5) | lot 764 | existant |
 | `{/nom}` | local | nomme une partie du receveur : champ, variante, paramètre | lot 764 | existant |
@@ -277,7 +331,7 @@ l'application. Un `PATH` par appel (`{|{}env=PATH=…}`) ou un chemin complet le
 | `{~}` `{eq}` `{==}` | local | sorte de motif : regexp, chaîne exacte, numérique (§ 3) | lot 764 | prototype |
 | `{-nonewline}puts` | local, premier mot | adverbe : modifie le verbe (§ 3.8) | — | proposé |
 | `{&}exec` | local, premier mot | adverbe : en arrière-plan (§ 4.2) | — | prototype |
-| `{\|}` `{<}` `{>}` `{>>}` `{2>}` `{<<}` `{>@}`… | local, `exec` | étape de tube, redirections (§ 4) | lot 764 | prototype |
+| <code>{&#124;}</code> `{<}` `{>}` `{>>}` `{2>}` `{<<}` `{>@}`… | local, `exec` | étape de tube, redirections (§ 4) | lot 764 | prototype |
 | `{<}` `{==}` `{>}`… | local, `switch` | branches de comparaison (§ 6) | — | piste |
 
 Écartés : `{=}` (un seul mot : remplacé par `[(…)]`), le texte brut `{"}FIN` (trop de
@@ -301,9 +355,11 @@ préposition (ou l'adverbe sur le premier mot) ; les sections portent les notes 
 Commandes visées : `lsearch`, `switch`, `string match`, `dict keys|values|filter`,
 `array names`, `info commands|procs|vars|globals|locals`, `namespace children`…
 
-    lsearch $L {~}^a[0-9]+$
-    dict keys $d {~}^(nom|prenom)$
-    switch $x { {~}^[0-9]+$ {…}  *.txt {…}  {eq}* {…} }
+```tcl
+lsearch $L {~}^a[0-9]+$
+dict keys $d {~}^(nom|prenom)$
+switch $x { {~}^[0-9]+$ {…}  *.txt {…}  {eq}* {…} }
+```
 
 * **Arité constante** : le mot du motif porte l'option. On l'ajoute à toutes les commandes
   à motif sans leur inventer d'options. Un `switch` mélange les sortes.
@@ -327,16 +383,18 @@ pas `{~}` ferait un glob et rendrait un résultat faux sans rien dire.
 Une préposition peut se trouver sur n'importe quel argument : la procédure la lit quand
 elle en a besoin, **par le nom** du paramètre (`$motif` est un pronom, il ne la porte pas) :
 
-    proc chercher {motif liste} {
-        switch -- [annot motif] { ~ {…} eq {…} {} {…} }
-        lsearch $motif $liste             ;# motif nu : rien ne passe en fraude
+```tcl
+proc chercher {motif liste} {
+    switch -- [annot motif] { ~ {…} eq {…} {} {…} }
+    lsearch $motif $liste             ;# motif nu : rien ne passe en fraude
+}
+proc P args {
+    foreach e $args {                 ;# args : une liste de mots, prépositions gardées
+        if {[annot e] eq "~"} {…} else {…}
     }
-    proc P args {
-        foreach e $args {                 ;# args : une liste de mots, prépositions gardées
-            if {[annot e] eq "~"} {…} else {…}
-        }
-        lsearch {*}$args                  ;# relais explicite : la citation
-    }
+    lsearch {*}$args                  ;# relais explicite : la citation
+}
+```
 
 * `annot NOM` : la préposition de l'actant rangé dans `NOM` (vide s'il n'y en a pas,
   ou `{--}`) ; `annot NOM TABLE` : la même, vérifiée comme une option contre ce que cet
@@ -391,10 +449,12 @@ chaîne par expression régulière, `string(~…)`) : plus tard, TIP 2.
 En Tcl, `"abc"x` est une erreur (« extra characters after close-quote ») : seconde zone
 libre. Comme dans Tcl, les accolades gardent le texte, les guillemets substituent :
 
-    set y "$unite{}"$x          ;# le type vient d'une variable
-    set v "{}couleur=$c"$x      ;# une note à valeur substituée
-    lsearch $L "$sorte"$motif   ;# relayer une option déballée
-    cherche "[annot motif]"$motif $L   ;# relayer la préposition reçue
+```tcl
+set y "$unite{}"$x          ;# le type vient d'une variable
+set v "{}couleur=$c"$x      ;# une note à valeur substituée
+lsearch $L "$sorte"$motif   ;# relayer une option déballée
+cherche "[annot motif]"$motif $L   ;# relayer la préposition reçue
+```
 
 * La tête est connue à l'exécution seulement ; elle suit ensuite les mêmes règles que
   `{X}` (rection, règle stricte, étiquettes, sections, notes).
@@ -473,24 +533,28 @@ l'adverbe va sur le dernier mot du nom, celui qui nomme le verbe :
 
 **Côté C.**
 
-    int Tcl_GetAnnotationFromObj(Tcl_Interp *interp, Tcl_Obj *objPtr,
-            const char *const *table, const char *msg, int flags, int *indexPtr);
-            /* *indexPtr = -1 : pas de préposition ; une préposition hors table : erreur
-             * « unknown annotation "x": must be ~, eq or == » */
-    Tcl_Obj *Tcl_GetLocalAnnotation(Tcl_Obj *objPtr);   /* le texte brut (paramètres) */
-    int Tcl_SetCommandAnnotations(Tcl_Interp *interp, Tcl_Command cmd,
-            const char *const *prepositions, const char *const *adverbs);
+```tcl
+int Tcl_GetAnnotationFromObj(Tcl_Interp *interp, Tcl_Obj *objPtr,
+        const char *const *table, const char *msg, int flags, int *indexPtr);
+        /* *indexPtr = -1 : pas de préposition ; une préposition hors table : erreur
+         * « unknown annotation "x": must be ~, eq or == » */
+Tcl_Obj *Tcl_GetLocalAnnotation(Tcl_Obj *objPtr);   /* le texte brut (paramètres) */
+int Tcl_SetCommandAnnotations(Tcl_Interp *interp, Tcl_Command cmd,
+        const char *const *prepositions, const char *const *adverbs);
+```
 
 Calquée sur `Tcl_GetIndexFromObj` :
 
-    static const char *const annots[] = {"~", "eq", "==", NULL};
-    enum { A_RE, A_EQ, A_NUM };
-    int a;
+```tcl
+static const char *const annots[] = {"~", "eq", "==", NULL};
+enum { A_RE, A_EQ, A_NUM };
+int a;
 
-    if (Tcl_GetAnnotationFromObj(interp, objv[objc-1], annots, "annotation", 0, &a)
-            != TCL_OK) {
-        return TCL_ERROR;
-    }
+if (Tcl_GetAnnotationFromObj(interp, objv[objc-1], annots, "annotation", 0, &a)
+        != TCL_OK) {
+    return TCL_ERROR;
+}
+```
 
 La même fonction lit l'adverbe sur `objv[0]`. La rection déclarée par
 `Tcl_SetCommandAnnotations` sert au refus avant l'appel (§ 3.2), au message, à
@@ -585,8 +649,10 @@ Limites :
 Une préposition peut avoir besoin d'un complément : l'encodage d'un `<<`, la machine d'une
 étape. Une tête est un mot ; elle peut donc porter une tête :
 
-    exec prog {{<<}enc=utf-8}$texte
-    exec prog {{<<}binary}$octets {{>@}binary}result
+```tcl
+exec prog {{<<}enc=utf-8}$texte
+exec prog {{<<}binary}$octets {{>@}binary}result
+```
 
 * La recherche descend, couche par couche, jusqu'au **noyau** (`<<`) ; chaque couche porte
   des **paramètres**, dans la syntaxe des notes (`clé=valeur`, drapeaux nus, séparés par
@@ -631,22 +697,22 @@ d'où l'injection « BatBadBut », 2024). Aucune règle ne convient à tous les 
 noyau a choisi « ce qui marche dans la plupart des cas », et l'a fait évoluer (le manuel
 d'`exec` : 8.6.10 ajoute la citation de `%`, 8.6.14 la retire, les variables
 d'environnement étant jugées plus utiles que dangereuses). Une heuristique décidée a priori
-ne peut pas trancher des contradictions insolubles ; c'est au développeur de dire ce qu'il
-attend, étape par étape :
-
-    {|{}quote=msvcrt}prog args              ;# règles C de Microsoft (le défaut)
-    {|{}quote=cmd}script.bat args           ;# pour cmd.exe : métacaractères neutralisés
-    {|{}quote=cmd,percent=keep}x.bat %PATH% ;# … en laissant %var% s'étendre
-    {|{}quote=raw}prog $ligne               ;# la ligne passée telle quelle
+ne peut pas trancher des contradictions insolubles. En lecture stricte (§ 4.3 bis), une
+liste d'arguments Tcl reste une liste : `exec` choisit la règle selon le programme (celle
+de la bibliothèque C de Microsoft pour un `.exe`, celle de `cmd.exe` pour un `.bat` ou un
+`.cmd`), et le développeur dit, argument par argument, ce que Tcl ne peut pas deviner
+(`{%}NOM`, `{"}mot`, `{-raw}texte`).
 
 (Anciennes demandes du même ordre : une option `-noquote`, proposée sur le wiki.)
 
 ### 4.2 La forme : `{|}` en tête de chaque étape
 
-    set top [exec cut "-d " -f1 access.log \
-             {|}sort \
-             {|}uniq -c \
-             {|}sort -rn {>}top.txt]
+```tcl
+set top [exec cut "-d " -f1 access.log \
+         {|}sort \
+         {|}uniq -c \
+         {|}sort -rn {>}top.txt]
+```
 
 * `exec` garde son nom. Une étape va d'un `{|}` au suivant (`{|}` sur le premier programme
   est permis) ; ses autres mots sont des arguments **littéraux**.
@@ -683,7 +749,16 @@ attend, étape par étape :
   encodage nommé `{{>@}enc=X}result` ; `open |` n'a pas de lecture stricte (un `>` de la
   liste reste une redirection ; rejoint la forme chaîne d'une liste de mots, A2).
 * Plus tard : `{|}` en tête du premier mot à la place d'`exec` (registre du premier mot,
-  § 5 bis) ; l'arrière-plan y demandera deux adverbes sur un mot (`{&|}prog` ?, point A6).
+  § 5 bis). L'arrière-plan s'y écrit `{{|}&}prog` : un second adverbe sur un mot qui a
+  déjà une tête devient un paramètre de cette tête (§ 3.9), sans vocabulaire de têtes
+  combinées ni question d'ordre. `{&|}` est écarté : il ne différerait de `{|&}` (l'erreur
+  de l'étape précédente entre dans le tube) que par l'ordre des caractères. La forme se
+  compose (`{{|}&,timeout=2000}prog`, `{{|}&,quote=cmd}cmd.exe /c …`, § 4.3 bis) et
+  rejoint `{&}exec` : même sens, la tête libre d'un nom prend `{&}`, celle de `{|}` prend
+  le paramètre. L'arrière-plan porte sur tout le tube : `&` n'est admis que sur le premier
+  `{|}`, une erreur sur une étape du milieu ; `quote=` porte sur l'étape et va sur
+  n'importe laquelle. Le parseur lit déjà la forme (aujourd'hui : « unknown parameter "&"
+  on {|}: it accepts none ») ; non fait.
 * (Attention : `-d" "` coupe en `-d"` et `"` en Tcl ; écrire `"-d "`.)
 
 ### 4.3 Les redirections et les destinations nommées
@@ -697,7 +772,7 @@ La tête porte toute la syntaxe ; la valeur n'est qu'une donnée : un nom de fic
 | `{>}$f`, `{>>}$f`, `{>@}$canal` | la sortie de la dernière (écraser, ajouter, canal) | `>`, `>>`, `>@` |
 | `{2>}$f`, `{2>>}$f`, `{2>@}$canal` | la sortie d'erreur de toutes | `2>`, `2>>`, `2>@` |
 | `{>&}$f`, `{>>&}$f`, `{>&@}$canal` | sortie et erreur ensemble | `>&`, `>>&`, `>&@` |
-| `{\|&}prog` | l'erreur de l'étape précédente entre dans le tube | `\|&` |
+| <code>{&#124;&amp;}prog</code> | l'erreur de l'étape précédente entre dans le tube | <code>&#124;&amp;</code> |
 | `{>@}result` | le résultat (le défaut de stdout) | — |
 | `{2>@}result` | l'erreur jointe au résultat | `2>@1` |
 | `{>@}null`, `{2>@}null`, `{<@}null` | le périphérique nul | — |
@@ -775,6 +850,19 @@ Trois têtes, pour dire ce que Tcl ne peut pas deviner :
 
 La lecture classique (sans tête) ne change pas : `BuildCommandLine` et ses heuristiques.
 
+**Extension possible : la règle de l'étape.** Le choix par l'extension ne voit pas un
+`.exe` qui passe sa ligne à `cmd` : `exec {|}cmd.exe /c commande $arg` cite selon la
+bibliothèque C, mais c'est `cmd` qui lit la ligne, et BatBadBut revient ; de même pour
+les lanceurs qui relaient vers `cmd`. Une tête qualifiée (§ 3.9) dirait la règle de
+l'étape :
+
+```tcl
+exec {{|}quote=cmd}cmd.exe /c commande $arg
+```
+
+Consigné, non fait : aujourd'hui `{|}` ne prend pas de paramètre, et cette forme est une
+erreur (règle stricte).
+
 *Limite constatée sous Windows* : un guillemet dans un argument de `.bat` est transmis
 sans danger (`""`, rien n'est exécuté), mais sa valeur n'est pas définie : `cmd.exe` n'a
 pas de règle pour le décoder, et un programme relayé par le batch le lit selon sa
@@ -790,15 +878,17 @@ lui-même : « ok » partout, la même sortie sous Unix et sous Windows).
 
 ### 4.4 Comparaison avec aujourd'hui (vérifiée)
 
-    # Unix, avec le programme tee
-    set top [exec cut "-d " -f1 access.log | sort | tee trie.txt \
-             | uniq -c | sort -rn | tee top.txt]
+```tcl
+# Unix, avec le programme tee
+set top [exec cut "-d " -f1 access.log | sort | tee trie.txt \
+         | uniq -c | sort -rn | tee top.txt]
 
-    # portable, Tcl 9 : le tube est coupé en deux
-    set trie [exec -keepnewline cut "-d " -f1 access.log | sort]
-    writeFile trie.txt $trie
-    set top [exec uniq -c << $trie | sort -rn]
-    writeFile top.txt $top\n
+# portable, Tcl 9 : le tube est coupé en deux
+set trie [exec -keepnewline cut "-d " -f1 access.log | sort]
+writeFile trie.txt $trie
+set top [exec uniq -c << $trie | sort -rn]
+writeFile top.txt $top\n
+```
 
 | Version | Caractères | Sans blancs | Lignes |
 |---|---|---|---|
@@ -813,21 +903,23 @@ nommés, copie dans le résultat et un fichier à la fois).
 
 ### 4.5 Une étape Tcl dans le flux : `{|#!tcl}`
 
-    proc marquer {entree sortie} {
-        global suspects                     ;# l'état du programme, en mémoire
-        while {[gets $entree ligne] >= 0} {
-            set ip [lindex [split $ligne] 0]
-            if {[dict exists $suspects $ip]} {
-                puts $sortie "[dict get $suspects $ip] $ligne"
-            }
+```tcl
+proc marquer {entree sortie} {
+    global suspects                     ;# l'état du programme, en mémoire
+    while {[gets $entree ligne] >= 0} {
+        set ip [lindex [split $ligne] 0]
+        if {[dict exists $suspects $ip]} {
+            puts $sortie "[dict get $suspects $ip] $ligne"
         }
     }
-    set suspects [dict create 203.0.113.7 robot 198.51.100.4 scanner]
-    set bilan [{|}zcat access.log.gz \
-               {|#!tcl}marquer \
-               {|}cut "-d " -f1 \
-               {|}sort {|}uniq -c \
-               {|}sort -rn {>}bilan.txt {>}@result]
+}
+set suspects [dict create 203.0.113.7 robot 198.51.100.4 scanner]
+set bilan [{|}zcat access.log.gz \
+           {|#!tcl}marquer \
+           {|}cut "-d " -f1 \
+           {|}sort {|}uniq -c \
+           {|}sort -rn {>}bilan.txt {>}@result]
+```
 
 * L'étape est un préfixe de commande ; `exec` ajoute deux canaux. Elle tourne en coroutine,
   reliée par `chan pipe` ; `gets` sans donnée rend la main à la boucle d'événements (comme
@@ -845,17 +937,19 @@ nommés, copie dans le résultat et un fichier à la fois).
 
 | Étape | Exécuteur |
 |---|---|
-| `{\|}prog args` | programme externe (le défaut) |
-| `{\|#!tcl}cmd args` | coroutine Tcl à deux canaux |
-| `{\|#!ksh}…`, `{\|#!powershell}…` | un shell, sa grammaire jusqu'au `{\|` suivant (talon, § 5 bis) |
-| `{\|#!sql}…` | une base : en source, les lignes du résultat ; en puits, chaque ligne liée |
-| `{\|{}host=srv1}prog args` | n'importe quelle étape, sur une autre machine |
+| <code>{&#124;}prog args</code> | programme externe (le défaut) |
+| <code>{&#124;#!tcl}cmd args</code> | coroutine Tcl à deux canaux |
+| <code>{&#124;#!ksh}…</code>, <code>{&#124;#!powershell}…</code> | un shell, sa grammaire jusqu'au <code>{&#124;</code> suivant (talon, § 5 bis) |
+| <code>{&#124;#!sql}…</code> | une base : en source, les lignes du résultat ; en puits, chaque ligne liée |
+| <code>{&#124;{}host=srv1}prog args</code> | n'importe quelle étape, sur une autre machine |
 
-    set bilan [{|#!sql}select ip from journaux where jour = {#!tcl}$jour \
-               {|#!tcl}marquer \
-               {|{}host=srv1,user=ana}geoip --pays \
-               {|}sort {|}uniq -c \
-               {|}sort -rn {>}bilan.txt {>}@result]
+```tcl
+set bilan [{|#!sql}select ip from journaux where jour = {#!tcl}$jour \
+           {|#!tcl}marquer \
+           {|{}host=srv1,user=ana}geoip --pays \
+           {|}sort {|}uniq -c \
+           {|}sort -rn {>}bilan.txt {>}@result]
+```
 
 * Registre d'exécuteurs par interpréteur : nom, analyse éventuelle (talon), démarrage avec
   trois canaux, paramètres acceptés (section en syntaxe de notes, forme substituée
@@ -868,7 +962,9 @@ nommés, copie dans le résultat et un fichier à la fois).
 
 **D'abord sans nouvelle syntaxe : une étape de contrôle.**
 
-    {|}zcat mesures.gz {|#!tcl}type check list(3).double {|}…
+```tcl
+{|}zcat mesures.gz {|#!tcl}type check list(3).double {|}…
+```
 
 * `type check T` (préfixe fourni) : lit une ligne, la valide contre T, la transmet ou
   échoue. Paramètres : `{|#!tcl{}rejets=rejets.txt}type check T` (détourner les lignes
@@ -884,8 +980,10 @@ nommés, copie dans le résultat et un fichier à la fois).
 `puts ?-nonewline? ?canal? texte` : avec deux mots, le premier est le canal ; impossible
 d'ajouter des textes. Le canal marqué lève l'ambiguïté :
 
-    puts {>}stderr "x = " $x ", y = " $y     ;# concaténés (string cat)
-    puts "a" $b "c"                          ;# plus de deux mots, sans canal : stdout
+```tcl
+puts {>}stderr "x = " $x ", y = " $y     ;# concaténés (string cat)
+puts "a" $b "c"                          ;# plus de deux mots, sans canal : stdout
+```
 
 * `{>}` : annotation locale de `puts` (même signe que la sortie d'`exec`).
 * `puts a b c` sans `-nonewline` est aujourd'hui `wrong # args` : rien ne casse. `puts a b`
@@ -939,9 +1037,11 @@ mot qui n'est pas dans ce registre est un adverbe, lu par le verbe (§ 3.8).
 **Les conjonctions : `{?}`, `{&&}`, `{||}`.** Entre propositions entières, à la manière
 du shell :
 
-    set mode [{?}[file exists $f] {&&}[lire $f] {||}[défaut]]
-    set mode [if {[file exists $f]} {lire $f} else {défaut}]          ;# aujourd'hui
-    set mode [expr {[file exists $f] ? [lire $f] : [défaut]}]         ;# ou
+```tcl
+set mode [{?}[file exists $f] {&&}[lire $f] {||}[défaut]]
+set mode [if {[file exists $f]} {lire $f} else {défaut}]          ;# aujourd'hui
+set mode [expr {[file exists $f] ? [lire $f] : [défaut]}]         ;# ou
+```
 
 * **Le parseur seul.** Tous les mots d'une commande sont substitués avant l'appel ; lue
   normalement, la ligne exécuterait les trois commandes. Les conjonctions (ponctuation :
@@ -963,11 +1063,13 @@ espace courant ; `path` (le `namespace path`) ; `global` (`::`) ; `unknown` (le 
 de l'espace de noms) ; puis, dans le `unknown` par défaut : `load` (chargement automatique),
 `exec` (programme externe, interactif), `abbrev` (préfixe unique, interactif).
 
-    {!}cmd a b                        ;# strict : l'espace courant seulement
-    {!{}path,global}cmd a b           ;# ce qui est permis, en liste positive
-    {!{}load}cmd a b                  ;# strict, sauf le chargement automatique
-    {!{}path=::test}cmd a b           ;# chercher dans ::test au lieu de l'espace courant
-    "!{}path=$espaceDeTest,global"cmd a b    ;# la même, substituée (§ 3.7)
+```tcl
+{!}cmd a b                        ;# strict : l'espace courant seulement
+{!{}path,global}cmd a b           ;# ce qui est permis, en liste positive
+{!{}load}cmd a b                  ;# strict, sauf le chargement automatique
+{!{}path=::test}cmd a b           ;# chercher dans ::test au lieu de l'espace courant
+"!{}path=$espaceDeTest,global"cmd a b    ;# la même, substituée (§ 3.7)
+```
 
 * La section est lue par le répartiteur : une forêt de paramètres, en syntaxe de notes —
   des noms d'étapes permises, et des valeurs (`path=…` remplace l'espace courant et son
@@ -1007,18 +1109,22 @@ de l'espace de noms) ; puis, dans le `unknown` par défaut : `load` (chargement 
 
 **Langages invités.** `{#!lang}` entre dans un langage, `{#!tcl}` en ressort :
 
-    {#!bash}ls -l "$HOME" | grep {#!tcl}$motif > /tmp/sortie; echo fini
-    {#!sql}select * from clients where nom = {#!tcl}$nom and age > 30
+```tcl
+{#!bash}ls -l "$HOME" | grep {#!tcl}$motif > /tmp/sortie; echo fini
+{#!sql}select * from clients where nom = {#!tcl}$nom and age > 30
+```
 
 Le shebang délègue **l'analyse** : un talon C, enregistré par langage, lit la suite du
 source avec sa grammaire, rend des jetons et le nombre de caractères consommés.
 
-    typedef int (Tcl_LangParseProc)(Tcl_Interp *interp, const char *start,
-            Tcl_Size numBytes, Tcl_Parse *parsePtr, Tcl_Size *consumedPtr);
-    typedef int (Tcl_LangEvalProc)(Tcl_Interp *interp, Tcl_Size objc,
-            Tcl_Obj *const objv[], const unsigned char *kinds);
-    int Tcl_RegisterLanguage(Tcl_Interp *interp, const char *name,
-            Tcl_LangParseProc *parseProc, Tcl_LangEvalProc *evalProc);
+```tcl
+typedef int (Tcl_LangParseProc)(Tcl_Interp *interp, const char *start,
+        Tcl_Size numBytes, Tcl_Parse *parsePtr, Tcl_Size *consumedPtr);
+typedef int (Tcl_LangEvalProc)(Tcl_Interp *interp, Tcl_Size objc,
+        Tcl_Obj *const objv[], const unsigned char *kinds);
+int Tcl_RegisterLanguage(Tcl_Interp *interp, const char *name,
+        Tcl_LangParseProc *parseProc, Tcl_LangEvalProc *evalProc);
+```
 
 * Jetons : `TCL_TOKEN_FOREIGN` (nom du langage), sous-jetons `TEXT` (code, jamais substitué)
   ou mot Tcl (donnée : chaque `{#!tcl}mot`, dont la fin est trouvée en rappelant
@@ -1033,11 +1139,13 @@ source avec sa grammaire, rend des jetons et le nombre de caractères consommés
 
 ## 6. Pistes : `switch` à domaines, étiquettes `{:}`
 
-    switch $val {
-        {<}0  {…}
-        {==}0 {…}
-        {>}0  {…}
-    }
+```tcl
+switch $val {
+    {<}0  {…}
+    {==}0 {…}
+    {>}0  {…}
+}
+```
 
 Compilé en suite de comparaisons ; la table de sauts reste pour les suites de motifs exacts
 littéraux.
@@ -1067,12 +1175,14 @@ protégée.
 **La structure plutôt que la chaîne riche.** La TIP 126 (DKF, « Rich Strings ») fait survivre
 les objets dans une chaîne, par des tranches. Avec les types, on garde la structure :
 
-    # set var x${a}y${b}z        ;# TIP 126 : caractères 1-3 → Ob1, 5-7 → Ob2
-    set {list}var x $a y $b z     ;# indice 1 → Ob1, indice 3 → Ob2
-    # set c [string range $var 1 3]
-    set c $var(1)                 ;# précisément [set c $a]
-    # set d [string range $var 5 7]
-    set d $var(3)                 ;# précisément [set d $b]
+```tcl
+# set var x${a}y${b}z        ;# TIP 126 : caractères 1-3 → Ob1, 5-7 → Ob2
+set {list}var x $a y $b z     ;# indice 1 → Ob1, indice 3 → Ob2
+# set c [string range $var 1 3]
+set c $var(1)                 ;# précisément [set c $a]
+# set d [string range $var 5 7]
+set d $var(3)                 ;# précisément [set d $b]
+```
 
 Vérifié : `$var(1)` contient l'objet même de `$a` (même pointeur, représentation interne
 intacte) ; la chaîne reste `x {k 1} y {p q r} z` (EIAS) ; les objets vivent aussi longtemps
@@ -1093,15 +1203,19 @@ posé à la sortie) ; pour `any`, rendre l'élément lui-même (même pointeur q
 `[list cmd arg arg]` ne fait qu'une commande ; dès qu'il en faut plusieurs, on repasse par la
 chaîne et l'on perd les objets. Un **script** typé est une liste de commandes :
 
-    type def command {{list}l, {string}s, {string}e}    ;# une somme étiquetée
-    type def script  {list.command}                     ;# + chaîne par jointure (ci-dessous)
+```tcl
+type def command {{list}l, {string}s, {string}e}    ;# une somme étiquetée
+type def script  {list.command}                     ;# + chaîne par jointure (ci-dessous)
+```
 
 Les deux types sont intégrés (réservés : ni masqués ni redéfinis).
 
-    after 100 [script {/l}[list set a 1] \
-                      {/e}{b = $a * 10} \
-                      {/s}{puts $a} \
-                      {/l}[list incr compte]]
+```tcl
+after 100 [script {/l}[list set a 1] \
+                  {/e}{b = $a * 10} \
+                  {/s}{puts $a} \
+                  {/l}[list incr compte]]
+```
 
 | Variante | Contenu | Exécution | Substitution |
 |---|---|---|---|

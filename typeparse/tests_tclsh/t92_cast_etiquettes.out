@@ -13,14 +13,15 @@ substituées: ana 30
 ordre libre, défaut: zoe 0
 compilé: bob 40
 à travers une commande: ERREUR unknown annotation "/nom": "concat" accepts none
-ancienne écriture: ERREUR {nom} is not a type: to name the field "nom" of paire, write {/nom}
+nom nu : le champ: jean 12
 étiquette inconnue: ERREUR unknown field "taille" in paire
 type global age : aucun conflit: int
+{age} nu : champ et type, ambigu: ERREUR {age} names both the field "age" of paire and a type: write {/age} for the field
 {age} est le type age: ERREUR unknown annotation "age": "concat" accepts none
 --- étiquettes de variante
 {/i}5: S/i
 {/i}$x: S/i
-ancienne écriture {i}5: ERREUR {i} is not a type: to name the variant "i" of S, write {/i}
+nom nu {i}5 : la variante: S/i
 {S/s}$n, un type: ERREUR unknown annotation "S/s": "concat" accepts none
 contrat : set v {S/s}abc: S/s
 type cast S {/s}abc: S/s
@@ -31,5 +32,9 @@ set y {/age}21: ERREUR local annotation {/age} cannot be stored by "set": it onl
 set y [concat {/age}21]: ERREUR unknown annotation "/age": "concat" accepts none
 --- variante dont le nom est aussi un type global
 {/elf}5: exe/elf
+{elf}5 : la variante (la famille elf n'est pas un type): exe/elf
+{elf} : variante de type elf(2): exe2/elf
+return {elf}5: exe/elf
+return {exe/elf}5: exe/elf
 --- un nom annoté avec une substitution reste un nom
 set {rect}Q(A, $k): {1 1} {2 2}
