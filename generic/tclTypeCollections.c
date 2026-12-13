@@ -1139,18 +1139,24 @@ TclAnnotListReplace(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size first,
     Tcl_Obj *w = AnnotListCopy(interp, aPtr), *ins = NULL, **iv;
     Tcl_Size k;
     int rc;
+    /* 13 décembre : un appel construit (command/l) garde les têtes de ses
+     * mots ; une donnée typée refuse une préposition */
+    int isCall = (interp != NULL && TclTypedIsCommand(aPtr));
 
-    for (k = 0; k < numToInsert && interp != NULL; k++) {
+    for (k = 0; k < numToInsert && interp != NULL && !isCall; k++) {
 	if (TclAnnotCheckDataWord(interp, insertObjs[k]) != TCL_OK) {
 	    TclDiscard(w);		/* linsert $L 0 {~}x, L typée */
 	    return TCL_ERROR;
 	}
     }
     Tcl_IncrRefCount(w);
-    for (k = 0; k < numToInsert && interp != NULL; k++) {
+    for (k = 0; k < numToInsert && interp != NULL && !isCall; k++) {
 	if (TclAnnotHasFresh(insertObjs[k])) {
 	    break;
 	}
+    }
+    if (isCall) {
+	k = numToInsert;		/* les mots tels quels */
     }
     if (interp != NULL && k < numToInsert) {
 	ins = Tcl_NewListObj(0, NULL);
@@ -1173,6 +1179,9 @@ TclAnnotListReplace(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size first,
 	    insertObjs);
     if (ins != NULL) {
 	Tcl_DecrRefCount(ins);
+    }
+    if (rc == TCL_OK && isCall) {
+	rc = TclAnnotCheckCallRection(interp, w);
     }
     if (rc == TCL_OK) {
 	rc = TclAnnotSetContent(interp, aPtr, w);
@@ -1229,6 +1238,30 @@ TclAnnotListSetElement(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size indexCount,
     int rc;
     TclType *ltp = NULL;
 
+    if (interp != NULL && TclTypedIsCommand(aPtr)) {
+	/* 13 décembre : lset dans un appel construit (command/l) : le mot
+	 * garde sa tête, la rection du verbe est vérifiée */
+	Tcl_Obj *cw = AnnotListCopy(interp, aPtr), *cr, *ct;
+
+	Tcl_IncrRefCount(cw);
+	cr = TclLsetFlat(interp, cw, indexCount, indexArray, valueObj);
+	Tcl_DecrRefCount(cw);
+	if (cr == NULL) {
+	    return NULL;
+	}
+	if (TclAnnotCheckCallRection(interp, cr) != TCL_OK) {
+	    Tcl_DecrRefCount(cr);
+	    return NULL;
+	}
+	ct = Tcl_DuplicateObj(aPtr);
+	rc = TclAnnotSetContent(interp, ct, cr);
+	Tcl_DecrRefCount(cr);
+	if (rc != TCL_OK) {
+	    Tcl_BounceRefCount(ct);
+	    return NULL;
+	}
+	return ct;
+    }
     if (interp != NULL && TclAnnotCheckDataWord(interp, valueObj) != TCL_OK) {
 	return NULL;			/* lset L 0 {~}x, L typée */
     }

@@ -476,6 +476,7 @@ int	TclAnnotCastWord(Tcl_Interp *interp, Tcl_Obj *objPtr,
 	    Tcl_Obj **resultPtr);
 Tcl_Size TclAnnotLabelIndex(const TclType *tp, const char *text);
 int	TclAnnotCheckDataWord(Tcl_Interp *interp, Tcl_Obj *w);
+int	TclAnnotCheckCallRection(Tcl_Interp *interp, Tcl_Obj *call);
 int	TclAnnotBareMember(Tcl_Interp *interp, const TclType *tp,
 	    const char *text, Tcl_Size *idxPtr);
 Tcl_Obj *TclAnnotLabelOf(Tcl_Obj *objPtr);

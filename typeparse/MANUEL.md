@@ -573,6 +573,10 @@ Un appel se construit par **`call`** : `call VERBE ?ARG …?` rend une valeur de
 la construction** : `call concat {zz}5` échoue là où on l'écrit, et non à l'évaluation comme
 `[list concat {zz}5]`. `eval`, `uplevel`, `after` l'évaluent sans passer par sa chaîne, qui
 garde les têtes (`lsearch {a b} {~}^b`). Un verbe pas encore défini est vérifié à l'évaluation.
+Compléter un appel reste possible comme avant : `linsert`, `lappend`, `lreplace` et `lset` sur
+une valeur construite par `call` gardent les têtes des mots ajoutés et vérifient la rection du
+verbe (`lappend cb {zz}^b` échoue tout de suite) ; le résultat d'un `linsert` est une liste
+ordinaire, évaluable par `eval` ou `{*}`.
 
     set c [call lsearch $L {~}^a]      ;# command/l
     eval $c                            ;# l'appel, avec {~}

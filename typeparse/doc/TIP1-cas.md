@@ -1289,7 +1289,10 @@ after 100 [script {/l}[list set a 1] \
   et `lappend`, `lset`, `linsert`, `lreplace` sur elle) est une donnée : une préposition y
   est refusée. `call VERBE ?ARG …?` est la construction d'un appel : une valeur `command/l`,
   dont la rection est vérifiée **dès la construction** quand le verbe existe
-  (`call concat {zz}5` échoue là où on l'écrit), à l'évaluation sinon. Réalisation :
+  (`call concat {zz}5` échoue là où on l'écrit), à l'évaluation sinon. Compléter un appel
+  (`linsert`, `lappend`, `lreplace`, `lset` sur une valeur `command/l`) garde les têtes des
+  mots ajoutés et vérifie la rection du verbe : l'usage courant des préfixes de commande
+  (`{*}[linsert $rappel end $arg]`) ne change pas. Réalisation :
   `CallObjCmd`, `TclAnnotCheckDataWord` (`tclAnnotObj.c`), `TclTypedIsCommand`,
   `TclTypedCommandText` (`tclTypeProc.c`) ; patch `donnee-appel` (`tclVar.c` : `set` d'une
   préposition ; `tclBasic.c` : une valeur `command` s'évalue comme un script d'une

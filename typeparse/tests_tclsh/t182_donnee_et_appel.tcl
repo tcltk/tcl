@@ -45,3 +45,13 @@ t {un adverbe}                       {call {&}exec true}
 t {dans un script}                   {set {script}s [call set y 1] [call lsearch {a b} {~}^b]; eval $s}
 t {sans argument}                    {call}
 t {command /s, /e}                   {set a 4; set {command}e {/e}{$a * 2}; set {command}s {/s}{lsearch {a b} b}; list [eval $e] [eval $s]}
+
+puts "-- compléter un appel (linsert, lappend, lreplace, lset)"
+t {linsert sur une liste}            {set cb [list lsearch {a b}]; eval [linsert $cb end {~}^b]}
+t {linsert sur un call}              {set cb [call lsearch {a b}]; eval [linsert $cb end {~}^b]}
+t {expansion}                        {set cb [call lsearch {a b}]; {*}[linsert $cb end {~}^a]}
+t {lappend sur un call}              {set cb [call lsearch {a b}]; lappend cb {~}^b; eval $cb}
+t {lappend : la rection du verbe}    {set cb [call lsearch {a b}]; lappend cb {zz}^b}
+t {lreplace sur un call}             {set cb [call lsearch {a b} x]; eval [lreplace $cb end end {~}^b]}
+t {lset sur un call}                 {set cb [call lsearch {a b} x]; lset cb end {~}^b; eval $cb}
+t {lset : la rection du verbe}       {set cb [call lsearch {a b} x]; lset cb end {zz}^b}

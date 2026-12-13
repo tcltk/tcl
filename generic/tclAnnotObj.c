@@ -5614,6 +5614,30 @@ CallObjCmd(void *dummy, Tcl_Interp *interp, Tcl_Size objc,
     }
 }
 
+/*
+ * 13 décembre : la rection d'un appel construit (une valeur command/l : call,
+ * puis linsert, lappend, lreplace, lset sur elle), si son verbe existe.
+ */
+int
+TclAnnotCheckCallRection(Tcl_Interp *interp, Tcl_Obj *call)
+{
+    Tcl_Size n;
+    Tcl_Obj **ev, *verb;
+    Tcl_Command cmd;
+
+    if (interp == NULL || TclWordLive == 0
+	    || Tcl_ListObjGetElements(NULL, call, &n, &ev) != TCL_OK
+	    || n == 0) {
+	return TCL_OK;
+    }
+    verb = TCL_WORD_P(ev[0]) ? TCL_WORD_CONTENT(ev[0]) : ev[0];
+    cmd = Tcl_FindCommand(interp, Tcl_GetString(verb), NULL, 0);
+    if (cmd == NULL) {
+	return TCL_OK;			/* vérifié à l'évaluation */
+    }
+    return TclAnnotCheckRection(interp, cmd, n, ev);
+}
+
 static void
 AnnotWordInit(Tcl_Interp *interp)
 {

@@ -27,3 +27,12 @@ un adverbe                           {&}exec true
 dans un script                       1
 sans argument                        ERREUR wrong # args: should be "call command ?arg ...?"
 command /s, /e                       8 1
+-- compléter un appel (linsert, lappend, lreplace, lset)
+linsert sur une liste                1
+linsert sur un call                  1
+expansion                            0
+lappend sur un call                  1
+lappend : la rection du verbe        ERREUR unknown annotation "zz": must be ~, eq or ==
+lreplace sur un call                 1
+lset sur un call                     1
+lset : la rection du verbe           ERREUR unknown annotation "zz": must be ~, eq or ==
