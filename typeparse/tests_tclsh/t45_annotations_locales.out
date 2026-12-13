@@ -18,4 +18,4 @@ typee_refus: ERREUR expected integer but got "toto"
 cast_refus: ERREUR value "300" does not fit in int(u,8)
 cast_ok: 300
 list_note: 
-nom_inconnu: ERREUR unknown annotation {inconnu} on a value stored without a type: write {{}inconnu} for a note
+nom_inconnu: ERREUR unknown annotation {inconnu} on a value stored without a type: write {(inconnu)} for a note

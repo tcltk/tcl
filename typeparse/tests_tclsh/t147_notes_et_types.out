@@ -16,12 +16,12 @@ list.double                          {1.0 2.0} a
 list.int                             {16 2} a
 point                                {1.0 3.0} a b
 == type parse : les notes sont des données
-{mm{ }src=capteur}                   1500 mm src=capteur
-{mm{ }ok,src=capteur}                mm ok,src=capteur
-{{ }src=capteur} (sans type)         {} src=capteur
-arbre {mm{ }a.(b,c)}                 a.(b,c)
-aller-retour canonic                 {{mm{ }ok}1500} ok {{mm{ }ok}1500}
-aller-retour, valeur avec virgule    {{{ }"a,b"}x} {"a,b"}
+{{mm}(src=capteur)}                  1500 mm src=capteur
+{{mm}(ok,src=capteur)}               mm ok,src=capteur
+{(src=capteur)} (sans type)          {} src=capteur
+arbre {{mm}(a.(b,c))}                a.(b,c)
+aller-retour canonic                 {{{mm}(ok)}1500} ok {{{mm}(ok)}1500}
+aller-retour, valeur avec virgule    {{("a,b")}x} {"a,b"}
 == conversions du noyau : le type et les notes restent (annotlost)
 global                               23 commandes, rien de perdu
 dans un proc                         23 commandes, rien de perdu

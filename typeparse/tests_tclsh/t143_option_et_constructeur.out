@@ -7,7 +7,7 @@ toute valeur est une chaîne        string {}
 règle : refus                      ERREUR type mismatch: the value is mm, the annotation says m (an annotation does not convert: use type cast m)
 nominal sans lien : refus          ERREUR type mismatch: the value is mm, the annotation says kg (an annotation does not convert: use type cast kg)
 troncature : refus                 ERREUR type mismatch: the value is double, the annotation says int (an annotation does not convert: use type cast int)
-nom inconnu : refus                ERREUR unknown type "zz": {zz{}} names a type (a note is written {{}zz})
+nom inconnu : refus                ERREUR unknown type "zz": {{zz}()} names a type (a note is written {(zz)})
 la conversion : type cast          m {}
 argument typé, même règle          ERREUR argument "x": type mismatch: the value is mm, the annotation says m (an annotation does not convert: use type cast m)
 retour typé, même règle            ERREUR return value {m}: type mismatch: the value is mm, the annotation says m (an annotation does not convert: use type cast m)
@@ -27,7 +27,7 @@ relais : annotate                  ERREUR value "2.0" fits variants cote and nom
 sans relais : ambigu               ERREUR value "2.0" fits variants cote and nom of forme: write {/cote}2.0, or set {forme}S(cote) 2.0
 paramètre typé : constructeur      cote
 == annotate, annotated
-annotate T $v = {T}$v              mm {}
+annotate {{T}()} = {T}$v           mm {}
 annotate dans list : une note      {} {}
 annotate, nom inconnu              1
 annotate {} : retirer le type      {} {}

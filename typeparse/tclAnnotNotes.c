@@ -478,7 +478,7 @@ NoteMatches(Tcl_Obj *note, Tcl_Obj *name)
 Tcl_Obj *
 TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text)
 {
-    Tcl_Size len, hl;
+    Tcl_Size len, hs, hl;
     const char *s = Tcl_GetStringFromObj(text, &len);
     Tcl_Obj *notesPart, *leaves, **lv, *res;
     Tcl_Size n, i;
@@ -487,9 +487,9 @@ TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text)
     if (interp == NULL) {
 	return text;
     }
-    /* 6 décembre : {T{ }notes} : la section des notes est vérifiée, et ses
-     * valeurs =$nom, =[script] substituées */
-    r = TclAnnotSections(interp, s, len, &hl, &notesPart);
+    /* 13 décembre : {{T}(forêt)}, {(forêt)} : la forêt est vérifiée, et
+     * ses valeurs =$nom, =[script] substituées */
+    r = TclAnnotSections(interp, s, len, &hs, &hl, &notesPart);
     if (r < 0) {
 	return NULL;
     }
@@ -500,13 +500,10 @@ TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text)
 	    TclAnnotLegacyAtError(interp, s, len, at);	/* {T@notes} */
 	    return NULL;
 	}
-	if (strstr(s, "=$") == NULL && strstr(s, "=[") == NULL) {
-	    return text;
-	}
-	notesPart = text;		/* {a=$x}v : des notes seules */
-	hl = -1;
-    } else if (notesPart == NULL) {
-	return text;			/* {T{ }} : rien à lire */
+	return text;
+    }
+    if (notesPart == NULL) {
+	return text;			/* {{T}()} : rien à lire */
     }
     Tcl_IncrRefCount(notesPart);
     leaves = NotesParseEx(interp, notesPart, interp);
@@ -515,10 +512,13 @@ TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text)
 	return NULL;
     }
     Tcl_IncrRefCount(leaves);
-    res = (hl >= 0) ? Tcl_NewStringObj(s, hl) : Tcl_NewObj();
-    if (hl >= 0) {
-	Tcl_AppendToObj(res, "{}", 2);
+    res = Tcl_NewObj();
+    if (hl > 0) {
+	Tcl_AppendToObj(res, "{", 1);
+	Tcl_AppendToObj(res, s + hs, hl);
+	Tcl_AppendToObj(res, "}", 1);
     }
+    Tcl_AppendToObj(res, "(", 1);
     Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
     for (i = 0; i < n; i++) {
 	Tcl_Obj *lt = TclAnnotNoteLeafText(lv[i]);
@@ -529,6 +529,7 @@ TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text)
 	Tcl_AppendObjToObj(res, lt);
 	TclDiscard(lt);
     }
+    Tcl_AppendToObj(res, ")", 1);
     Tcl_DecrRefCount(leaves);
     return res;
 }
@@ -671,8 +672,8 @@ SectName(const char *s, Tcl_Size n)
  * section, 1 avec, -1 en cas d'erreur (message dans interp s'il n'est pas
  * NULL).
  */
-int
-TclAnnotSections(Tcl_Interp *interp, const char *s, Tcl_Size len,
+static int
+OldSections(Tcl_Interp *interp, const char *s, Tcl_Size len,
 	Tcl_Size *headLenPtr, Tcl_Obj **notesPtr)
 {
     Tcl_Size i, head = -1, start = 0, e = -1;
@@ -798,6 +799,108 @@ TclAnnotSections(Tcl_Interp *interp, const char *s, Tcl_Size len,
 	*notesPtr = notes;
     }
     return 1;
+}
+
+/* Fin (indice de la parenthèse fermante) du groupe qui s'ouvre en s[i], ou
+ * -1. Guillemets, crochets et accolades sautés. */
+static Tcl_Size
+ParenEnd(const char *s, Tcl_Size len, Tcl_Size i)
+{
+    int depth = 0, quote = 0, brack = 0, brace = 0;
+
+    for (; i < len; i++) {
+	char c = s[i];
+
+	if (c == '\\' && i + 1 < len) {
+	    i++;
+	} else if (quote) {
+	    quote = (c != '"');
+	} else if (c == '"') {
+	    quote = 1;
+	} else if (c == '[') {
+	    brack++;
+	} else if (c == ']' && brack > 0) {
+	    brack--;
+	} else if (c == '{') {
+	    brace++;
+	} else if (c == '}' && brace > 0) {
+	    brace--;
+	} else if (brack > 0 || brace > 0) {
+	    continue;
+	} else if (c == '(') {
+	    depth++;
+	} else if (c == ')' && --depth == 0) {
+	    return i;
+	}
+    }
+    return -1;
+}
+
+/*
+ * 13 décembre : le texte d'un préfixe d'annotation, et ses notes.
+ *
+ *	{(forêt)}x		des notes seules (le type vide)
+ *	{{T}(forêt)}x		le type T et ses notes
+ *	{T}x			le type seul (aucune note)
+ *
+ * La forêt est en syntaxe de notes (noms, chemins a.b, groupes a.(b,c),
+ * valeurs =v, notes d'instrument @nom). *headStartPtr et *headLenPtr
+ * reçoivent la place de la tête dans s (T, ou vide), *notesPtr le texte de
+ * la forêt (NULL si vide ; compte 0). Rend 0 sans notes, 1 avec, -1 en cas
+ * d'erreur (message dans interp s'il n'est pas NULL) : les formes retirées
+ * ({T{ }n}, {T{notes}n}, {{ }n}) donnent la nouvelle écriture.
+ */
+int
+TclAnnotSections(Tcl_Interp *interp, const char *s, Tcl_Size len,
+	Tcl_Size *headStartPtr, Tcl_Size *headLenPtr, Tcl_Obj **notesPtr)
+{
+    Tcl_Size hs = -1, hl = 0, ps = -1, e;
+    Tcl_Obj *old = NULL;
+    int r;
+
+    *notesPtr = NULL;
+    *headStartPtr = 0;
+    *headLenPtr = len;
+    if (len >= 2 && s[0] == '(' && ParenEnd(s, len, 0) == len - 1) {
+	hs = 0;
+	hl = 0;
+	ps = 0;
+    } else if (len >= 4 && s[0] == '{'
+	    && (e = SectGroupEnd(s, len, 0)) > 0 && e + 1 < len
+	    && s[e + 1] == '(' && ParenEnd(s, len, e + 1) == len - 1) {
+	hs = 1;
+	hl = e - 1;
+	ps = e + 1;
+    }
+    if (hs >= 0) {
+	*headStartPtr = hs;
+	*headLenPtr = hl;
+	if (!SectBlank(s + ps + 1, len - ps - 2)) {
+	    *notesPtr = Tcl_NewStringObj(s + ps + 1, len - ps - 2);
+	}
+	return 1;
+    }
+    r = OldSections(interp, s, len, &hl, &old);
+    if (r == 1) {
+	/* une forme retirée : la nouvelle écriture */
+	if (interp != NULL) {
+	    Tcl_Obj *nw = Tcl_NewObj();
+
+	    if (hl > 0) {
+		Tcl_AppendPrintfToObj(nw, "{%.*s}", (int) hl, s);
+	    }
+	    Tcl_AppendPrintfToObj(nw, "(%s)", old ? Tcl_GetString(old) : "");
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "notes are now written in parentheses: {%.*s} is now "
+		    "written {%s}", (int) len, s, Tcl_GetString(nw)));
+	    Tcl_SetErrorCode(interp, "TCL", "NOTE", "OLDFORM", (char *) NULL);
+	    Tcl_DecrRefCount(nw);
+	}
+	TclDiscard(old);
+	return -1;
+    }
+    TclDiscard(old);
+    return r;
 }
 
 /*

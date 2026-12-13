@@ -46,7 +46,7 @@ au niveau global: int string
 --- notes expirées : des métadonnées
 note posée, passée par concat: ERREUR unknown annotation "mm": "concat" accepts none
 type def ensuite: ERREUR unknown annotation "mm2": "concat" accepts none
-rangée par set: ERREUR unknown annotation {mm3} on a value stored without a type: write {{}mm3} for a note
+rangée par set: ERREUR unknown annotation {mm3} on a value stored without a type: write {(mm3)} for a note
 note delete: ERREUR unknown annotation "b": "concat" accepts none
 --- boucles compilées : {T}mot casté une fois (annotCast)
 castes: ERREUR unknown annotation "dict.int": "dict" accepts none

@@ -19,4 +19,4 @@
 
 5. Ce qui ne garde pas la note : le texte seul
   la valeur écrite dans un fichier               0
-  sa forme canonique, elle, l'écrit              {{ }null}{}
+  sa forme canonique, elle, l'écrit              {(null)}{}

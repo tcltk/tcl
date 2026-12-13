@@ -15,7 +15,7 @@ vit** (l'appel, ou la valeur).
 | Préposition `{x}arg` | l'appel | la commande, pour cet argument | un mode par argument (`{~}motif`) ; séparer la syntaxe des données (`{>}`, `{--}`, `{"}`) |
 | Tête qualifiée `{x(p)}arg` | l'appel | la commande | paramétrer une préposition (`{<<(enc=X)}`) |
 | Type `{int}x` | le contrat | la variable, la procédure | vérification, conversion, sommes, étiquettes |
-| Note `{{}k=v}` | la valeur | quiconque la reçoit | des métadonnées qui voyagent : NULL, unités, provenance |
+| Note `{(k=v)}` | la valeur | quiconque la reçoit | des métadonnées qui voyagent : NULL, unités, provenance |
 | Préfixe générique `{*}`, <code>{&#124;}</code>… | l'appel | le parseur | des traits de langage sans syntaxe nouvelle |
 
 Deux garanties transversales : **la règle stricte** (une tête non régie est une erreur,
@@ -338,8 +338,9 @@ l'application. Un `PATH` par appel (`{|(env.PATH=…)}`) ou un chemin complet le
 mécanique ; l'oblique suffit), `{K}` (une lettre : entre en collision avec un type ou une
 note).
 
-**Sections** : `{T{}notes}`, `{T{notes}a{}b}`, `{{}X}`, `{X{}}`. La tête, unique, est la
-préposition (ou l'adverbe sur le premier mot) ; les sections portent les notes (§ 3.6, § 3.8).
+**Notes** : `{{T}(notes)}`, `{(notes)}`, `{{X}()}` (un type explicite). La tête, unique, est
+la préposition (ou l'adverbe sur le premier mot) ; les parenthèses portent la forêt des notes
+(§ 3.6, § 3.8).
 
 ## 3. Cas 1 — les motifs : l'annotation-option
 
@@ -422,7 +423,7 @@ proc P args {
 
 `{~}` est une préposition : elle appartient à l'appel ; elle ne traverse ni une variable ni
 une procédure, sauf relais explicite (§ 3.3). Un motif qu'on range et qu'on passe est une
-**valeur typée** : `{regexp{}}^a`, que `lsearch` reconnaît d'où qu'elle vienne. Les deux
+**valeur typée** : `{{regexp}()}^a`, que `lsearch` reconnaît d'où qu'elle vienne. Les deux
 coexistent ; c'est la frontière TIP 1 / TIP 2. Le type `regexp` (et une contrainte de
 chaîne par expression régulière, `string(~…)`) : plus tard, TIP 2.
 
@@ -438,13 +439,17 @@ chaîne par expression régulière, `string(~…)`) : plus tard, TIP 2.
   l'actant ; régie par le verbe, elle ne voyage pas. Une note (un adjectif) est une
   propriété de la valeur ; elle voyage ; personne n'est tenu de la lire. (Le type :
   interprété par le contrat, il devient une propriété vérifiée et unique.)
-* **Syntaxe.** `{tête{ }notes}mot` : la **tête**, unique, est la préposition, avec ses
-  paramètres s'il y en a (`<<(enc=utf-8)`, § 3.9), ou le type lu par le contrat ; les
-  **sections** portent la forêt des notes. Paramètres et notes ne se confondent pas :
+* **Syntaxe.** `{{tête}(notes)}mot`, `{(notes)}mot` : la **tête**, unique, est la
+  préposition, avec ses paramètres s'il y en a (`<<(enc=utf-8)`, § 3.9), ou le type lu par
+  le contrat ; les **parenthèses** portent la forêt des notes (13 décembre). Les
+  accolades autour de la tête séparent les deux sens des parenthèses : `{int(u,8)}` une
+  famille, `{{int}(u=kg)}` un `int` noté. Une note d'instrument est une racine `@`, en
+  arbre (`{(@capteur.(trace,step))}`), `{@nom}` en reste l'abréviation. Paramètres et notes ne se confondent pas :
   les uns qualifient la tête le temps de l'appel, les autres voyagent avec la valeur.
 * **Règle stricte.** Une tête que le verbe ne régit pas est une erreur
-  (« unknown annotation »), y compris un nom inconnu. Une note s'écrit dans une section,
-  `{{}zz}5`, ou par commande, `[note set zz 5]`.
+  (« unknown annotation »), y compris un nom inconnu ; une note écrite comme une tête
+  aussi (`{b=1}5`). Une note s'écrit entre parenthèses, `{(zz)}5`, ou par commande,
+  `[note set zz 5]`.
 
 ### 3.7 L'annotation substituée : `"…"mot`
 
@@ -586,8 +591,8 @@ type « notes », ou la disparition.
 
 **Réalisation (10 décembre).** Toutes les têtes simples d'un mot écrit — préposition,
 type en attente, nom inconnu — font une enveloppe de mot (`tclWordObjType`) ; seul le verbe
-dit ce qu'est la tête. Restent des données, posées tout de suite : les sections (`{{}n}`,
-`{X{}}`, `{X{ }n}`), la marque vide `{}`, `{@instrument}`. La tête d'un mot garde en
+dit ce qu'est la tête. Restent des données, posées tout de suite : les notes (`{(n)}`,
+`{{X}()}`, `{{X}(n)}`), la marque vide `{}`, `{@instrument}`. La tête d'un mot garde en
 représentation interne la pile que l'ancien code faisait (le texte brut d'un littéral, ou
 la tête au-dessus des types et notes d'une valeur substituée) : les lecteurs (contrats de
 `set`, liaison des procédures typées, `type`, `apply`, constructeurs) la lisent sans
@@ -596,7 +601,7 @@ changement ; le pronom rend la valeur d'origine.
 * Livraison par substitution : chargements du bytecode, retour d'appel, `lindex` compilé,
   `TclSubstTokens`.
 * Rection, vérifiée dans `EvalObjvCore` (seulement s'il existe des enveloppes de mot) :
-  tout admis pour `set` (qui range ou applique son contrat ; `set x {zz}5` : « write {{}zz}
+  tout admis pour `set` (qui range ou applique son contrat ; `set x {zz}5` : « write {(zz)}
   for a note »), les gardiens de mots (`list`, `lappend`, `linsert`, `lreplace`, `lset`),
   les définisseurs (`proc`, `apply`, `method`, `constructor`, `forward`), `foreach`, `lmap`,
   `return`, `type`, `note`, `annotate`, `annot`, et les procédures typées (leur signature
@@ -622,7 +627,7 @@ changement ; le pronom rend la valeur d'origine.
   (appels de procédure +0,39 %) — le test d'intervalle compense le test de substitution
   et le contrôle de l'appel.
 * Tests : t173 ; t45, t46, t47, t48, t49, t55, t73, t82, t83, t92, t93, t94, t108, t110,
-  t143, t146 adaptés (une note s'écrit `{{}n}`, une vue de type `type cast`, ou la nouvelle erreur
+  t143, t146 adaptés (une note s'écrit `{(n)}`, une vue de type `type cast`, ou la nouvelle erreur
   enregistrée là où le test porte sur la propagation).
 
 Limites :
@@ -674,7 +679,7 @@ exec prog {<<(binary)}$octets {>@(binary)}result
   le noyau.
 * La forme substituée (§ 3.7) : `"<<(enc=$e)"$texte`.
 * **Les paramètres ne sont pas des notes.** Les notes sont une forêt qui voyage avec la
-  valeur (`{{ }u=kg}5`, § 3.6) ; les paramètres d'une préposition s'apparentent aux
+  valeur (`{(u=kg)}5`, § 3.6) ; les paramètres d'une préposition s'apparentent aux
   paramètres d'une famille : ils qualifient la tête, le temps de l'appel.
 * En C : `TclGetAnnotationFromObj` compare le noyau ; `TclGetAnnotationParams` rend les
   paramètres (un dict) ; `TclWordHeadCore` le noyau.
@@ -1045,7 +1050,7 @@ trivialement pas une) ; les commandes à options le lisent par un point commun
 (Fait, 6 décembre ; détails dans l'inventaire § 7.) Le sens de `{X}` dépend du contrat :
 nominal converti ou vérifié sous un scalaire, élément typé sous `any`, confirmation sous une
 liste de produits. Sans contrat : note si X n'est pas un type ; refus si X est un type
-connu (« ambiguous: write {X{}} for the type, {{}X} for a note »). `{list}` vaut
+connu (« ambiguous: write {{X}()} for the type, {(X)} for a note »). `{list}` vaut
 `list<any>`. Convertir reste `type cast T $v`. Piste : le genre `to`,
 `{fahrenheit{to}celsius}$T`.
 

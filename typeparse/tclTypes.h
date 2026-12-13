@@ -441,7 +441,7 @@ void	TclAnnotExpire(Tcl_Interp *interp, Tcl_Obj *objPtr);
 void	TclAnnotExpireArg(Tcl_Interp *interp, Tcl_Obj *objPtr);
 Tcl_Obj *	TclAnnotSubstText(Tcl_Interp *interp, Tcl_Obj *text);
 int	TclAnnotSections(Tcl_Interp *interp, const char *s, Tcl_Size len,
-	    Tcl_Size *headLenPtr, Tcl_Obj **notesPtr);
+	    Tcl_Size *headStartPtr, Tcl_Size *headLenPtr, Tcl_Obj **notesPtr);
 /* v18k : texte canonique, ses modalités (type canonic / type parse) */
 #ifndef TCL_CANON_VALUE
 #define TCL_CANON_VALUE	1	/* la valeur */

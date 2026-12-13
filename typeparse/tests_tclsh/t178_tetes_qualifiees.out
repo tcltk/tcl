@@ -15,7 +15,7 @@ lsearch {~(nocase)}                      ERREUR unknown parameter "nocase" on {~
 {&(x)}exec                               ERREUR unknown parameter "x" on {&}: it accepts none
 -- les formes voisines, inchangées
 somme anonyme                            sum<i:int;s:string;>/i
-note {{}u=kg}                            kg
+note {(u=kg)}                            kg
 dépliage {{*}T}                          1 2
 une famille de types                     int(u,8)
 un type préfixe                          list(3)<int>

@@ -2,7 +2,7 @@
 #
 # En Tcl tout est chaîne : une colonne NULL et une colonne '' (chaîne vide)
 # donnent la même valeur, "". Le code qui relit puis réécrit une ligne
-# transforme les NULL en '' (ou l'inverse). Une note {{}null} sur la valeur
+# transforme les NULL en '' (ou l'inverse). Une note {(null)} sur la valeur
 # vide garde la différence : le code ordinaire voit "", la couche de base de
 # données voit NULL. Rien d'autre n'a à changer.
 #

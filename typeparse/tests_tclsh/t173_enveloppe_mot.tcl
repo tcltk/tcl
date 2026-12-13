@@ -64,9 +64,9 @@ t "set {-v}x : un nom"       {set {-v}x 1}
 
 puts "-- toutes les têtes (10 décembre, modèle complet) : types et noms aussi"
 t "set x {zz}5 : règle stricte"  {set v {zz}5}
-t "set x {{}zz}5 : une note"     {set v {{}zz}5; set w $v; note get $w}
+t "set x {(zz)}5 : une note"     {set v {(zz)}5; set w $v; note get $w}
 t "set x {int}5 : ambigu"        {set v {int}5}
-t "{int{}} : type explicite"     {set v {int{}}5; type get $v}
+t "{{int}()} : type explicite"     {set v {{int}()}5; type get $v}
 proc U {a} {set a}
 t "procédure non typée {int}"    {U {int}5}
 proc {int}T {{int}a} {expr {$a + 1}}

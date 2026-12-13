@@ -13,7 +13,7 @@ type def {-compact}mat9 list.list(9).double
 proc essai {nom params corps args} {
     proc p $params "set r \[$corps\]; set v {}; foreach x \[lsort \[info locals\]\] {if {\$x ni {$params r v}} {lappend v \$x \[set \$x\]}}; list \$r \$v"
     set res {}
-    foreach reglage {{} TCL_TYPE_NONEST TCL_TYPE_NOVECLOOP} {
+    foreach reglage {( TCL_TYPE_NONEST TCL_TYPE_NOVECLOOP)} {
 	if {$reglage ne {}} {set ::env($reglage) 1}
 	::tcl::unsupported::mapreport clear
 	::tcl::unsupported::mapreport on

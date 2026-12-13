@@ -101,4 +101,4 @@ montre {journal {km}1 {m}5}   {journal {km}1 {m}5}
 puts "\n6. Sans rection déclarée, la procédure refuse toute préposition"
 proc brute {x} { set x }
 montre {brute {~}a}           {brute {~}a}
-montre {brute {{}note}a  (une note passe)} {brute {{}note}a}
+montre {brute {(note)}a  (une note passe)} {brute {(note)}a}

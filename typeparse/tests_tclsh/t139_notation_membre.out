@@ -2,8 +2,8 @@
 champ {/x}                           1.0 2.0
 variante {/celsius}                  50.0 temp/celsius
 variante inconnue                    ERREUR: label {/kelvin} names no variant of temp
-ancienne étiquette refusée           ERREUR: value "50" fits variants celsius and fahrenheit of temp: write {/celsius}50, or set {temp}t(celsius) 50
-ancienne, champ                      1.0 2.0
+ancienne étiquette refusée           ERREUR: label {celsius:} is now written {/celsius}
+ancienne, champ                      ERREUR: label {x:} is now written {/x}
 ancienne, en retour                  ERREUR: label {celsius:} is now written {/celsius}
 retour étiqueté                      temp/fahrenheit
 argument nommé                       9

@@ -7,7 +7,7 @@
 # qui reçoit le mot ; un verbe qui ne la régit pas (concat, string, lindex,
 # dict, une procédure non typée...) la refuse avant l'appel, et une
 # substitution ne la porte pas. Les sorties ci-dessous le montrent ; une
-# note s'écrit {{}X}, un type explicite {X{}}.
+# note s'écrit {(X)}, un type explicite {{X}()}.
 proc t {label script} {
     if {[catch {uplevel #0 $script} r]} { puts "$label: ERREUR $r" } else { puts "$label: $r" }
 }
@@ -34,7 +34,7 @@ t "set y \[concat ...\]"         {list [catch {set y [concat {int}$s]} r] [show 
 t "{dict} non vérifié"           {list [catch {concat {dict}{a b c}} r] [show $r]}
 
 puts "--- le constructeur qui reçoit le mot résout toujours"
-t "set _ {int}\$s"               {list [catch {set _ {int{}}$s} r] $r}
+t "set _ {int}\$s"               {list [catch {set _ {{int}()}$s} r] $r}
 t "set {int}i 5"                 {set {int}i 5; type get $i}
 t "nom calculé : déclaration"    {set nom compteur; set {int}$nom 5; type get $compteur}
 t "nom calculé : \[set nom\]"    {set nom c2; set {double}[set nom] 2; type get $c2}

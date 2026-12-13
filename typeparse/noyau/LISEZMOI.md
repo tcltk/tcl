@@ -3275,3 +3275,8 @@ La lecture est dans `tclAnnotObj.c` (fichier des types, livré entier) ; ce patc
 que des commentaires de `tclPipe.c` et `tclIOCmd.c` et les tests exec-23.25 à 23.36, et
 ajoute exec-23.47 : l'ancienne forme `{{<<}enc=utf-8}` est refusée avec un message qui
 donne la nouvelle.
+
+Les notes entre parenthèses (13 décembre) : `notes-foret.patch` (après `tetes-famille`).
+Les notes s'écrivent `{{T}(forêt)}mot`, `{(forêt)}mot` ; la lecture est dans les fichiers
+des types (livrés entiers). Ce patch ne change que le message de `set x {zz}5` dans
+`tclVar.c` : « write {(zz)} for a note » au lieu de `{{}zz}`.

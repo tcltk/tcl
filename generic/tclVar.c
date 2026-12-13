@@ -1563,12 +1563,12 @@ Tcl_SetObjCmd(
 		&& !TclLabelIs(Tcl_GetString(TCL_WORD_HEAD(objv[2])),
 		    TCL_WORD_HEAD(objv[2])->length)) {
 	    /* set x {zz}5 : une tête que set ne régit pas (règle stricte,
-	     * TIP 1 § 3.6) ; une note s'écrit {{}zz}5 */
+	     * TIP 1 § 3.6) ; une note s'écrit {(zz)}5 */
 	    const char *h = Tcl_GetString(TCL_WORD_HEAD(objv[2]));
 
 	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
 		    "unknown annotation {%s} on a value stored without a type:"
-		    " write {{}%s} for a note", h, h));
+		    " write {(%s)} for a note", h, h));
 	    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION", h,
 		    (char *) NULL);
 	    return TCL_ERROR;

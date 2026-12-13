@@ -1305,11 +1305,11 @@ SectionNotesList(Tcl_Obj *notes)
 Tcl_Obj *
 TclNewRawAnnotation(Tcl_Obj *typeText, Tcl_Obj *content)
 {
-    Tcl_Size len, hl;
+    Tcl_Size len, hs, hl;
     const char *text = Tcl_GetStringFromObj(typeText, &len);
     Tcl_Obj *notes = NULL, *nl = NULL;
 
-    if (TclAnnotSections(NULL, text, len, &hl, &notes) == 1) {
+    if (TclAnnotSections(NULL, text, len, &hs, &hl, &notes) == 1) {
 	if (notes != NULL) {
 	    Tcl_IncrRefCount(notes);
 	    nl = SectionNotesList(notes);
@@ -1323,11 +1323,11 @@ TclNewRawAnnotation(Tcl_Obj *typeText, Tcl_Obj *content)
 	    if (nl != NULL) {
 		TclDiscard(nl);
 	    }
-	    return Tcl_DuplicateObj(content);	/* {{ }}x : rien */
+	    return Tcl_DuplicateObj(content);	/* {()}x : rien */
 	}
 	if (hl > 0 && (nl == NULL || TclListObjLength(NULL, nl, &len) != TCL_OK
 		|| len == 0)) {
-	    /* {X{}}5 : la marque seule dit que X est écrit en type
+	    /* {{X}()}5 : la marque seule dit que X est écrit en type
 	     * explicite (RawExplicit) */
 	    if (nl != NULL) {
 		TclDiscard(nl);
@@ -1336,7 +1336,7 @@ TclNewRawAnnotation(Tcl_Obj *typeText, Tcl_Obj *content)
 	    Tcl_ListObjAppendElement(NULL, nl, Tcl_NewObj());
 	}
 	return TclAnnotMake(Tcl_DuplicateObj(content), TclAnnotStateObj(
-		hl > 0 ? Tcl_NewStringObj(text, hl) : NULL, nl));
+		hl > 0 ? Tcl_NewStringObj(text + hs, hl) : NULL, nl));
     }
   whole:
     return TclAnnotMake(Tcl_DuplicateObj(content),
@@ -1619,31 +1619,40 @@ TclAnnotResolve(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	if (tp == NULL && saved != NULL && !badVariant
 		&& memchr(text, '/', len) == NULL && !RawIsLocal(interp)
 		&& !LastErrorCodeIs(interp, "UNKNOWN")) {
-	    /* 6 décembre : pas un type, mais des notes lisibles ({b=1}x) :
-	     * une note, comme un nom inconnu */
+	    /* 13 décembre : pas un type, mais des notes écrites comme une
+	     * tête ({b=1}x) : elles s'écrivent entre parenthèses, {(b=1)}x */
 	    Tcl_Obj *lv = TclAnnotNotesParse(NULL, rawPtr);
 
+	    if (lv != NULL && len > 1 && text[len - 1] == ':') {
+		TclDiscard(lv);		/* {x:} : l'ancienne étiquette */
+		Tcl_DecrRefCount(saved);
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"label {%s} is now written {/%.*s}", text,
+			(int) len - 1, text));
+		Tcl_SetErrorCode(interp, "TCL", "TYPE", "OLDLABEL",
+			(char *) NULL);
+		return TCL_ERROR;
+	    }
 	    if (lv != NULL) {
 		TclDiscard(lv);
-		Tcl_SetObjResult(interp, saved);
 		Tcl_DecrRefCount(saved);
-		*statusPtr = TCLA_PLAIN;
-		return TCL_OK;
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"notes are now written in parentheses: {%s} is now "
+			"written {(%s)}", text, text));
+		Tcl_SetErrorCode(interp, "TCL", "NOTE", "OLDFORM",
+			(char *) NULL);
+		return TCL_ERROR;
 	    }
 	}
 	if (tp == NULL && saved != NULL && (RawIsLocal(interp)
 		|| (!badVariant && LastErrorCodeIs(interp, "UNKNOWN")))) {
 	    /*
-	     * Un nom pas encore défini est une NOTE en attente : elle ne
-	     * gêne aucun lecteur, la valeur se lit comme son contenu. (Le nom
-	     * d'une variable, lui, doit être un type : TclSetAnnotatedCmd le
-	     * vérifie à part.)
+	     * 13 décembre : un nom qui n'est pas un type est une erreur
+	     * (règle stricte) ; une note s'écrit entre parenthèses, {(nom)}.
 	     */
 	    if (!RawIsLocal(interp)) {
-		Tcl_SetObjResult(interp, saved);
 		Tcl_DecrRefCount(saved);
-		*statusPtr = TCLA_PLAIN;
-		return TCL_OK;
+		return TCL_ERROR;	/* unknown type "nom" */
 	    }
 	    /*
 	     * Annotation LOCALE ({-v}, {what?}) : un caractère que la grammaire
@@ -1889,7 +1898,7 @@ TclAnnotateValue(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
     Tcl_Obj *notes;
     Tcl_Obj *tt = TclAnnotSubstText(interp, typeText);	/* v18j */
     Tcl_Obj *sect = NULL, *held = NULL;
-    Tcl_Size tl, hl = 0;
+    Tcl_Size tl, hs = 0, hl = 0;
     const char *ts;
     int rc;
 
@@ -1898,8 +1907,8 @@ TclAnnotateValue(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
     }
     Tcl_IncrRefCount(tt);
     ts = Tcl_GetStringFromObj(tt, &tl);
-    if (TclAnnotSections(NULL, ts, tl, &hl, &sect) == 1) {
-	/* 6 décembre : {T{ }notes}$x : les notes sont des données, posées
+    if (TclAnnotSections(NULL, ts, tl, &hs, &hl, &sect) == 1) {
+	/* 13 décembre : {{T}(forêt)}$x : les notes sont des données, posées
 	 * d'abord ; la tête T s'annote ensuite comme d'habitude */
 	if (sect != NULL) {
 	    Tcl_Obj *pair[2], *one, *texts;
@@ -1923,7 +1932,7 @@ TclAnnotateValue(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
 	    return TCL_OK;
 	}
 	{
-	    Tcl_Obj *h = Tcl_NewStringObj(ts, hl);
+	    Tcl_Obj *h = Tcl_NewStringObj(ts + hs, hl);
 
 	    Tcl_DecrRefCount(tt);
 	    tt = h;
@@ -2282,7 +2291,7 @@ TclAnnotLegacyAtError(Tcl_Interp *interp, const char *text, Tcl_Size len,
 {
     if (interp != NULL) {
 	Tcl_SetObjResult(interp, Tcl_ObjPrintf("annotation \"%.*s\": the "
-		"form {T@notes} is no longer supported, write {%.*s{ }%.*s}",
+		"form {T@notes} is no longer supported, write {{%.*s}(%.*s)}",
 		(int) len, text, (int) at, text, (int) (len - at - 1),
 		text + at + 1));
 	Tcl_SetErrorCode(interp, "TCL", "TYPE", "LEGACY", (char *) NULL);
@@ -2322,10 +2331,10 @@ ClassifyAnnotRaw(Tcl_Interp *interp, Tcl_Obj *textObj, TclType **tpPtr,
 	Tcl_Size k;
 
 	for (k = 1; k < len && (isalnum(UCHAR(text[k])) || text[k] == '_'
-		|| (text[k] & 0x80)); k++) {
+		|| text[k] == '.' || (text[k] & 0x80)); k++) {
 	}
 	if (k == len) {
-	    return ANN_UNKNOWN;
+	    return ANN_UNKNOWN;	/* @trace, @capteur.trace (13 déc.) */
 	}
     }
     /* Tout l'état (résultat, errorCode, errorInfo) : une analyse qui échoue
@@ -2837,7 +2846,7 @@ ExplicitUnknown(Tcl_Interp *interp, Tcl_Obj *textObj)
 	const char *x = Tcl_GetString(textObj);
 
 	Tcl_SetObjResult(interp, Tcl_ObjPrintf("unknown type \"%s\": "
-		"{%s{}} names a type (a note is written {{}%s})", x, x, x));
+		"{{%s}()} names a type (a note is written {(%s)})", x, x, x));
 	Tcl_SetErrorCode(interp, "TCL", "TYPE", "UNKNOWN", x, (char *) NULL);
     }
     return TCL_ERROR;
@@ -2934,7 +2943,7 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 		if (interp != NULL) {
 		    Tcl_SetObjResult(interp, Tcl_ObjPrintf("annotation {%s} "
 			    "on a value stored without a type is ambiguous: "
-			    "write {%s{}} for the type, {{}%s} for a note",
+			    "write {{%s}()} for the type, {(%s)} for a note",
 			    x, x, x));
 		    Tcl_SetErrorCode(interp, "TCL", "TYPE", "AMBIGUOUS",
 			    (char *) NULL);
@@ -3397,12 +3406,12 @@ TclAnnotLocalWordText(Tcl_Interp *interp, Tcl_Token *wordTokenPtr)
     text = Tcl_NewStringObj(wordTokenPtr[1].start, wordTokenPtr[1].size);
     Tcl_IncrRefCount(text);
     {
-	Tcl_Size hl;
+	Tcl_Size hs, hl;
 	Tcl_Obj *sn = NULL;
 
-	/* une tête suivie de sections ({T{ }n}) n'est pas locale */
+	/* une tête suivie de notes ({{T}(n)}) n'est pas locale */
 	local = TclAnnotSections(NULL, wordTokenPtr[1].start,
-		wordTokenPtr[1].size, &hl, &sn) == 0;
+		wordTokenPtr[1].size, &hs, &hl, &sn) == 0;
 	TclDiscard(sn);
     }
     local = local && TclAnnotLegacyAt(wordTokenPtr[1].start,
@@ -3572,8 +3581,8 @@ NoteAppendSplit(Tcl_Obj *newN, Tcl_Obj *text)
     Tcl_Obj *leaves, **lv;
     Tcl_Size n = 0, i;
 
-    if (strchr(s, '@') == NULL && (strchr(s, ',') != NULL
-	    || strchr(s, '(') != NULL)) {
+    if (TclAnnotLegacyAt(s, (Tcl_Size) strlen(s)) < 0
+	    && (strchr(s, ',') != NULL || strchr(s, '(') != NULL)) {
 	leaves = TclAnnotNotesParse(NULL, text);
 	if (leaves != NULL) {
 	    Tcl_IncrRefCount(leaves);
@@ -4841,7 +4850,7 @@ TclGetAnnotationParams(Tcl_Interp *interp, Tcl_Obj *objPtr,
 static int
 IsWordHead(Tcl_Interp *interp, Tcl_Obj *text)
 {
-    Tcl_Size len, hl;
+    Tcl_Size len, hs, hl;
     const char *t = Tcl_GetStringFromObj(text, &len);
     Tcl_Obj *sn = NULL;
     int sec;
@@ -4859,7 +4868,7 @@ IsWordHead(Tcl_Interp *interp, Tcl_Obj *text)
 	return 0;			/* {@instrument} : une note ; {x:} : la
 					 * forme ancienne d'étiquette */
     }
-    sec = TclAnnotSections(NULL, t, len, &hl, &sn);
+    sec = TclAnnotSections(NULL, t, len, &hs, &hl, &sn);
     TclDiscard(sn);
     return sec == 0;
 }

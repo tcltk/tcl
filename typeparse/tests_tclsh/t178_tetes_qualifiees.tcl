@@ -31,7 +31,7 @@ t {{&(x)}exec}                          {{&(x)}exec echo}
 
 puts "-- les formes voisines, inchangées"
 t {somme anonyme}                       {set {{int}i, {string}s}s1 {/i}5; type get $s1}
-t {note {{}u=kg}}                       {set n1 {{}u=kg}5; note get $n1 u}
+t {note {(u=kg)}}                       {set n1 {(u=kg)}5; note get $n1 u}
 t {dépliage {{*}T}}                     {proc {{*}list.int}mk {} {list 1 2}; mk}
 t {une famille de types}                {set {int(u,8)}octet 5; type get $octet}
 t {un type préfixe}                     {set {list(3).int}L3 1 2 3; type get $L3}

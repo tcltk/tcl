@@ -40,9 +40,9 @@ t {p eq a1}                            {p eq a1}
 puts "-- le type et les notes substitués"
 set unite int; set x 5; set c rouge
 t {set {int}y "$unite"$x}              {set {int}y "$unite"$x; type get $y}
-t {set y "$unite{}"$x}                 {set y "$unite{}"$x; type get $y}
-t {set v "{}couleur=$c"$x}             {set v "{}couleur=$c"$x; list $v [note get $v couleur]}
-t {note substituée, compilée}          {proc pn {u x} {set v "{}u=$u"$x; note get $v u}; pn kg 3}
+t {set y "{$unite}()"$x}               {set y "{$unite}()"$x; type get $y}
+t {set v "(couleur=$c)"$x}            {set v "(couleur=$c)"$x; list $v [note get $v couleur]}
+t {note substituée, compilée}          {proc pn {u x} {set v "(u=$u)"$x; note get $v u}; pn kg 3}
 
 puts "-- les mots restent des mots"
 t {"" n'est pas une tête}              {string length ""x}

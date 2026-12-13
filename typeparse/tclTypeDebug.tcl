@@ -96,9 +96,15 @@ namespace eval ::tcl::typedebug {
             }
             set line "$note  $cmd $what = [short $value]"
         }
-        # une condition : la note ne se signale que si elle est vraie
-        if {[dict exists $when $name]} {
-            if {[catch {apply [list {value cmd arg hits} [list expr [dict get $when $name]]] \
+        # une condition : la note ne se signale que si elle est vraie ; une
+        # note en arbre (@capteur.trace) prend celle de sa branche la plus
+        # proche (capteur.trace, puis capteur)
+        set cond $name
+        while {![dict exists $when $cond] && [string first . $cond] >= 0} {
+            set cond [string range $cond 0 [expr {[string last . $cond] - 1}]]
+        }
+        if {[dict exists $when $cond]} {
+            if {[catch {apply [list {value cmd arg hits} [list expr [dict get $when $cond]]] \
                     $value $cmd $what [dict get $hits $name]} ok]} {
                 set line "$line   (condition: $ok)"
             } elseif {![string is true -strict $ok]} {
@@ -107,7 +113,9 @@ namespace eval ::tcl::typedebug {
         }
         set at [where]
         set line "$line   ($at, in $in)"
-        set stop [expr {$note ne "@trace" && !$run}]
+        # la feuille dit l'instrument : @trace, @capteur.trace tracent ;
+        # les autres s'arrêtent
+        set stop [expr {[lindex [split $name .] end] ne "trace" && !$run}]
         variable ui
         if {$ui eq "tk" && [winfo exists .tcltypedebug]} {
             return [TkHit $line $stop [dict create note $note cmd $cmd \

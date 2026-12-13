@@ -2418,7 +2418,7 @@ TypeParseMain(Tcl_Interp *interp, const char *text, Tcl_Size len)
 	Tcl_Size k;
 
 	for (k = 1; k < len && (isalnum(UCHAR(text[k])) || text[k] == '_'
-		|| (text[k] & 0x80)); k++) {
+		|| text[k] == '.' || (text[k] & 0x80)); k++) {
 	}
 	if (k == len) {
 	    ERR(interp, "UNKNOWN", "\"%.*s\" is an instrument note, not a "

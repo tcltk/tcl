@@ -15,7 +15,7 @@ proc essai {nom init corps args} {
     set code "proc p {L} {[join $init {; }]; foreach a \$L {$corps}; set r {}; foreach v \[lsort \[info locals\]\] {if {\$v ne {L}} {lappend r \$v \[set \$v\]}}; return \$r}"
     eval $code
     set res {}
-    foreach reglage {{} TCL_TYPE_NOBLOCK TCL_TYPE_NOLINEAR TCL_TYPE_NOVECLOOP} {
+    foreach reglage {( TCL_TYPE_NOBLOCK TCL_TYPE_NOLINEAR TCL_TYPE_NOVECLOOP)} {
 	if {$reglage ne {}} {set ::env($reglage) 1}
 	::tcl::unsupported::mapreport clear
 	::tcl::unsupported::mapreport on

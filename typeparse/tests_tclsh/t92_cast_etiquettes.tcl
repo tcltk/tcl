@@ -12,7 +12,7 @@
 # qui reçoit le mot ; un verbe qui ne la régit pas (concat, string, lindex,
 # dict, une procédure non typée...) la refuse avant l'appel, et une
 # substitution ne la porte pas. Les sorties ci-dessous le montrent ; une
-# note s'écrit {{}X}, un type explicite {X{}}.
+# note s'écrit {(X)}, un type explicite {{X}()}.
 proc t {label script} {
     if {[catch {uplevel #0 $script} r]} { puts "$label: ERREUR $r" } else { puts "$label: $r" }
 }

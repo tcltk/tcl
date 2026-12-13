@@ -26,4 +26,4 @@
 
 6. Sans rection déclarée, la procédure refuse toute préposition
   brute {~}a                                   ERREUR : unknown annotation "~": "brute" accepts none
-  brute {{}note}a  (une note passe)            a
+  brute {(note)}a  (une note passe)            a
