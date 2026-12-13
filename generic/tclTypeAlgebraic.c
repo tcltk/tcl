@@ -938,6 +938,10 @@ TclTypeComplete(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *content,
 {
     int variant = -1;
 
+    /* 13 décembre : une expression écrite en texte devient un arbre */
+    if (TclExprTreeNormalize(interp, tp, content) != TCL_OK) {
+	return TCL_ERROR;
+    }
     if (variantHint >= 0 && variantHint < tp->nfields
 	    && tp->kind == TCLT_SUM && !TclSumTagged(tp)) {
 	/*

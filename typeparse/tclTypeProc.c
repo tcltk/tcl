@@ -4107,6 +4107,21 @@ TclTypedIsCommand(Tcl_Obj *o)
 		|| strcmp(root->name, "::command") == 0);
 }
 
+/* 13 décembre : une valeur du type réservé expr (une variante comprise) */
+int
+TclTypedIsExpr(Tcl_Obj *o)
+{
+    TclType *tp = NULL;
+    const TclType *root;
+
+    if (TclAnnotInfo(o, NULL, &tp, NULL, NULL) != 1 || tp == NULL) {
+	return 0;
+    }
+    root = TclTypeSumRoot(tp);
+    return root != NULL && root->kind == TCLT_SUM
+	    && root->reserved == TCLT_RESERVED_EXPR;
+}
+
 /* La commande n de la liste des commandes : sa variante (son nom) et son
  * contenu. 0 si elle ne se lit pas. */
 static int

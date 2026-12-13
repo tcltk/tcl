@@ -1287,6 +1287,54 @@ Les erreurs nomment les arêtes du type :
 `<` et `>` sont des délimiteurs dans un chemin. Un nom de champ qui en contient ne s'écrit plus
 nu. Une substitution reste opaque : un `<` dans `[( $i < $n )]` ne gêne pas.
 
+**Les prédicats dans un chemin (13 décembre).** Après `<**>` ou `<*>`, un prédicat `((…))` ne
+garde que les nœuds pour lesquels l'expression est vraie ; le chemin continue après lui. Dans le
+prédicat, `.m` est le membre `m` du nœud examiné (`.m.n` un chemin de membres) et `$` seul le
+nœud entier, remplacés par leur valeur avant l'évaluation, comme `$` dans un prédicat de type.
+Un membre absent (le nœud est d'une autre variante) : le nœud n'est pas retenu, sans erreur.
+
+    $E(<**>((.op eq "=" && .left eq "a")).right)       ;# le membre droit de a = …
+    set {E(<**>((.name eq "a")))} {expr}{$q - 1}        ;# chaque $a remplacé
+
+On écrit **à travers** un prédicat : chaque nœud retenu reçoit la valeur (au chemin qui suit le
+prédicat, ou lui-même), du dernier au premier en préordre. `lappend`, `append` passent par là
+aussi. Pour un nom de variable écrit avec des blancs (`set`, `lappend`), entre accolades :
+`set {E(<**>((.op eq "=")).right)} 0`. Le texte du prédicat est substitué par Tcl comme le reste
+du chemin : `"$v"` y donne la valeur de `v` ; écrire une valeur entre guillemets.
+
+**Le type réservé `expr` (13 décembre).** Une expression rangée en arbre que les chemins, les
+sauts et les prédicats parcourent. `set {expr}E {a = 4; b = 5; $a*$b}` lit le texte (par
+l'analyseur d'`expr`) ; la chaîne de la valeur est son texte source, écrit avec les seules
+parenthèses nécessaires (`a = 4; b = 5; $a * $b`), et `expr $E` l'évalue. Chaque nœud est une
+variante dont le premier membre, `kind`, dit la sorte :
+
+| variante | écrit | membres |
+|---|---|---|
+| `n` | `G op D` | `left`, `op`, `right` |
+| `pre` | `-$x`, `!$b` | `op`, `right` |
+| `call` | `max($a, 2)` | `fn`, `args` (liste d'expressions) |
+| `tuple` | `(a, b)` | `items` (liste d'expressions) |
+| `seq` | `a = 4; b = 5` | `items` (les instructions) |
+| `var` | `$a`, `$T(x)` | `name` |
+| `word` | `a` (la cible d'une affectation) | `text` |
+| `lit` | `4`, `{x y}`, `"a\nb"` | `text` (la valeur) |
+| `str` | `"x$a"` | `text` (substitutions gardées) |
+| `cmd` | `[llength $L]` | `script` |
+| `sub` | `[( … )]` | `expr` (une expression imbriquée) |
+
+Les arêtes sont `n.left`, `n.right`, `pre.right`, `call.args.*`, `tuple.items.*`,
+`seq.items.*`, `sub.expr` : `<left>`, `<right>` (celle de la variante courante, `n` ou `pre`),
+`<items.2>` (`tuple` ou `seq`), `<**>` en préordre, l'ordre de lecture d'`expr`. Les chaînes de
+`,` et de `;` de l'arbre canonique (binaires) y sont à plat : `$E(items.0)` est la première
+instruction. Écrire un texte dans un nœud le lit comme une expression (`set E(items.0.right)
+{100*$y}`), avec ou sans `{expr}`. `::tcl::expr::tree TEXTE` rend l'arbre, `::tcl::expr::source
+ARBRE` le texte.
+
+    set {expr}E {a = 4; b = 5; $a*$b + max($a, 2)}
+    set {E(<**>((.op eq "=" && .left eq "a")).right)} {100*$y}
+    lappend {E(<**>((.fn eq "max")).args)} {$z}
+    set E          ;# a = 100 * $y; b = 5; $a * $b + max($a, 2, $z)
+
 **Des champs dans un corps de boucle (v18m).** Un corps peut lire les champs de sa variable de
 boucle, `$a(x)`, et les défaire par `lassign $a xa ya`, sans perdre la vectorisation complexe.
 `scriptprofile` remplace chaque lecture `$a(chemin)` par une variable réservée (`$vecP0`,

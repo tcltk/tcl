@@ -996,6 +996,37 @@ UpdateStringOfAnnotated(Tcl_Obj *objPtr)
 	    return;
 	}
     }
+    if (objPtr->typePtr == &tclTypedObjType) {
+	/* 13 décembre : une liste d'expressions, chacune en texte source */
+	TclType *lt = NULL;
+	Tcl_Obj **ev;
+	Tcl_Size en, k;
+
+	if (TclAnnotInfo(objPtr, NULL, &lt, NULL, NULL) == 1 && lt != NULL
+		&& lt->kind == TCLT_LIST && TclTypeIsExpr(lt->elem)
+		&& Tcl_ListObjGetElements(NULL, vPtr, &en, &ev) == TCL_OK) {
+	    Tcl_Obj *l = Tcl_NewListObj(0, NULL);
+
+	    Tcl_IncrRefCount(l);
+	    for (k = 0; k < en; k++) {
+		Tcl_ListObjAppendElement(NULL, l, TclExprTreeText(ev[k]));
+	    }
+	    bytes = Tcl_GetStringFromObj(l, &len);
+	    Tcl_InitStringRep(objPtr, bytes, len);
+	    Tcl_DecrRefCount(l);
+	    return;
+	}
+    }
+    if (objPtr->typePtr == &tclTypedObjType && TclTypedIsExpr(objPtr)) {
+	/* 13 décembre : une expression en arbre s'écrit en texte source */
+	Tcl_Obj *txt = TclExprTreeText(vPtr);
+
+	Tcl_IncrRefCount(txt);
+	bytes = Tcl_GetStringFromObj(txt, &len);
+	Tcl_InitStringRep(objPtr, bytes, len);
+	Tcl_DecrRefCount(txt);
+	return;
+    }
     bytes = Tcl_GetStringFromObj(vPtr, &len);
     Tcl_InitStringRep(objPtr, bytes, len);
 }
@@ -1129,9 +1160,71 @@ TclAnnotContent(Tcl_Obj *o)
  * règles strictes des types (TclAnnotUnwrap : un int typé ne se lit pas
  * comme booléen, etc.).
  */
+/*
+ * 13 décembre : une valeur du type expr est lue par le noyau dans son texte
+ * source (expr $E, une représentation à porter), pas dans son arbre. Le
+ * texte est un objet neuf, gardé dans un anneau par fil : l'appelant
+ * l'emprunte, comme le contenu.
+ */
+#define EXPR_SRC_RING 64
+typedef struct { Tcl_Obj *ring[EXPR_SRC_RING]; int next; } ExprSrcTSD;
+static Tcl_ThreadDataKey exprSrcKey;
+
+static void
+ExprSrcExit(void *cd)
+{
+    ExprSrcTSD *t = (ExprSrcTSD *) cd;
+    int k;
+
+    for (k = 0; k < EXPR_SRC_RING; k++) {
+	if (t->ring[k] != NULL) {
+	    Tcl_DecrRefCount(t->ring[k]);
+	    t->ring[k] = NULL;
+	}
+    }
+}
+
+static Tcl_Obj *
+ExprSourceOf(Tcl_Obj *o)
+{
+    ExprSrcTSD *t = (ExprSrcTSD *) Tcl_GetThreadData(&exprSrcKey,
+	    sizeof(ExprSrcTSD));
+    Tcl_Obj *src;
+    Tcl_Size len;
+    const char *b = Tcl_GetStringFromObj(o, &len);	/* le texte source */
+    int k;
+
+    for (k = 0; k < EXPR_SRC_RING; k++) {
+	/* le même texte déjà là : sa représentation (bytecode) resservira */
+	Tcl_Obj *r = t->ring[k];
+	Tcl_Size rl;
+
+	if (r != NULL && (Tcl_GetStringFromObj(r, &rl), rl == len)
+		&& memcmp(Tcl_GetString(r), b, (size_t) len) == 0) {
+	    return r;
+	}
+    }
+    if (t->next == 0 && t->ring[0] == NULL) {
+	Tcl_CreateThreadExitHandler(ExprSrcExit, t);
+    }
+    src = Tcl_NewStringObj(b, len);
+    Tcl_IncrRefCount(src);
+    if (t->ring[t->next] != NULL) {
+	Tcl_DecrRefCount(t->ring[t->next]);
+    }
+    t->ring[t->next] = src;
+    t->next = (t->next + 1) % EXPR_SRC_RING;
+    return src;
+}
+
 static int
 AnnotContentProc(Tcl_Interp *interp, Tcl_Obj *o, int want, Tcl_Obj **cPtr)
 {
+    if ((want == TCL_CONTENT_CACHE || want == TCL_CONTENT_STRING)
+	    && o->typePtr == &tclTypedObjType && TclTypedIsExpr(o)) {
+	*cPtr = ExprSourceOf(o);
+	return TCL_OK;
+    }
     switch (want) {
     case TCL_CONTENT_ANY:
 	*cPtr = TclAnnotContent(o);

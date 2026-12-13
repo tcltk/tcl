@@ -1,0 +1,59 @@
+-- l'arbre
+a = 4; b = 5; $a*$b                  {seq {{n {word a} = {lit 4}} {n {word b} = {lit 5}} {n {var a} * {var b}}}} {a = 4; b = 5; $a * $b}
+max($a, 2*$b) + 1                    {n {call max {{var a} {n {lit 2} * {var b}}}} + {lit 1}} {max($a, 2 * $b) + 1}
+(a,b) = $P                           {n {tuple {{word a} {word b}}} = {var P}} {(a, b) = $P}
+[llength $L] + [( $a + 1 )]          {n {cmd {llength $L}} + {sub {n {var a} + {lit 1}}}} {[llength $L] + [($a + 1)]}
+"x$a" eq {y z}                       {n {str {x$a}} eq {lit {y z}}} {"x$a" eq {y z}}
+-$x ** 2                             {n {pre - {var x}} ** {lit 2}} {(-$x) ** 2}
+$x ? 1 : 2                           {n {var x} ? {n {lit 1} : {lit 2}}} {$x ? 1 : 2}
+$a - ($b - $c)                       {n {var a} - {n {var b} - {var c}}} {$a - ($b - $c)}
+(2 ** 3) ** 2                        {n {n {lit 2} ** {lit 3}} ** {lit 2}} {(2 ** 3) ** 2}
+"a\nb" ne $s                         {n {lit {a
+b}} ne {var s}} {{a
+b} ne $s}
+source relue : même arbre            1
+pas une expression                   ERREUR missing operand at _@_
+in expression "1 +_@_"
+-- une valeur expr
+set {expr}                           expr/seq
+sa chaîne : le source                a = 4; b = 5; $a * $b
+expr l'évalue                        20
+une variante                         expr/n
+un champ                             4
+un membre de feuille                 a
+items : liste d'expressions          list<expr> {{a = 4} {b = 5} {$a * $b}}
+type cast                            expr/n
+refus                                ERREUR missing operand at _@_
+in expression "1 +_@_"
+le profil : les arêtes               n.left n.right pre.right call.args.* tuple.items.* seq.items.* sub.expr
+-- les sauts
+<left>                               $a * $b
+<left><right>                        $b
+<right> (n ou pre, à la lecture)     1
+<left><right>name                    b
+<items.2> (tuple ou seq)             $a * $b
+<**>kind                             seq n word lit n word lit n var var
+écrire par un saut                   $a * $c + 1
+-- les prédicats
+.op                                  {{a = 4} {b = 5}}
+.op et .left, puis .right            4
+.kind                                {a b a}
+membre absent : non retenu           {{$a} {$b} {$a}}
+.fn, .args                           {{$a} 2}
+un chemin de membres                 {max($a, 2)}
+$ : le nœud                          lit
+une substitution                     5
+<*> : les enfants                    {{a = 4} {b = 5} {$a * $b + max($a, 2)}}
+erreur du prédicat                   ERREUR missing operand at _@_
+in expression ""=" eq_@_"
+-- écrire à travers un prédicat
+un champ des retenus                 a = 100 * $y; b = 5; $a * $b + max($a, 2)
+les nœuds retenus                    a = 100 * $y; b = 5; ($q - 1) * $b + max($q - 1, 2)
+lappend aux arguments                a = 100 * $y; b = 5; ($q - 1) * $b + max($q - 1, 2, $z)
+chaque littéral                      a = 9 * $y; b = 9; ($q - 9) * $b + max($q - 9, 9, $z)
+<*> : un niveau                      a = 0; b = 0; ($q - 9) * $b + max($q - 9, 9, $z)
+aucun retenu                         a = 0; b = 0; ($q - 9) * $b + max($q - 9, 9, $z)
+évaluée                              9
+la racine retenue                    ERREUR the predicate retains the whole value: assign the variable itself
+-- dans une procédure
+compilé                              {a = 1; b = $a * 10} 10 a

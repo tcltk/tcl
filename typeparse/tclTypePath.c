@@ -772,7 +772,9 @@ typedef enum { IS_NAME, IS_KEY, IS_RANGE, IS_TAG, IS_ALL,
      * type (HopResolveSet). <> : la seule arête sans collection ; <*> : les
      * enfants ; <**> : le nœud et ses descendants (ces deux-là restent des
      * pas, lus par ReadSteps). */
-    IS_HOPB, IS_HOPE, IS_HOPANY, IS_HOPALL, IS_HOPDEEP } StepKind;
+    IS_HOPB, IS_HOPE, IS_HOPANY, IS_HOPALL, IS_HOPDEEP,
+    /* 13 décembre : un prédicat ((…)), filtre des nœuds (a : son texte) */
+    IS_PRED } StepKind;
 
 /* les marqueurs écrits par HopRewrite, lus comme des noms */
 #define HOP_B	"\x02"
@@ -780,6 +782,7 @@ typedef enum { IS_NAME, IS_KEY, IS_RANGE, IS_TAG, IS_ALL,
 #define HOP_ANY	"\x05"
 #define HOP_ALL	"\x06"
 #define HOP_DEEP "\x07"
+#define HOP_PRED "\x08"		/* suivi du texte du prédicat en hexadécimal */
 
 typedef struct IndexStep {
     StepKind kind;
@@ -1282,6 +1285,12 @@ ApplyIndexOperator(IndexEnv *env, unsigned char lexeme)
  */
 
 static int
+HexVal(char c)
+{
+    return (c >= '0' && c <= '9') ? c - '0' : c - 'a' + 10;
+}
+
+static int
 EvalLeaf(IndexEnv *env, int kind, Tcl_Obj *text)
 {
     PathSet s;
@@ -1305,6 +1314,20 @@ EvalLeaf(IndexEnv *env, int kind, Tcl_Obj *text)
 	const char *t = Tcl_GetString(text);
 	StepKind k = IS_NAME;
 
+	if (t[0] == '\x08') {
+	    /* un prédicat : son texte, décodé */
+	    Tcl_Size tl = (Tcl_Size) strlen(t + 1), q;
+	    Tcl_Obj *pt = Tcl_NewObj();
+
+	    for (q = 0; q + 1 < tl; q += 2) {
+		char c = (char) ((HexVal(t[1 + q]) << 4) | HexVal(t[2 + q]));
+
+		Tcl_AppendToObj(pt, &c, 1);
+	    }
+	    s = OneStep(IS_PRED, pt, NULL);
+	    PushSet(env, s);
+	    return TCL_OK;
+	}
 	if (t[0] != '\0' && t[1] == '\0' && t[0] < 8) {
 	    switch (t[0]) {
 	    case '\x02': k = IS_HOPB; break;
@@ -1402,7 +1425,7 @@ HopRewrite(const char *text, IndexSpans *sp, Tcl_DString *ds,
 	IndexSpans *out)
 {
     const char *p = text;
-    Tcl_Size k = 0, n = (sp != NULL) ? sp->n : 0;
+    Tcl_Size k = 0, kk = 0, n = (sp != NULL) ? sp->n : 0;
     Tcl_Size *pos = (Tcl_Size *) Tcl_Alloc((2 * n + 2) * sizeof(Tcl_Size));
     int prev = '.';		/* '.' : début ou séparateur ; 'a' : un nom
 				 * ou ")" ; 'M' : la fin d'un saut */
@@ -1415,8 +1438,9 @@ HopRewrite(const char *text, IndexSpans *sp, Tcl_DString *ds,
 	    if (prev == 'M') {
 		Tcl_DStringAppend(ds, ".", 1);
 	    }
-	    pos[2 * k] = Tcl_DStringLength(ds);
-	    pos[2 * k + 1] = len;
+	    pos[2 * kk] = Tcl_DStringLength(ds);
+	    pos[2 * kk + 1] = len;
+	    kk++;
 	    Tcl_DStringAppend(ds, p, len);
 	    p += len;
 	    k++;
@@ -1434,8 +1458,9 @@ HopRewrite(const char *text, IndexSpans *sp, Tcl_DString *ds,
 		if (k < n && sp->pos[2 * k] == p - text) {
 		    Tcl_Size len = sp->pos[2 * k + 1];
 
-		    pos[2 * k] = Tcl_DStringLength(ds);
-		    pos[2 * k + 1] = len;
+		    pos[2 * kk] = Tcl_DStringLength(ds);
+		    pos[2 * kk + 1] = len;
+		    kk++;
 		    Tcl_DStringAppend(ds, p, len);
 		    p += len;
 		    k++;
@@ -1448,6 +1473,80 @@ HopRewrite(const char *text, IndexSpans *sp, Tcl_DString *ds,
 	    }
 	    prev = 'a';
 	    continue;
+	}
+	if (*p == '(' && p[1] == '(' && (prev == 'M'
+		|| (p > text && p[-1] == '.'))) {
+	    /*
+	     * 13 décembre : un prédicat ((…)), jusqu'aux )) qui le ferment
+	     * (guillemets, accolades, crochets sautés) ; écrit HOP_PRED et son
+	     * texte en hexadécimal, un nom pour l'analyse. Les portées
+	     * substituées qu'il contient sont du texte du prédicat.
+	     */
+	    const char *q = p + 2, *pe = NULL;
+	    int depth = 0;
+
+	    while (*q != '\0') {
+		if (*q == '\\' && q[1] != '\0') {
+		    q += 2;
+		    continue;
+		}
+		if (*q == '"') {
+		    for (q++; *q != '\0' && *q != '"'; q++) {
+			if (*q == '\\' && q[1] != '\0') {
+			    q++;
+			}
+		    }
+		    if (*q != '\0') {
+			q++;
+		    }
+		    continue;
+		}
+		if (*q == '{' || *q == '[') {
+		    char o = *q, c = (o == '{') ? '}' : ']';
+		    int d = 1;
+
+		    for (q++; *q != '\0' && d > 0; q++) {
+			if (*q == o) {
+			    d++;
+			} else if (*q == c) {
+			    d--;
+			}
+		    }
+		    continue;
+		}
+		if (*q == '(') {
+		    depth++;
+		} else if (*q == ')') {
+		    if (depth == 0) {
+			if (q[1] == ')') {
+			    pe = q;
+			}
+			break;
+		    }
+		    depth--;
+		}
+		q++;
+	    }
+	    if (pe != NULL) {
+		const char *c;
+
+		if (prev == 'a' || prev == 'M') {
+		    Tcl_DStringAppend(ds, ".", 1);
+		}
+		Tcl_DStringAppend(ds, HOP_PRED, 1);
+		for (c = p + 2; c < pe; c++) {
+		    char hx[3];
+
+		    snprintf(hx, sizeof(hx), "%02x", UCHAR(*c));
+		    Tcl_DStringAppend(ds, hx, 2);
+		}
+		while (k < n && sp->pos[2 * k] < pe + 2 - text) {
+		    k++;		/* (dans le prédicat) */
+		}
+		p = pe + 2;
+		prev = 'M';
+		continue;
+	    }
 	}
 	if (*p == '<') {
 	    if (prev == 'a' || prev == 'M') {
@@ -1486,7 +1585,7 @@ HopRewrite(const char *text, IndexSpans *sp, Tcl_DString *ds,
 	p++;
     }
     out->pos = pos;
-    out->n = n;
+    out->n = kk;
     out->next = 0;
     return pos;
 }
@@ -1530,7 +1629,7 @@ CompileIndex(
 	int hop = 0;
 
 	for (q = text; *q != '\0'; q++) {
-	    if (*q == '<' || *q == '>') {
+	    if (*q == '<' || *q == '>' || (*q == '(' && q[1] == '(')) {
 		hop = 1;
 		break;
 	    }
@@ -2696,8 +2795,12 @@ StaticStep(TclType *cur, const IndexStep *st)
 
 		if (pt != NULL && pt->kind == TCLT_PRODUCT
 			&& (h = TclTypeFieldIndex(pt, nm)) >= 0) {
+		    /* 13 déc. : le même type dans plusieurs variantes compte
+		     * pour un (items de tuple et de seq dans expr) */
+		    if (cnt == 0 || pt->fields[h].type != r) {
+			cnt++;
+		    }
 		    r = pt->fields[h].type;
-		    cnt++;
 		}
 	    }
 	    return (cnt == 1) ? r : NULL;
@@ -2822,6 +2925,34 @@ HopErr(Tcl_Interp *interp, TclType *T, const TclTypeProfile *pr,
     Tcl_SetErrorCode(interp, "TCL", "TYPE", "PATH", "HOP", (char *) NULL);
 }
 
+/* la suite des pas qu'une arête donne pour le contenu C, sans ses pas de
+ * variante non écrits : deux arêtes de même signature se lisent par le même
+ * chemin transparent */
+static void
+HopSignature(const TclTypeEdge *e, const IndexStep *C, Tcl_Size m,
+	Tcl_DString *ds)
+{
+    Tcl_Size k, c = 0;
+
+    for (k = 0; k < e->n; k++) {
+	const TclTypeEdgeStep *es = &e->step[k];
+
+	if (es->kind == TCLTE_COLL) {
+	    Tcl_DStringAppend(ds, "\x01c", -1);
+	    c++;
+	} else if (c < m && C[c].kind == IS_NAME && !C[c].atom
+		&& es->name != NULL && strcmp(Tcl_GetString(C[c].a),
+		Tcl_GetString(es->name)) == 0) {
+	    c++;
+	    Tcl_DStringAppend(ds, "\x01n", -1);
+	    Tcl_DStringAppend(ds, Tcl_GetString(es->name), -1);
+	} else if (es->kind != TCLTE_VARIANT) {
+	    Tcl_DStringAppend(ds, "\x01f", -1);
+	    Tcl_DStringAppend(ds, es->name ? Tcl_GetString(es->name) : "", -1);
+	}
+    }
+}
+
 /* un saut, de contenu C[0..m-1] (m = 0 : <>), depuis le type cur */
 static int
 HopEmit(Tcl_Interp *interp, TclType *cur, const IndexStep *C, Tcl_Size m,
@@ -2832,6 +2963,7 @@ HopEmit(Tcl_Interp *interp, TclType *cur, const IndexStep *C, Tcl_Size m,
     const TclTypeEdge *e = NULL;
     Tcl_Size k;
     int cnt = 0, i;
+    const TclTypeEdge *match[16];
 
     if (T == NULL) {
 	if (interp != NULL) {
@@ -2899,8 +3031,53 @@ HopEmit(Tcl_Interp *interp, TclType *cur, const IndexStep *C, Tcl_Size m,
 	    }
 	}
 	if (ok && c == m) {
+	    if (cnt < 16) {
+		match[cnt] = ed;
+	    }
 	    e = ed;
 	    cnt++;
+	}
+    }
+    if (cnt > 1 && cnt <= 16) {
+	/*
+	 * 13 décembre : plusieurs arêtes qui ne diffèrent que par la
+	 * variante (n.right, pre.right de expr) : le saut suit le champ de la
+	 * variante courante, choisie à la lecture (un pas de champ
+	 * transparent). Les pas de variante non écrits sont omis.
+	 */
+	Tcl_DString sig0, sig;
+	int same = 1, x;
+
+	Tcl_DStringInit(&sig0);
+	Tcl_DStringInit(&sig);
+	HopSignature(match[0], C, m, &sig0);
+	for (x = 1; x < cnt && same; x++) {
+	    Tcl_DStringSetLength(&sig, 0);
+	    HopSignature(match[x], C, m, &sig);
+	    same = (strcmp(Tcl_DStringValue(&sig), Tcl_DStringValue(&sig0))
+		    == 0);
+	}
+	Tcl_DStringFree(&sig0);
+	Tcl_DStringFree(&sig);
+	if (same) {
+	    Tcl_Size c = 0;
+
+	    e = match[0];
+	    for (k = 0; k < e->n; k++) {
+		const TclTypeEdgeStep *es = &e->step[k];
+
+		if (es->kind == TCLTE_COLL) {
+		    StepCopyInto(b, &C[c++]);
+		} else if (c < m && C[c].kind == IS_NAME && !C[c].atom
+			&& es->name != NULL && strcmp(Tcl_GetString(C[c].a),
+			Tcl_GetString(es->name)) == 0) {
+		    c++;
+		    StepNameInto(b, es);
+		} else if (es->kind != TCLTE_VARIANT) {
+		    StepNameInto(b, es);
+		}
+	    }
+	    return TCL_OK;
 	}
     }
     if (cnt != 1) {
@@ -2908,7 +3085,7 @@ HopEmit(Tcl_Interp *interp, TclType *cur, const IndexStep *C, Tcl_Size m,
 		"without a collection; give an index, as <0>" : "the hop names "
 		"no edge, or does not give one index per collection")
 		: (m == 0 ? "<> is ambiguous; name the edge, as <g>"
-		: "the hop is ambiguous; name the edge, as <fils.0>"));
+		: "the hop is ambiguous; name the edge"));
 	return TCL_ERROR;
     }
     {
@@ -2984,6 +3161,9 @@ HopResolvePath(Tcl_Interp *interp, const IndexPath *in, TclType *root,
 	    break;
 	case IS_HOPE:
 	    goto unclosed;
+	case IS_PRED:
+	    StepCopyInto(&b, st);	/* un filtre : le type reste */
+	    break;
 	default:
 	    StepCopyInto(&b, st);
 	    cur = StaticStep(cur, st);
@@ -3167,6 +3347,131 @@ HopChildren(Tcl_Interp *interp, Tcl_Obj *a, TclObjVec *kids)
  * Lecture : application des chemins au conteneur
  * -------------------------------------------------------------------- */
 
+/*
+ * 13 décembre : un prédicat de chemin ((…)) sur le nœud a. Le texte est une
+ * expression où « $ » seul est le nœud et « .m », « .m.n » ses membres,
+ * remplacés par leur valeur en littéral (comme $ dans un prédicat de type).
+ * Un membre absent (une autre variante) : le nœud n'est pas retenu (0).
+ * 1 retenu, 0 non, -1 erreur (message).
+ */
+static void
+PredLiteral(Tcl_DString *ds, Tcl_Obj *v)
+{
+    Tcl_Size len, i;
+    const char *s = Tcl_GetStringFromObj(v, &len);
+
+    Tcl_DStringAppend(ds, "\"", 1);
+    for (i = 0; i < len; i++) {
+	switch (s[i]) {
+	case '\\': case '"': case '$': case '[': case ']': case '{': case '}':
+	    Tcl_DStringAppend(ds, "\\", 1);
+	    Tcl_DStringAppend(ds, s + i, 1);
+	    break;
+	case '\n':
+	    Tcl_DStringAppend(ds, "\\n", 2);
+	    break;
+	default:
+	    Tcl_DStringAppend(ds, s + i, 1);
+	}
+    }
+    Tcl_DStringAppend(ds, "\"", 1);
+}
+
+static int
+PredHolds(Tcl_Interp *interp, Tcl_Obj *a, Tcl_Obj *pred)
+{
+    Tcl_Size len, i;
+    const char *t = Tcl_GetStringFromObj(pred, &len);
+    Tcl_DString ds;
+    Tcl_Obj *ex;
+    int b = 0, rc, dq = 0, br = 0;
+
+    Tcl_DStringInit(&ds);
+    for (i = 0; i < len; ) {
+	char c = t[i], pc = (i > 0) ? t[i - 1] : ' ';
+
+	if (c == '\\' && i + 1 < len) {
+	    Tcl_DStringAppend(&ds, t + i, 2);
+	    i += 2;
+	    continue;
+	}
+	if (c == '"' && br == 0) {
+	    dq = !dq;
+	} else if (!dq && c == '{') {
+	    br++;
+	} else if (!dq && c == '}' && br > 0) {
+	    br--;
+	}
+	if (!dq && br == 0 && c == '$' && (i + 1 >= len
+		|| !(isalnum(UCHAR(t[i + 1])) || t[i + 1] == '_'
+		|| t[i + 1] == '{' || t[i + 1] == '(' || t[i + 1] == ':'))) {
+	    PredLiteral(&ds, a);		/* $ : le nœud */
+	    i++;
+	    continue;
+	}
+	if (!dq && br == 0 && c == '.' && i + 1 < len
+		&& (isalpha(UCHAR(t[i + 1])) || t[i + 1] == '_')
+		&& !(isalnum(UCHAR(pc)) || pc == '_' || pc == ')'
+		|| pc == ']' || pc == '}' || pc == '.' || pc == '"')) {
+	    /* .m.n : un chemin de membres depuis le nœud */
+	    Tcl_Obj *v = a, *r;
+	    int absent = 0;
+
+	    Tcl_IncrRefCount(v);
+	    while (i < len && t[i] == '.' && i + 1 < len
+		    && (isalnum(UCHAR(t[i + 1])) || t[i + 1] == '_')) {
+		Tcl_Size j = i + 1;
+		Tcl_Obj *nm;
+
+		while (j < len && (isalnum(UCHAR(t[j])) || t[j] == '_')) {
+		    j++;
+		}
+		nm = Tcl_NewStringObj(t + i + 1, j - i - 1);
+		Tcl_IncrRefCount(nm);
+		if (absent) {
+		    r = NULL;
+		} else {
+		    Tcl_InterpState st = Tcl_SaveInterpState(interp, TCL_OK);
+
+		    r = Step(interp, v, Tcl_GetString(nm), 0);
+		    Tcl_RestoreInterpState(interp, st);
+		}
+		Tcl_DecrRefCount(nm);
+		Tcl_DecrRefCount(v);
+		if (r == NULL) {
+		    absent = 1;
+		    v = Tcl_NewObj();
+		} else {
+		    v = r;
+		}
+		Tcl_IncrRefCount(v);
+		i = j;
+	    }
+	    if (absent) {
+		Tcl_DecrRefCount(v);
+		Tcl_DStringFree(&ds);
+		return 0;			/* un membre absent */
+	    }
+	    PredLiteral(&ds, v);
+	    Tcl_DecrRefCount(v);
+	    continue;
+	}
+	Tcl_DStringAppend(&ds, t + i, 1);
+	i++;
+    }
+    ex = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
+    Tcl_DStringFree(&ds);
+    Tcl_IncrRefCount(ex);
+    rc = Tcl_ExprBooleanObj(interp, ex, &b);
+    Tcl_DecrRefCount(ex);
+    if (rc != TCL_OK) {
+	Tcl_AppendObjToErrorInfo(interp, Tcl_ObjPrintf(
+		"\n    (path predicate ((%s)))", t));
+	return -1;
+    }
+    return b ? 1 : 0;
+}
+
 static int
 ReadSteps(Tcl_Interp *interp, Tcl_Obj *a, const IndexPath *p, Tcl_Size i,
 	Items *out)
@@ -3250,6 +3555,15 @@ ReadSteps(Tcl_Interp *interp, Tcl_Obj *a, const IndexPath *p, Tcl_Size i,
 	    return TCL_ERROR;
 	}
     }
+    case IS_PRED:
+	switch (PredHolds(interp, a, step->a)) {
+	case 1:
+	    return ReadSteps(interp, a, p, i + 1, out);
+	case 0:
+	    return TCL_OK;
+	default:
+	    return TCL_ERROR;
+	}
     case IS_HOPALL:
     case IS_HOPDEEP: {
 	/* v18m : <*> les enfants ; <**> le nœud puis ses descendants, en
@@ -4378,6 +4692,276 @@ SetIn(Tcl_Interp *interp, Tcl_Obj *a, const IndexPath *chain, Tcl_Size i,
 }
 
 /*
+ * 13 décembre : l'écriture à travers un prédicat, PRÉFIXE<**>((P)).SUITE
+ * (ou <*>) : chaque nœud retenu reçoit la valeur à SUITE (lui-même si la
+ * suite est vide). Les nœuds sont recueillis avec leur chemin depuis le
+ * préfixe (pas de champ, indices ; les pas de variante sont transparents),
+ * puis écrits du dernier au premier en préordre : un descendant avant son
+ * ancêtre, dont l'écriture garde le dernier mot.
+ */
+static int
+PredCollect(Tcl_Interp *interp, Tcl_Obj *node, const char *rel, int deep,
+	int self, Tcl_Obj *pred, Tcl_Obj *out, int depth)
+{
+    TclType *tp = NULL, *T;
+    int variant = -1, e, rc;
+    const TclTypeProfile *pr;
+
+    if (depth > 10000) {
+	PathErr(interp, "tree nested too deeply%s%s", "", "");
+	return TCL_ERROR;
+    }
+    if (self) {
+	rc = PredHolds(interp, node, pred);
+	if (rc < 0) {
+	    return TCL_ERROR;
+	}
+	if (rc == 1) {
+	    Tcl_ListObjAppendElement(NULL, out, Tcl_NewStringObj(rel, -1));
+	}
+    }
+    if (!deep && depth > 0) {
+	return TCL_OK;			/* <*> : un enfant, sans descendre */
+    }
+    if (TclAnnotInfo(node, NULL, &tp, &variant, NULL) != 1 || tp == NULL) {
+	return TCL_OK;
+    }
+    if (variant < 0 && tp->variantOf != NULL) {
+	variant = (int) tp->variantIdx;
+    }
+    T = HopBase(tp);
+    pr = TclTypeProfileOf(T);
+    for (e = 0; e < pr->nedges; e++) {
+	const TclTypeEdge *ed = &pr->edges[e];
+	TclObjVec cur, nxt;
+	Tcl_Obj *paths = Tcl_NewListObj(0, NULL), *npaths;
+	Tcl_Size k, j;
+	int skip = 0;
+
+	memset(&cur, 0, sizeof(cur));
+	memset(&nxt, 0, sizeof(nxt));
+	Tcl_IncrRefCount(node);
+	TclVecAdd(&cur, node);
+	Tcl_DecrRefCount(node);
+	Tcl_IncrRefCount(paths);
+	Tcl_ListObjAppendElement(NULL, paths, Tcl_NewStringObj(rel, -1));
+	for (k = 0; k < ed->n && !skip; k++) {
+	    const TclTypeEdgeStep *es = &ed->step[k];
+
+	    npaths = Tcl_NewListObj(0, NULL);
+	    Tcl_IncrRefCount(npaths);
+	    for (j = 0; j < cur.n; j++) {
+		Tcl_Obj *x = cur.v[j], *pj, *r;
+		const char *ps;
+
+		Tcl_ListObjIndex(NULL, paths, j, &pj);
+		ps = Tcl_GetString(pj);
+		if (es->kind == TCLTE_VARIANT) {
+		    TclType *xt = NULL;
+		    int xv = -1;
+
+		    if (TclAnnotInfo(x, NULL, &xt, &xv, NULL) == 1 && xt != NULL
+			    && xv < 0 && xt->variantOf != NULL) {
+			xv = (int) xt->variantIdx;
+		    }
+		    if (xv != (int) es->idx) {
+			continue;	/* une autre variante : pas d'arête */
+		    }
+		    Tcl_IncrRefCount(x);
+		    TclVecAdd(&nxt, x);
+		    Tcl_DecrRefCount(x);
+		    Tcl_ListObjAppendElement(NULL, npaths, pj);
+		} else if (es->kind == TCLTE_FIELD) {
+		    Tcl_Obj *np;
+
+		    r = Step(interp, x, Tcl_GetString(es->name), 0);
+		    if (r == NULL) {
+			skip = 1;
+			break;
+		    }
+		    TclVecAdd(&nxt, r);
+		    np = Tcl_NewStringObj(ps, -1);
+		    if (*ps != '\0') {
+			Tcl_AppendToObj(np, ".", 1);
+		    }
+		    Tcl_AppendObjToObj(np, es->name);
+		    Tcl_ListObjAppendElement(NULL, npaths, np);
+		} else {		/* une collection : ses indices */
+		    Tcl_Obj *xc = NULL;
+		    Tcl_Size ne = 0, q;
+		    char ib[32];
+
+		    if (TclAnnotInfo(x, &xc, NULL, NULL, NULL) != 1
+			    || Tcl_ListObjLength(NULL, xc, &ne) != TCL_OK) {
+			continue;
+		    }
+		    for (q = 0; q < ne; q++) {
+			Tcl_Obj *np;
+
+			snprintf(ib, sizeof(ib), "%" TCL_SIZE_MODIFIER "d", q);
+			r = Step(interp, x, ib, 0);
+			if (r == NULL) {
+			    skip = 1;
+			    break;
+			}
+			TclVecAdd(&nxt, r);
+			np = Tcl_NewStringObj(ps, -1);
+			if (*ps != '\0') {
+			    Tcl_AppendToObj(np, ".", 1);
+			}
+			Tcl_AppendToObj(np, ib, -1);
+			Tcl_ListObjAppendElement(NULL, npaths, np);
+		    }
+		}
+	    }
+	    TclVecFree(&cur);
+	    cur = nxt;
+	    memset(&nxt, 0, sizeof(nxt));
+	    Tcl_DecrRefCount(paths);
+	    paths = npaths;
+	}
+	rc = TCL_OK;
+	if (skip) {
+	    rc = TCL_ERROR;
+	}
+	for (j = 0; j < cur.n && rc == TCL_OK; j++) {
+	    Tcl_Obj *pj;
+
+	    Tcl_ListObjIndex(NULL, paths, j, &pj);
+	    rc = PredCollect(interp, cur.v[j], Tcl_GetString(pj), deep, 1,
+		    pred, out, depth + 1);
+	}
+	TclVecFree(&cur);
+	TclVecFree(&nxt);
+	Tcl_DecrRefCount(paths);
+	if (rc != TCL_OK) {
+	    return TCL_ERROR;
+	}
+    }
+    return TCL_OK;
+}
+
+static int PathWrite(Tcl_Interp *interp, Tcl_Obj *containerPtr,
+	const char *path, Tcl_Obj *pathObj, Tcl_Size nvals,
+	Tcl_Obj *const vals[], Tcl_Obj **newPtr);
+
+static int
+PredWrite(Tcl_Interp *interp, Tcl_Obj *containerPtr, const char *path,
+	Tcl_Obj *pred, Tcl_Size nvals, Tcl_Obj *const vals[],
+	Tcl_Obj **newPtr)
+{
+    const char *h, *q, *pe = NULL;
+    Tcl_Obj *base = NULL, *found, *pre, *rest, **fv, *cur;
+    Tcl_Size nf, k;
+    int deep, depth = 0, rc;
+
+    /* le texte : PRÉFIXE <**> ou <*>, ((…)), .SUITE */
+    h = strstr(path, "<**>((");
+    deep = (h != NULL);
+    if (h == NULL) {
+	h = strstr(path, "<*>((");
+    }
+    if (h == NULL) {
+	PathErr(interp, "a predicate is written after <**> or <*> to be "
+		"assigned%s%s", "", "");
+	return TCL_ERROR;
+    }
+    for (q = h + (deep ? 6 : 5); *q != '\0'; q++) {
+	if (*q == '"') {
+	    for (q++; *q != '\0' && *q != '"'; q++) {
+		if (*q == '\\' && q[1] != '\0') {
+		    q++;
+		}
+	    }
+	    if (*q == '\0') {
+		break;
+	    }
+	} else if (*q == '(') {
+	    depth++;
+	} else if (*q == ')') {
+	    if (depth == 0) {
+		pe = q;
+		break;
+	    }
+	    depth--;
+	}
+    }
+    if (pe == NULL || pe[1] != ')') {
+	PathErr(interp, "unclosed predicate ((…))%s%s", "", "");
+	return TCL_ERROR;
+    }
+    pre = Tcl_NewStringObj(path, h - path);
+    Tcl_IncrRefCount(pre);
+    q = pe + 2;
+    if (*q == '.') {
+	q++;
+    }
+    rest = Tcl_NewStringObj(q, -1);
+    Tcl_IncrRefCount(rest);
+    if (Tcl_GetCharLength(pre) > 0) {
+	if (PathRead(interp, containerPtr, Tcl_GetString(pre), NULL, &base)
+		!= TCL_OK) {
+	    Tcl_DecrRefCount(pre);
+	    Tcl_DecrRefCount(rest);
+	    return TCL_ERROR;
+	}
+	Tcl_IncrRefCount(base);
+    } else {
+	base = containerPtr;
+	Tcl_IncrRefCount(base);
+    }
+    found = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(found);
+    rc = PredCollect(interp, base, "", deep, deep, pred, found, 0);
+    Tcl_DecrRefCount(base);
+    cur = containerPtr;
+    Tcl_IncrRefCount(cur);
+    if (rc == TCL_OK) {
+	Tcl_ListObjGetElements(NULL, found, &nf, &fv);
+	for (k = nf - 1; k >= 0 && rc == TCL_OK; k--) {
+	    Tcl_Obj *full = Tcl_DuplicateObj(pre), *next = NULL;
+	    const char *rl = Tcl_GetString(fv[k]);
+
+	    Tcl_IncrRefCount(full);
+	    if (*rl != '\0') {
+		if (Tcl_GetCharLength(full) > 0) {
+		    Tcl_AppendToObj(full, ".", 1);
+		}
+		Tcl_AppendToObj(full, rl, -1);
+	    }
+	    if (Tcl_GetCharLength(rest) > 0) {
+		if (Tcl_GetCharLength(full) > 0) {
+		    Tcl_AppendToObj(full, ".", 1);
+		}
+		Tcl_AppendObjToObj(full, rest);
+	    }
+	    if (Tcl_GetCharLength(full) == 0) {
+		PathErr(interp, "the predicate retains the whole value: assign "
+			"the variable itself%s%s", "", "");
+		rc = TCL_ERROR;
+	    } else {
+		rc = PathWrite(interp, cur, Tcl_GetString(full), NULL, nvals,
+			vals, &next);
+		if (rc == TCL_OK) {
+		    Tcl_DecrRefCount(cur);
+		    cur = next;
+		}
+	    }
+	    Tcl_DecrRefCount(full);
+	}
+    }
+    Tcl_DecrRefCount(found);
+    Tcl_DecrRefCount(pre);
+    Tcl_DecrRefCount(rest);
+    if (rc != TCL_OK) {
+	Tcl_DecrRefCount(cur);
+	return TCL_ERROR;
+    }
+    *newPtr = cur;
+    return TCL_OK;
+}
+
+/*
  * Écriture : une cible par valeur (set L(1,2) a b). Toutes les cibles
  * s'appliquent sur le même conteneur, qui n'est remplacé qu'à la fin :
  * tout ou rien. *newPtr porte une référence de plus que l'appelant rend.
@@ -4409,6 +4993,22 @@ PathWrite(Tcl_Interp *interp, Tcl_Obj *containerPtr, const char *path,
 
 	for (i = 0; i < set->n; i++) {
 	    for (j = 0; j < set->path[i].n; j++) {
+		if ((set->path[i].step[j].kind == IS_HOPALL
+			|| set->path[i].step[j].kind == IS_HOPDEEP)
+			&& set->n == 1 && j + 1 < set->path[i].n
+			&& set->path[i].step[j + 1].kind == IS_PRED) {
+		    /* 13 décembre : à travers le prédicat, chaque nœud
+		     * retenu */
+		    Tcl_Obj *pred = set->path[i].step[j + 1].a;
+		    int prc;
+
+		    Tcl_IncrRefCount(pred);
+		    CompiledPathRelease(cp);
+		    prc = PredWrite(interp, containerPtr, path, pred, nvals,
+			    vals, newPtr);
+		    Tcl_DecrRefCount(pred);
+		    return prc;
+		}
 		if (set->path[i].step[j].kind == IS_HOPALL
 			|| set->path[i].step[j].kind == IS_HOPDEEP) {
 		    PathErr(interp, "<*> and <**> can be read, not "

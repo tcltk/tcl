@@ -705,6 +705,7 @@ typedef struct TclTypeEdge {
     TclTypeEdgeStep *step;
 } TclTypeEdge;
 
+#define TCLT_RESERVED_EXPR	3	/* reserved : le type expr (13 déc.) */
 #define TCLT_RESERVED_SCRIPT	2	/* reserved : le type script (7 déc.) */
 
 typedef struct TclTypeProfile {
@@ -885,6 +886,16 @@ int	TclTypePathConstruct(Tcl_Interp *interp, TclType *tp,
 	    Tcl_Obj **contentPtr, int *variantPtr);
 int	TclTypedIsScript(Tcl_Obj *o);
 int	TclTypedIsCommand(Tcl_Obj *o);
+int	TclTypedIsExpr(Tcl_Obj *o);
+int	TclTypeIsExpr(const struct TclType *tp);
+int	TclExprTreeNormalize(Tcl_Interp *interp, const struct TclType *tp,
+	    Tcl_Obj *content);
+Tcl_Obj	*TclExprTreeText(Tcl_Obj *tree);
+Tcl_Obj	*TclExprTreeOfText(Tcl_Interp *interp, const char *s, Tcl_Size len);
+int	TclExprTreeObjCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc,
+	    Tcl_Obj *const objv[]);
+int	TclExprSourceObjCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc,
+	    Tcl_Obj *const objv[]);
 int	TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags);
 Tcl_Obj *TclTypedScriptText(Tcl_Obj *objPtr);
 Tcl_Obj *TclTypedCommandText(Tcl_Obj *objPtr);

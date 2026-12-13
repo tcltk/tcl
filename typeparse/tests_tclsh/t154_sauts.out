@@ -41,7 +41,7 @@
   $T(<9>v) → ERREUR list index "9" out of range
   $B(<0>v) → ERREUR the hop names no edge, or does not give one index per collection: bin has 2 recursive edges (noeud.g, noeud.d)
   $B(<>v) → ERREUR <> is ambiguous; name the edge, as <g>: bin has 2 recursive edges (noeud.g, noeud.d)
-  $B(<noeud>v) → ERREUR the hop is ambiguous; name the edge, as <fils.0>: bin has 2 recursive edges (noeud.g, noeud.d)
+  $B(<noeud>v) → ERREUR the hop is ambiguous; name the edge: bin has 2 recursive edges (noeud.g, noeud.d)
   $B(<g><g>v) → ERREUR bin has no variant "v"
   $F(<0>v) → ERREUR a hop <…> follows a recursive edge, and foret has none
   $T(<1) → ERREUR a hop needs < and >, in pairs

@@ -1326,8 +1326,32 @@ after 100 [script {/l}[list set a 1] \
 * **Réalisation** : `TclTypedEvalScript` et `TclTypedScriptText` (`tclTypeProc.c`), la
   forme chaîne dans `UpdateStringOfAnnotated` ; dans le cœur, quatre lignes en tête de
   `TclNREvalObjEx` (`noyau/script-structure.patch`).
-* Plus tard : `/e` rangé en **arbre canonique** (`::tcl::expr::parse`, patch 9 du lot 759) ;
-  le bytecode des `/s` rangé dans l'enveloppe, à côté de la structure. Obstacle d'écosystème :
+* **L'expression en arbre : le type réservé `expr`** (13 décembre). L'analogue, pour les
+  expressions, des commandes de liste sur un appel : l'arbre canonique (binaire) est modélisé
+  par un type récursif, et les chemins existants le parcourent (`$E(<left><right>)`, `<**>`).
+  Chaque nœud est une liste dont le premier élément, `kind`, dit la variante (`n`, `pre`,
+  `call`, `tuple`, `seq`, `var`, `word`, `lit`, `str`, `cmd`, `sub`) : la somme est disjointe
+  par ce littéral (une chaîne seule ne dirait pas une feuille d'un nœud de trois éléments,
+  EIAS). Chaque variante expose son contenu dans le type qui a déjà les opérations : les
+  arguments d'une fonction, les éléments d'un tuple, les instructions d'une suite sont des
+  listes d'expressions (les chaînes de `,` et de `;`, binaires dans l'arbre canonique, y sont
+  à plat ; l'écriture les reconstruit) ; une chaîne se complète par `append` ; une expression
+  imbriquée `[( … )]` est une arête. La chaîne d'une valeur `expr` est son texte source (avec
+  les seules parenthèses nécessaires) ; le cœur la lit en texte (`expr $E`). Écarté :
+  numéroter les feuilles (`{leaf}1`), fragile ; un prédicat désigne le nœud par ce qu'il
+  est. Une commande `[cmd]` reste un texte (`.script`) : ses mots portent des substitutions,
+  qu'une forme `/l` ne garderait pas ; une variante de mots source serait la piste.
+* **Les prédicats de chemin** `((…))` après `<**>` ou `<*>` : `.membre` (choisi plutôt que
+  `/membre`, qui est la division d'`expr` et le signe des variantes) et `$` pour le nœud, un
+  membre absent ne retient pas le nœud ; l'écriture passe à **tous** les nœuds retenus
+  (`set {E(<**>((.name eq "a")))} {expr}{$q - 1}` substitue une variable). Réalisation :
+  `tclTypeExprTree.c` (`TclExprTreeOfText`, `TclExprTreeText`, `TclExprTreeNormalize` : un
+  texte devient un arbre à la validation), `tclTypePath.c` (`IS_PRED`, `PredHolds`,
+  `PredWrite` ; deux arêtes qui ne diffèrent que par la variante se suivent par un pas
+  transparent), `tclAnnotObj.c` (la chaîne et le contenu lu par le cœur) ; pas de patch du
+  cœur ; t183. Reste : `command/e` garde son texte (relier `/e` au type `expr`) ; le
+  bytecode d'une valeur `expr` n'est gardé que dans un anneau par fil.
+* Plus tard : le bytecode des `/s` rangé dans l'enveloppe, à côté de la structure. Obstacle d'écosystème :
   les commandes qui stockent un script en `char *` (certains `bind`) perdent la structure.
 
 ## 6 bis. Questions de fond (à régler par la TIP 1)

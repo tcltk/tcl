@@ -2662,6 +2662,10 @@ TclTypesInit(Tcl_Interp *interp)
 	    TclTypeStorageObjCmd, NULL, NULL);	/* v18m */
     Tcl_CreateObjCommand2(interp, "::tcl::expr::parse", TclTypeExprParseObjCmd,
 	    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tcl::expr::tree", TclExprTreeObjCmd,
+	    NULL, NULL);		/* 13 déc. : le type expr */
+    Tcl_CreateObjCommand2(interp, "::tcl::expr::source", TclExprSourceObjCmd,
+	    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tcl::expr::format", TclTypeExprFormatObjCmd,
 	    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tcl::expr::literal", TclTypeExprLiteralObjCmd,
@@ -2687,6 +2691,26 @@ TclTypesInit(Tcl_Interp *interp)
 	(void) Tcl_EvalEx(interp, "::type def ::command "
 		"{{list}l, {string}s, {string}e}; "
 		"::type def ::script {list.command}", -1, TCL_EVAL_GLOBAL);
+	/* 13 décembre : l'expression en arbre étiqueté (tclTypeExprTree.c) ;
+	 * le premier champ (kind) est un littéral qui rend la somme disjointe */
+	(void) Tcl_EvalEx(interp,
+		"foreach ::tcl::expr::k {n pre call tuple seq var word lit str "
+		"cmd sub} {::type def ::tcl::expr::kind_$::tcl::expr::k "
+		"\\\"$::tcl::expr::k\\\"}; unset ::tcl::expr::k; "
+		"::type def ::expr {"
+		"{{::tcl::expr::kind_n}kind; {expr}left; {string}op; {expr}right}n"
+		" | {{::tcl::expr::kind_pre}kind; {string}op; {expr}right}pre"
+		" | {{::tcl::expr::kind_call}kind; {string}fn; {list.expr}args}call"
+		" | {{::tcl::expr::kind_tuple}kind; {list.expr}items}tuple"
+		" | {{::tcl::expr::kind_seq}kind; {list.expr}items}seq"
+		" | {{::tcl::expr::kind_var}kind; {string}name}var"
+		" | {{::tcl::expr::kind_word}kind; {string}text}word"
+		" | {{::tcl::expr::kind_lit}kind; {string}text}lit"
+		" | {{::tcl::expr::kind_str}kind; {string}text}str"
+		" | {{::tcl::expr::kind_cmd}kind; {string}script}cmd"
+		" | {{::tcl::expr::kind_sub}kind; {expr}expr}sub}; "
+		"::type convert string expr {{{string}s} {::tcl::expr::tree $s}}",
+		-1, TCL_EVAL_GLOBAL);
 	Tcl_RestoreInterpState(interp, st);
 	hPtr = Tcl_FindHashEntry(&d->names, "::num");
 	if (hPtr == NULL) {
@@ -2696,17 +2720,17 @@ TclTypesInit(Tcl_Interp *interp)
 	    ((TclType *) Tcl_GetHashValue(hPtr))->reserved = 1;
 	}
 	{
-	    static const char *const sn[] = {"::command", "::script"};
+	    static const char *const sn[] = {"::command", "::script", "::expr"};
+	    static const int sr[] = {1, TCLT_RESERVED_SCRIPT, TCLT_RESERVED_EXPR};
 	    int k;
 
-	    for (k = 0; k < 2; k++) {
+	    for (k = 0; k < 3; k++) {
 		hPtr = Tcl_FindHashEntry(&d->names, sn[k]);
 		if (hPtr == NULL) {
 		    hPtr = Tcl_FindHashEntry(&d->names, sn[k] + 2);
 		}
 		if (hPtr != NULL && Tcl_GetHashValue(hPtr) != NULL) {
-		    ((TclType *) Tcl_GetHashValue(hPtr))->reserved =
-			    (k == 1) ? TCLT_RESERVED_SCRIPT : 1;
+		    ((TclType *) Tcl_GetHashValue(hPtr))->reserved = sr[k];
 		}
 	    }
 	}

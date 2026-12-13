@@ -812,6 +812,7 @@ TclTypedConformHint(Tcl_Interp *interp, TclType *tp, Tcl_Obj *arg, int hint)
 	}
     }
     if (status == TCLA_RAW && !(variant >= 0 && TclSumTagged(at))
+	    && !(TclTypeIsExpr(at) && !TclIsAnnotated(content))
 	    && TclTypeValidate(interp, at, content, variant, NULL) != TCL_OK) {
 	return NULL;
     }

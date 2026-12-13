@@ -823,3 +823,597 @@ TclTypeExprFormatObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
     Tcl_DecrRefCount(out);
     return TCL_OK;
 }
+
+/*
+ * 13 décembre : le type réservé expr (TIP 1, note § 6 quater). Une
+ * expression rangée en arbre étiqueté, que les chemins et les sauts
+ * parcourent : chaque nœud est une liste dont le premier élément dit la
+ * sorte (le champ kind), ce qui rend la somme disjointe (une chaîne seule ne
+ * dirait pas une feuille d'un nœud).
+ *     n     {n GAUCHE OP DROITE}       un opérateur binaire
+ *     pre   {pre OP DROITE}            un unaire (-, !, ~)
+ *     call  {call FN {ARGS…}}          une fonction, ses arguments en liste
+ *     tuple {tuple {ÉLÉMENTS…}}        (a,b) de la TIP 759
+ *     seq   {seq {INSTRUCTIONS…}}      a = 4; b = 5; …
+ *     var   {var NOM}                  $a, $T(x)
+ *     word  {word TEXTE}               un mot nu (la cible de a = …)
+ *     lit   {lit VALEUR}               4, {abc}, "a\nb"
+ *     str   {str TEXTE}                "x$a" (substitutions gardées)
+ *     cmd   {cmd SCRIPT}               [llength $L]
+ *     sub   {sub ARBRE}                [( … )], une expression imbriquée
+ * Les chaînes de « , » et de « ; » de l'arbre canonique (binaires) y sont
+ * à plat. La chaîne d'une valeur expr est son texte source (TclExprTreeText).
+ */
+
+static Tcl_Obj *
+ETPair(const char *kind, Tcl_Obj *a)
+{
+    Tcl_Obj *e[2];
+
+    e[0] = Tcl_NewStringObj(kind, -1);
+    e[1] = a;
+    return Tcl_NewListObj(2, e);
+}
+
+static Tcl_Obj *ETOfCT(const CETree *ct, int i);
+
+/* une chaîne de « op » (« , » ou « ; ») mise à plat dans list */
+static void
+ETFlatten(const CETree *ct, int i, const char *op, Tcl_Obj *list)
+{
+    if (ct->node[i].kind == CT_EMPTY) {
+	return;
+    }
+    if (ct->node[i].kind == CT_BIN && TclTypeCTIsOp(ct, i, op)) {
+	ETFlatten(ct, CT_L(ct, i), op, list);
+	ETFlatten(ct, CT_R(ct, i), op, list);
+	return;
+    }
+    Tcl_ListObjAppendElement(NULL, list, ETOfCT(ct, i));
+}
+
+/* une feuille, d'après sa forme canonique */
+static Tcl_Obj *
+ETLeaf(const char *s, Tcl_Size len)
+{
+    if (len >= 3 && s[0] == '$' && s[1] == '{' && s[len - 1] == '}') {
+	return ETPair("var", Tcl_NewStringObj(s + 2, len - 3));
+    }
+    if (len >= 2 && s[0] == '{') {
+	Tcl_Obj *o = Tcl_NewStringObj(s, len), *e = NULL, *r;
+
+	Tcl_IncrRefCount(o);
+	if (Tcl_ListObjIndex(NULL, o, 0, &e) == TCL_OK && e != NULL) {
+	    r = ETPair("lit", Tcl_DuplicateObj(e));
+	} else {
+	    r = ETPair("lit", Tcl_NewStringObj(s, len));
+	}
+	Tcl_DecrRefCount(o);
+	return r;
+    }
+    if (len >= 2 && s[0] == '"') {
+	Tcl_Parse p;
+	const char *end;
+	Tcl_Obj *r = NULL;
+
+	if (Tcl_ParseQuotedString(NULL, s, len, &p, 0, &end) == TCL_OK) {
+	    int k, plain = 1;
+	    Tcl_Token *t = p.tokenPtr;
+
+	    for (k = 0; k < p.numTokens; k++) {
+		if (t[k].type != TCL_TOKEN_TEXT && t[k].type != TCL_TOKEN_BS) {
+		    plain = 0;
+		}
+	    }
+	    if (plain) {
+		/* un littéral écrit entre guillemets : sa valeur */
+		Tcl_Obj *v = Tcl_NewObj();
+
+		for (k = 0; k < p.numTokens; k++) {
+		    if (t[k].type == TCL_TOKEN_BS) {
+			char buf[8];
+			Tcl_Size n = Tcl_UtfBackslash(t[k].start, NULL, buf);
+
+			Tcl_AppendToObj(v, buf, n);
+		    } else {
+			Tcl_AppendToObj(v, t[k].start, t[k].size);
+		    }
+		}
+		r = ETPair("lit", v);
+	    } else if ((t[0].type == TCL_TOKEN_COMMAND
+		    || t[0].type == TCL_TOKEN_SUB_EXPR)
+		    && t[0].start == s + 1 && t[0].size == len - 2) {
+		/* [script] seul ; [( … )] : une expression imbriquée */
+		const char *b = t[0].start + 1;
+		Tcl_Size bl = t[0].size - 2, a = 0, z = bl;
+
+		while (a < z && isspace(UCHAR(b[a]))) {
+		    a++;
+		}
+		while (z > a && isspace(UCHAR(b[z - 1]))) {
+		    z--;
+		}
+		if (z - a >= 2 && b[a] == '(' && b[z - 1] == ')') {
+		    CETree *in = TclTypeCTOfText(NULL, b + a + 1, z - a - 2);
+
+		    if (in != NULL) {
+			r = ETPair("sub", ETOfCT(in, 0));
+			TclTypeCTRelease(in);
+		    }
+		}
+		if (r == NULL) {
+		    r = ETPair("cmd", Tcl_NewStringObj(b, bl));
+		}
+	    }
+	    Tcl_FreeParse(&p);
+	}
+	if (r == NULL) {
+	    r = ETPair("str", Tcl_NewStringObj(s + 1, len - 2));
+	}
+	return r;
+    }
+    if (CEIsName(s, len, 0) && CENumber(s, len) == NULL) {
+	return ETPair("word", Tcl_NewStringObj(s, len));
+    }
+    return ETPair("lit", Tcl_NewStringObj(s, len));	/* un nombre */
+}
+
+static Tcl_Obj *
+ETOfCT(const CETree *ct, int i)
+{
+    const CTNode *nd = &ct->node[i];
+    Tcl_Obj *e[4];
+
+    switch (nd->kind) {
+    case CT_LEAF:
+	return ETLeaf(CT_TEXT(ct, i), nd->len);
+    case CT_EMPTY:
+	return ETPair("lit", Tcl_NewObj());
+    case CT_BIN:
+	if (TclTypeCTIsOp(ct, i, ";")) {
+	    Tcl_Obj *l = Tcl_NewObj();
+
+	    ETFlatten(ct, i, ";", l);
+	    return ETPair("seq", l);
+	}
+	e[0] = Tcl_NewStringObj("n", 1);
+	e[1] = ETOfCT(ct, CT_L(ct, i));
+	e[2] = Tcl_NewStringObj(CT_TEXT(ct, i), nd->len);
+	e[3] = ETOfCT(ct, CT_R(ct, i));
+	return Tcl_NewListObj(4, e);
+    default: {			/* CT_PRE */
+	const char *op = CT_TEXT(ct, i);
+
+	if (nd->len == 2 && op[0] == '(' && op[1] == ')') {
+	    Tcl_Obj *l = Tcl_NewObj();
+
+	    ETFlatten(ct, CT_X(ct, i), ",", l);
+	    return ETPair("tuple", l);
+	}
+	if (CEIsName(op, nd->len, 0)) {
+	    Tcl_Obj *l = Tcl_NewObj();
+
+	    ETFlatten(ct, CT_X(ct, i), ",", l);
+	    e[0] = Tcl_NewStringObj("call", 4);
+	    e[1] = Tcl_NewStringObj(op, nd->len);
+	    e[2] = l;
+	    return Tcl_NewListObj(3, e);
+	}
+	e[0] = Tcl_NewStringObj("pre", 3);
+	e[1] = Tcl_NewStringObj(op, nd->len);
+	e[2] = ETOfCT(ct, CT_X(ct, i));
+	return Tcl_NewListObj(3, e);
+    }
+    }
+}
+
+/* l'arbre étiqueté d'un texte d'expression, ou NULL (message si interp) */
+Tcl_Obj *
+TclExprTreeOfText(Tcl_Interp *interp, const char *s, Tcl_Size len)
+{
+    CETree *ct = TclTypeCTOfText(NULL, s, len);
+    Tcl_Obj *r;
+
+    if (ct == NULL || ct->n == 0) {
+	if (ct != NULL) {
+	    TclTypeCTRelease(ct);
+	}
+	if (interp != NULL) {
+	    Tcl_Parse p;
+
+	    if (Tcl_ParseExpr(interp, s, len, &p) == TCL_OK) {
+		Tcl_FreeParse(&p);
+		(void) CEError(interp, "not an expression", s, len);
+	    }
+	}
+	return NULL;
+    }
+    r = ETOfCT(ct, 0);
+    TclTypeCTRelease(ct);
+    return r;
+}
+
+/* ---- le texte source d'un arbre ---- */
+
+static int
+ETPrec(const char *op, int *rightAssoc)
+{
+    static const struct { const char *op; int p; } t[] = {
+	{"**", 13}, {"*", 11}, {"/", 11}, {"%", 11}, {"+", 10}, {"-", 10},
+	{"<<", 9}, {">>", 9}, {"<", 8}, {">", 8}, {"<=", 8}, {">=", 8},
+	{"lt", 8}, {"gt", 8}, {"le", 8}, {"ge", 8}, {"in", 7}, {"ni", 7},
+	{"==", 6}, {"!=", 6}, {"eq", 6}, {"ne", 6}, {"&", 5}, {"^", 4},
+	{"|", 3}, {"&&", 2}, {"||", 1}, {"?", 0}, {"=", -1}, {NULL, 0}
+    };
+    int k;
+
+    *rightAssoc = (strcmp(op, "**") == 0 || strcmp(op, "=") == 0
+	    || strcmp(op, "?") == 0);
+    for (k = 0; t[k].op; k++) {
+	if (strcmp(t[k].op, op) == 0) {
+	    return t[k].p;
+	}
+    }
+    return -100;			/* inconnu : entre parenthèses */
+}
+
+/* le contenu d'un nœud (une valeur typée : son contenu) */
+static Tcl_Obj *
+ETContent(Tcl_Obj *o)
+{
+    Tcl_Obj *c = NULL;
+
+    if (TclAnnotInfo(o, &c, NULL, NULL, NULL) == 1 && c != NULL) {
+	return c;
+    }
+    return o;
+}
+
+static void ETText(Tcl_Obj *node, Tcl_DString *ds, int depth);
+
+static void
+ETDsApp(void *cd, const char *s, Tcl_Size len)
+{
+    Tcl_DStringAppend((Tcl_DString *) cd, s, len);
+}
+
+/* le fils, entre parenthèses si sa priorité l'exige */
+static void
+ETChild(Tcl_Obj *child, int parentPrec, int side, int rightAssoc,
+	Tcl_DString *ds, int depth)
+{
+    Tcl_Obj **v, *c = ETContent(child);
+    Tcl_Size n;
+    int paren = 0, ra;
+
+    if (Tcl_ListObjGetElements(NULL, c, &n, &v) == TCL_OK && n >= 1) {
+	const char *k = Tcl_GetString(v[0]);
+
+	if (strcmp(k, "n") == 0 && n == 4) {
+	    int p = ETPrec(Tcl_GetString(v[2]), &ra);
+
+	    paren = (p == -100 || parentPrec == -100 || p < parentPrec
+		    || (p == parentPrec && (rightAssoc ? side == 0 : side == 1)));
+	} else if (strcmp(k, "pre") == 0) {
+	    paren = (parentPrec >= 13);
+	} else if (strcmp(k, "seq") == 0) {
+	    paren = 1;
+	}
+    }
+    if (paren) {
+	Tcl_DStringAppend(ds, "(", 1);
+    }
+    ETText(child, ds, depth + 1);
+    if (paren) {
+	Tcl_DStringAppend(ds, ")", 1);
+    }
+}
+
+static void
+ETList(Tcl_Obj *l, const char *sep, Tcl_DString *ds, int depth)
+{
+    Tcl_Obj **v;
+    Tcl_Size n, k;
+
+    if (Tcl_ListObjGetElements(NULL, ETContent(l), &n, &v) != TCL_OK) {
+	Tcl_DStringAppend(ds, Tcl_GetString(l), -1);
+	return;
+    }
+    for (k = 0; k < n; k++) {
+	if (k > 0) {
+	    Tcl_DStringAppend(ds, sep, -1);
+	}
+	ETChild(v[k], -50, 0, 0, ds, depth);
+    }
+}
+
+static void
+ETText(Tcl_Obj *node, Tcl_DString *ds, int depth)
+{
+    Tcl_Obj **v, *c = ETContent(node);
+    Tcl_Size n, len;
+    const char *k, *s;
+
+    if (depth > 1000 || Tcl_ListObjGetElements(NULL, c, &n, &v) != TCL_OK
+	    || n < 2) {
+	Tcl_DStringAppend(ds, Tcl_GetString(c), -1);
+	return;
+    }
+    k = Tcl_GetString(v[0]);
+    if (strcmp(k, "n") == 0 && n == 4) {
+	const char *op = Tcl_GetString(v[2]);
+	int ra, p = ETPrec(op, &ra);
+
+	if (strcmp(op, "?") == 0) {
+	    /* C ? A : B : la droite est le nœud « : », sans parenthèses */
+	    Tcl_Obj **w;
+	    Tcl_Size m;
+
+	    ETChild(v[1], 0, 0, 1, ds, depth);
+	    Tcl_DStringAppend(ds, " ? ", 3);
+	    if (Tcl_ListObjGetElements(NULL, ETContent(v[3]), &m, &w) == TCL_OK
+		    && m == 4 && strcmp(Tcl_GetString(w[0]), "n") == 0
+		    && strcmp(Tcl_GetString(w[2]), ":") == 0) {
+		ETChild(w[1], 0, 0, 1, ds, depth);
+		Tcl_DStringAppend(ds, " : ", 3);
+		ETChild(w[3], 0, 1, 1, ds, depth);
+	    } else {
+		ETChild(v[3], 0, 1, 1, ds, depth);
+	    }
+	    return;
+	}
+	ETChild(v[1], p, 0, ra, ds, depth);
+	Tcl_DStringAppend(ds, " ", 1);
+	Tcl_DStringAppend(ds, op, -1);
+	Tcl_DStringAppend(ds, " ", 1);
+	ETChild(v[3], p, 1, ra, ds, depth);
+    } else if (strcmp(k, "pre") == 0 && n == 3) {
+	Tcl_DStringAppend(ds, Tcl_GetString(v[1]), -1);
+	ETChild(v[2], 12, 1, 0, ds, depth);
+    } else if (strcmp(k, "call") == 0 && n == 3) {
+	Tcl_DStringAppend(ds, Tcl_GetString(v[1]), -1);
+	Tcl_DStringAppend(ds, "(", 1);
+	ETList(v[2], ", ", ds, depth);
+	Tcl_DStringAppend(ds, ")", 1);
+    } else if (strcmp(k, "tuple") == 0) {
+	Tcl_DStringAppend(ds, "(", 1);
+	ETList(v[1], ", ", ds, depth);
+	Tcl_DStringAppend(ds, ")", 1);
+    } else if (strcmp(k, "seq") == 0) {
+	ETList(v[1], "; ", ds, depth);
+    } else if (strcmp(k, "var") == 0) {
+	s = Tcl_GetStringFromObj(v[1], &len);
+	if (CEIsName(s, len, 0)) {
+	    Tcl_DStringAppend(ds, "$", 1);
+	    Tcl_DStringAppend(ds, s, len);
+	} else {
+	    Tcl_DStringAppend(ds, "${", 2);
+	    Tcl_DStringAppend(ds, s, len);
+	    Tcl_DStringAppend(ds, "}", 1);
+	}
+    } else if (strcmp(k, "word") == 0) {
+	Tcl_DStringAppend(ds, Tcl_GetString(v[1]), -1);
+    } else if (strcmp(k, "lit") == 0) {
+	Tcl_Obj *num;
+
+	s = Tcl_GetStringFromObj(v[1], &len);
+	if (len > 0 && (num = CENumber(s, len)) != NULL) {
+	    TclDiscard(num);
+	    Tcl_DStringAppend(ds, s, len);
+	} else {
+	    CELiteralW(ETDsApp, ds, s, len);
+	}
+    } else if (strcmp(k, "str") == 0) {
+	Tcl_DStringAppend(ds, "\"", 1);
+	Tcl_DStringAppend(ds, Tcl_GetString(v[1]), -1);
+	Tcl_DStringAppend(ds, "\"", 1);
+    } else if (strcmp(k, "cmd") == 0) {
+	Tcl_DStringAppend(ds, "[", 1);
+	Tcl_DStringAppend(ds, Tcl_GetString(ETContent(v[1])), -1);
+	Tcl_DStringAppend(ds, "]", 1);
+    } else if (strcmp(k, "sub") == 0) {
+	Tcl_DStringAppend(ds, "[(", 2);
+	ETText(v[1], ds, depth + 1);
+	Tcl_DStringAppend(ds, ")]", 2);
+    } else {
+	Tcl_DStringAppend(ds, Tcl_GetString(c), -1);
+    }
+}
+
+/* le texte source d'un arbre expr (une référence à zéro) */
+Tcl_Obj *
+TclExprTreeText(Tcl_Obj *tree)
+{
+    Tcl_DString ds;
+    Tcl_Obj *r;
+
+    Tcl_DStringInit(&ds);
+    ETText(tree, &ds, 0);
+    r = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
+    Tcl_DStringFree(&ds);
+    return r;
+}
+
+/* ::tcl::expr::tree TEXTE : l'arbre étiqueté ; ::tcl::expr::source ARBRE */
+int
+TclExprTreeObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Tcl_Size len;
+    const char *s;
+    Tcl_Obj *r;
+
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "expression");
+	return TCL_ERROR;
+    }
+    s = Tcl_GetStringFromObj(ETContent(objv[1]), &len);
+    if (TclIsAnnotated(objv[1]) && TclTypedIsExpr(objv[1])) {
+	Tcl_SetObjResult(interp, Tcl_DuplicateObj(ETContent(objv[1])));
+	return TCL_OK;
+    }
+    r = TclExprTreeOfText(interp, s, len);
+    if (r == NULL) {
+	return TCL_ERROR;
+    }
+    Tcl_SetObjResult(interp, r);
+    return TCL_OK;
+}
+
+int
+TclExprSourceObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "tree");
+	return TCL_ERROR;
+    }
+    Tcl_SetObjResult(interp, TclExprTreeText(objv[1]));
+    return TCL_OK;
+}
+
+/* ---- la mise en forme d'une valeur : un texte source devient un arbre ---- */
+
+static const char *const etKinds[] = {
+    "n", "pre", "call", "tuple", "seq", "var", "word", "lit", "str", "cmd",
+    "sub", NULL
+};
+static const int etArity[] = {4, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2};
+
+static Tcl_Obj *ETNorm(Tcl_Interp *interp, Tcl_Obj *o, int depth);
+
+/* une liste de nœuds, chacun mis en forme (NULL : erreur) */
+static Tcl_Obj *
+ETNormList(Tcl_Interp *interp, Tcl_Obj *l, int depth)
+{
+    Tcl_Obj **v, *r;
+    Tcl_Size n, k;
+
+    if (Tcl_ListObjGetElements(interp, ETContent(l), &n, &v) != TCL_OK) {
+	return NULL;
+    }
+    r = Tcl_NewListObj(0, NULL);
+    for (k = 0; k < n; k++) {
+	Tcl_Obj *e = ETNorm(interp, v[k], depth + 1);
+
+	if (e == NULL) {
+	    TclDiscard(r);
+	    return NULL;
+	}
+	Tcl_ListObjAppendElement(NULL, r, e);
+    }
+    return r;
+}
+
+/* le nœud o en arbre étiqueté : gardé s'il en est un (ses fils mis en
+ * forme), lu comme un texte source sinon. Une nouvelle valeur (compte 0),
+ * ou NULL avec un message. */
+static Tcl_Obj *
+ETNorm(Tcl_Interp *interp, Tcl_Obj *o, int depth)
+{
+    Tcl_Obj **v, *c = ETContent(o), *e[4];
+    Tcl_Size n, len;
+    const char *s;
+    int k;
+
+    if (depth > 1000) {
+	if (interp != NULL) {
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		    "expression tree nested too deeply", -1));
+	}
+	return NULL;
+    }
+    if (Tcl_ListObjGetElements(NULL, c, &n, &v) == TCL_OK && n >= 2) {
+	const char *kd = Tcl_GetString(v[0]);
+
+	for (k = 0; etKinds[k] != NULL; k++) {
+	    if (strcmp(kd, etKinds[k]) == 0) {
+		break;
+	    }
+	}
+	if (etKinds[k] != NULL && n == etArity[k]) {
+	    switch (k) {
+	    case 0:			/* n */
+		e[0] = v[0];
+		e[1] = ETNorm(interp, v[1], depth + 1);
+		e[2] = v[2];
+		e[3] = e[1] ? ETNorm(interp, v[3], depth + 1) : NULL;
+		if (e[3] == NULL) {
+		    if (e[1] != NULL) {
+			TclDiscard(e[1]);
+		    }
+		    return NULL;
+		}
+		return Tcl_NewListObj(4, e);
+	    case 1:			/* pre */
+	    case 2:			/* call */
+		e[0] = v[0];
+		e[1] = v[1];
+		e[2] = (k == 1) ? ETNorm(interp, v[2], depth + 1)
+			: ETNormList(interp, v[2], depth);
+		return e[2] ? Tcl_NewListObj(3, e) : NULL;
+	    case 3:			/* tuple */
+	    case 4:			/* seq */
+	    case 10:			/* sub */
+		e[0] = v[0];
+		e[1] = (k == 10) ? ETNorm(interp, v[1], depth + 1)
+			: ETNormList(interp, v[1], depth);
+		return e[1] ? Tcl_NewListObj(2, e) : NULL;
+	    default:			/* une feuille */
+		e[0] = v[0];
+		e[1] = Tcl_DuplicateObj(ETContent(v[1]));
+		return Tcl_NewListObj(2, e);
+	    }
+	}
+    }
+    s = Tcl_GetStringFromObj(o, &len);	/* un texte source */
+    return TclExprTreeOfText(interp, s, len);
+}
+
+/* la valeur content (privée) d'un type expr, ou d'une liste d'expr, mise
+ * en arbre étiqueté sur place. TCL_OK si tp n'est ni l'un ni l'autre. */
+int
+TclExprTreeNormalize(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *content)
+{
+    const TclType *root;
+    Tcl_Obj *r, **v;
+    Tcl_Size n;
+
+    if (tp == NULL || Tcl_IsShared(content)) {
+	return TCL_OK;
+    }
+    if (tp->kind == TCLT_LIST && tp->elem != NULL) {
+	root = TclTypeSumRoot(tp->elem);
+	if (root == NULL || root->kind != TCLT_SUM
+		|| root->reserved != TCLT_RESERVED_EXPR) {
+	    return TCL_OK;
+	}
+	r = ETNormList(interp, content, 0);
+    } else {
+	root = TclTypeSumRoot(tp);
+	if (root == NULL || root->kind != TCLT_SUM
+		|| root->reserved != TCLT_RESERVED_EXPR
+		|| TclIsAnnotated(content)) {
+	    return TCL_OK;
+	}
+	r = ETNorm(interp, content, 0);
+    }
+    if (r == NULL) {
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(r);
+    Tcl_ListObjGetElements(NULL, r, &n, &v);
+    Tcl_SetListObj(content, n, v);
+    Tcl_DecrRefCount(r);
+    return TCL_OK;
+}
+
+/* le type réservé expr (ou une de ses variantes) ? */
+int
+TclTypeIsExpr(const TclType *tp)
+{
+    const TclType *root = (tp != NULL) ? TclTypeSumRoot(tp) : NULL;
+
+    return root != NULL && root->kind == TCLT_SUM
+	    && root->reserved == TCLT_RESERVED_EXPR;
+}
