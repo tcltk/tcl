@@ -3267,3 +3267,11 @@ compte, rien n'est exécuté, tient. exec-23.42 teste l'aller-retour sans guille
 exec-23.46 (nouveau) qu'un guillemet n'injecte rien ; exec-23.45 écrit
 `{-raw}{"a b"c}` (`{-raw}"a b"c` était un mot entre guillemets suivi de `c`, refusé par le
 parseur). Tests seulement.
+
+Têtes qualifiées en forme famille (12 décembre) : `tetes-famille.patch` (après
+`exec-windows-test2`). Les paramètres d'une tête s'écrivent comme ceux d'une famille
+(TIP 1 § 3.9) : `{<<(enc=X)}`, `{<<(binary)}`, `{>@(enc=X)}result`, `{>@(binary)}result`.
+La lecture est dans `tclAnnotObj.c` (fichier des types, livré entier) ; ce patch ne change
+que des commentaires de `tclPipe.c` et `tclIOCmd.c` et les tests exec-23.25 à 23.36, et
+ajoute exec-23.47 : l'ancienne forme `{{<<}enc=utf-8}` est refusée avec un message qui
+donne la nouvelle.

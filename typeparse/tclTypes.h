@@ -789,6 +789,7 @@ int	TclTypeSame(const TclType *a, const TclType *b);
  * got entre dans expected s'il y est assignable, ou si un type de sa chaîne
  * de bases l'est ; deux nominaux sans lien ne sont jamais équivalents. */
 const TclType *TclTypeGenericOf(const TclType *tp);
+int	TclTypeIsFamilyName(Tcl_Interp *interp, const char *w, Tcl_Size len);
 int	TclTypeEnters(const TclType *expected, const TclType *got);
 TclType *TclTypeListOf(Tcl_Interp *interp, TclType *elem);
 TclType *TclTypeCommon(Tcl_Interp *interp, TclType *a, TclType *b);

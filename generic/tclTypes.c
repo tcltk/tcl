@@ -22,6 +22,16 @@ TclTypeGetData(Tcl_Interp *interp)
     return (TypeData *) ((Interp *) interp)->typesData;
 }
 
+/* Le nom d'une famille déclarée (type def nom(params) …) ? Pour les têtes
+ * qualifiées : elf(zz) reste un texte de type (erroné), pas une tête. */
+int
+TclTypeIsFamilyName(Tcl_Interp *interp, const char *w, Tcl_Size len)
+{
+    TypeData *d = TclTypeGetData(interp);
+
+    return d != NULL && TclTypesFindGeneric(interp, d, w, len) != NULL;
+}
+
 /* (uid, gen) de la table de types de l'interpréteur : 0 si aucune. */
 int
 TclTypesGeneration(Tcl_Interp *interp, size_t *uidPtr, size_t *genPtr)

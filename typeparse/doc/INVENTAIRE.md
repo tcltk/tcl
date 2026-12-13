@@ -82,6 +82,10 @@ collection → 2 (en 1, le mécanisme général : une annotation suit la valeur)
 | `tclTypeCompact.c` | `tclAnnotObj.c` 7313–10 044 (cases, disposition, tampon, vues d'éléments, vues, chemins dans les cases, interface) |
 | `tclTypeBinary.c` | `tclTypes.c` : `bitarray`, `popcount`, `bitlen` (2 115–3 380) ; `type c export` (5 750–6 492) ; tailles, dispositions, codec C (7 245–9 689) ; `abi` (24 730–24 900) ; `tclTypePath.c` : le pas sur les bits |
 
+Piste (12 décembre, note TIP 1 § 3.9) : les dispositions d'une liste de produits comme
+décoration du type, `list(soa)`, `list($n,aosoa(512)).point` (`aos` aujourd'hui) ; égales
+au type nu pour `type eq`, noms réservés, recopie d'une disposition à l'autre.
+
 ### TIP 4 — Procédures typées
 
 | futur fichier | vient de |

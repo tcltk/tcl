@@ -4657,91 +4657,91 @@ extern int TclTypeParsesQuietly(Tcl_Interp *interp, const char *tt,
 	Tcl_Size tl);			/* tclTypeFamily.c */
 
 /*
- * Les têtes qualifiées (TIP 1 § 3.9) : {{X}p}mot, la tête d'une tête. La
- * recherche descend, couche par couche, jusqu'au noyau X ; chaque couche
- * porte des paramètres (la syntaxe des notes : clé=valeur, drapeaux nus,
- * séparés par des virgules), la plus intérieure d'abord. Le texte de tête
- * (sans les accolades du mot) est donc {X}p, ou {{X}p}q...
+ * Les têtes qualifiées (TIP 1 § 3.9) : {X(p)}mot, la forme d'une famille.
+ * Le noyau X est le texte qui précède la parenthèse ; les paramètres p,
+ * entre parenthèses (clé=valeur, drapeaux nus, séparés par des virgules),
+ * sont lus par la commande. Une tête n'est jamais à la fois préposition et
+ * type : c'est le receveur qui dit ce qu'il attend. TclWordHeadCore coupe
+ * toute forme X(p) ; elle ne sert qu'à comparer une tête à une table de
+ * rection, où un texte de type échoue de toute façon, les contextes de type
+ * lisant le texte entier. À la création du mot (QualifiedHead, avec
+ * l'interpréteur), un texte de type ou une famille déclarée n'est pas une
+ * tête qualifiée : elf(2), int(u,8), list(3) restent des types.
  */
 
-/* L'accolade fermante qui répond à t[0] == '{', ou -1. */
+/* La parenthèse ouvrante des paramètres de t (t finit par la fermante qui
+ * lui répond), ou -1 : t n'a pas la forme X(p). */
 static Tcl_Size
-HeadBrace(const char *t, Tcl_Size len)
+HeadParen(const char *t, Tcl_Size len)
 {
-    Tcl_Size i;
+    Tcl_Size i, open = -1;
     int depth = 0;
 
+    if (len < 3 || t[len - 1] != ')' || t[0] == '(') {
+	return -1;
+    }
     for (i = 0; i < len; i++) {
-	if (t[i] == '{') {
-	    depth++;
-	} else if (t[i] == '}' && --depth == 0) {
-	    return i;
+	if (t[i] == '(') {
+	    if (depth++ == 0 && open < 0) {
+		open = i;
+	    }
+	} else if (t[i] == ')') {
+	    if (--depth < 0) {
+		return -1;
+	    }
+	    if (depth == 0 && i != len - 1) {
+		return -1;		/* X(a)b : pas la forme d'une famille */
+	    }
+	} else if (open < 0 && strchr("{}[]$\"\\ \t\n\r", t[i]) != NULL) {
+	    return -1;			/* le noyau : un signe, sans blanc */
 	}
     }
-    return -1;
+    return (depth == 0 && open > 0) ? open : -1;
 }
 
-/* Le noyau d'un texte de tête : le nombre de couches traversées (0 : le
- * texte est son propre noyau). */
+/* Le noyau d'un texte de tête : 1 si la tête a des paramètres. */
 static int
 HeadCore(const char *t, Tcl_Size len, const char **coreP, Tcl_Size *coreLenP)
 {
-    int layers = 0;
+    Tcl_Size p = HeadParen(t, len);
 
-    while (len > 1 && t[0] == '{') {
-	Tcl_Size c = HeadBrace(t, len);
-
-	if (c < 0) {
-	    break;
-	}
-	t++;
-	len = c - 1;
-	layers++;
-    }
     *coreP = t;
-    *coreLenP = len;
-    return layers;
+    *coreLenP = (p > 0) ? p : len;
+    return p > 0;
 }
 
 /*
- * Une tête qualifiée ? Le noyau doit être une tête simple et non un type, et
- * le texte entier non plus : {{int}i, {string}s} reste une somme anonyme,
- * {{*}list.int} un type composé, {{}u=kg} une note.
+ * Une tête qualifiée ? La forme X(p), le noyau une tête simple et non un
+ * type, le texte entier non plus.
  */
 static int
 QualifiedHead(Tcl_Interp *interp, const char *t, Tcl_Size len)
 {
     const char *core;
-    Tcl_Size cl, i;
+    Tcl_Size cl;
     Tcl_Obj *co;
     int ok;
 
-    if (HeadCore(t, len, &core, &cl) == 0 || cl == 0
-	    || strspn(core, "*") >= (size_t) cl) {
-	return 0;			/* {{*}T}, {{**}T} : le dépliage */
-    }
-    for (i = 0; i < cl; i++) {
-	if (strchr("{}[]$\"\\ \t\n\r", core[i]) != NULL) {
-	    return 0;
-	}
+    if (HeadCore(t, len, &core, &cl) == 0) {
+	return 0;
     }
     co = Tcl_NewStringObj(core, cl);
     Tcl_IncrRefCount(co);
     ok = IsWordHead(interp, co);
     Tcl_DecrRefCount(co);
     return ok && !TclTypeParsesQuietly(interp, core, cl)
+	    && !TclTypeIsFamilyName(interp, core, cl)
 	    && !TclTypeParsesQuietly(interp, t, len);
 }
 
-/* Le noyau de la tête d'un mot (pointe dans son texte). Une tête de mot ne
- * commence par une accolade que si elle est qualifiée. */
+/* Le noyau de la tête d'un mot (pointe dans son texte). */
 const char *
 TclWordHeadCore(Tcl_Obj *head, Tcl_Size *lenPtr)
 {
     Tcl_Size len, cl;
     const char *t = Tcl_GetStringFromObj(head, &len), *core;
 
-    if (len > 2 && t[0] == '{' && HeadCore(t, len, &core, &cl) > 0) {
+    if (HeadCore(t, len, &core, &cl) > 0) {
 	*lenPtr = cl;
 	return core;
     }
@@ -4769,20 +4769,17 @@ HeadCoreIs(Tcl_Obj *head, const char *s)
     return (Tcl_Size) strlen(s) == cl && memcmp(core, s, cl) == 0;
 }
 
-/* Les paramètres des couches de t, la plus intérieure d'abord, dans dict. */
+/* Les paramètres de t, X(p), dans dict. */
 static int
 HeadParams(Tcl_Interp *interp, const char *t, Tcl_Size len, Tcl_Obj *dict)
 {
-    Tcl_Size c, n, i;
+    Tcl_Size p = HeadParen(t, len), n, i;
     Tcl_Obj *text, *leaves, **lv;
 
-    if (len < 2 || t[0] != '{' || (c = HeadBrace(t, len)) < 0) {
+    if (p < 0) {
 	return TCL_OK;
     }
-    if (HeadParams(interp, t + 1, c - 1, dict) != TCL_OK) {
-	return TCL_ERROR;
-    }
-    text = Tcl_NewStringObj(t + c + 1, len - c - 1);
+    text = Tcl_NewStringObj(t + p + 1, len - p - 2);
     Tcl_IncrRefCount(text);
     leaves = TclAnnotNotesParse(interp, text);
     Tcl_DecrRefCount(text);
@@ -4816,7 +4813,7 @@ HeadParams(Tcl_Interp *interp, const char *t, Tcl_Size len, Tcl_Obj *dict)
 }
 
 /*
- * Les paramètres de la tête qualifiée d'un mot ({{<<}enc=utf-8}$t) : un dict
+ * Les paramètres de la tête qualifiée d'un mot ({<<(enc=utf-8)}$t) : un dict
  * neuf, sans référence (vide si la tête n'en a pas, ou si le mot n'a pas de
  * tête). TCL_ERROR : des paramètres mal écrits.
  */
@@ -4849,9 +4846,8 @@ IsWordHead(Tcl_Interp *interp, Tcl_Obj *text)
     Tcl_Obj *sn = NULL;
     int sec;
 
-    if (interp != NULL && len > 2 && t[0] == '{'
-	    && QualifiedHead(interp, t, len)) {
-	return 1;			/* {{<<}enc=utf-8}$t : TIP 1 § 3.9 */
+    if (interp != NULL && QualifiedHead(interp, t, len)) {
+	return 1;			/* {<<(enc=utf-8)}$t : TIP 1 § 3.9 */
     }
     if (interp != NULL && len == 1 && t[0] == '"') {
 	return 1;			/* {"}mot : exec, TIP 1 § 4.4 */
@@ -4901,6 +4897,52 @@ TclHasPrepositionWord(Tcl_Interp *interp, Tcl_Parse *parsePtr)
     return found;
 }
 
+/*
+ * La forme retirée {{X}p}mot (une tête portée par la tête, X un signe qui
+ * est une tête de mot) : une erreur qui donne la forme famille {X(p)}.
+ * Rend 1 (erreur posée) ou 0.
+ */
+static int
+OldQualifiedHead(Tcl_Interp *interp, Tcl_Obj *text)
+{
+    Tcl_Size len, c, i;
+    const char *t = Tcl_GetStringFromObj(text, &len);
+    int depth = 0, ok;
+    Tcl_Obj *co;
+
+    if (interp == NULL || len < 4 || t[0] != '{') {
+	return 0;
+    }
+    for (c = 0; c < len; c++) {
+	if (t[c] == '{') {
+	    depth++;
+	} else if (t[c] == '}' && --depth == 0) {
+	    break;
+	}
+    }
+    if (c >= len - 1 || c < 2 || isalnum(UCHAR(t[1])) || (t[1] & 0x80)
+	    || strchr("_:{*@/}", t[1]) != NULL) {
+	return 0;
+    }
+    for (i = 1; i < c; i++) {
+	if (strchr("{}[]$\"\\ \t\n\r", t[i]) != NULL) {
+	    return 0;
+	}
+    }
+    co = Tcl_NewStringObj(t + 1, c - 1);
+    Tcl_IncrRefCount(co);
+    ok = IsWordHead(interp, co);
+    Tcl_DecrRefCount(co);
+    if (!ok) {
+	return 0;
+    }
+    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+	    "head {%s} is now written {%.*s(%s)}", t, (int) (c - 1), t + 1,
+	    t + c + 1));
+    Tcl_SetErrorCode(interp, "TCL", "ANNOT", "OLDFORM", (char *) NULL);
+    return 1;
+}
+
 Tcl_Obj *
 TclAnnotMakeWord(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *value)
 {
@@ -4929,6 +4971,10 @@ TclAnnotateWord(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *value,
 	return TCL_ERROR;
     }
     Tcl_IncrRefCount(tt);
+    if (OldQualifiedHead(interp, tt)) {
+	Tcl_DecrRefCount(tt);
+	return TCL_ERROR;
+    }
     if (!IsWordHead(interp, tt)) {
 	/* sections (notes, type explicite), marque vide, formes anciennes :
 	 * des données, posées tout de suite ; rien n'expire */
@@ -4945,9 +4991,10 @@ TclAnnotateWord(Tcl_Interp *interp, Tcl_Obj *text, Tcl_Obj *value,
      * lecteurs liront (le texte brut d'un littéral, ou la tête en attente
      * au-dessus des types et notes d'une valeur substituée) */
     {
-	/* une tête qualifiée : la pile porte le noyau ({<<}enc=utf-8 : <<) */
-	Tcl_Obj *core = WordHeadCoreObj(tt);
-	int qualified = (core != tt);
+	/* une tête qualifiée : la pile porte le noyau (<<(enc=utf-8) : <<) ;
+	 * un texte de type (elf(2), int(u,8)) reste entier */
+	int qualified = QualifiedHead(interp, Tcl_GetString(tt), tt->length);
+	Tcl_Obj *core = qualified ? WordHeadCoreObj(tt) : tt;
 
 	Tcl_IncrRefCount(core);
 	if (literal || qualified) {
@@ -5041,7 +5088,8 @@ TclGetAnnotationFromObj(Tcl_Interp *interp, Tcl_Obj *objPtr,
 	if (HeadCoreIs(TCL_WORD_HEAD(objPtr), table[i])) {
 	    *indexPtr = i;		/* le noyau d'une tête qualifiée */
 	    if (!(flags & TCL_ANNOT_PARAMS)
-		    && Tcl_GetString(TCL_WORD_HEAD(objPtr))[0] == '{') {
+		    && strlen(Tcl_GetString(TCL_WORD_HEAD(objPtr)))
+			    > strlen(table[i])) {	/* X(p) */
 		/* des paramètres que la commande ne lit pas : une erreur,
 		 * pas un passager ignoré (règle stricte) */
 		Tcl_Obj *d, *key, *value;
@@ -5346,7 +5394,7 @@ AnnotObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
     }
     if (objc == 3 && strcmp(Tcl_GetString(objv[2]), "-params") == 0) {
 	/* annot NOM -params : les paramètres de sa tête qualifiée, un dict
-	 * ({{<<}enc=utf-8}$t : enc utf-8 ; un drapeau nu vaut "") */
+	 * ({<<(enc=utf-8)}$t : enc utf-8 ; un drapeau nu vaut "") */
 	Tcl_Obj *d;
 
 	v = Tcl_ObjGetVar2(interp, objv[1], NULL, TCL_LEAVE_ERR_MSG);

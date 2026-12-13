@@ -13,7 +13,7 @@ vit** (l'appel, ou la valeur).
 |---|---|---|---|
 | Adverbe `{-x}cmd` | l'appel | le verbe | faire évoluer une commande sans toucher à son arité ; options par appel (`{&}exec`, `{-nonewline}puts`, `dict "-default=$v"get`) |
 | Préposition `{x}arg` | l'appel | la commande, pour cet argument | un mode par argument (`{~}motif`) ; séparer la syntaxe des données (`{>}`, `{--}`, `{"}`) |
-| Tête qualifiée `{{x}p}arg` | l'appel | la commande | paramétrer une préposition (`{{<<}enc=X}`) |
+| Tête qualifiée `{x(p)}arg` | l'appel | la commande | paramétrer une préposition (`{<<(enc=X)}`) |
 | Type `{int}x` | le contrat | la variable, la procédure | vérification, conversion, sommes, étiquettes |
 | Note `{{}k=v}` | la valeur | quiconque la reçoit | des métadonnées qui voyagent : NULL, unités, provenance |
 | Préfixe générique `{*}`, <code>{&#124;}</code>… | l'appel | le parseur | des traits de langage sans syntaxe nouvelle |
@@ -295,19 +295,19 @@ illustrations ; *(vérifié)* : constaté sur l'arbre.
 précisent les besoins. Sous Windows, `python.exe` peut être un alias d'exécution du
 Microsoft Store, qu'`exec` ne sait pas lancer (ticket Tcl 4f0b5767ac), ou le redirecteur
 qui propose d'installer Python. Jusqu'à Python 3.14, stdin et stdout suivent la locale
-(cp1252 sous Windows) : `{{<<}enc=cp1252}`, `{{>@}enc=cp1252}result` (§ 4.3) ; Python 3.15
+(cp1252 sous Windows) : `{<<(enc=cp1252)}`, `{>@(enc=cp1252)}result` (§ 4.3) ; Python 3.15
 (octobre 2026) passe à l'UTF-8. Un dialogue par `open |python` reste muet sans `-u` ou
 `PYTHONUNBUFFERED=1`. Les avertissements sur stderr font échouer `exec` (`{2>@}stderr`).
 `python -c "…"` traverse la ligne de commande Windows intact en lecture stricte
 (§ 4.3 bis). D'où un besoin que rien ne couvre : **l'environnement par appel**. Régler
 `PYTHONUTF8` ou `PYTHONUNBUFFERED` pour un seul appel oblige aujourd'hui à modifier
 `::env`, donc l'environnement de tout le processus ; une section de tête le dirait sur
-l'appel, `{|{}env=PYTHONUTF8=1}python …` (une TIP à part, comme le délai).
+l'appel, `{|(env.PYTHONUTF8=1)}python …` (une TIP à part, comme le délai).
 Le Mac donne le même besoin, plus pressant : une application lancée depuis le Finder ou
 le Dock (un `wish` empaqueté) reçoit le `PATH` réduit de `launchd`
 (`/usr/bin:/bin:/usr/sbin:/sbin`), sans `/opt/homebrew/bin` ni `/usr/local/bin` ; le même
 `exec python3` marche depuis le Terminal et échoue (ou trouve un autre programme) depuis
-l'application. Un `PATH` par appel (`{|{}env=PATH=…}`) ou un chemin complet le règlent.
+l'application. Un `PATH` par appel (`{|(env.PATH=…)}`) ou un chemin complet le règlent.
 
 **5. Les ensembles.** L'adverbe va sur le dernier mot du nom, celui qui nomme le verbe :
 `dict "-default=$v"get $D k0 k1` (voir § 6 bis, point 4).
@@ -400,7 +400,7 @@ proc P args {
   ou `{--}`) ; `annot NOM TABLE` : la même, vérifiée comme une option contre ce que cet
   argument admet (`annot liste {}` : aucune) — « unknown annotation "~" on liste: it
   accepts none » ; `annot` sans argument : l'adverbe de l'appel de la procédure (§ 3.8).
-  Une tête qualifiée (§ 3.9) : `annot NOM` rend le texte complet (`{<<}enc=utf-8`),
+  Une tête qualifiée (§ 3.9) : `annot NOM` rend le texte complet (`<<(enc=utf-8)`),
   `annot NOM TABLE` vérifie et rend le noyau (`<<`), `annot NOM -params` ses paramètres
   (un dict ; un drapeau nu vaut `""`).
 * Pas de rection par place : la rection du verbe est globale ; une préposition admise
@@ -438,8 +438,10 @@ chaîne par expression régulière, `string(~…)`) : plus tard, TIP 2.
   l'actant ; régie par le verbe, elle ne voyage pas. Une note (un adjectif) est une
   propriété de la valeur ; elle voyage ; personne n'est tenu de la lire. (Le type :
   interprété par le contrat, il devient une propriété vérifiée et unique.)
-* **Syntaxe.** `{tête{}notes}mot` : la **tête**, unique, est la préposition (ou le type lu
-  par le contrat) ; les **sections** portent la forêt des notes.
+* **Syntaxe.** `{tête{ }notes}mot` : la **tête**, unique, est la préposition, avec ses
+  paramètres s'il y en a (`<<(enc=utf-8)`, § 3.9), ou le type lu par le contrat ; les
+  **sections** portent la forêt des notes. Paramètres et notes ne se confondent pas :
+  les uns qualifient la tête le temps de l'appel, les autres voyagent avec la valeur.
 * **Règle stricte.** Une tête que le verbe ne régit pas est une erreur
   (« unknown annotation »), y compris un nom inconnu. Une note s'écrit dans une section,
   `{{}zz}5`, ou par commande, `[note set zz 5]`.
@@ -644,37 +646,77 @@ Limites :
    préfixe générique et un adverbe sur le même mot.
 5. Les accesseurs de liste et l'interface V3 (`contentProc`) à travers la troisième couche.
 
-### 3.9 Les têtes qualifiées : `{{X}p}mot`
+### 3.9 Les têtes qualifiées : `{X(params)}mot`
 
 Une préposition peut avoir besoin d'un complément : l'encodage d'un `<<`, la machine d'une
-étape. Une tête est un mot ; elle peut donc porter une tête :
+étape, la règle de citation d'une étape. Elle le prend comme une famille de types prend
+ses paramètres (`int(u,8)`, `elf(2)`) :
 
 ```tcl
-exec prog {{<<}enc=utf-8}$texte
-exec prog {{<<}binary}$octets {{>@}binary}result
+exec prog {<<(enc=utf-8)}$texte
+exec prog {<<(binary)}$octets {>@(binary)}result
+{|(&)}prog …                    ;# l'arrière-plan sur une étape en tête (§ 4.2)
 ```
 
-* La recherche descend, couche par couche, jusqu'au **noyau** (`<<`) ; chaque couche porte
-  des **paramètres**, dans la syntaxe des notes (`clé=valeur`, drapeaux nus, séparés par
-  des virgules), la plus intérieure d'abord : `{{{<<}enc=utf-8}nl=lf}` vaut
-  `{{<<}enc=utf-8, nl=lf}`.
-* Le verbe régit le noyau (la rection) ; les paramètres, c'est la commande qui les lit et
-  les vérifie, comme une option. Ils ne voyagent pas : ils appartiennent à l'appel.
+* **Le noyau** est le texte qui précède la parenthèse (`<<`) ; le verbe le régit (la
+  rection). **Les paramètres**, entre parenthèses, c'est la commande qui les lit et les
+  vérifie, selon sa grammaire, comme une option : pour `exec`, `clé=valeur` et des
+  drapeaux nus, séparés par des virgules (`{<<(enc=utf-8,nl=lf)}`). Ils ne voyagent pas :
+  ils appartiennent à l'appel.
+* **Pas de collision.** Une préposition n'est jamais un type (le verbe la régit) ; un
+  texte de type avec des parenthèses est une famille, lue par la grammaire des types. Le
+  receveur dit lequel des deux il attend : la place dans l'appel donne le sens, comme
+  `set Nom Nom` lit un nom de variable puis une valeur.
 * Une commande C qui ne lit pas de paramètres les refuse (règle stricte) :
-  `lsearch {{~}nocase}^a $L` → « unknown parameter "nocase" on {~}: it accepts none ».
+  `lsearch {~(nocase)}^a $L` → « unknown parameter "nocase" on {~}: it accepts none ».
   `TclGetAnnotationFromObj` les refuse sauf avec le drapeau `TCL_ANNOT_PARAMS` (`exec`
   l'a). Une procédure les lit par `annot NOM -params` ; `annot NOM TABLE` ne vérifie que
   le noyau.
-* Le parseur ne change pas (un jeton `annot` dont le texte est `{<<}enc=utf-8`) ; la forme
-  substituée vient seule : `"{<<}enc=$e"$texte` (§ 3.7).
-* **Les formes voisines restent ce qu'elles sont.** Une tête n'est qualifiée que si son
-  noyau n'est pas un type et que le texte entier n'en est pas un : `{{int}i, {string}s}`
-  reste une somme anonyme, `{{}u=kg}` une note (noyau vide), `{{*}T}` et `{{**}T}` le
-  dépliage d'un type de retour.
-* Elle généralise la note : `{{}u=kg}5` a déjà cette forme, avec un noyau vide (le type
-  vide) ; la tête qualifiée dit que le noyau peut être une préposition.
+* La forme substituée (§ 3.7) : `"<<(enc=$e)"$texte`.
+* **Les paramètres ne sont pas des notes.** Les notes sont une forêt qui voyage avec la
+  valeur (`{{ }u=kg}5`, § 3.6) ; les paramètres d'une préposition s'apparentent aux
+  paramètres d'une famille : ils qualifient la tête, le temps de l'appel.
 * En C : `TclGetAnnotationFromObj` compare le noyau ; `TclGetAnnotationParams` rend les
   paramètres (un dict) ; `TclWordHeadCore` le noyau.
+
+*Réalisation* : `tclAnnotObj.c` (`HeadParen`, `HeadCore`, `QualifiedHead`), patch
+`tetes-famille` (tests exec-23.25 à 23.36, 23.47), t178. Une tête n'est jamais à la fois
+préposition et type : c'est le receveur qui dit ce qu'il attend. Le noyau peut être un
+signe ou un mot (`{eq(nocase)}`) ; à la création du mot, un texte de type ou une famille
+déclarée (`elf(2)`, `int(u,8)`, `list(3)`) reste un type entier. Ailleurs, le noyau ne
+sert qu'à comparer une tête à une table de rection, où un texte de type échoue de toute
+façon (`exec echo {int(u,8)}x` : « unknown annotation »). La forme
+retirée `{{<<}enc=utf-8}` est refusée avec un message qui donne la nouvelle. Écarté : la
+tête portée par la tête, `{{X}p}` (doubles accolades, couches imbriquées
+`{{{<<}enc=utf-8}nl=lf}`, et une collision quand le noyau est un type : `{{int}a}` est
+déjà un produit anonyme de champ `a`).
+
+**Les représentations : une décoration du type.** Une disposition change la façon dont le
+moteur lit la mémoire, pas le type : vue d'en haut, c'est la même liste (même chaîne,
+mêmes éléments, `type eq` égal à `list.T`). Elle s'écrit comme un paramètre de famille,
+après la taille s'il y en a une :
+
+```tcl
+set {list(soa).point}P …
+set {list($n,aosoa(512)).point}Q …
+```
+
+| Disposition | Une colonne (`$P(*.a)`, `type map` sur un champ) | Un élément (`lindex $P 3`) |
+|---|---|---|
+| `aos` (aujourd'hui) | une vue à pas ; le moteur regroupe chaque bloc de 256 dans un petit tableau avant d'évaluer | un bloc contigu |
+| `soa` | contiguë : lue telle quelle | reconstituée champ par champ |
+| `aosoa(B)` | contiguë dans chaque bloc de B (256 par défaut, la taille des blocs du moteur) | un bloc, puis un décalage |
+
+* Les noms de disposition (`aos`, `soa`, `aosoa`) sont **réservés** : ils ne peuvent pas
+  être des noms de types. Sans cela, `list(aosoa(512))` se lirait comme un type préfixe
+  (`list(int(u,16)).int` : une longueur écrite en tête sur 16 bits), et le sens
+  changerait avec une déclaration ailleurs.
+* C'est une **décoration**, comme celles d'un type binaire (`binBase` : le type sans ses
+  décorations) : `list($n,soa).point` est égal à `list($n).point` ; passer d'une
+  disposition à l'autre est une recopie, pas une conversion.
+* Règle stricte : une disposition n'a de sens que pour des éléments à cases (des produits
+  de scalaires) ; ailleurs c'est une erreur (sur `list.int` les trois coïncident).
+* Relève de la TIP 3 (représentations) ; non fait.
 
 ## 4. Cas 2 — `exec` : rendre explicite ce qui est deviné
 
@@ -736,7 +778,7 @@ set top [exec cut "-d " -f1 access.log \
   commande la lit. Le délai maximal, `{-timeout=2000}exec …` (en ms, comme `vwait
   -timeout` et `after`), relève d'une TIP à part entière. Questions déjà relevées :
   une règle `-nom=valeur` dans une tête en tiret (noyau `-nom`, la valeur lue par la
-  commande ; la forme qualifiée `{{-timeout}ms=2000}` marche déjà) ; à l'expiration,
+  commande ; ou la forme famille `{-timeout(2000)}`, § 3.9) ; à l'expiration,
   tuer les processus du tube et lever `CHILDTIMEOUT` avec la sortie déjà reçue ; tuer
   aussi les petits-enfants (groupe de processus sous Unix, « job object » sous Windows)
   ou seulement les processus lancés par `exec` ; attendre sans boucle d'événements ;
@@ -746,14 +788,14 @@ set top [exec cut "-d " -f1 access.log \
   (`exec printf %s a\0b` reçoit `a`) ; `|x` en dernier mot donne « illegal use of | »
   alors qu'au milieu il passe comme argument ; la sortie est décodée avec le profil
   `replace` (un octet invalide devient un caractère, sans erreur), même avec un
-  encodage nommé `{{>@}enc=X}result` ; `open |` n'a pas de lecture stricte (un `>` de la
+  encodage nommé `{>@(enc=X)}result` ; `open |` n'a pas de lecture stricte (un `>` de la
   liste reste une redirection ; rejoint la forme chaîne d'une liste de mots, A2).
 * Plus tard : `{|}` en tête du premier mot à la place d'`exec` (registre du premier mot,
-  § 5 bis). L'arrière-plan s'y écrit `{{|}&}prog` : un second adverbe sur un mot qui a
+  § 5 bis). L'arrière-plan s'y écrit `{|(&)}prog` : un second adverbe sur un mot qui a
   déjà une tête devient un paramètre de cette tête (§ 3.9), sans vocabulaire de têtes
   combinées ni question d'ordre. `{&|}` est écarté : il ne différerait de `{|&}` (l'erreur
   de l'étape précédente entre dans le tube) que par l'ordre des caractères. La forme se
-  compose (`{{|}&,timeout=2000}prog`, `{{|}&,quote=cmd}cmd.exe /c …`, § 4.3 bis) et
+  compose (`{|(&,timeout=2000)}prog`, `{|(&,quote=cmd)}cmd.exe /c …`, § 4.3 bis) et
   rejoint `{&}exec` : même sens, la tête libre d'un nom prend `{&}`, celle de `{|}` prend
   le paramètre. L'arrière-plan porte sur tout le tube : `&` n'est admis que sur le premier
   `{|}`, une erreur sur une étape du milieu ; `quote=` porte sur l'étape et va sur
@@ -788,10 +830,10 @@ où Tcl convertit entre texte et octets ; leur tête prend un paramètre :
 
 | Écriture | Sens |
 |---|---|
-| `{{<<}enc=X}$texte` | le texte, encodé en X (strict : un caractère inencodable est une erreur) |
-| `{{<<}binary}$octets` | les octets tels quels (un caractère au-delà de 0xFF est une erreur) |
-| `{{>@}enc=X}result` | le résultat, décodé depuis X |
-| `{{>@}binary}result` | le résultat en octets : ni traduction de fin de ligne, ni saut de ligne final retiré |
+| `{<<(enc=X)}$texte` | le texte, encodé en X (strict : un caractère inencodable est une erreur) |
+| `{<<(binary)}$octets` | les octets tels quels (un caractère au-delà de 0xFF est une erreur) |
+| `{>@(enc=X)}result` | le résultat, décodé depuis X |
+| `{>@(binary)}result` | le résultat en octets : ni traduction de fin de ligne, ni saut de ligne final retiré |
 
 Sans paramètre, rien ne change : l'encodage système pour `<<`, `-encoding` (TIP 716) pour
 le résultat. `-encoding` et les paramètres de `{>@}result` s'excluent ; `binary` et `enc`
@@ -857,7 +899,7 @@ les lanceurs qui relaient vers `cmd`. Une tête qualifiée (§ 3.9) dirait la r�
 l'étape :
 
 ```tcl
-exec {{|}quote=cmd}cmd.exe /c commande $arg
+exec {|(quote=cmd)}cmd.exe /c commande $arg
 ```
 
 Consigné, non fait : aujourd'hui `{|}` ne prend pas de paramètre, et cette forme est une
@@ -941,19 +983,19 @@ set bilan [{|}zcat access.log.gz \
 | <code>{&#124;#!tcl}cmd args</code> | coroutine Tcl à deux canaux |
 | <code>{&#124;#!ksh}…</code>, <code>{&#124;#!powershell}…</code> | un shell, sa grammaire jusqu'au <code>{&#124;</code> suivant (talon, § 5 bis) |
 | <code>{&#124;#!sql}…</code> | une base : en source, les lignes du résultat ; en puits, chaque ligne liée |
-| <code>{&#124;{}host=srv1}prog args</code> | n'importe quelle étape, sur une autre machine |
+| <code>{&#124;(host=srv1)}prog args</code> | n'importe quelle étape, sur une autre machine |
 
 ```tcl
 set bilan [{|#!sql}select ip from journaux where jour = {#!tcl}$jour \
            {|#!tcl}marquer \
-           {|{}host=srv1,user=ana}geoip --pays \
+           {|(host=srv1,user=ana)}geoip --pays \
            {|}sort {|}uniq -c \
            {|}sort -rn {>}bilan.txt {>}@result]
 ```
 
 * Registre d'exécuteurs par interpréteur : nom, analyse éventuelle (talon), démarrage avec
-  trois canaux, paramètres acceptés (section en syntaxe de notes, forme substituée
-  `"|{}host=$machine"prog`). Les programmes externes en sont le premier membre ; l'exécution
+  trois canaux, paramètres acceptés (forme famille, § 3.9 ; forme substituée
+  `"|(host=$machine)"prog`). Les programmes externes en sont le premier membre ; l'exécution
   distante enveloppe un autre exécuteur (`ssh`, ou un interpréteur Tcl distant, `comm`).
 * Une valeur Tcl n'entre dans `{|#!sql}` ou `{|#!ksh}` que par `{#!tcl}`, citée ou liée.
 * Interpréteurs sûrs : refuser les exécuteurs externes, distants, de langage.
@@ -967,8 +1009,8 @@ set bilan [{|#!sql}select ip from journaux where jour = {#!tcl}$jour \
 ```
 
 * `type check T` (préfixe fourni) : lit une ligne, la valide contre T, la transmet ou
-  échoue. Paramètres : `{|#!tcl{}rejets=rejets.txt}type check T` (détourner les lignes
-  invalides au lieu d'échouer), `{}cast` (convertir par `type cast` au lieu de valider).
+  échoue. Paramètres : `{|#!tcl(rejets=rejets.txt)}type check T` (détourner les lignes
+  invalides au lieu d'échouer), `cast` (convertir par `type cast` au lieu de valider).
 * **Entre deux mondes typés** (deux étapes Tcl, une machine distante), une ligne porte le
   texte canonique (`type canonic -list`, `type parse`) : le type traverse le tube, et
   l'étape suivante reçoit des valeurs typées, pas des chaînes.
@@ -1065,14 +1107,14 @@ de l'espace de noms) ; puis, dans le `unknown` par défaut : `load` (chargement 
 
 ```tcl
 {!}cmd a b                        ;# strict : l'espace courant seulement
-{!{}path,global}cmd a b           ;# ce qui est permis, en liste positive
-{!{}load}cmd a b                  ;# strict, sauf le chargement automatique
-{!{}path=::test}cmd a b           ;# chercher dans ::test au lieu de l'espace courant
-"!{}path=$espaceDeTest,global"cmd a b    ;# la même, substituée (§ 3.7)
+{!(path,global)}cmd a b          ;# ce qui est permis, en liste positive
+{!(load)}cmd a b                 ;# strict, sauf le chargement automatique
+{!(path=::test)}cmd a b          ;# chercher dans ::test au lieu de l'espace courant
+"!(path=$espaceDeTest,global)"cmd a b   ;# la même, substituée (§ 3.7)
 ```
 
-* La section est lue par le répartiteur : une forêt de paramètres, en syntaxe de notes —
-  des noms d'étapes permises, et des valeurs (`path=…` remplace l'espace courant et son
+* Les paramètres (forme famille, § 3.9) sont lus par le répartiteur : des noms d'étapes
+  permises, et des valeurs (`path=…` remplace l'espace courant et son
   chemin par la liste donnée ; `global` reste une permission à part).
 * Liste positive : une étape ajoutée par une future version reste coupée dans un appel strict.
 * Différence avec `{::geo}aire` : `path=` choisit seulement **où trouver** la commande ;

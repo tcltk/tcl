@@ -388,7 +388,7 @@ typedef struct {
     int errorClose;
     int errorRelease;
     int errorToOutput;		/* 2 : stderr joins the output (2>@1). */
-    Tcl_Obj *inputObj;		/* {{<<}enc=X}, {{<<}binary} : the text, */
+    Tcl_Obj *inputObj;		/* {<<(enc=X)}, {<<(binary)} : the text, */
     Tcl_Encoding inputEncoding;	/* its encoding (NULL : system), */
     int inputBinary;		/* or its bytes (TIP 1 § 4.3). */
 } PipeIO;
@@ -843,7 +843,7 @@ StrictTarget(
 }
 
 /*
- * The parameters of a qualified head (TIP 1 § 3.9 : {{<<}enc=utf-8}$t) :
+ * The parameters of a qualified head (TIP 1 § 3.9 : {<<(enc=utf-8)}$t) :
  * {<<} and {>@}result take enc=NAME or binary (the encoding of the text,
  * or its bytes); the other heads, none. *paramsPtr : a dict (with a
  * reference) or NULL.
@@ -1237,7 +1237,7 @@ PipeRun(
     if (io->inputFile == NULL) {
 	if (io->inputObj != NULL) {
 	    /*
-	     * {{<<}enc=X}text or {{<<}binary}bytes : the bytes are prepared
+	     * {<<(enc=X)}text or {<<(binary)}bytes : the bytes are prepared
 	     * here, then written as they are.
 	     */
 

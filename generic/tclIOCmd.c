@@ -932,7 +932,7 @@ Tcl_ExecObjCmd(
     Tcl_Channel chan;
     int argc, background, i, index, keepNewline, result, skip, ignoreStderr;
     int strict, adverb;
-    Tcl_Obj *resultWord = NULL;	/* {{>@}enc=X}result, {{>@}binary}result */
+    Tcl_Obj *resultWord = NULL;	/* {>@(enc=X)}result, {>@(binary)}result */
     Tcl_Size length;
     static const char *const execAdverbs[] = {"&", NULL};
     static const char *const options[] = {
