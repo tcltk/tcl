@@ -3101,6 +3101,11 @@ Tcl_LappendObjCmd(
 	Tcl_WrongNumArgs(interp, 1, objv, "varName ?value ...?");
 	return TCL_ERROR;
     }
+
+    if (objc > 1 && TCL_WORD_P(objv[1])) {
+	/* 13 déc. : {T} sur l'argument variable (TIP 1) */
+	return TclListCmdTyped(interp, objc, objv, Tcl_LappendObjCmd, 1);
+    }
     if (objc == 2) {
 	newValuePtr = Tcl_ObjGetVar2(interp, objv[1], NULL, 0);
 	if (newValuePtr == NULL) {
@@ -3182,8 +3187,12 @@ Tcl_LappendObjCmd(
 	    createdNewObj = 1;
 	}
 
-	result = TclListObjLength(interp, varValuePtr, &numElems);
-	if (result == TCL_OK && (varPtr->flags & VAR_CONTRACT)) {
+	result = TclCommandListForm(interp, varValuePtr);
+	if (result == TCL_OK) {
+	    result = TclListObjLength(interp, varValuePtr, &numElems);
+	}
+	if (result == TCL_OK && (varPtr->flags & VAR_CONTRACT)
+		&& !TclTypedIsCommand(varValuePtr)) {
 	    /* v16m : lappend L {T}x sous contrat : lappend reçoit le mot et
 	     * résout l'annotation de chaque élément (elle expire ensuite). */
 	    Tcl_Obj *elems = Tcl_NewListObj(0, NULL), *e, **ev;

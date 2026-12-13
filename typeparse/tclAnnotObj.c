@@ -5638,6 +5638,265 @@ TclAnnotCheckCallRection(Tcl_Interp *interp, Tcl_Obj *call)
     return TclAnnotCheckRection(interp, cmd, n, ev);
 }
 
+/*
+ * 13 décembre : une tête de type sur l'argument liste d'une commande de
+ * liste (linsert {command}$L …, lreplace, lappend {T}nom, lset {T}nom). La
+ * valeur est lue dans ce type, et le résultat le garde. Une commande de
+ * liste travaille sur la forme liste d'un appel : {command} sur une liste
+ * ordinaire vaut command/l ; une valeur déjà typée command/X garde X si X
+ * est en liste ; une variante qui n'est pas en liste (/s, /e) est refusée.
+ */
+static int
+CastToText(Tcl_Interp *interp, Tcl_Obj *value, Tcl_Obj *tt, Tcl_Obj **resPtr)
+{
+    Tcl_Obj *pushed = TclAnnotPush(value, tt), *res = NULL;
+    int rc;
+
+    Tcl_IncrRefCount(pushed);
+    rc = TclAnnotSettle(interp, pushed, NULL, TCLA_SETTLE_CAST, &res);
+    Tcl_DecrRefCount(pushed);
+    if (rc == TCL_OK) {
+	Tcl_IncrRefCount(res);
+	*resPtr = res;
+    }
+    return rc;
+}
+
+/* Un appel typé command/X : TCL_OK si X est en forme de liste, sinon
+ * l'erreur (une commande de liste travaille sur la forme liste). Une valeur
+ * qui n'est pas un appel : TCL_OK. */
+int
+TclCommandListForm(Tcl_Interp *interp, Tcl_Obj *v)
+{
+    TclType *ct = NULL;
+    const TclType *root;
+    int cv = -1;
+
+    if (v == NULL || !TclTypedIsCommand(v)
+	    || TclAnnotInfo(v, NULL, &ct, &cv, NULL) != 1 || ct == NULL) {
+	return TCL_OK;
+    }
+    if (cv < 0 && ct->variantOf != NULL) {
+	cv = (int) ct->variantIdx;
+    }
+    root = TclTypeSumRoot(ct);
+    if (cv >= 0 && cv < root->nfields && root->fields[cv].type != NULL
+	    && root->fields[cv].type->kind == TCLT_LIST) {
+	return TCL_OK;
+    }
+    if (interp != NULL) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		"a list command works on a command in list form, not on "
+		"%s/%s", root->name, cv >= 0 && cv < root->nfields
+		&& root->fields[cv].name ? Tcl_GetString(root->fields[cv].name)
+		: "?"));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "LISTFORM", (char *) NULL);
+    }
+    return TCL_ERROR;
+}
+
+/* Le texte de type à appliquer (une référence), ou NULL (erreur posée). */
+static Tcl_Obj *
+ListFormType(Tcl_Interp *interp, Tcl_Obj *head, Tcl_Obj *content)
+{
+    Tcl_Size hl;
+    const char *h = Tcl_GetStringFromObj(head, &hl);
+    TclType *tp = TclTypeParse(interp, h, hl), *ct = NULL;
+    const TclType *root;
+    int v = -1;
+    Tcl_Obj *tt;
+
+    if (tp == NULL) {
+	return NULL;			/* le message de TclTypeParse */
+    }
+    root = TclTypeSumRoot(tp);
+    if (root == NULL || root->kind != TCLT_SUM || root->reserved != 1
+	    || (strcmp(root->name, "command") != 0
+		&& strcmp(root->name, "::command") != 0)) {
+	tt = head;			/* un type de données */
+	Tcl_IncrRefCount(tt);
+	return tt;
+    }
+    if (tp->variantOf != NULL) {
+	v = (int) tp->variantIdx;	/* {command/l} écrit */
+    } else if (TclTypedIsCommand(content)) {
+	if (TclCommandListForm(interp, content) != TCL_OK) {
+	    return NULL;
+	}
+	(void) TclAnnotInfo(content, NULL, &ct, &v, NULL);
+	if (v < 0 && ct != NULL && ct->variantOf != NULL) {
+	    v = (int) ct->variantIdx;	/* la variante de la valeur */
+	}
+    } else {
+	v = TclTypeFieldIndex(root, "l");	/* une liste ordinaire */
+    }
+    if (v < 0 || v >= root->nfields || root->fields[v].type == NULL
+	    || root->fields[v].type->kind != TCLT_LIST) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		"a list command works on a command in list form, not on "
+		"%s/%s", root->name, v >= 0 && v < root->nfields
+		&& root->fields[v].name ? Tcl_GetString(root->fields[v].name)
+		: "?"));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "LISTFORM", (char *) NULL);
+	return NULL;
+    }
+    tt = Tcl_ObjPrintf("%s/%s", root->name,
+	    Tcl_GetString(root->fields[v].name));
+    Tcl_IncrRefCount(tt);
+    return tt;
+}
+
+/* L'argument liste : *valuePtr (une référence) dans le type de sa tête,
+ * *typePtr ce type (une référence), ou NULL sans tête. */
+int
+TclListArgTyped(Tcl_Interp *interp, Tcl_Obj *word, Tcl_Obj **valuePtr,
+	Tcl_Obj **typePtr)
+{
+    Tcl_Obj *content, *tt;
+    int rc;
+
+    *typePtr = NULL;
+    if (!TCL_WORD_P(word)) {
+	Tcl_IncrRefCount(word);
+	*valuePtr = word;
+	return TCL_OK;
+    }
+    content = TCL_WORD_CONTENT(word);
+    tt = ListFormType(interp, TCL_WORD_HEAD(word), content);
+    if (tt == NULL) {
+	return TCL_ERROR;
+    }
+    rc = CastToText(interp, content, tt, valuePtr);
+    if (rc != TCL_OK) {
+	Tcl_DecrRefCount(tt);
+	return TCL_ERROR;
+    }
+    *typePtr = tt;
+    return TCL_OK;
+}
+
+/* Le résultat d'une commande de liste dans le type de la tête (*resPtr,
+ * une référence). */
+int
+TclListResultTyped(Tcl_Interp *interp, Tcl_Obj *tt, Tcl_Obj *result,
+	Tcl_Obj **resPtr)
+{
+    if (tt == NULL) {
+	Tcl_IncrRefCount(result);
+	*resPtr = result;
+	return TCL_OK;
+    }
+    return CastToText(interp, result, tt, resPtr);
+}
+
+/*
+ * lappend {T}nom, lset {T}nom : la variable est de type T (un contrat, comme
+ * set {T}nom). Sans contrat, sa valeur (ou la liste vide) est lue dans T et
+ * le contrat posé ; avec le même contrat, rien ; un autre type : l'erreur de
+ * set. *plainPtr : le nom sans tête (une référence).
+ */
+int
+TclListVarTyped(Tcl_Interp *interp, Tcl_Obj *name, Tcl_Obj **plainPtr)
+{
+    Tcl_Obj *head = NULL, *plain, *cur, *tt, *val = NULL, *nv[3];
+    int rc;
+
+    if (!TCL_WORD_P(name)) {
+	Tcl_IncrRefCount(name);
+	*plainPtr = name;
+	return TCL_OK;
+    }
+    head = TCL_WORD_HEAD(name);
+    plain = TCL_WORD_CONTENT(name);
+    Tcl_IncrRefCount(head);
+    plain = Tcl_DuplicateObj(plain);
+    Tcl_IncrRefCount(plain);
+    cur = Tcl_ObjGetVar2(interp, plain, NULL, 0);
+    if (cur == NULL) {
+	cur = Tcl_NewObj();
+    }
+    Tcl_IncrRefCount(cur);
+    tt = ListFormType(interp, head, cur);
+    if (tt == NULL) {
+	Tcl_DecrRefCount(head);
+	Tcl_DecrRefCount(cur);
+	Tcl_DecrRefCount(plain);
+	return TCL_ERROR;
+    }
+    if (tt == head && TclAnnotInfo(cur, NULL, NULL, NULL, NULL) == 1) {
+	/* une valeur déjà typée : set {T}nom dit l'erreur d'un autre type */
+	val = cur;
+	rc = TCL_OK;
+    } else {
+	/* une valeur ordinaire lue dans T ; pour command, la forme liste
+	 * choisie (command/l, ou la variante de la valeur) */
+	rc = CastToText(interp, cur, tt, &val);
+	Tcl_DecrRefCount(cur);
+    }
+    if (rc == TCL_OK) {
+	/* set {T}nom $val : pose ou vérifie le contrat */
+	nv[0] = Tcl_NewStringObj("set", 3);
+	nv[1] = TclAnnotPush(plain, head);
+	nv[2] = val;
+	Tcl_IncrRefCount(nv[0]);
+	Tcl_IncrRefCount(nv[1]);
+	rc = TclSetAnnotatedCmd(interp, 3, nv);
+	Tcl_DecrRefCount(nv[0]);
+	Tcl_DecrRefCount(nv[1]);
+	Tcl_DecrRefCount(val);
+    }
+    Tcl_DecrRefCount(tt);
+    Tcl_DecrRefCount(head);
+    if (rc != TCL_OK) {
+	Tcl_DecrRefCount(plain);
+	return TCL_ERROR;
+    }
+    Tcl_ResetResult(interp);
+    *plainPtr = plain;
+    return TCL_OK;
+}
+
+/*
+ * Le relais des commandes de liste : argument liste (linsert, lreplace) ou
+ * nom de variable (lappend, lset) portant une tête de type. La commande
+ * travaille sur le contenu ; le résultat est rendu dans le type de la tête
+ * (variable : son contrat le retype au rangement).
+ */
+int
+TclListCmdTyped(Tcl_Interp *interp, int objc, Tcl_Obj *const objv[],
+	Tcl_ObjCmdProc *proc, int isVar)
+{
+    Tcl_Obj **nv, *val = NULL, *tt = NULL, *res;
+    int i, rc;
+
+    if (isVar) {
+	rc = TclListVarTyped(interp, objv[1], &val);
+    } else {
+	rc = TclListArgTyped(interp, objv[1], &val, &tt);
+    }
+    if (rc != TCL_OK) {
+	return TCL_ERROR;
+    }
+    nv = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * objc);
+    for (i = 0; i < objc; i++) {
+	nv[i] = (i == 1) ? val : objv[i];
+    }
+    rc = proc(NULL, interp, objc, nv);
+    Tcl_Free(nv);
+    Tcl_DecrRefCount(val);
+    if (rc == TCL_OK && tt != NULL) {
+	rc = TclListResultTyped(interp, tt, Tcl_GetObjResult(interp), &res);
+	if (rc == TCL_OK) {
+	    Tcl_SetObjResult(interp, res);
+	    Tcl_DecrRefCount(res);
+	}
+    }
+    if (tt != NULL) {
+	Tcl_DecrRefCount(tt);
+    }
+    return rc;
+}
+
 static void
 AnnotWordInit(Tcl_Interp *interp)
 {

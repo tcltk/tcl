@@ -3287,3 +3287,12 @@ d'en prendre le contenu. `tclBasic.c` : une valeur de type `command` s'évalue c
 d'une commande, sans passer par sa chaîne (une commande `/l` construite par `call` garde les
 têtes de ses mots). La commande `call` et les vérifications des listes typées sont dans les
 fichiers des types.
+
+Une tête de type sur l'argument liste (13 décembre) : `tete-liste.patch` (après
+`donnee-appel`). `tclCmdIL.c` : `linsert` et `lreplace` passent un argument liste qui porte
+une tête (`{command}$L`, `{list.int}$L`) au relais `TclListCmdTyped` (fichiers des types),
+`lset` un nom de variable qui en porte une ; le cas particulier « un élément en fin » de
+`linsert` n'est plus pris pour une valeur typée (il perdait les têtes d'un appel).
+`tclVar.c` : même relais pour `lappend {T}nom` ; un appel sous contrat `command` est complété
+par le chemin des listes (têtes gardées, rection vérifiée, variante `/l` gardée), et un appel
+`/s` ou `/e` refusé.

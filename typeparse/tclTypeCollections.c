@@ -1032,6 +1032,35 @@ TclAnnotSetContent(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj *wPtr)
     Tcl_Obj *content, *nPtr, *oldV, *oldT, *newV, *newT, *keepNotes = NULL;
 
     /*
+     * 13 décembre : un appel en forme de liste (command/l) reste un appel
+     * quand on le complète (linsert, lappend, lreplace, lset) : une commande
+     * de liste travaille sur la forme liste, la variante est gardée.
+     */
+    if (wPtr != NULL && interp != NULL && TclTypedIsCommand(aPtr)) {
+	TclType *ct = NULL;
+	int cv = -1;
+	const TclType *root;
+
+	if (TclAnnotInfo(aPtr, NULL, &ct, &cv, NULL) == 1 && ct != NULL) {
+	    root = TclTypeSumRoot(ct);
+	    if (cv < 0 && ct->variantOf != NULL) {
+		cv = (int) ct->variantIdx;
+	    }
+	    if (root != NULL && cv >= 0 && cv < root->nfields
+		    && root->fields[cv].type != NULL
+		    && root->fields[cv].type->kind == TCLT_LIST) {
+		Tcl_Obj *n = TclNewAnnotated(interp, (TclType *) root, cv,
+			wPtr);
+
+		Tcl_IncrRefCount(n);
+		TclSetDuplicateObj(aPtr, n);
+		Tcl_DecrRefCount(n);
+		return TCL_OK;
+	    }
+	}
+    }
+
+    /*
      * Règle « une modification est un calcul » : le résultat est une valeur
      * ordinaire. Une variable sous contrat la retype au rangement
      * (TclTypedVarPrepareWrite) ; une variable sans contrat garde le

@@ -55,3 +55,24 @@ t {lappend : la rection du verbe}    {set cb [call lsearch {a b}]; lappend cb {z
 t {lreplace sur un call}             {set cb [call lsearch {a b} x]; eval [lreplace $cb end end {~}^b]}
 t {lset sur un call}                 {set cb [call lsearch {a b} x]; lset cb end {~}^b; eval $cb}
 t {lset : la rection du verbe}       {set cb [call lsearch {a b} x]; lset cb end {zz}^b}
+
+puts "-- la tête de type sur l'argument liste"
+t {lappend sous contrat command}     {set {command}cv {/l}[list lsearch {a b}]; lappend cv {~}^b; list [type get $cv] [eval $cv]}
+t {lappend sous contrat : la rection} {set {command}cv {/l}[list lsearch {a b}]; lappend cv {zz}^b}
+t {lappend sous contrat : /s}        {set {command}cs {/s}{lsearch {a b} b}; lappend cs {~}x}
+t {linsert en fin : la rection}      {linsert [call lsearch {a b}] end {zz}^b}
+t {linsert {command} : liste}        {set L [list lsearch {a b}]; set r [linsert {command}$L end {~}^b]; list [type get $r] [eval $r]}
+t {linsert {command} : un call}      {set r [linsert {command}[call lsearch {a b}] end {~}^a]; list [type get $r] [eval $r]}
+t {linsert {command/l}}              {type get [linsert {command/l}[list lsearch {a b}] end b]}
+t {lreplace {command}}               {set r [lreplace {command}[list lsearch {a b} x] end end b]; list [type get $r] [eval $r]}
+t {{command} : la rection}           {linsert {command}[list lsearch {a b}] end {zz}^b}
+t {{command} sur /s}                 {set {command}s {/s}{lsearch {a b} b}; linsert {command}$s end x}
+t {{command/s} écrit}                {linsert {command/s}[list lsearch {a b}] end x}
+t {lappend {command} : pose le contrat} {unset -nocomplain k; lappend {command}k lsearch {a b} b; list [type get $k] [eval $k]}
+t {lappend {command} : même contrat} {lappend {command}k x; type get $k}
+t {lappend : un autre contrat}       {lappend {list.int}k 1}
+t {linsert {list.int}}               {set r [linsert {list.int}{1 2} end 3]; type get $r}
+t {linsert {list.int} : refus}       {linsert {list.int}{1 2} end x}
+t {lappend {list.int} : pose}        {set p {1 2}; lappend {list.int}p 3; list $p [type get $p] [catch {lappend p x} m] $m}
+t {lset {list.int}}                  {set q {1 2}; lset {list.int}q 0 7; list $q [type get $q]}
+t {dans une procédure}               {proc f {} {lappend {list.int}n 1 2; lset {list.int}n 0 7; list $n [type get $n] [eval [linsert {command}[call lsearch {a b}] end b]]}; f}

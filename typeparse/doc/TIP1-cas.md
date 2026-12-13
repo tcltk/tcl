@@ -1292,11 +1292,20 @@ after 100 [script {/l}[list set a 1] \
   (`call concat {zz}5` échoue là où on l'écrit), à l'évaluation sinon. Compléter un appel
   (`linsert`, `lappend`, `lreplace`, `lset` sur une valeur `command/l`) garde les têtes des
   mots ajoutés et vérifie la rection du verbe : l'usage courant des préfixes de commande
-  (`{*}[linsert $rappel end $arg]`) ne change pas. Réalisation :
+  (`{*}[linsert $rappel end $arg]`) ne change pas ; le résultat reste `command/l`.
+  Une commande de liste lit une tête de type sur son argument liste (`linsert {command}$L 0
+  $p`, `lreplace {command}$L 0 1 …`) ou sur son nom de variable (`lappend {command}cmd
+  $arg`, `lset {list.int}v 0 7`) : elle travaille dans ce type, le résultat le garde, et sur
+  un nom la tête déclare le contrat comme `set {T}nom`. Pour `command`, seule la forme liste
+  a un sens : une liste ordinaire devient `/l`, un appel garde sa variante si son contenu
+  est une liste (décidé par le type du contenu, non par le nom de la variante, pour qu'une
+  variante ajoutée plus tard en liste en profite), `/s` et `/e` sont refusés ; `{command/l}`
+  s'écrit aussi. Réalisation :
   `CallObjCmd`, `TclAnnotCheckDataWord` (`tclAnnotObj.c`), `TclTypedIsCommand`,
   `TclTypedCommandText` (`tclTypeProc.c`) ; patch `donnee-appel` (`tclVar.c` : `set` d'une
   préposition ; `tclBasic.c` : une valeur `command` s'évalue comme un script d'une
-  commande) ; t182.
+  commande) ; `TclListCmdTyped`, `TclCommandListForm` (`tclAnnotObj.c`) et patch
+  `tete-liste` (`tclCmdIL.c`, `tclVar.c` : le relais des quatre commandes) ; t182.
 * **La chaîne par jointure** : les textes source des commandes, un par ligne — `/l` en
   liste canonique, `/s` tel quel, `/e` en `expr {…}`, et un mot annoté **avec son
   annotation** (texte canonique : l'annotation fait partie de la syntaxe du langage).

@@ -477,6 +477,14 @@ int	TclAnnotCastWord(Tcl_Interp *interp, Tcl_Obj *objPtr,
 Tcl_Size TclAnnotLabelIndex(const TclType *tp, const char *text);
 int	TclAnnotCheckDataWord(Tcl_Interp *interp, Tcl_Obj *w);
 int	TclAnnotCheckCallRection(Tcl_Interp *interp, Tcl_Obj *call);
+int	TclListArgTyped(Tcl_Interp *interp, Tcl_Obj *word, Tcl_Obj **valuePtr,
+	    Tcl_Obj **typePtr);
+int	TclListResultTyped(Tcl_Interp *interp, Tcl_Obj *tt, Tcl_Obj *result,
+	    Tcl_Obj **resPtr);
+int	TclListVarTyped(Tcl_Interp *interp, Tcl_Obj *name, Tcl_Obj **plainPtr);
+int	TclCommandListForm(Tcl_Interp *interp, Tcl_Obj *v);
+int	TclListCmdTyped(Tcl_Interp *interp, int objc, Tcl_Obj *const objv[],
+	    Tcl_ObjCmdProc *proc, int isVar);
 int	TclAnnotBareMember(Tcl_Interp *interp, const TclType *tp,
 	    const char *text, Tcl_Size *idxPtr);
 Tcl_Obj *TclAnnotLabelOf(Tcl_Obj *objPtr);

@@ -2488,6 +2488,11 @@ Tcl_LinsertObjCmd(
 	return TCL_ERROR;
     }
 
+    if (objc > 2 && TCL_WORD_P(objv[1])) {
+	/* 13 déc. : {T} sur l'argument liste (TIP 1) */
+	return TclListCmdTyped(interp, objc, objv, Tcl_LinsertObjCmd, 0);
+    }
+
     result = TclListObjLength(interp, objv[1], &len);
     if (result != TCL_OK) {
 	return result;
@@ -2518,9 +2523,10 @@ Tcl_LinsertObjCmd(
 	copied = 1;
     }
 
-    if ((objc == 4) && (index == len)) {
+    if ((objc == 4) && (index == len) && !TclIsAnnotated(objv[1])) {
 	/*
-	 * Special case: insert one element at the end of the list.
+	 * Special case: insert one element at the end of the list. Not for
+	 * a typed value (TIP 1): the general path keeps a call's heads.
 	 */
 
 	result = Tcl_ListObjAppendElement(NULL, listPtr, objv[3]);
@@ -3121,6 +3127,11 @@ Tcl_LreplaceObjCmd(
 	Tcl_WrongNumArgs(interp, 1, objv,
 		"list first last ?element ...?");
 	return TCL_ERROR;
+    }
+
+    if (objc > 3 && TCL_WORD_P(objv[1])) {
+	/* 13 déc. : {T} sur l'argument liste (TIP 1) */
+	return TclListCmdTyped(interp, objc, objv, Tcl_LreplaceObjCmd, 0);
     }
 
     result = TclListObjLength(interp, objv[1], &listLen);
@@ -4523,6 +4534,11 @@ Tcl_LsetObjCmd(
 	Tcl_WrongNumArgs(interp, 1, objv,
 		"listVar ?index? ?index ...? value");
 	return TCL_ERROR;
+    }
+
+    if (objc > 2 && TCL_WORD_P(objv[1])) {
+	/* 13 déc. : {T} sur l'argument variable (TIP 1) */
+	return TclListCmdTyped(interp, objc, objv, Tcl_LsetObjCmd, 1);
     }
 
     /*

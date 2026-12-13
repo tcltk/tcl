@@ -440,6 +440,23 @@ TclTypedVarPrepareWrite(Tcl_Interp *interp, Var *varPtr,
 	Tcl_Obj *add = value, *sum, *settledAdd = NULL, *lab0 = NULL;
 	int rc;
 
+	if ((*flagsPtr & TCL_LIST_ELEMENT) && cur != NULL
+		&& TclTypedIsCommand(cur)) {
+	    /* 13 déc. : lappend à un appel sous contrat command : l'élément
+	     * est un mot d'appel (sa tête gardée, la rection du verbe
+	     * vérifiée) ; la variante en liste est gardée (TclAnnotSetContent).
+	     * Un appel /s ou /e n'est pas en forme de liste. */
+	    if (TclCommandListForm(errInterp, cur) != TCL_OK) {
+		return TCL_ERROR;
+	    }
+	    res = Tcl_DuplicateObj(cur);
+	    if (Tcl_ListObjAppendElement(errInterp, res, value) != TCL_OK) {
+		TclDiscard(res);
+		return TCL_ERROR;
+	    }
+	    *flagsPtr &= ~(TCL_APPEND_VALUE | TCL_LIST_ELEMENT);
+	    goto store;
+	}
 	if (TclAnnotResolve(interp, value, contract, &status, &at, &avar,
 		&content) != TCL_OK) {
 	    return TCL_ERROR;

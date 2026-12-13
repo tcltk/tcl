@@ -575,8 +575,24 @@ la construction** : `call concat {zz}5` échoue là où on l'écrit, et non à l
 garde les têtes (`lsearch {a b} {~}^b`). Un verbe pas encore défini est vérifié à l'évaluation.
 Compléter un appel reste possible comme avant : `linsert`, `lappend`, `lreplace` et `lset` sur
 une valeur construite par `call` gardent les têtes des mots ajoutés et vérifient la rection du
-verbe (`lappend cb {zz}^b` échoue tout de suite) ; le résultat d'un `linsert` est une liste
-ordinaire, évaluable par `eval` ou `{*}`.
+verbe (`lappend cb {zz}^b` échoue tout de suite) ; le résultat reste un appel `command/l`,
+évaluable par `eval` ou `{*}`.
+
+**Une tête de type sur l'argument liste.** `linsert`, `lreplace` lisent une tête sur leur
+argument liste, `lappend` et `lset` sur leur nom de variable : la commande travaille dans ce
+type et son résultat le garde. `{command}` y désigne la forme liste d'un appel : une liste
+ordinaire devient `command/l`, un appel déjà typé garde sa variante si elle est en liste, et
+un appel `/s` ou `/e` est refusé (« a list command works on a command in list form »).
+`{command/l}` s'écrit aussi. Sur un nom de variable, la tête déclare le type comme
+`set {T}nom` : sans contrat, la valeur courante (ou la liste vide) y est lue et le contrat
+posé ; avec le même contrat, rien ne change ; la valeur doit entrer dans le type écrit.
+Une variable sous contrat `command` garde sa variante `/l` quand on la complète.
+
+    lappend {command}cmd lsearch $L          ;# cmd : command/l
+    lappend cmd {~}^a                        ;# la rection de lsearch vérifiée
+    set c [linsert {command}$prefixe end $arg]   ;# command/l
+    lreplace {command}$c 0 0 lindex          ;# command/l
+    lappend {list.int}N 3                    ;# N : list<int>, 3 vérifié
 
     set c [call lsearch $L {~}^a]      ;# command/l
     eval $c                            ;# l'appel, avec {~}

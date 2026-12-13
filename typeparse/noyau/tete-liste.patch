@@ -1,0 +1,82 @@
+diff -ruN a/generic/tclCmdIL.c b/generic/tclCmdIL.c
+--- a/generic/tclCmdIL.c	2026-12-13 09:17:12.992704944 +0100
++++ b/generic/tclCmdIL.c	2026-12-13 09:17:18.213437233 +0100
+@@ -2488,6 +2488,11 @@
+ 	return TCL_ERROR;
+     }
+ 
++    if (objc > 2 && TCL_WORD_P(objv[1])) {
++	/* 13 déc. : {T} sur l'argument liste (TIP 1) */
++	return TclListCmdTyped(interp, objc, objv, Tcl_LinsertObjCmd, 0);
++    }
++
+     result = TclListObjLength(interp, objv[1], &len);
+     if (result != TCL_OK) {
+ 	return result;
+@@ -2518,9 +2523,10 @@
+ 	copied = 1;
+     }
+ 
+-    if ((objc == 4) && (index == len)) {
++    if ((objc == 4) && (index == len) && !TclIsAnnotated(objv[1])) {
+ 	/*
+-	 * Special case: insert one element at the end of the list.
++	 * Special case: insert one element at the end of the list. Not for
++	 * a typed value (TIP 1): the general path keeps a call's heads.
+ 	 */
+ 
+ 	result = Tcl_ListObjAppendElement(NULL, listPtr, objv[3]);
+@@ -3123,6 +3129,11 @@
+ 	return TCL_ERROR;
+     }
+ 
++    if (objc > 3 && TCL_WORD_P(objv[1])) {
++	/* 13 déc. : {T} sur l'argument liste (TIP 1) */
++	return TclListCmdTyped(interp, objc, objv, Tcl_LreplaceObjCmd, 0);
++    }
++
+     result = TclListObjLength(interp, objv[1], &listLen);
+     if (result != TCL_OK) {
+ 	return result;
+@@ -4525,6 +4536,11 @@
+ 	return TCL_ERROR;
+     }
+ 
++    if (objc > 2 && TCL_WORD_P(objv[1])) {
++	/* 13 déc. : {T} sur l'argument variable (TIP 1) */
++	return TclListCmdTyped(interp, objc, objv, Tcl_LsetObjCmd, 1);
++    }
++
+     /*
+      * Look up the list variable's value.
+      */
+diff -ruN a/generic/tclVar.c b/generic/tclVar.c
+--- a/generic/tclVar.c	2026-12-13 09:17:12.995248111 +0100
++++ b/generic/tclVar.c	2026-12-13 09:17:18.214916075 +0100
+@@ -3101,6 +3101,11 @@
+ 	Tcl_WrongNumArgs(interp, 1, objv, "varName ?value ...?");
+ 	return TCL_ERROR;
+     }
++
++    if (objc > 1 && TCL_WORD_P(objv[1])) {
++	/* 13 déc. : {T} sur l'argument variable (TIP 1) */
++	return TclListCmdTyped(interp, objc, objv, Tcl_LappendObjCmd, 1);
++    }
+     if (objc == 2) {
+ 	newValuePtr = Tcl_ObjGetVar2(interp, objv[1], NULL, 0);
+ 	if (newValuePtr == NULL) {
+@@ -3182,8 +3187,12 @@
+ 	    createdNewObj = 1;
+ 	}
+ 
+-	result = TclListObjLength(interp, varValuePtr, &numElems);
+-	if (result == TCL_OK && (varPtr->flags & VAR_CONTRACT)) {
++	result = TclCommandListForm(interp, varValuePtr);
++	if (result == TCL_OK) {
++	    result = TclListObjLength(interp, varValuePtr, &numElems);
++	}
++	if (result == TCL_OK && (varPtr->flags & VAR_CONTRACT)
++		&& !TclTypedIsCommand(varValuePtr)) {
+ 	    /* v16m : lappend L {T}x sous contrat : lappend reçoit le mot et
+ 	     * résout l'annotation de chaque élément (elle expire ensuite). */
+ 	    Tcl_Obj *elems = Tcl_NewListObj(0, NULL), *e, **ev;

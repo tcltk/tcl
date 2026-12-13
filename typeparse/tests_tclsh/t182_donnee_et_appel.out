@@ -36,3 +36,23 @@ lappend : la rection du verbe        ERREUR unknown annotation "zz": must be ~, 
 lreplace sur un call                 1
 lset sur un call                     1
 lset : la rection du verbe           ERREUR unknown annotation "zz": must be ~, eq or ==
+-- la tête de type sur l'argument liste
+lappend sous contrat command         command/l 1
+lappend sous contrat : la rection    ERREUR unknown annotation "zz": must be ~, eq or ==
+lappend sous contrat : /s            ERREUR a list command works on a command in list form, not on command/s
+linsert en fin : la rection          ERREUR unknown annotation "zz": must be ~, eq or ==
+linsert {command} : liste            command/l 1
+linsert {command} : un call          command/l 0
+linsert {command/l}                  command/l
+lreplace {command}                   command/l 1
+{command} : la rection               ERREUR unknown annotation "zz": must be ~, eq or ==
+{command} sur /s                     ERREUR a list command works on a command in list form, not on command/s
+{command/s} écrit                    ERREUR a list command works on a command in list form, not on command/s
+lappend {command} : pose le contrat  command/l 1
+lappend {command} : même contrat     command/l
+lappend : un autre contrat           ERREUR type mismatch: expected int but got command (use an explicit cast)
+linsert {list.int}                   list<int>
+linsert {list.int} : refus           ERREUR expected integer but got "x"
+lappend {list.int} : pose            {1 2 3} list<int> 1 {expected integer but got "x"}
+lset {list.int}                      {7 2} list<int>
+dans une procédure                   {7 2} list<int> 1
