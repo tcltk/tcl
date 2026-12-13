@@ -4489,7 +4489,10 @@ TclTypeIsVerb(const TclType *tp)
 {
     const TclType *root = (tp != NULL) ? TclTypeSumRoot(tp) : NULL;
 
-    return root != NULL && root->reserved == TCLT_RESERVED_VERB;
+    return root != NULL && (root->reserved == TCLT_RESERVED_VERB
+	    || (root->family != NULL && root->family->name != NULL
+	    && (strcmp(root->family->name, "::verb") == 0
+	    || strcmp(root->family->name, "verb") == 0)));
 }
 
 /* le préfixe content (privé) qualifié sur place ; *speciesPtr : l'indice
@@ -4586,6 +4589,368 @@ TclVerbNormalize(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *content,
 		(char *) NULL);
 	return TCL_ERROR;
     }
+    if (TclVerbCheckSignature(interp, root, c) != TCL_OK) {
+	return TCL_ERROR;		/* étape 2 : la signature */
+    }
     *speciesPtr = k;
     return TCL_OK;
+}
+
+/*
+ * 13 décembre, étape 2 : la signature attendue d'un verbe,
+ * verb(signature, retour), comparée à sa cible à l'entrée. Une suite de
+ * paramètres : un type (ou NULL : non typé), un défaut, le dernier
+ * variable (args).
+ */
+typedef struct {
+    Tcl_Size n;
+    const TclType **tp;		/* n types (NULL : non typé) */
+    const char **name;		/* n noms (messages) */
+    char *opt;			/* n : 1 si le paramètre a un défaut */
+    int rest;			/* le dernier est variable */
+    const TclType *restElem;	/* son type d'élément, ou NULL */
+} VerbParams;
+
+static void
+VPFree(VerbParams *vp)
+{
+    Tcl_Free((void *) vp->tp);
+    Tcl_Free((void *) vp->name);
+    Tcl_Free(vp->opt);
+    memset(vp, 0, sizeof(*vp));
+}
+
+static void
+VPAlloc(VerbParams *vp, Tcl_Size n)
+{
+    vp->n = n;
+    vp->tp = (const TclType **) Tcl_Alloc(sizeof(TclType *) * (n + 1));
+    vp->name = (const char **) Tcl_Alloc(sizeof(char *) * (n + 1));
+    vp->opt = (char *) Tcl_Alloc(n + 1);
+    memset((void *) vp->tp, 0, sizeof(TclType *) * (n + 1));
+    memset((void *) vp->name, 0, sizeof(char *) * (n + 1));
+    memset(vp->opt, 0, n + 1);
+    vp->rest = 0;
+    vp->restElem = NULL;
+}
+
+/* une liste d'arguments de proc ({a {b 0} args}) ou un produit
+ * ({{string}a; {int}b ?= 0; {list.string}args}) ; texte vide : rien */
+static int
+VPFromText(Tcl_Interp *interp, Tcl_Obj *text, VerbParams *vp)
+{
+    Tcl_Obj **v;
+    Tcl_Size n, k, len;
+    const char *s = Tcl_GetStringFromObj(text, &len);
+    int isList = 1;
+    TclType *pt;
+
+    memset(vp, 0, sizeof(*vp));
+    if (Tcl_ListObjGetElements(NULL, text, &n, &v) == TCL_OK) {
+	for (k = 0; k < n && isList; k++) {
+	    Tcl_Size m;
+	    Tcl_Obj **e;
+
+	    if (Tcl_ListObjGetElements(NULL, v[k], &m, &e) != TCL_OK
+		    || m < 1 || m > 2 || strpbrk(Tcl_GetString(e[0]),
+		    "{}; ") != NULL) {
+		isList = 0;
+	    }
+	}
+	if (n == 1 && strchr(s, '{') != NULL && strchr(s, '}') != NULL
+		&& strchr(Tcl_GetString(v[0]), ' ') != NULL) {
+	    /* {{string}a; {string}b} écrit avec ses accolades : son texte */
+	    return VPFromText(interp, v[0], vp);
+	}
+    } else {
+	isList = 0;
+    }
+    if (isList) {
+	VPAlloc(vp, n);
+	for (k = 0; k < n; k++) {
+	    Tcl_Size m;
+	    Tcl_Obj **e;
+
+	    Tcl_ListObjGetElements(NULL, v[k], &m, &e);
+	    vp->name[k] = Tcl_GetString(e[0]);
+	    vp->opt[k] = (m == 2);
+	}
+	if (n > 0 && strcmp(vp->name[n - 1], "args") == 0) {
+	    vp->rest = 1;
+	}
+	return TCL_OK;
+    }
+    pt = TclTypeParse(interp, s, len);
+    if (pt == NULL) {
+	return TCL_ERROR;
+    }
+    if (pt->kind != TCLT_PRODUCT) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("a verb signature is a list "
+		"of arguments or a product of typed fields, not \"%s\"", s));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "VERB", "SIGNATURE",
+		(char *) NULL);
+	return TCL_ERROR;
+    }
+    VPAlloc(vp, pt->nfields);
+    for (k = 0; k < pt->nfields; k++) {
+	vp->tp[k] = pt->fields[k].type;
+	vp->name[k] = Tcl_GetString(pt->fields[k].name);
+	vp->opt[k] = (pt->fields[k].defval != NULL);
+    }
+    if (pt->nfields > 0 && strcmp(vp->name[pt->nfields - 1], "args") == 0) {
+	const TclType *lt = vp->tp[pt->nfields - 1];
+
+	vp->rest = 1;
+	vp->restElem = (lt != NULL && lt->kind == TCLT_LIST) ? lt->elem : NULL;
+    }
+    return TCL_OK;
+}
+
+/* les paramètres d'une procédure (typée ou non) ; *retPtr son retour */
+static int
+VPFromProc(Tcl_Interp *interp, Proc *procPtr, VerbParams *vp,
+	const TclType **retPtr)
+{
+    TclTypedSig *sig = (TclTypedSig *) procPtr->typedSig;
+    Tcl_Size k;
+
+    *retPtr = NULL;
+    if (sig != NULL && sig->retText != NULL) {
+	*retPtr = TclTypeParse(interp, Tcl_GetString(sig->retText), -1);
+	Tcl_ResetResult(interp);
+    }
+    if (sig != NULL && sig->n >= 0) {
+	VPAlloc(vp, sig->npos + (sig->rest ? 1 : 0));
+	for (k = 0; k < sig->npos; k++) {
+	    TypedArg *a = &sig->a[sig->pos[k]];
+
+	    vp->name[k] = Tcl_GetString(a->name);
+	    vp->tp[k] = (a->typeText != NULL) ? TclTypeParse(interp,
+		    Tcl_GetString(a->typeText), -1) : NULL;
+	    vp->opt[k] = (a->defval != NULL || a->defcmd != NULL
+		    || a->allDefault);
+	}
+	if (sig->rest) {
+	    TypedArg *a = &sig->a[sig->n - 1];
+	    const TclType *lt = (a->typeText != NULL) ? TclTypeParse(interp,
+		    Tcl_GetString(a->typeText), -1) : NULL;
+
+	    vp->name[k] = "args";
+	    vp->rest = 1;
+	    vp->restElem = (lt != NULL && lt->kind == TCLT_LIST)
+		    ? lt->elem : NULL;
+	}
+	Tcl_ResetResult(interp);
+	return TCL_OK;
+    }
+    {
+	CompiledLocal *lp = procPtr->firstLocalPtr;
+
+	VPAlloc(vp, procPtr->numArgs);
+	for (k = 0; k < procPtr->numArgs && lp != NULL; k++, lp = lp->nextPtr) {
+	    vp->name[k] = lp->name;
+	    vp->opt[k] = (lp->defValuePtr != NULL);
+	    if (lp->flags & VAR_IS_ARGS) {
+		vp->rest = 1;
+	    }
+	}
+    }
+    return TCL_OK;
+}
+
+static const char *
+VPTypeName(const TclType *tp)
+{
+    return (tp != NULL) ? tp->name : "untyped";
+}
+
+/* une valeur du type got entre-t-elle dans le paramètre de type want ? */
+static int
+VPEnters(Tcl_Interp *interp, const TclType *want, const TclType *got)
+{
+    if (want == NULL || got == NULL || TclTypeIsPlainString(want)
+	    || TclTypeIsAny(want) || TclTypeEnters(want, got)) {
+	return 1;
+    }
+    return TclTypeFindRule(TclTypeGetData(interp), got->name, want->name)
+	    != NULL;
+}
+
+/*
+ * La cible (ses paramètres, déjà privés des m mots du préfixe) contre la
+ * signature attendue (les arguments que le receveur ajoutera) et le retour.
+ */
+static int
+VPMatch(Tcl_Interp *interp, const char *who, const VerbParams *tgt,
+	Tcl_Size m, const VerbParams *exp, const TclType *tgtRet,
+	const TclType *expRet)
+{
+    Tcl_Size k, req = 0, max, nfix = tgt->n - (tgt->rest ? 1 : 0), give;
+    Tcl_Size efix = exp->n - (exp->rest ? 1 : 0);
+
+    /* le préfixe remplit les premiers paramètres */
+    if (m > nfix && !tgt->rest) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("verb %s takes at most %"
+		TCL_SIZE_MODIFIER "d arguments, its prefix already gives %"
+		TCL_SIZE_MODIFIER "d", who, nfix, m));
+	goto err;
+    }
+    for (k = m; k < nfix; k++) {
+	if (!tgt->opt[k]) {
+	    req++;
+	}
+    }
+    max = tgt->rest ? -1 : (nfix > m ? nfix - m : 0);
+    give = efix;
+    if (give < req || (max >= 0 && give > max)
+	    || (exp->rest && !tgt->rest)) {
+	Tcl_Obj *range = (max < 0) ? Tcl_ObjPrintf("at least %"
+		TCL_SIZE_MODIFIER "d", req) : (req == max)
+		? Tcl_ObjPrintf("%" TCL_SIZE_MODIFIER "d", req)
+		: Tcl_ObjPrintf("%" TCL_SIZE_MODIFIER "d to %"
+		TCL_SIZE_MODIFIER "d", req, max);
+
+	Tcl_IncrRefCount(range);
+	if (max == 0) {
+	    Tcl_SetStringObj(range, "no more", -1);
+	}
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("verb %s takes %s argument%s "
+		"after its prefix, the signature gives %" TCL_SIZE_MODIFIER
+		"d%s", who, Tcl_GetString(range),
+		(req == 1 && max == 1) || max == 0 ? "" : "s", give,
+		exp->rest ? " or more" : ""));
+	Tcl_DecrRefCount(range);
+	goto err;
+    }
+    for (k = 0; k < efix; k++) {
+	Tcl_Size j = m + k;
+	const TclType *want = (j < nfix) ? tgt->tp[j] : tgt->restElem;
+	const char *pn = (j < nfix) ? tgt->name[j] : "args";
+
+	if (!VPEnters(interp, want, exp->tp[k])) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("verb %s: argument %"
+		    TCL_SIZE_MODIFIER "d of the signature (%s, %s) does not "
+		    "enter parameter \"%s\" (%s)", who, k + 1, exp->name[k],
+		    VPTypeName(exp->tp[k]), pn, VPTypeName(want)));
+	    goto err;
+	}
+    }
+    if (exp->rest && !VPEnters(interp, tgt->restElem, exp->restElem)) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("verb %s: the variable "
+		"arguments of the signature (%s) do not enter its args (%s)",
+		who, VPTypeName(exp->restElem), VPTypeName(tgt->restElem)));
+	goto err;
+    }
+    if (expRet != NULL && tgtRet != NULL && !VPEnters(interp, expRet,
+	    tgtRet)) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("verb %s returns %s, the "
+		"signature expects %s", who, tgtRet->name, expRet->name));
+	goto err;
+    }
+    return TCL_OK;
+  err:
+    Tcl_SetErrorCode(interp, "TCL", "TYPE", "VERB", "SIGNATURE",
+	    (char *) NULL);
+    return TCL_ERROR;
+}
+
+/*
+ * Le préfixe v[0..n-1] (déjà qualifié) contre la signature de la famille
+ * verb(signature, retour) de root. Une procédure, une lambda, un alias
+ * (suivi) se vérifient ; les autres espèces attendent l'appel.
+ */
+int
+TclVerbCheckSignature(Tcl_Interp *interp, const TclType *root, Tcl_Obj *prefix)
+{
+    Tcl_Obj *sigText = NULL, *retText = NULL, **v;
+    Tcl_Size n, fa = 0, m, depth = 0;
+    VerbParams exp, tgt;
+    const TclType *expRet = NULL, *tgtRet = NULL;
+    Tcl_Command cmd;
+    Tcl_Obj *name;
+    int rc = TCL_OK;
+
+    if (root->familyArgs == NULL
+	    || Tcl_ListObjLength(NULL, root->familyArgs, &fa) != TCL_OK
+	    || fa < 2) {
+	return TCL_OK;
+    }
+    Tcl_ListObjIndex(NULL, root->familyArgs, 0, &sigText);
+    Tcl_ListObjIndex(NULL, root->familyArgs, 1, &retText);
+    if (Tcl_GetCharLength(sigText) == 0 && Tcl_GetCharLength(retText) == 0) {
+	return TCL_OK;			/* verb : pas de signature */
+    }
+    if (Tcl_GetCharLength(retText) > 0) {
+	expRet = TclTypeParse(interp, Tcl_GetString(retText), -1);
+	if (expRet == NULL) {
+	    return TCL_ERROR;
+	}
+    }
+    if (VPFromText(interp, sigText, &exp) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    if (Tcl_ListObjGetElements(interp, prefix, &n, &v) != TCL_OK || n == 0) {
+	VPFree(&exp);
+	return TCL_ERROR;
+    }
+    name = v[0];
+    m = n - 1;
+    Tcl_IncrRefCount(name);
+    while (1) {
+	Command *cmdPtr;
+	Proc *procPtr;
+	const char *nm = Tcl_GetString(name);
+
+	cmd = Tcl_FindCommand(interp, nm, NULL, TCL_GLOBAL_ONLY);
+	if (cmd == NULL) {
+	    break;			/* unresolved : à l'appel */
+	}
+	cmd = TclGetOriginalCommand(cmd) ? TclGetOriginalCommand(cmd) : cmd;
+	cmdPtr = (Command *) cmd;
+	if ((procPtr = TclIsProc(cmdPtr)) != NULL) {
+	    if (VPFromProc(interp, procPtr, &tgt, &tgtRet) == TCL_OK) {
+		rc = VPMatch(interp, nm, &tgt, m, &exp, tgtRet, expRet);
+		VPFree(&tgt);
+	    }
+	    break;
+	}
+	if (strcmp(nm, "::apply") == 0 && n >= 2) {
+	    Tcl_Obj **lv;
+	    Tcl_Size ln;
+
+	    if (Tcl_ListObjGetElements(NULL, v[1], &ln, &lv) == TCL_OK
+		    && ln >= 2 && VPFromText(interp, lv[0], &tgt) == TCL_OK) {
+		rc = VPMatch(interp, "lambda", &tgt, n - 2, &exp, NULL,
+			expRet);
+		VPFree(&tgt);
+	    } else {
+		Tcl_ResetResult(interp);
+	    }
+	    break;
+	}
+	{
+	    /* un alias : sa cible et ses mots, puis le reste du préfixe */
+	    Tcl_Interp *ti = NULL;
+	    const char *tc = NULL;
+	    Tcl_Size ac = 0;
+	    Tcl_Obj **av = NULL;
+
+	    const char *an = (nm[0] == ':' && nm[1] == ':'
+		    && strstr(nm + 2, "::") == NULL) ? nm + 2 : nm;
+
+	    if (depth++ < 16 && Tcl_GetAliasObj(interp, an, &ti, &tc, &ac,
+		    &av) == TCL_OK && ti == interp) {
+		Tcl_DecrRefCount(name);
+		name = Tcl_NewStringObj(tc, -1);
+		Tcl_IncrRefCount(name);
+		m += ac;
+		continue;
+	    }
+	    Tcl_ResetResult(interp);
+	}
+	break;				/* native, ensemble... : à l'appel */
+    }
+    Tcl_DecrRefCount(name);
+    VPFree(&exp);
+    return rc;
 }

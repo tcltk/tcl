@@ -2706,7 +2706,8 @@ TclTypesInit(Tcl_Interp *interp)
 	 * le premier champ (kind) est un littéral qui rend la somme disjointe */
 	(void) Tcl_EvalEx(interp,
 		"::type def ::words {list}; "
-		"::type def ::verb {{list}proc, {list}native, {list}alias, "
+		"::type def {::verb({string}sig = {}, {string}ret = {})} "
+		"{{list}proc, {list}native, {list}alias, "
 		"{list}ensemble, {list}coroutine, {list}object, {list}import, "
 		"{list}lambda, {list}unresolved}; "
 		"::type def ::expr {"

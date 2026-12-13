@@ -120,8 +120,28 @@ call {*}$f $L b                                   ;# le compléter : un appel co
 lappend f $L                                      ;# reste un verbe (relu)
 ```
 
-La signature attendue (`{verb(signature, retour)}`) et le contrat à l'appel viennent
-ensuite (note TIP 1, § 0 ter).
+**La signature attendue : `verb(signature, retour)`.** La signature dit ce que le receveur
+ajoutera, écrite comme celle d'une procédure : un produit, la liste typée d'une procédure
+typée, ou une liste, les arguments d'un `proc` ordinaire ; le retour est optionnel. Elle se
+compare à la cible **dès l'entrée** : les mots du préfixe remplissent ses premiers
+paramètres, le reste doit recevoir les arguments de la signature (nombre, défauts, `args`) ;
+pour une cible typée, chaque type doit entrer dans le paramètre (sinon refus, sauf conversion
+`type convert` déclarée) et son retour dans le retour attendu. Un alias se suit jusqu'à sa
+cible ; une lambda donne son arité ; une commande C, un ensemble, une coroutine attendent
+l'appel.
+
+```tcl
+type def comparateur {verb({{string}a; {string}b}, int)}
+proc trier {{comparateur}cmp; {list}L} { lsort -command $cmp $L }
+proc {int}cmpI {{int}a; {int}b} {expr {$a - $b}}
+trier cmpI $L        ;# verb ::cmpI: argument 1 of the signature (a, string) does not
+                     ;# enter parameter "a" (int)
+set {verb({x y})}f {trois X}   ;# trois {x a b} : le préfixe donne x, restent a b
+```
+
+Un verbe complété (`lappend f x`, ou `lsort -command` qui ajoute ses arguments pour
+l'appeler) perd sa signature : il redevient un `verb` tout court. Le contrat à l'appel
+(arguments lus dans leur type, retour vérifié) vient ensuite (note TIP 1, § 0 ter).
 
 ## Types restreints par un prédicat : `T((expression))`
 

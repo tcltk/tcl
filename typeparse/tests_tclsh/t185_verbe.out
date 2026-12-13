@@ -26,3 +26,26 @@ lset du verbe : relu                 {::lsearch 1} verb/native
 qualifié chez l'appelant             1000 ::minuterie::tic verb/proc
 un préfixe                           10 {::p 1} verb/proc
 introuvable                          ERREUR argument "rappel": verb "rien" is not a command (in ::)
+-- la signature attendue : verb(signature, retour)
+non typée : l'arité                  comparateur/proc
+typée : les types, le retour         comparateur/proc
+un paramètre int : refus             ERREUR verb ::cmpI: argument 1 of the signature (a, string) does not enter parameter "a" (int)
+un retour string : refus             ERREUR verb ::cmpS returns string, the signature expects int
+le préfixe remplit le premier        comparateur/proc
+trop peu                             ERREUR verb ::trois takes 3 arguments after its prefix, the signature gives 2
+le préfixe déjà plein                ERREUR verb ::trois takes no more argument after its prefix, the signature gives 2
+défaut : 1 ou 2                      verb(x,{})/proc {verb({x y},{})/proc}
+défaut : pas 3                       ERREUR verb ::opt takes 1 to 2 arguments after its prefix, the signature gives 3
+args reçoit le reste                 verb({x y z},{})/proc
+signature variable sans args         ERREUR verb ::opt takes 1 to 2 arguments after its prefix, the signature gives 1 or more
+lambda                               verb(x,int)/lambda
+lambda : l'arité                     ERREUR verb lambda takes 1 argument after its prefix, the signature gives 2
+un alias suivi                       comparateur/alias
+un alias trop plein                  ERREUR verb cmpLen takes 1 argument after its prefix, the signature gives 2
+une commande C : à l'appel           comparateur/ensemble
+sur plusieurs lignes                 1
+un paramètre : lsort l'appelle       a bb ccc
+un paramètre refusé                  ERREUR argument "cmp": verb ::cmpI: argument 1 of the signature (a, string) does not enter parameter "a" (int)
+une conversion déclarée              verb({\{m\}x},int)/proc
+sans conversion                      ERREUR verb ::f: argument 1 of the signature (x, string) does not enter parameter "d" (mm)
+complété : verb tout court           {::cmpT x} verb/proc

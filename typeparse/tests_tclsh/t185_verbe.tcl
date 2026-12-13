@@ -44,3 +44,44 @@ proc toutes {{int}ms; {verb}rappel} { list $ms $rappel [type get $rappel] }
 t {qualifié chez l'appelant}         {namespace eval minuterie { toutes 1000 tic }}
 t {un préfixe}                       {toutes 10 {p 1}}
 t {introuvable}                      {toutes 10 rien}
+
+puts "-- la signature attendue : verb(signature, retour)"
+proc cmpLen {a b} {expr {[string length $a] - [string length $b]}}
+proc {int}cmpT {{string}a; {string}b} {expr {[string length $a] - [string length $b]}}
+proc {int}cmpI {{int}a; {int}b} {expr {$a - $b}}
+proc {string}cmpS {{string}a; {string}b} {string compare $a $b}
+proc trois {x a b} {list $x $a $b}
+proc opt {a {b 0}} {list $a $b}
+proc va {a args} {list $a $args}
+type def comparateur {verb({{string}a; {string}b}, int)}
+t {non typée : l'arité}              {set {comparateur}c cmpLen; type get $c}
+t {typée : les types, le retour}     {set {comparateur}c cmpT; type get $c}
+t {un paramètre int : refus}         {set {comparateur}c cmpI}
+t {un retour string : refus}         {set {comparateur}c cmpS}
+t {le préfixe remplit le premier}    {set {comparateur}c {trois X}; type get $c}
+t {trop peu}                         {set {comparateur}c trois}
+t {le préfixe déjà plein}            {set {comparateur}c {trois X Y Z}}
+t {défaut : 1 ou 2}                  {list [type get [type cast {verb({x})} opt]] [type get [type cast {verb({x y})} opt]]}
+t {défaut : pas 3}                   {type cast {verb({x y z})} opt}
+t {args reçoit le reste}             {type get [type cast {verb({x y z})} va]}
+t {signature variable sans args}     {type cast {verb({x args})} opt}
+t {lambda}                           {type get [type cast {verb({x}, int)} {apply {{x} {expr {$x*2}}}}]}
+t {lambda : l'arité}                 {type cast {verb({x y})} {apply {{x} {expr {$x*2}}}}}
+interp alias {} cmp2 {} trois Q
+interp alias {} cmp3 {} cmpLen Q
+t {un alias suivi}                   {type get [type cast comparateur cmp2]}
+t {un alias trop plein}              {type cast comparateur cmp3}
+t {une commande C : à l'appel}       {type get [type cast comparateur {string compare}]}
+t {sur plusieurs lignes}             {set {verb({
+       {string}a;
+       {string}b
+     }, int)}m cmpT; string match *proc [type get $m]}
+proc trier {{comparateur}cmp; {list}L} { lsort -command $cmp $L }
+t {un paramètre : lsort l'appelle}   {trier cmpLen {ccc a bb}}
+t {un paramètre refusé}              {trier cmpI {ccc a bb}}
+type def mm {double}; type def m {double}
+type convert m mm {{{m}x} {expr {$x*1000}}}
+proc {int}f {{mm}d} {return 1}
+t {une conversion déclarée}          {type get [type cast {verb({{m}x}, int)} f]}
+t {sans conversion}                  {type cast {verb({{string}x}, int)} f}
+t {complété : verb tout court}       {set w [type cast comparateur cmpT]; lappend w x; list $w [type get $w]}

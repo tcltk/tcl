@@ -1053,11 +1053,32 @@ TclAnnotSetContent(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj *wPtr)
 
 	(void) TclAnnotInfo(aPtr, NULL, &vt, NULL, NULL);
 	if (vt != NULL && TclTypeIsVerb(vt)) {
-	    const TclType *root = TclTypeSumRoot(vt);
-	    Tcl_Obj *c = Tcl_DuplicateObj(wPtr), *nv;
-	    int sp = -1;
+	    /* sa signature ne suit pas : une autre arité (lsort -command
+	     * complète ainsi le préfixe pour l'appeler) ; verb tout court */
+	    const TclType *root = TclTypeParse(interp, "verb", 4);
+	    Tcl_Obj *c = Tcl_DuplicateObj(wPtr), *nv, *oc = NULL, *o0, *n0;
+	    int sp = -1, same = 0, ov = -1;
 
-	    if (TclVerbNormalize(interp, root, c, &sp) != TCL_OK) {
+	    /* le même verbe (le premier mot, et la lambda) : son espèce est
+	     * gardée, sans le rechercher (lsort l'appelle à chaque paire) */
+	    if (TclAnnotInfo(aPtr, &oc, NULL, &ov, NULL) == 1 && oc != NULL
+		    && ov >= 0 && Tcl_ListObjIndex(NULL, oc, 0, &o0) == TCL_OK
+		    && Tcl_ListObjIndex(NULL, c, 0, &n0) == TCL_OK
+		    && o0 != NULL && n0 != NULL
+		    && strcmp(Tcl_GetString(o0), Tcl_GetString(n0)) == 0) {
+		same = 1;
+		if (strcmp(Tcl_GetString(n0), "::apply") == 0) {
+		    Tcl_Obj *o1 = NULL, *n1 = NULL;
+
+		    Tcl_ListObjIndex(NULL, oc, 1, &o1);
+		    Tcl_ListObjIndex(NULL, c, 1, &n1);
+		    same = (o1 != NULL && n1 != NULL && strcmp(Tcl_GetString(o1),
+			    Tcl_GetString(n1)) == 0);
+		}
+	    }
+	    if (same) {
+		sp = ov;
+	    } else if (TclVerbNormalize(interp, root, c, &sp) != TCL_OK) {
 		TclDiscard(c);
 		return TCL_ERROR;
 	    }

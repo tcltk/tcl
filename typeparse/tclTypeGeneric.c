@@ -1389,6 +1389,12 @@ TclTypesInstantiate(
 	}
     }
     Tcl_DStringAppend(&display, ")", 1);
+    if (nargs == 0) {
+	/* 13 décembre : tous les paramètres par défaut : le nom seul
+	 * (verb, pas verb({},{})) */
+	Tcl_DStringSetLength(&display, 0);
+	Tcl_DStringAppend(&display, g->name, TCL_AUTO_LENGTH);
+    }
     Tcl_Free(spans);
     spans = NULL;
 

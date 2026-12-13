@@ -236,7 +236,11 @@ proc tant_que {{expr}c; {script}corps} { … }         ;# une structure de contr
 Ordre de réalisation : (1) le type `verb` sans signature : existence, qualification dans
 l'espace de noms de celui qui écrit (pour un paramètre, l'appelant), espèce en variante
 (`TclVerbNormalize`, `tclTypeProc.c` ; fait le 13 décembre, t185 ; un nom pleinement
-qualifié introuvable est accepté, `verb/unresolved`) ; (2) la signature à l'entrée ;
+qualifié introuvable est accepté, `verb/unresolved`) ; (2) la signature à l'entrée (fait
+le 13 décembre : `verb` est une famille, `type def {::verb({string}sig = {}, {string}ret =
+{})}` ; `TclVerbCheckSignature`, `VPMatch` ; un verbe complété perd sa signature, sans quoi
+`lsort -command`, qui complète le préfixe pour l'appeler, le refuserait ; reste : le type des
+mots du préfixe contre les paramètres qu'ils remplissent, la sous-commande d'un ensemble) ;
 (3) le contrat à l'appel ; puis `{script}` et `{expr}` en paramètres, puis la
 vectorisation à travers `{verb}`.
 
