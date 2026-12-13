@@ -131,10 +131,15 @@ Deux niveaux pour le script :
 * **L'appel complet** (la phrase) : le type `command` du script structuré (§ 6 quater),
   fait. Variantes `/l` (une liste déjà construite), `/s` (un morceau de script), `/e`
   (une expression, bytecode gardé sur l'objet) ; `script` est une liste de commandes.
-* **Le verbe** (nom à fixer : `verb`, qui reprend la grammaire du § 3.8, ou `callable` ;
-  `cmd` prête à confusion avec `command`) : le verbe et ses premiers arguments, un
-  **préfixe** que l'appelant complète. C'est le rappel. Le tableau plaide pour `verb`,
-  qui s'oppose à `script` ; `callable` conviendrait aussi à une expression.
+* **Le verbe** (`verb`, décidé le 13 décembre : il reprend la grammaire du § 3.8 et
+  s'oppose à `script`. Écartés : `callable`, qui ferait écho à `call`, lequel construit un
+  appel complet, et suggérerait qu'une expression en est un ; `cmd`, trop proche de
+  `command`) : le verbe et ses premiers arguments, un **préfixe de commande** au sens du
+  wiki (une suite de mots à laquelle on ajoute des arguments avant d'évaluer), que
+  l'appelant complète. C'est le rappel. La TIP 284 (`invoke`, `namespace invoke`, à l'état
+  de brouillon, cible 9.1) donne la façon d'appeler un préfixe par invocation plutôt que
+  par évaluation ; `{verb}` dit qu'une valeur en est un, vérifié à l'entrée : les deux se
+  complètent (`{*}$f $x` sur un `verb` pourrait invoquer la commande résolue).
 
 **Les espèces de verbes.** C'est une somme dont la variante n'est pas déclarée mais
 **constatée à l'entrée** : pour un nom, `info cmdtype` (TIP 426) donne déjà `proc`,
@@ -152,11 +157,27 @@ certifiée.
   (`apply {{x} {f $x}}` → `apply {{x} {f $x} ::ns}`). C'est ce que font aujourd'hui
   `namespace code`, et dans TclOO `callback`/`mymethod` (repris de snit et ooutil, et qui
   ne vérifie pas que la méthode existe) : le besoin existe trois fois.
-* **Vérifier l'arité là où le code finit en bytecode** : une procédure et une lambda
-  connaissent leurs arguments (l'arité du préfixe complété se vérifie à
-  l'enregistrement, pas dans `bgerror`) ; une coroutine attend 0 ou 1 argument ; un
-  alias se suit jusqu'à sa cible ; un ensemble vérifie la sous-commande si le préfixe la
-  contient ; une commande C n'a que sa rection, sauf signature déclarée.
+* **La signature attendue** (13 décembre) : `{verb(signature, retour)}`. La signature
+  s'écrit comme celle d'une procédure : un produit, la liste typée d'une procédure typée
+  (`{verb({{string}a; {string}b}, int)}cmp`, `{list.T}args` pour la fin variable), ou
+  une liste, les arguments d'un `proc` ordinaire (`{verb({a {b 0} args}, string)}f`) ; le
+  retour est optionnel (absent : pas de contrainte). Les noms servent la lecture, la
+  comparaison est positionnelle. Une signature se nomme : `type def comparateur
+  {verb({{string}a; {string}b}, int)}`.
+* **Vérifier là où le code finit en bytecode**, selon l'espèce : une procédure ou une
+  lambda typée, à l'entrée : les mots du préfixe remplissent ses premiers paramètres, les
+  types ajoutés doivent entrer dans les suivants (nombre, défauts, `args`), le retour
+  déclaré dans le retour attendu ; **un type qui n'entre pas est refusé à l'entrée**
+  (décidé : un `string` fourni à un paramètre `int`), sauf conversion `type convert`
+  déclarée. Une procédure ou une lambda non typée : l'arité. Un alias se suit jusqu'à sa
+  cible ; un ensemble vérifie la sous-commande si le préfixe la contient ; une commande C
+  n'a que sa rection, sauf signature déclarée. Une coroutine : son existence seulement,
+  car son arité dépend de sa dernière suspension (`yield` : 0 ou 1 argument ; `yieldto` :
+  autant qu'on veut, vérifié ; `yieldm`, l'ancêtre non officiel de la 8.6, n'existe
+  plus). **À l'appel**, pour toutes les espèces, la signature est un contrat : les
+  arguments ajoutés lus dans leur type, le résultat vérifié contre le retour attendu ;
+  c'est le cas ordinaire aujourd'hui (décidé : une cible sans retour typé, la majorité,
+  est vérifiée au retour, pas refusée).
 * **Une commande introuvable est une erreur à l'entrée** (règle stricte). Question : un
   rappel enregistré avant la définition de sa procédure ; accepter sans vérification un
   nom déjà pleinement qualifié ?
@@ -212,8 +233,11 @@ appliquer {apply {x {($x * 2)}}} $L                  ;# lambda à corps (…) : 
 proc tant_que {{expr}c; {script}corps} { … }         ;# une structure de contrôle maison
 ```
 
-Ordre de réalisation envisagé : les espèces nommées et la qualification des lambdas, puis
-l'arité pour `proc` et `lambda`, puis `{script}` et `{expr}` en paramètres, puis la
+Ordre de réalisation : (1) le type `verb` sans signature : existence, qualification dans
+l'espace de noms de celui qui écrit (pour un paramètre, l'appelant), espèce en variante
+(`TclVerbNormalize`, `tclTypeProc.c` ; fait le 13 décembre, t185 ; un nom pleinement
+qualifié introuvable est accepté, `verb/unresolved`) ; (2) la signature à l'entrée ;
+(3) le contrat à l'appel ; puis `{script}` et `{expr}` en paramètres, puis la
 vectorisation à travers `{verb}`.
 
 ## 1. Deux niveaux de préfixes

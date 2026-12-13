@@ -2706,6 +2706,9 @@ TclTypesInit(Tcl_Interp *interp)
 	 * le premier champ (kind) est un littéral qui rend la somme disjointe */
 	(void) Tcl_EvalEx(interp,
 		"::type def ::words {list}; "
+		"::type def ::verb {{list}proc, {list}native, {list}alias, "
+		"{list}ensemble, {list}coroutine, {list}object, {list}import, "
+		"{list}lambda, {list}unresolved}; "
 		"::type def ::expr {"
 		"{{\"n\"}kind; {expr}left; {string}op; {expr}right}n"
 		" | {{\"pre\"}kind; {string}op; {expr}right}pre"
@@ -2733,12 +2736,12 @@ TclTypesInit(Tcl_Interp *interp)
 	}
 	{
 	    static const char *const sn[] = {"::command", "::script", "::expr",
-		    "::words"};
+		    "::words", "::verb"};
 	    static const int sr[] = {1, TCLT_RESERVED_SCRIPT, TCLT_RESERVED_EXPR,
-		    TCLT_RESERVED_WORDS};
+		    TCLT_RESERVED_WORDS, TCLT_RESERVED_VERB};
 	    int k;
 
-	    for (k = 0; k < 4; k++) {
+	    for (k = 0; k < 5; k++) {
 		hPtr = Tcl_FindHashEntry(&d->names, sn[k]);
 		if (hPtr == NULL) {
 		    hPtr = Tcl_FindHashEntry(&d->names, sn[k] + 2);

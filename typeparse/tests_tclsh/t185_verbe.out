@@ -1,0 +1,28 @@
+-- l'espèce, la qualification
+native                               {::lsearch -exact} verb/native
+proc                                 {::p 1} verb/proc {1 2}
+alias                                verb/alias
+ensemble                             verb/ensemble
+coroutine                            verb/coroutine
+lambda : son espace de noms          {::apply {x {expr {$x*2}} ::}} verb/lambda 8
+lambda écrite dans ::ns              {::apply {x {expr {$x*3}} ::ns}} 6
+un nom qualifié là où on l'écrit     ::minuterie::tic tic
+type cast                            verb/ensemble
+-- les refus
+introuvable                          ERREUR verb "nexistepas" is not a command (in ::)
+vide                                 ERREUR a verb needs a command: the prefix is empty
+lambda mal formée                    ERREUR a lambda is apply {args body ?namespace?}
+une espèce restreinte                ERREUR verb "p" is a proc, not a coroutine
+par étiquette                        ERREUR verb "p" is a proc, not a coroutine
+la bonne espèce                      verb/coroutine
+-- défini plus loin
+un nom pleinement qualifié           verb/unresolved
+défini ensuite, appelé               ok1
+-- compléter
+call : un appel                      {::lsearch -exact {a b} b} command/l 1
+lappend : reste un verbe             {::p 1} verb/proc {1 2}
+lset du verbe : relu                 {::lsearch 1} verb/native
+-- un paramètre {verb}
+qualifié chez l'appelant             1000 ::minuterie::tic verb/proc
+un préfixe                           10 {::p 1} verb/proc
+introuvable                          ERREUR argument "rappel": verb "rien" is not a command (in ::)

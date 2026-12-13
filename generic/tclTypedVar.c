@@ -812,7 +812,7 @@ TclTypedConformHint(Tcl_Interp *interp, TclType *tp, Tcl_Obj *arg, int hint)
 	}
     }
     if (status == TCLA_RAW && !(variant >= 0 && TclSumTagged(at))
-	    && !((TclTypeIsExpr(at) || TclTypeIsWords(at)
+	    && !((TclTypeIsExpr(at) || TclTypeIsWords(at) || TclTypeIsVerb(at)
 		    || (at->kind == TCLT_SUM && variant >= 0
 		    && variant < at->nfields
 		    && (TclTypeIsExpr(at->fields[variant].type)
@@ -1620,6 +1620,41 @@ BuildSum(Tcl_Interp *interp, TclType *tp, int forced, Tcl_Size n,
     Tcl_Obj *content, *c;
     Tcl_Size i;
 
+    if (TclTypeIsVerb(tp) && n == 1) {
+	/* 13 décembre : un verbe : l'espèce constatée est la variante ; une
+	 * variante écrite ({verb/coroutine}, {/coroutine}) est vérifiée */
+	TclType *vt = NULL;
+	int sp = forced;
+
+	if (TclAnnotInfo(a[0], NULL, &vt, NULL, NULL) == 1 && vt != NULL
+		&& TclTypeIsVerb(vt)) {
+	    Tcl_Obj *r = TclTypedConform(interp, tp, a[0]);
+
+	    if (r == NULL) {
+		return TCL_ERROR;
+	    }
+	    Tcl_IncrRefCount(r);
+	    *contentPtr = Tcl_DuplicateObj(TCL_ANNOT_CONTENT(r));
+	    (void) TclAnnotInfo(r, NULL, NULL, variantPtr, NULL);
+	    Tcl_DecrRefCount(r);
+	    return TCL_OK;
+	}
+	if (TclAnnotResolve(interp, a[0], tp, &status, &at, &variant,
+		&content) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	if (status == TCLA_RAW && variant >= 0) {
+	    sp = variant;
+	}
+	c = Tcl_DuplicateObj(content);
+	if (TclVerbNormalize(interp, tp, c, &sp) != TCL_OK) {
+	    TclDiscard(c);
+	    return TCL_ERROR;
+	}
+	*contentPtr = c;
+	*variantPtr = sp;
+	return TCL_OK;
+    }
     if (TclSumTagged(tp) && n == 2 && forced < 0) {
 	/* v16w : set {S}x v charge : la variante, puis sa valeur */
 	Tcl_Obj *pair[2];

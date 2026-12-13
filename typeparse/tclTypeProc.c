@@ -3138,8 +3138,43 @@ BindOption(Tcl_Interp *interp, TclTypedSig *sig, Tcl_Size ai, Tcl_Obj **ov)
  * prêtes) : la liste d'arguments a été rangée dans « args » (la seule
  * locale formelle) ; les options, puis les champs, sont liés.
  */
+/* 13 décembre : l'espace de noms où un verbe se qualifie pendant la liaison
+ * des arguments d'une procédure typée : celui de l'appelant (qui l'écrit),
+ * pas celui de la procédure */
+typedef struct { Tcl_Namespace *ns; } VerbNsTSD;
+static Tcl_ThreadDataKey verbNsKey;
+
+static Tcl_Namespace *
+VerbNamespace(Tcl_Interp *interp)
+{
+    VerbNsTSD *t = (VerbNsTSD *) Tcl_GetThreadData(&verbNsKey,
+	    sizeof(VerbNsTSD));
+
+    return (t->ns != NULL) ? t->ns : Tcl_GetCurrentNamespace(interp);
+}
+
+static int TypedProcBindInner(Tcl_Interp *interp, void *sigv,
+	Tcl_Size skip);
+
 int
 TclTypedProcBind(Tcl_Interp *interp, void *sigv, Tcl_Size skip)
+{
+    Interp *iPtr = (Interp *) interp;
+    VerbNsTSD *t = (VerbNsTSD *) Tcl_GetThreadData(&verbNsKey,
+	    sizeof(VerbNsTSD));
+    Tcl_Namespace *saved = t->ns;
+    CallFrame *caller = iPtr->varFramePtr->callerVarPtr;
+    int rc;
+
+    t->ns = (Tcl_Namespace *) ((caller != NULL) ? caller->nsPtr
+	    : iPtr->globalNsPtr);
+    rc = TypedProcBindInner(interp, sigv, skip);
+    t->ns = saved;
+    return rc;
+}
+
+static int
+TypedProcBindInner(Tcl_Interp *interp, void *sigv, Tcl_Size skip)
 {
     Interp *iPtr = (Interp *) interp;
     CallFrame *framePtr = iPtr->varFramePtr;
@@ -4432,4 +4467,125 @@ TclTypedScriptText(Tcl_Obj *objPtr)
     res = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
     Tcl_DStringFree(&ds);
     return res;
+}
+
+/*
+ * 13 décembre : le type réservé verb, un préfixe de commande (un rappel) :
+ * le verbe et ses premiers arguments, que le receveur complète. L'espèce du
+ * verbe est constatée à l'entrée et devient la variante (info cmdtype :
+ * proc, native, alias, ensemble, coroutine, object, import ; lambda pour
+ * apply {args corps ?ns?}) ; le nom est qualifié dans l'espace de noms de
+ * celui qui l'écrit, une lambda reçoit le sien. Un verbe introuvable est une
+ * erreur, sauf un nom déjà pleinement qualifié (une procédure définie plus
+ * loin) : variante unresolved, vérifiée à l'appel.
+ */
+static const char *const verbSpecies[] = {
+    "proc", "native", "alias", "ensemble", "coroutine", "object", "import",
+    "lambda", "unresolved", NULL
+};
+
+int
+TclTypeIsVerb(const TclType *tp)
+{
+    const TclType *root = (tp != NULL) ? TclTypeSumRoot(tp) : NULL;
+
+    return root != NULL && root->reserved == TCLT_RESERVED_VERB;
+}
+
+/* le préfixe content (privé) qualifié sur place ; *speciesPtr : l'indice
+ * de la variante */
+int
+TclVerbNormalize(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *content,
+	int *speciesPtr)
+{
+    const TclType *root = TclTypeSumRoot(tp);
+    Tcl_Obj **v, *first, *full = NULL, *c = content;
+    Tcl_Size n;
+    Tcl_Command cmd;
+    const char *sp = "native", *name;
+    int k, want = (tp->variantOf != NULL) ? (int) tp->variantIdx
+	    : *speciesPtr;
+    Tcl_Namespace *ns;
+
+    if (interp == NULL) {
+	return TCL_ERROR;		/* une commande ne se cherche qu'avec lui */
+    }
+    if (TclIsAnnotated(content) || Tcl_IsShared(content)) {
+	return TCL_ERROR;
+    }
+    if (Tcl_ListObjGetElements(interp, c, &n, &v) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    if (n == 0) {
+	Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		"a verb needs a command: the prefix is empty", -1));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "VERB", (char *) NULL);
+	return TCL_ERROR;
+    }
+    first = v[0];
+    name = Tcl_GetString(first);
+    ns = VerbNamespace(interp);
+    cmd = Tcl_FindCommand(interp, name, ns, 0);
+    if (cmd == NULL) {
+	if (name[0] == ':' && name[1] == ':') {
+	    sp = "unresolved";		/* plus loin : vérifié à l'appel */
+	} else {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "verb \"%s\" is not a command (in %s)", name,
+		    ns->fullName));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "VERB", "UNKNOWN",
+		    (char *) NULL);
+	    return TCL_ERROR;
+	}
+    } else {
+	full = Tcl_NewObj();
+	Tcl_IncrRefCount(full);
+	Tcl_GetCommandFullName(interp, cmd, full);
+	sp = TclGetCommandTypeName(cmd);
+	if (strcmp(Tcl_GetString(full), "::apply") == 0) {
+	    /* apply {args corps ?ns?} : une lambda, son espace de noms */
+	    Tcl_Obj **lv;
+	    Tcl_Size ln;
+
+	    if (n < 2 || Tcl_ListObjGetElements(NULL, v[1], &ln, &lv) != TCL_OK
+		    || ln < 2 || ln > 3) {
+		Tcl_DecrRefCount(full);
+		Tcl_SetObjResult(interp, Tcl_NewStringObj(
+			"a lambda is apply {args body ?namespace?}", -1));
+		Tcl_SetErrorCode(interp, "TCL", "TYPE", "VERB", "LAMBDA",
+			(char *) NULL);
+		return TCL_ERROR;
+	    }
+	    sp = "lambda";
+	    if (ln == 2) {
+		Tcl_Obj *lam = Tcl_DuplicateObj(v[1]);
+
+		Tcl_ListObjAppendElement(NULL, lam, Tcl_NewStringObj(
+			ns->fullName, -1));
+		Tcl_ListObjReplace(NULL, c, 1, 1, 1, &lam);
+	    }
+	}
+	Tcl_ListObjReplace(NULL, c, 0, 1, 1, &full);
+	Tcl_DecrRefCount(full);
+    }
+    for (k = 0; verbSpecies[k] != NULL; k++) {
+	if (strcmp(sp, verbSpecies[k]) == 0) {
+	    break;
+	}
+    }
+    if (verbSpecies[k] == NULL) {
+	k = 1;				/* une espèce d'extension : native */
+    }
+    k = (int) TclTypeFieldIndex(root, verbSpecies[k]);
+    if (want >= 0 && k != want) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		"verb \"%s\" is a %s, not a %s", name,
+		Tcl_GetString(root->fields[k].name),
+		Tcl_GetString(root->fields[want].name)));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "VERB", "SPECIES",
+		(char *) NULL);
+	return TCL_ERROR;
+    }
+    *speciesPtr = k;
+    return TCL_OK;
 }

@@ -96,6 +96,33 @@ la valeur.
     set {forme/cercle}f {/r}2.0               ;# c 2.0 : un champ constant omis prend sa valeur
     set f(k) r                                ;# value "r" is not "c" (a constant)
 
+## Le verbe : `{verb}`, un préfixe de commande (13 décembre)
+
+Un rappel (`after`, `trace`, `lsort -command`, une option `-command`) est un **préfixe de
+commande** : le verbe et ses premiers arguments, que celui qui le reçoit complète par les
+siens. Le type réservé `verb` le vérifie **à l'entrée** :
+
+* le verbe existe (sinon : `verb "rien" is not a command (in ::)`) ; un nom déjà
+  pleinement qualifié qui n'existe pas encore (une procédure définie plus loin) est
+  accepté, variante `unresolved`, et vérifié à l'appel ;
+* il est **qualifié** dans l'espace de noms de celui qui l'écrit (pour un paramètre :
+  l'appelant) : `tic` écrit dans `::minuterie` devient `::minuterie::tic` ; une lambda
+  `apply {args corps}` reçoit son espace de noms ;
+* son **espèce** est constatée et devient la variante : `proc`, `native`, `alias`,
+  `ensemble`, `coroutine`, `object`, `import` (ce que dit `info cmdtype`), `lambda`.
+  Une variante écrite la restreint : `{verb/coroutine}g` refuse une procédure.
+
+```tcl
+proc toutes {{int}ms; {verb}rappel} { after $ms $rappel }
+namespace eval minuterie { toutes 1000 tic }      ;# ::minuterie::tic, vérifié ici
+set {verb}f {lsearch -exact}                      ;# {::lsearch -exact}, verb/native
+call {*}$f $L b                                   ;# le compléter : un appel command/l
+lappend f $L                                      ;# reste un verbe (relu)
+```
+
+La signature attendue (`{verb(signature, retour)}`) et le contrat à l'appel viennent
+ensuite (note TIP 1, § 0 ter).
+
 ## Types restreints par un prédicat : `T((expression))`
 
 Un prédicat restreint un type aux valeurs pour lesquelles une expression est

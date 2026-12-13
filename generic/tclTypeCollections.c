@@ -1046,6 +1046,29 @@ TclAnnotSetContent(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj *wPtr)
      * quand on le complète (linsert, lappend, lreplace, lset) : une commande
      * de liste travaille sur la forme liste, la variante est gardée.
      */
+    if (wPtr != NULL && interp != NULL) {
+	/* 13 décembre : un verbe complété (lappend f x) ou changé (lset f 0)
+	 * reste un verbe : son préfixe est relu (qualification, espèce) */
+	TclType *vt = NULL;
+
+	(void) TclAnnotInfo(aPtr, NULL, &vt, NULL, NULL);
+	if (vt != NULL && TclTypeIsVerb(vt)) {
+	    const TclType *root = TclTypeSumRoot(vt);
+	    Tcl_Obj *c = Tcl_DuplicateObj(wPtr), *nv;
+	    int sp = -1;
+
+	    if (TclVerbNormalize(interp, root, c, &sp) != TCL_OK) {
+		TclDiscard(c);
+		return TCL_ERROR;
+	    }
+	    nv = TclNewAnnotated(interp, (TclType *) root, sp, c);
+	    Tcl_IncrRefCount(nv);
+	    TclSetDuplicateObj(aPtr, nv);
+	    Tcl_DecrRefCount(nv);
+	    TclDiscard(c);
+	    return TCL_OK;
+	}
+    }
     if (wPtr != NULL && interp != NULL && !TclTypedIsCommand(aPtr)
 	    && TclIsWordsValue(aPtr)) {
 	/* des mots source complétés restent des mots */

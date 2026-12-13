@@ -942,6 +942,17 @@ TclTypeComplete(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *content,
     if (TclExprTreeNormalize(interp, tp, content) != TCL_OK) {
 	return TCL_ERROR;
     }
+    /* 13 décembre : un verbe : qualifié, son espèce constatée (la
+     * variante) ; une valeur déjà typée verb garde la sienne */
+    if (TclTypeIsVerb(tp) && !TclIsAnnotated(content)) {
+	int sp = (variantHint >= 0 && tp->kind == TCLT_SUM) ? variantHint : -1;
+
+	if (TclVerbNormalize(interp, tp, content, &sp) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	tp = TclTypeSumRoot(tp);
+	variantHint = sp;
+    }
     if (variantHint >= 0 && variantHint < tp->nfields
 	    && tp->kind == TCLT_SUM && !TclSumTagged(tp)) {
 	/*
