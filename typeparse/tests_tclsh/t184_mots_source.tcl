@@ -40,3 +40,11 @@ t {lset}                             {set {command}c {/s}{lsearch $L z}; lset c 
 t {plusieurs commandes : refus}      {set {command}m {/s}{a; b}; lappend m x}
 t {/e : refus}                       {set {command}e {/e}{$x + 1}; lappend e x}
 t {foreach : les mots}               {set r {}; foreach w $s {lappend r $w}; set r}
+
+puts "-- la chaîne d'un appel, d'un script"
+set c [call lsearch {a b} {~}^b]
+t {string range : les têtes}         {string range $c 0 end}
+t {string length, first}             {list [string length $c] [string first ~ $c]}
+set {script}sc [call set y 1] $c
+t {un script}                        {list [string length $sc] [string range $sc end-4 end]}
+t {/words}                           {set {command}w {/words}{puts "a $x"}; list [string length $w] [string range $w 5 end]}

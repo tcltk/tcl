@@ -44,8 +44,9 @@ un chemin de membres                 {max($a, 2)}
 $ : le nœud                          lit
 une substitution                     5
 <*> : les enfants                    {{a = 4} {b = 5} {$a * $b + max($a, 2)}}
-erreur du prédicat                   ERREUR missing operand at _@_
-in expression ""=" eq_@_"
+erreur du prédicat                   ERREUR path predicate ((.op eq)): missing operand at _@_
+mal écrit, membres absents           ERREUR path predicate ((.zz eq)): missing operand at _@_
+mal écrit, en écriture               ERREUR path predicate ((.zz eq)): missing operand at _@_
 -- écrire à travers un prédicat
 un champ des retenus                 a = 100 * $y; b = 5; $a * $b + max($a, 2)
 les nœuds retenus                    a = 100 * $y; b = 5; ($q - 1) * $b + max($q - 1, 2)

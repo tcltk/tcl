@@ -1348,7 +1348,7 @@ after 100 [script {/l}[list set a 1] \
 * **Les prédicats de chemin** `((…))` après `<**>` ou `<*>` : `.membre` (choisi plutôt que
   `/membre`, qui est la division d'`expr` et le signe des variantes) et `$` pour le nœud, un
   membre absent ne retient pas le nœud ; l'écriture passe à **tous** les nœuds retenus
-  (`set {E(<**>((.name eq "a")))} {expr}{$q - 1}` substitue une variable). Réalisation :
+  (`set {E(<**>((.name eq "a")))} {expr}{$q - 1}` substitue une variable). La syntaxe d'un prédicat est vérifiée à la compilation du chemin, une fois. Réalisation :
   `tclTypeExprTree.c` (`TclExprTreeOfText`, `TclExprTreeText`, `TclExprTreeNormalize` : un
   texte devient un arbre à la validation), `tclTypePath.c` (`IS_PRED`, `PredHolds`,
   `PredWrite` ; deux arêtes qui ne diffèrent que par la variante se suivent par un pas

@@ -1284,6 +1284,80 @@ ApplyIndexOperator(IndexEnv *env, unsigned char lexeme)
  * dans le contexte de l'appelant.
  */
 
+/*
+ * 13 décembre : la syntaxe d'un prédicat de chemin, vérifiée une fois, à la
+ * compilation du chemin : ses membres (.m, .m.n) et « $ » seul y valent "",
+ * puis l'expression est analysée. Sans cela, un prédicat mal écrit dont les
+ * membres manquent partout ne serait jamais évalué, et ne dirait rien.
+ */
+static int
+PredCheck(Tcl_Interp *interp, Tcl_Obj *pred)
+{
+    Tcl_Size len, i;
+    const char *t = Tcl_GetStringFromObj(pred, &len);
+    Tcl_DString ds;
+    Tcl_Parse p;
+    int dq = 0, br = 0, rc;
+
+    if (interp == NULL) {
+	return TCL_OK;
+    }
+    Tcl_DStringInit(&ds);
+    for (i = 0; i < len; ) {
+	char c = t[i], pc = (i > 0) ? t[i - 1] : ' ';
+
+	if (c == '\\' && i + 1 < len) {
+	    Tcl_DStringAppend(&ds, t + i, 2);
+	    i += 2;
+	    continue;
+	}
+	if (c == '"' && br == 0) {
+	    dq = !dq;
+	} else if (!dq && c == '{') {
+	    br++;
+	} else if (!dq && c == '}' && br > 0) {
+	    br--;
+	}
+	if (!dq && br == 0 && c == '$' && (i + 1 >= len
+		|| !(isalnum(UCHAR(t[i + 1])) || t[i + 1] == '_'
+		|| t[i + 1] == '{' || t[i + 1] == '(' || t[i + 1] == ':'))) {
+	    Tcl_DStringAppend(&ds, "\"\"", 2);
+	    i++;
+	    continue;
+	}
+	if (!dq && br == 0 && c == '.' && i + 1 < len
+		&& (isalpha(UCHAR(t[i + 1])) || t[i + 1] == '_')
+		&& !(isalnum(UCHAR(pc)) || pc == '_' || pc == ')'
+		|| pc == ']' || pc == '}' || pc == '.' || pc == '"')) {
+	    while (i < len && t[i] == '.' && i + 1 < len
+		    && (isalnum(UCHAR(t[i + 1])) || t[i + 1] == '_')) {
+		i++;
+		while (i < len && (isalnum(UCHAR(t[i])) || t[i] == '_')) {
+		    i++;
+		}
+	    }
+	    Tcl_DStringAppend(&ds, "\"\"", 2);
+	    continue;
+	}
+	Tcl_DStringAppend(&ds, t + i, 1);
+	i++;
+    }
+    rc = Tcl_ParseExpr(interp, Tcl_DStringValue(&ds), Tcl_DStringLength(&ds),
+	    &p);
+    if (rc == TCL_OK) {
+	Tcl_FreeParse(&p);
+    } else {
+	const char *e = Tcl_GetString(Tcl_GetObjResult(interp));
+	const char *nl = strchr(e, '\n');
+	Tcl_Obj *m = Tcl_ObjPrintf("path predicate ((%s)): %.*s", t,
+		(int) (nl ? nl - e : (Tcl_Size) strlen(e)), e);
+
+	Tcl_SetObjResult(interp, m);
+    }
+    Tcl_DStringFree(&ds);
+    return rc;
+}
+
 static int
 HexVal(char c)
 {
@@ -1323,6 +1397,10 @@ EvalLeaf(IndexEnv *env, int kind, Tcl_Obj *text)
 		char c = (char) ((HexVal(t[1 + q]) << 4) | HexVal(t[2 + q]));
 
 		Tcl_AppendToObj(pt, &c, 1);
+	    }
+	    if (PredCheck(env->interp, pt) != TCL_OK) {
+		TclDiscard(pt);
+		return TCL_ERROR;
 	    }
 	    s = OneStep(IS_PRED, pt, NULL);
 	    PushSet(env, s);

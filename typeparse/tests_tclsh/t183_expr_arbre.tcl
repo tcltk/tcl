@@ -68,6 +68,8 @@ set v b
 t {une substitution}                 {list $E(<**>((.left eq "$v")).right)}
 t {<*> : les enfants}                {list $E(<*>((.kind eq "n")))}
 t {erreur du prédicat}               {list $E(<**>((.op eq)))}
+t {mal écrit, membres absents}      {list $E(<**>((.zz eq)))}
+t {mal écrit, en écriture}          {set {E(<**>((.zz eq)))} 1}
 
 puts "-- écrire à travers un prédicat"
 t {un champ des retenus}             {set {E(<**>((.op eq "=" && .left eq "a")).right)} {100*$y}; set E}

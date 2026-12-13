@@ -1303,7 +1303,10 @@ nu. Une substitution reste opaque : un `<` dans `[( $i < $n )]` ne gêne pas.
 garde que les nœuds pour lesquels l'expression est vraie ; le chemin continue après lui. Dans le
 prédicat, `.m` est le membre `m` du nœud examiné (`.m.n` un chemin de membres) et `$` seul le
 nœud entier, remplacés par leur valeur avant l'évaluation, comme `$` dans un prédicat de type.
-Un membre absent (le nœud est d'une autre variante) : le nœud n'est pas retenu, sans erreur.
+Un membre absent (le nœud est d'une autre variante) : le nœud n'est pas retenu, sans erreur. La
+syntaxe du prédicat est vérifiée à la lecture du chemin, avant tout nœud : un prédicat mal
+écrit est une erreur (« path predicate ((…)): missing operand ») même si aucun nœud n'a ses
+membres.
 
     $E(<**>((.op eq "=" && .left eq "a")).right)       ;# le membre droit de a = …
     set {E(<**>((.name eq "a")))} {expr}{$q - 1}        ;# chaque $a remplacé
@@ -1354,6 +1357,9 @@ chaîne `$x`) ; `{words}X` ajoute le **source** `X` (`lappend c {words}{$x}` : l
     set E                     ;# [list $x $x] eq {5 5}
 
 Plusieurs commandes entre crochets (`[a; b]`) restent une chaîne à substitution (`str`).
+
+La chaîne d'un appel, d'un script ou d'une expression est ce qu'affiche `puts`, têtes des mots
+comprises : `string range`, `string length`, `string first` la lisent, pas le contenu.
 
 Un appel `/s` (une commande en texte) se lit en mots par les commandes de liste : `llength`,
 `lindex`, `foreach` y voient ses mots source (`lindex $s 1` vaut `"x vaut $x"`, guillemets

@@ -1317,7 +1317,11 @@ AnnotContentProc(Tcl_Interp *interp, Tcl_Obj *o, int want, Tcl_Obj **cPtr)
 {
     if ((want == TCL_CONTENT_CACHE || want == TCL_CONTENT_STRING)
 	    && o->typePtr == &tclTypedObjType && (TclTypedIsExpr(o)
-	    || TclTypedCommandKind(o) == 'e' || TclIsWordsValue(o))) {
+	    || TclTypedIsCommand(o) || TclTypedIsScript(o)
+	    || TclIsWordsValue(o))) {
+	/* 13 décembre : une expression, un appel, un script se lisent en
+	 * texte par leur chaîne (têtes des mots comprises), pas par leur
+	 * contenu : string range, string first voient ce qu'affiche puts */
 	*cPtr = ExprSourceOf(o);
 	return TCL_OK;
     }

@@ -29,3 +29,8 @@ lset                                 {lsearch $L c} 2
 plusieurs commandes : refus          ERREUR words: "a; b" holds more than one command
 /e : refus                           ERREUR a list command works on a command in list form, not on command/e
 foreach : les mots                   puts {"x vaut $x"}
+-- la chaîne d'un appel, d'un script
+string range : les têtes             lsearch {a b} {~}^b
+string length, first                 19 15
+un script                            27 {{~}^b}
+/words                               11 {"a $x"}
