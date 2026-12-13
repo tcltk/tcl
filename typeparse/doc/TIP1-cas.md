@@ -241,7 +241,11 @@ le 13 décembre : `verb` est une famille, `type def {::verb({string}sig = {}, {s
 {})}` ; `TclVerbCheckSignature`, `VPMatch` ; un verbe complété perd sa signature, sans quoi
 `lsort -command`, qui complète le préfixe pour l'appeler, le refuserait ; reste : le type des
 mots du préfixe contre les paramètres qu'ils remplissent, la sous-commande d'un ensemble) ;
-(3) le contrat à l'appel ; puis `{script}` et `{expr}` en paramètres, puis la
+(3) le contrat à l'appel (fait le 13 décembre, décidé avec l'utilisateur : dans le
+préfixe, `::tcl::verb::call SIGNATURE RETOUR PRÉFIXE`, que tous les receveurs appellent
+sans le savoir ; écarté : une interception à l'évaluation, que `after`, `trace` et `{*}`
+contournent ; « on a déjà des sommes, des produits et des dict où des termes sont remplis
+automatiquement », il suffit que `set c` soit comme `$c`) ; puis `{script}` et `{expr}` en paramètres, puis la
 vectorisation à travers `{verb}`.
 
 ## 1. Deux niveaux de préfixes

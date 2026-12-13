@@ -2676,6 +2676,8 @@ TclTypesInit(Tcl_Interp *interp)
 	    TclTypeStorageObjCmd, NULL, NULL);	/* v18m */
     Tcl_CreateObjCommand2(interp, "::tcl::expr::parse", TclTypeExprParseObjCmd,
 	    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tcl::verb::call", TclVerbCallObjCmd,
+	    NULL, NULL);		/* 13 déc. : le contrat d'un verbe */
     Tcl_CreateObjCommand2(interp, "::tcl::expr::tree", TclExprTreeObjCmd,
 	    NULL, NULL);		/* 13 déc. : le type expr */
     Tcl_CreateObjCommand2(interp, "::tcl::expr::source", TclExprSourceObjCmd,

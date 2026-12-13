@@ -85,3 +85,20 @@ proc {int}f {{mm}d} {return 1}
 t {une conversion déclarée}          {type get [type cast {verb({{m}x}, int)} f]}
 t {sans conversion}                  {type cast {verb({{string}x}, int)} f}
 t {complété : verb tout court}       {set w [type cast comparateur cmpT]; lappend w x; list $w [type get $w]}
+
+puts "-- le contrat à l'appel"
+proc mauvais {a b} {return abc}
+t {sous contrat : set c comme $c}    {set {comparateur}c cmpLen; expr {[set c] eq $c ? $c : "différents"}}
+t {prouvé à l'entrée : tel quel}     {set {comparateur}d cmpT; set d}
+t {lsort l'appelle}                  {lsort -command $c {ccc a bb}}
+t {un retour faux}                   {set {comparateur}m mauvais; lsort -command $m {ccc a bb}}
+t {{*} l'appelle}                    {{*}$c ab c}
+t {le nombre d'arguments}            {{*}$c ab}
+type def entiers {verb({{int}x}, int)}
+proc double {x} {expr {$x*2}}
+t {un argument lu dans son type}     {set {entiers}e double; {*}$e 4}
+t {un argument refusé}               {{*}$e abc}
+t {une commande C}                   {set {comparateur}n {string compare}; {*}$n a b}
+t {relu : pas deux fois}             {set {comparateur}c2 $c; expr {$c2 eq $c}}
+t {after}                            {set ::rr {}; set {verb({x})}af {lappend ::rr}; after 0 [list {*}$af fait]; update; set ::rr}
+t {trace}                            {set {verb({a b op})}tr {apply {{a b op} {set ::tt $op}}}; set ::v 0; trace add variable ::v write $tr; set ::v 1; set ::tt}

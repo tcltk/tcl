@@ -897,7 +897,9 @@ int	TclTypeIsVerb(const struct TclType *tp);
 int	TclVerbNormalize(Tcl_Interp *interp, const struct TclType *tp,
 	    Tcl_Obj *content, int *speciesPtr);
 int	TclVerbCheckSignature(Tcl_Interp *interp, const struct TclType *root,
-	    Tcl_Obj *prefix);
+	    Tcl_Obj *prefix, int *needsCallPtr);
+int	TclVerbCallObjCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc,
+	    Tcl_Obj *const objv[]);
 int	TclIsWordsValue(Tcl_Obj *a);
 Tcl_Obj	*TclWordsOfText(Tcl_Interp *interp, const char *s, Tcl_Size len);
 Tcl_Obj	*TclWordsText(Tcl_Obj *words);

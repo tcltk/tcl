@@ -139,9 +139,24 @@ trier cmpI $L        ;# verb ::cmpI: argument 1 of the signature (a, string) doe
 set {verb({x y})}f {trois X}   ;# trois {x a b} : le préfixe donne x, restent a b
 ```
 
+**Le contrat à l'appel.** Ce que l'entrée n'a pas pu prouver (un retour attendu que la
+cible ne déclare pas, un argument typé par la signature qu'elle ne type pas, une commande C)
+est vérifié à chaque appel : le préfixe certifié passe alors par
+`::tcl::verb::call SIGNATURE RETOUR PRÉFIXE`, qui lit les arguments ajoutés dans leurs types,
+appelle la cible (sans cadre de plus) et vérifie son retour. C'est un préfixe ordinaire :
+`lsort -command`, `after`, `trace`, `{*}$f` l'appellent sans le savoir, et `set c` montre ce
+que montre `$c`. Une cible prouvée à l'entrée (une procédure typée) garde son préfixe tel
+quel ; relu, un préfixe sous contrat n'est pas enveloppé deux fois.
+
+```tcl
+set {comparateur}c cmpLen   ;# ::tcl::verb::call {{string}a; {string}b} int ::cmpLen
+proc mauvais {a b} {return abc}
+set {comparateur}m mauvais
+lsort -command $m $L        ;# verb ::mauvais returned "abc": expected integer but got "abc"
+```
+
 Un verbe complété (`lappend f x`, ou `lsort -command` qui ajoute ses arguments pour
-l'appeler) perd sa signature : il redevient un `verb` tout court. Le contrat à l'appel
-(arguments lus dans leur type, retour vérifié) vient ensuite (note TIP 1, § 0 ter).
+l'appeler) perd sa signature : il redevient un `verb` tout court.
 
 ## Types restreints par un prédicat : `T((expression))`
 

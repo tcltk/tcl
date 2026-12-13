@@ -4519,6 +4519,20 @@ TclVerbNormalize(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *content,
     if (Tcl_ListObjGetElements(interp, c, &n, &v) != TCL_OK) {
 	return TCL_ERROR;
     }
+    if (n >= 4 && strcmp(Tcl_GetString(v[0]), "::tcl::verb::call") == 0) {
+	/* déjà sous contrat : le préfixe intérieur (et ce qui a été ajouté
+	 * après), relu, puis remis sous le contrat de ce type */
+	Tcl_Obj *in = Tcl_DuplicateObj(v[3]);
+
+	Tcl_ListObjReplace(NULL, in, TCL_INDEX_END + 1, 0, n - 4, v + 4);
+	Tcl_IncrRefCount(in);
+	Tcl_ListObjGetElements(NULL, in, &n, &v);
+	Tcl_SetListObj(c, n, v);
+	Tcl_DecrRefCount(in);
+	if (Tcl_ListObjGetElements(interp, c, &n, &v) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+    }
     if (n == 0) {
 	Tcl_SetObjResult(interp, Tcl_NewStringObj(
 		"a verb needs a command: the prefix is empty", -1));
@@ -4589,8 +4603,24 @@ TclVerbNormalize(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *content,
 		(char *) NULL);
 	return TCL_ERROR;
     }
-    if (TclVerbCheckSignature(interp, root, c) != TCL_OK) {
-	return TCL_ERROR;		/* étape 2 : la signature */
+    {
+	int needsCall = 0;
+
+	if (TclVerbCheckSignature(interp, root, c, &needsCall) != TCL_OK) {
+	    return TCL_ERROR;		/* étape 2 : la signature */
+	}
+	if (needsCall) {
+	    /* étape 3 : le contrat à l'appel, dans le préfixe */
+	    Tcl_Obj *w[4], *sig = NULL, *ret = NULL;
+
+	    Tcl_ListObjIndex(NULL, root->familyArgs, 0, &sig);
+	    Tcl_ListObjIndex(NULL, root->familyArgs, 1, &ret);
+	    w[0] = Tcl_NewStringObj("::tcl::verb::call", -1);
+	    w[1] = sig;
+	    w[2] = ret;
+	    w[3] = Tcl_DuplicateObj(c);
+	    Tcl_SetListObj(c, 4, w);
+	}
     }
     *speciesPtr = k;
     return TCL_OK;
@@ -4854,13 +4884,46 @@ VPMatch(Tcl_Interp *interp, const char *who, const VerbParams *tgt,
     return TCL_ERROR;
 }
 
+/* étape 3 : reste-t-il à vérifier à l'appel ? Un retour attendu que la
+ * cible ne déclare pas ; un argument typé par la signature que la cible ne
+ * type pas. tgt NULL : la cible est inconnue (commande C, ensemble...) */
+static int
+VPNeedsCall(const VerbParams *tgt, Tcl_Size m, const VerbParams *exp,
+	const TclType *tgtRet, const TclType *expRet)
+{
+    Tcl_Size k, nfix, efix = exp->n - (exp->rest ? 1 : 0);
+
+    if (expRet != NULL && tgtRet == NULL) {
+	return 1;
+    }
+    if (tgt == NULL) {
+	for (k = 0; k < exp->n; k++) {
+	    if (exp->tp[k] != NULL) {
+		return 1;
+	    }
+	}
+	return exp->rest && exp->restElem != NULL;
+    }
+    nfix = tgt->n - (tgt->rest ? 1 : 0);
+    for (k = 0; k < efix; k++) {
+	Tcl_Size j = m + k;
+	const TclType *want = (j < nfix) ? tgt->tp[j] : tgt->restElem;
+
+	if (exp->tp[k] != NULL && want == NULL) {
+	    return 1;
+	}
+    }
+    return exp->rest && exp->restElem != NULL && tgt->restElem == NULL;
+}
+
 /*
  * Le préfixe v[0..n-1] (déjà qualifié) contre la signature de la famille
  * verb(signature, retour) de root. Une procédure, une lambda, un alias
  * (suivi) se vérifient ; les autres espèces attendent l'appel.
  */
 int
-TclVerbCheckSignature(Tcl_Interp *interp, const TclType *root, Tcl_Obj *prefix)
+TclVerbCheckSignature(Tcl_Interp *interp, const TclType *root, Tcl_Obj *prefix,
+	int *needsCallPtr)
 {
     Tcl_Obj *sigText = NULL, *retText = NULL, **v;
     Tcl_Size n, fa = 0, m, depth = 0;
@@ -4880,6 +4943,7 @@ TclVerbCheckSignature(Tcl_Interp *interp, const TclType *root, Tcl_Obj *prefix)
     if (Tcl_GetCharLength(sigText) == 0 && Tcl_GetCharLength(retText) == 0) {
 	return TCL_OK;			/* verb : pas de signature */
     }
+    *needsCallPtr = 1;			/* sauf cible prouvée ci-dessous */
     if (Tcl_GetCharLength(retText) > 0) {
 	expRet = TclTypeParse(interp, Tcl_GetString(retText), -1);
 	if (expRet == NULL) {
@@ -4910,6 +4974,7 @@ TclVerbCheckSignature(Tcl_Interp *interp, const TclType *root, Tcl_Obj *prefix)
 	if ((procPtr = TclIsProc(cmdPtr)) != NULL) {
 	    if (VPFromProc(interp, procPtr, &tgt, &tgtRet) == TCL_OK) {
 		rc = VPMatch(interp, nm, &tgt, m, &exp, tgtRet, expRet);
+		*needsCallPtr = VPNeedsCall(&tgt, m, &exp, tgtRet, expRet);
 		VPFree(&tgt);
 	    }
 	    break;
@@ -4922,6 +4987,7 @@ TclVerbCheckSignature(Tcl_Interp *interp, const TclType *root, Tcl_Obj *prefix)
 		    && ln >= 2 && VPFromText(interp, lv[0], &tgt) == TCL_OK) {
 		rc = VPMatch(interp, "lambda", &tgt, n - 2, &exp, NULL,
 			expRet);
+		*needsCallPtr = VPNeedsCall(&tgt, n - 2, &exp, NULL, expRet);
 		VPFree(&tgt);
 	    } else {
 		Tcl_ResetResult(interp);
@@ -4950,7 +5016,119 @@ TclVerbCheckSignature(Tcl_Interp *interp, const TclType *root, Tcl_Obj *prefix)
 	}
 	break;				/* native, ensemble... : à l'appel */
     }
+    if (*needsCallPtr == 1 && cmd != NULL && TclIsProc((Command *) cmd) == NULL
+	    && strcmp(Tcl_GetString(name), "::apply") != 0) {
+	*needsCallPtr = VPNeedsCall(NULL, 0, &exp, NULL, expRet);
+    } else if (cmd == NULL) {
+	*needsCallPtr = VPNeedsCall(NULL, 0, &exp, NULL, expRet);
+    }
     Tcl_DecrRefCount(name);
     VPFree(&exp);
+    return rc;
+}
+
+/*
+ * Étape 3 : le contrat à l'appel. Un verbe dont la signature reste à
+ * vérifier passe par
+ *	::tcl::verb::call SIGNATURE RETOUR PRÉFIXE ?arg ...?
+ * un préfixe ordinaire (lsort, after, trace, {*} l'appellent sans le
+ * savoir) : les arguments lus dans les types de la signature, la cible
+ * appelée (au niveau de l'appelant : pas de cadre), son retour vérifié.
+ */
+int
+TclVerbCallObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    VerbParams exp;
+    const TclType *expRet = NULL;
+    Tcl_Obj **pv, **cv;
+    Tcl_Size pn, k, nargs = objc - 4, efix;
+    int rc;
+    const char *who;
+
+    if (objc < 4) {
+	Tcl_WrongNumArgs(interp, 1, objv, "signature return prefix ?arg ...?");
+	return TCL_ERROR;
+    }
+    if (Tcl_ListObjGetElements(interp, objv[3], &pn, &pv) != TCL_OK
+	    || pn == 0) {
+	return TCL_ERROR;
+    }
+    who = Tcl_GetString(pv[0]);
+    if (VPFromText(interp, objv[1], &exp) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    if (Tcl_GetCharLength(objv[2]) > 0) {
+	expRet = TclTypeParse(interp, Tcl_GetString(objv[2]), -1);
+	if (expRet == NULL) {
+	    VPFree(&exp);
+	    return TCL_ERROR;
+	}
+    }
+    efix = exp.n - (exp.rest ? 1 : 0);
+    if (nargs < efix || (!exp.rest && nargs > efix)) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("verb %s called with %"
+		TCL_SIZE_MODIFIER "d argument%s, its signature gives %"
+		TCL_SIZE_MODIFIER "d%s", who, nargs, nargs == 1 ? "" : "s",
+		efix, exp.rest ? " or more" : ""));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "VERB", "CALL", (char *) NULL);
+	VPFree(&exp);
+	return TCL_ERROR;
+    }
+    cv = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *) * (pn + nargs + 1));
+    for (k = 0; k < pn; k++) {
+	cv[k] = pv[k];
+	Tcl_IncrRefCount(cv[k]);
+    }
+    for (k = 0; k < nargs; k++) {
+	const TclType *at = (k < efix) ? exp.tp[k] : exp.restElem;
+	Tcl_Obj *a = objv[4 + k];
+
+	if (at != NULL) {
+	    a = TclTypedConform(interp, (TclType *) at, a);
+	    if (a == NULL) {
+		Tcl_Size j;
+
+		Tcl_AppendObjToErrorInfo(interp, Tcl_ObjPrintf(
+			"\n    (argument %" TCL_SIZE_MODIFIER "d of verb %s, %s)",
+			k + 1, who, (k < efix) ? exp.name[k] : "args"));
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf("verb %s: argument %"
+			TCL_SIZE_MODIFIER "d (%s): %s", who, k + 1,
+			(k < efix) ? exp.name[k] : "args",
+			Tcl_GetString(Tcl_GetObjResult(interp))));
+		for (j = 0; j < pn + k; j++) {
+		    Tcl_DecrRefCount(cv[j]);
+		}
+		Tcl_Free(cv);
+		VPFree(&exp);
+		return TCL_ERROR;
+	    }
+	}
+	cv[pn + k] = a;
+	Tcl_IncrRefCount(a);
+    }
+    VPFree(&exp);
+    rc = Tcl_EvalObjv(interp, pn + nargs, cv, 0);
+    for (k = 0; k < pn + nargs; k++) {
+	Tcl_DecrRefCount(cv[k]);
+    }
+    Tcl_Free(cv);
+    if (rc == TCL_OK && expRet != NULL) {
+	Tcl_Obj *r = Tcl_GetObjResult(interp), *t;
+
+	Tcl_IncrRefCount(r);
+	t = TclTypedConform(interp, (TclType *) expRet, r);
+	if (t == NULL) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("verb %s returned \"%s\": "
+		    "%s", who, Tcl_GetString(r),
+		    Tcl_GetString(Tcl_GetObjResult(interp))));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "VERB", "RETURN",
+		    (char *) NULL);
+	    Tcl_DecrRefCount(r);
+	    return TCL_ERROR;
+	}
+	Tcl_DecrRefCount(r);
+	Tcl_SetObjResult(interp, t);
+    }
     return rc;
 }

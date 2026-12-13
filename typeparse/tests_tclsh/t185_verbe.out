@@ -49,3 +49,16 @@ un paramètre refusé                  ERREUR argument "cmp": verb ::cmpI: argum
 une conversion déclarée              verb({\{m\}x},int)/proc
 sans conversion                      ERREUR verb ::f: argument 1 of the signature (x, string) does not enter parameter "d" (mm)
 complété : verb tout court           {::cmpT x} verb/proc
+-- le contrat à l'appel
+sous contrat : set c comme $c        ::tcl::verb::call {{string}a; {string}b} int ::cmpLen
+prouvé à l'entrée : tel quel         ::cmpT
+lsort l'appelle                      a bb ccc
+un retour faux                       ERREUR verb ::mauvais returned "abc": expected integer but got "abc"
+{*} l'appelle                        1
+le nombre d'arguments                ERREUR verb ::cmpLen called with 1 argument, its signature gives 2
+un argument lu dans son type         8
+un argument refusé                   ERREUR verb ::double: argument 1 (x): expected integer but got "abc"
+une commande C                       -1
+relu : pas deux fois                 1
+after                                fait
+trace                                write
