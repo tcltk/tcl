@@ -1,8 +1,8 @@
-top: 0 abc
-question: 0 abc
-typed: 0 5
+top: 1 annotation {-v} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
+question: 1 annotation {what?} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
+typed: 1 annotation {-v} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
 nominal: 1 unknown annotation {mm} on a value stored without a type: write {(mm)} for a note
-inproc: 0 abc
-evalstr: 0 abc
+inproc: 1 annotation {-v} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
+evalstr: 1 annotation {-v} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
 heritee: abc 3
 valide: 5 int

@@ -554,10 +554,30 @@ troncature : `type cast`. `type match T $v` dit d'avance lequel des deux (`auto`
 range un `m` ; `set {m}y 1500` donne à `y` un contrat. `type var y` dit le type de la variable,
 `type get $y` celui de la valeur.
 
-**`list` garde l'annotation.** Une liste de valeurs annotées est une donnée : `list {mm}1500
-{zz}3` rend deux éléments nus notés `mm` et `zz` (même si `mm` est un type), qu'on filtre :
+**`list` garde les notes.** Une liste de valeurs notées est une donnée : `list {(mm)}1500
+{(zz)}3` rend deux éléments nus notés `mm` et `zz` (même si `mm` est un type), qu'on filtre :
 `lmap e $L {if {[note has $e mm]} {set e} else continue}`. Pour un élément typé :
-`list [type {mm}1500]`.
+`list [type {mm}1500]`. Une tête écrite sur un élément (`list {mm}1500`) n'est pas une note :
+`list` ne la régit pas, et la commande qui relit l'élément la refuse si elle est ambiguë.
+
+**Une donnée ou un appel (13 décembre).** Une liste sert à deux choses : une donnée, et un
+appel (le tableau de mots que reçoit une commande). `list` et `lappend` sans type restent
+ambivalents : ils gardent les têtes des mots, que la commande construite vérifiera quand on
+l'évaluera (`eval [list lsearch $L {~}^a]`). Une valeur rangée est une donnée : `set x {~}5`,
+`set {list}L {~}5`, `lappend`, `lset`, `linsert`, `lreplace` sur une liste typée refusent une
+préposition (« annotation {~} is not a type ») et un nom inconnu ; les types, les étiquettes
+`{/v}`, les notes d'instrument et les notes `{(…)}` passent.
+
+Un appel se construit par **`call`** : `call VERBE ?ARG …?` rend une valeur de type
+`command/l` qui garde les têtes de ses mots. Si le verbe existe, sa rection est vérifiée **dès
+la construction** : `call concat {zz}5` échoue là où on l'écrit, et non à l'évaluation comme
+`[list concat {zz}5]`. `eval`, `uplevel`, `after` l'évaluent sans passer par sa chaîne, qui
+garde les têtes (`lsearch {a b} {~}^b`). Un verbe pas encore défini est vérifié à l'évaluation.
+
+    set c [call lsearch $L {~}^a]      ;# command/l
+    eval $c                            ;# l'appel, avec {~}
+    call concat {zz}5                  ;# unknown annotation "zz": "concat" accepts none
+    set {script}s [call set y 1] [call lsearch $L {~}^a]
 
 **Un paramètre non typé reçoit une option.** Ce qui est écrit sur le mot expire à la liaison : la
 procédure le lit comme note (`note get`), étiquettes comprises, et aucun `set` de son corps ne
@@ -632,10 +652,10 @@ un guillemet dans `$c` reste dans la valeur. Ailleurs (un type, une clé, un che
 son sens : `list($n).f64le` désigne toujours un champ.
 
     set c "bleu,gras"
-    list {style.couleur=$c}5             ;# une note : style.couleur="bleu,gras"
-    list {lien.cible=[url $page]}$x      ;# le résultat de la commande
-    set y {int{}unite=$u}5               ;# un type, puis ses notes (section)
-    list {a,b}5                          ;# écrit dans le source : deux notes, a et b
+    list {(style.couleur=$c)}5           ;# une note : style.couleur="bleu,gras"
+    list {(lien.cible=[url $page])}$x    ;# le résultat de la commande
+    set y {{int}(unite=$u)}5             ;# un type, puis ses notes
+    list {(a,b)}5                        ;# écrit dans le source : deux notes, a et b
 
 Une note ne devient jamais un type, même après un `type def` de son nom ; les notes lues dans un
 texte (`type parse`) ou portées par un élément sont des données. Les proto-types de

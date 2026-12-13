@@ -1,6 +1,6 @@
-# set et une préposition écrite sur la valeur : ranger, c'est prendre le
-# contenu, la préposition tombe (TIP 1 § 3.8). {-v} ne vit qu'entre
-# l'appelant et l'appelé.
+# set et une préposition écrite sur la valeur (13 décembre) : une valeur
+# rangée est une donnée ; une préposition y est refusée. {-v} ne vit
+# qu'entre l'appelant et l'appelé : un appel se construit par list ou call.
 proc attempt {name script} {
     puts "$name: [catch {uplevel 1 $script} m] $m"
 }

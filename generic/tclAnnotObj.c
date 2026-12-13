@@ -981,9 +981,12 @@ UpdateStringOfAnnotated(Tcl_Obj *objPtr)
     Tcl_Size len;
     const char *bytes;
 
-    if (objPtr->typePtr == &tclTypedObjType && TclTypedIsScript(objPtr)) {
-	/* 7 décembre : un script structuré s'écrit en texte de script */
-	Tcl_Obj *txt = TclTypedScriptText(objPtr);
+    if (objPtr->typePtr == &tclTypedObjType && (TclTypedIsScript(objPtr)
+	    || TclTypedIsCommand(objPtr))) {
+	/* 7 décembre : un script structuré s'écrit en texte de script ;
+	 * 13 décembre : une commande /l avec les têtes de ses mots */
+	Tcl_Obj *txt = TclTypedIsScript(objPtr) ? TclTypedScriptText(objPtr)
+		: TclTypedCommandText(objPtr);
 
 	if (txt != NULL) {
 	    Tcl_IncrRefCount(txt);
@@ -3125,8 +3128,9 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 		continue;
 	    }
 	}
-	if (0 && cls == ANN_UNKNOWN && interp != NULL
-		&& !(flags & TCLA_SETTLE_CAST)) {	/* 6 déc. : v18h levée */
+	if (cls == ANN_UNKNOWN && interp != NULL
+		&& (flags & TCLA_SETTLE_DATA)
+		&& !(flags & TCLA_SETTLE_CAST)) {	/* 13 déc. : une donnée */
 	    /*
 	     * v18h : dans un constructeur, une annotation sur la valeur est
 	     * un type connu. Un nom inconnu n'y devient plus une note : son
@@ -3137,10 +3141,22 @@ TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	    Tcl_Size ul;
 	    const char *ut = Tcl_GetStringFromObj(elv[i], &ul);
 
-	    if (!(ul > 1 && ut[0] == '@') && memchr(ut, '/', ul) == NULL) {
-		Tcl_SetObjResult(interp, Tcl_ObjPrintf("unknown type \"%s\": "
-			"an annotation on a value received by a constructor "
-			"must be a known type", ut));
+	    Tcl_Size mi = -1, q;
+	    int plain = (ul > 0);
+
+	    for (q = 0; q < ul; q++) {
+		if (!(isalnum(UCHAR(ut[q])) || ut[q] == '_' || ut[q] == ':'
+			|| (ut[q] & 0x80)) || (ut[q] == ':' && q == ul - 1)) {
+		    plain = 0;	/* {x:}, {b=1} : refusés plus loin */
+		}
+	    }
+	    if (plain && ctx != NULL) {
+		(void) TclAnnotBareMember(NULL, ctx, ut, &mi);
+	    }
+	    if (plain && mi < 0 && !(ul > 1 && ut[0] == '@')
+		    && memchr(ut, '/', ul) == NULL) {
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf("unknown type \"%s\" "
+			"(a note is written {(%s)})", ut, ut));
 		Tcl_SetErrorCode(interp, "TCL", "TYPE", "UNKNOWN", ut,
 			(char *) NULL);
 		Tcl_DecrRefCount(pend);
@@ -3713,18 +3729,66 @@ TclAnnotHasFresh(Tcl_Obj *objPtr)
  * son annotation en attente ({list}$p, {dict}$p, {int}$x), comme un
  * constructeur sans contexte. *resPtr reçoit une référence possédée.
  */
+/*
+ * 13 décembre : un mot rangé comme DONNÉE (une variable, un élément d'une
+ * liste typée) admet une tête de type, une étiquette {/v}, une note
+ * d'instrument {@nom}, ou aucune ; une préposition ({~}, {-v}) y est une
+ * erreur (un nom inconnu aussi, refusé plus loin avec son message). (Une liste non typée reste ambivalente : elle
+ * construit aussi des appels, et garde leurs têtes.) Les notes {(…)} ne
+ * sont pas des têtes.
+ */
+int
+TclAnnotCheckDataWord(Tcl_Interp *interp, Tcl_Obj *w)
+{
+    Tcl_Obj *head;
+    const char *h;
+    Tcl_Size hl, k = 0;
+    int cls, plain = 1;
+
+    if (w == NULL || !TCL_WORD_P(w)) {
+	return TCL_OK;
+    }
+    head = TCL_WORD_HEAD(w);
+    h = Tcl_GetStringFromObj(head, &hl);
+    if (hl == 0 || h[0] == '@' || TclLabelIs(h, hl)) {
+	return TCL_OK;
+    }
+    cls = TclAnnotClassify(interp, head, NULL, NULL, NULL);
+    if (cls != ANN_LOCAL) {
+	/* un type, ou un texte que la suite refuse avec son propre message
+	 * (nom inconnu, étiquette qualifiée, variante inconnue…) */
+	(void) plain;
+	(void) k;
+	return TCL_OK;
+    }
+    if (interp == NULL) {
+	return TCL_ERROR;
+    }
+    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+	    "annotation {%s} is not a type: a stored value takes a type, "
+	    "a label {/v} or notes {(…)}", h));
+    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION", h,
+	    (char *) NULL);
+    return TCL_ERROR;
+}
+
 int
 TclAnnotSettleValueArg(Tcl_Interp *interp, Tcl_Obj *objPtr,
 	Tcl_Obj **resPtr)
 {
     Tcl_Obj *t, *n, *res = NULL;
 
+    if (TclAnnotCheckDataWord(interp, objPtr) != TCL_OK) {
+	return TCL_ERROR;		/* lappend L {~}x sous contrat */
+    }
+
     if (!HasFresh(objPtr, &t, &n)) {
 	Tcl_IncrRefCount(objPtr);
 	*resPtr = objPtr;
 	return TCL_OK;
     }
-    if (TclAnnotSettle(interp, objPtr, NULL, TCLA_SETTLE_VIEW, &res) != TCL_OK) {
+    if (TclAnnotSettle(interp, objPtr, NULL, TCLA_SETTLE_VIEW
+	    | TCLA_SETTLE_DATA, &res) != TCL_OK) {
 	return TCL_ERROR;
     }
     Tcl_IncrRefCount(res);
@@ -5502,6 +5566,54 @@ AdmitByName(Tcl_Interp *interp, const char *name, const char *const *preps,
     }
 }
 
+/*
+ * 13 décembre : call VERBE ?ARG …? construit un appel, une valeur de type
+ * command/l qui garde les têtes de ses mots (comme list, qui construit
+ * aussi des données). Si le verbe existe déjà, sa rection est vérifiée
+ * tout de suite : une tête qu'il ne régit pas est une erreur ici, et non
+ * à l'évaluation. eval, uplevel, after… l'évaluent sans passer par sa
+ * chaîne.
+ */
+static int
+CallObjCmd(void *dummy, Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    Tcl_Obj *verb, *lst, *res = NULL;
+    Tcl_Command cmd;
+    TclType *tp = NULL;
+    int rc;
+
+    (void) dummy;
+    if (objc < 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "command ?arg ...?");
+	return TCL_ERROR;
+    }
+    verb = TCL_WORD_P(objv[1]) ? TCL_WORD_CONTENT(objv[1]) : objv[1];
+    cmd = Tcl_GetCommandFromObj(interp, verb);
+    if (cmd != NULL && TclWordLive != 0
+	    && TclAnnotCheckRection(interp, cmd, objc - 1, objv + 1)
+		    != TCL_OK) {
+	return TCL_ERROR;		/* la rection, dès la construction */
+    }
+    {
+	/* comme type cast command/l $lst */
+	Tcl_Obj *tt = Tcl_NewStringObj("command/l", 9), *pushed;
+
+	(void) tp;
+	lst = Tcl_NewListObj(objc - 1, objv + 1);
+	Tcl_IncrRefCount(tt);
+	pushed = TclAnnotPush(lst, tt);
+	Tcl_IncrRefCount(pushed);
+	rc = TclAnnotSettle(interp, pushed, NULL, TCLA_SETTLE_CAST, &res);
+	if (rc == TCL_OK) {
+	    Tcl_SetObjResult(interp, res);
+	}
+	Tcl_DecrRefCount(pushed);
+	Tcl_DecrRefCount(tt);
+	return rc;
+    }
+}
+
 static void
 AnnotWordInit(Tcl_Interp *interp)
 {
@@ -5510,6 +5622,7 @@ AnnotWordInit(Tcl_Interp *interp)
     static const char *const execAdvs[] = {"&", NULL};	/* {&}exec */
     static const char *const holders[] = {
 	"set", "list", "lappend", "linsert", "lreplace", "lset", "type",
+	"call",
 	"annot", "annotate", "annotated", "note",
 	/* les définisseurs lisent les types écrits sur les noms */
 	"proc", "apply", "foreach", "lmap", "return", "::oo::define::method",
@@ -5519,6 +5632,7 @@ AnnotWordInit(Tcl_Interp *interp)
     const char *const *n;
 
     Tcl_CreateObjCommand2(interp, "annot", AnnotObjCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "call", CallObjCmd, NULL, NULL);
     for (n = holders; *n != NULL; n++) {
 	AdmitByName(interp, *n, NULL, NULL, 1);
     }

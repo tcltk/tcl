@@ -1909,6 +1909,12 @@ TclSetAnnotatedCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     TclType *sumTp = NULL;		/* v16o : set {S/v}x {/f}a {/g}b */
     int sumVar = -1;
 
+    for (i = 2; i < objc; i++) {
+	if (TclAnnotCheckDataWord(interp, objv[i]) != TCL_OK) {
+	    return TCL_ERROR;		/* set {T}x {~}v : une donnée */
+	}
+    }
+
     if (TclIsAnnotated(objv[1])) {
 	/* 6 décembre : {T{ }notes}x : des notes sur un nom de variable n'ont
 	 * pas de sens (le nom prend un type) */

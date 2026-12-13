@@ -30,8 +30,8 @@ t "adverbe inconnu"          {{-x}puts a}
 t "adverbe non régi"         {{-nonewline}lsearch $L a}
 
 puts "-- ranger : la préposition tombe"
-t "set m {~}^a"              {set m {~}^a; list $m [annot m]}
-t "le pronom : lsearch \$m"  {set m {~}^a; lsearch -all $L $m}
+t "set m {~}^a : refusé"     {set m {~}^a}
+t "le pronom : lsearch \$m"  {set m ^a; lsearch -all $L $m}
 
 puts "-- les procédures : annot par le nom"
 proc P args { set r {}; foreach e $args { lappend r [annot e]:$e }; set r }

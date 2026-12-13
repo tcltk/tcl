@@ -1575,18 +1575,11 @@ Tcl_SetObjCmd(
 	}
     }
     if (objc == 3 && TCL_WORD_P(objv[2]) && !TclIsAnnotated(objv[1])
-	    && !TclLabelIs(Tcl_GetString(TCL_WORD_HEAD(objv[2])),
-		    TCL_WORD_HEAD(objv[2])->length)
-	    && TclAnnotClassify(interp, TCL_WORD_HEAD(objv[2]), NULL, NULL,
-		    NULL) == ANN_LOCAL) {
-	/* set x {~}v : ranger, c'est prendre le contenu (TIP 1 § 3.8) ; un type
-	 * en attente ({int}5) suit le chemin du contrat (TclSetAnnotatedCmd) */
-	Tcl_Obj *nv[3];
-
-	nv[0] = objv[0];
-	nv[1] = objv[1];
-	nv[2] = TCL_WORD_CONTENT(objv[2]);
-	return Tcl_SetObjCmd(NULL, interp, 3, nv);
+	    && TclAnnotCheckDataWord(interp, objv[2]) != TCL_OK) {
+	/* set x {~}v : une valeur rangée est une donnée ; une préposition n'y
+	 * a pas de sens (13 décembre) ; un type en attente ({int}5) suit le
+	 * chemin du contrat (TclSetAnnotatedCmd) */
+	return TCL_ERROR;
     }
     if (objc >= 2) {
 	/* typed values: set {type}x ... ; and paths: set x(a.b) ... */

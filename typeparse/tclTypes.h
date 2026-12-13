@@ -475,6 +475,7 @@ int	TclAnnotSettleValueArg(Tcl_Interp *interp, Tcl_Obj *objPtr,
 int	TclAnnotCastWord(Tcl_Interp *interp, Tcl_Obj *objPtr,
 	    Tcl_Obj **resultPtr);
 Tcl_Size TclAnnotLabelIndex(const TclType *tp, const char *text);
+int	TclAnnotCheckDataWord(Tcl_Interp *interp, Tcl_Obj *w);
 int	TclAnnotBareMember(Tcl_Interp *interp, const TclType *tp,
 	    const char *text, Tcl_Size *idxPtr);
 Tcl_Obj *TclAnnotLabelOf(Tcl_Obj *objPtr);
@@ -513,6 +514,9 @@ int	TclAnnotateValue(Tcl_Interp *interp, Tcl_Obj *typeText, Tcl_Obj *value,
  * {note}a). Le type déjà résolu de la valeur est gardé. Avec un type
  * (contrat, élément typé), le constructeur la lit comme avant. */
 #define TCLA_SETTLE_NOTES	8
+/* 13 décembre : la valeur est rangée comme donnée (lappend, linsert,
+ * lreplace sur une liste typée) : un nom inconnu y est une erreur. */
+#define TCLA_SETTLE_DATA	16
 Tcl_Obj	*TclAnnotPush(Tcl_Obj *value, Tcl_Obj *typeText);
 int	TclAnnotSettle(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
 	    int flags, Tcl_Obj **resultPtr);
@@ -871,8 +875,10 @@ int	TclTypePathConstruct(Tcl_Interp *interp, TclType *tp,
 	    const char *path, Tcl_Size nvals, Tcl_Obj *const vals[],
 	    Tcl_Obj **contentPtr, int *variantPtr);
 int	TclTypedIsScript(Tcl_Obj *o);
+int	TclTypedIsCommand(Tcl_Obj *o);
 int	TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags);
 Tcl_Obj *TclTypedScriptText(Tcl_Obj *objPtr);
+Tcl_Obj *TclTypedCommandText(Tcl_Obj *objPtr);
 int	TclTypedBuildArgs(Tcl_Interp *interp, TclType *tp, Tcl_Size n,
 	    Tcl_Obj *const objv[], Tcl_Obj **resultPtr);
 int	TclBuildProductNamed(Tcl_Interp *interp, TclType *tp, Tcl_Size n,

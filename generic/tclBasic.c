@@ -6244,10 +6244,12 @@ TclNREvalObjEx(
      * finally direct evaluation. Precisely one of these blocks will be run.
      */
 
-    if (TCL_ANNOT_P(objPtr) && TclTypedIsScript(objPtr)) {
+    if (TCL_ANNOT_P(objPtr) && (TclTypedIsScript(objPtr)
+	    || TclTypedIsCommand(objPtr))) {
 	/*
-	 * A structured script (a typed list of commands): evaluated command
-	 * by command, without going through its string.
+	 * A structured script (a typed list of commands), or a single typed
+	 * command: evaluated command by command, without going through its
+	 * string (the words of a /l command keep their heads).
 	 */
 
 	return TclTypedEvalScript(interp, objPtr, flags);

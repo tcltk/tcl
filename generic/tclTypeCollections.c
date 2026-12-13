@@ -1124,7 +1124,8 @@ SettleElement(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj *valueObj)
 	    && ltp->elem->kind == TCLT_SUM) {
 	ctx = ltp->elem;
     }
-    if (TclAnnotSettle(interp, valueObj, ctx, 0, &res) != TCL_OK) {
+    if (TclAnnotSettle(interp, valueObj, ctx, TCLA_SETTLE_DATA, &res)
+	    != TCL_OK) {
 	return NULL;
     }
     Tcl_IncrRefCount(res);
@@ -1139,6 +1140,12 @@ TclAnnotListReplace(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size first,
     Tcl_Size k;
     int rc;
 
+    for (k = 0; k < numToInsert && interp != NULL; k++) {
+	if (TclAnnotCheckDataWord(interp, insertObjs[k]) != TCL_OK) {
+	    TclDiscard(w);		/* linsert $L 0 {~}x, L typée */
+	    return TCL_ERROR;
+	}
+    }
     Tcl_IncrRefCount(w);
     for (k = 0; k < numToInsert && interp != NULL; k++) {
 	if (TclAnnotHasFresh(insertObjs[k])) {
@@ -1221,6 +1228,10 @@ TclAnnotListSetElement(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size indexCount,
     Tcl_Obj *w, *r, *target, *tagged = NULL, *settled;
     int rc;
     TclType *ltp = NULL;
+
+    if (interp != NULL && TclAnnotCheckDataWord(interp, valueObj) != TCL_OK) {
+	return NULL;			/* lset L 0 {~}x, L typée */
+    }
 
     /*
      * 23/11 : lset L i v, d'une liste typée que seule la variable tient

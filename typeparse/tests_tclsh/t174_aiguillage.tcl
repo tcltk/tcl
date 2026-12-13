@@ -52,8 +52,10 @@ proc trouve {motif liste} {
 }
 annot admit trouve {~ eq ==}
 montre {trouve {~}^a $L}             {trouve {~}^a $L}
-set m {~}^a
-montre {set m {~}^a ; cherche $m $L} {cherche $m $L}
+# une préposition ne se range pas : set range une donnée (13 décembre)
+montre {set m {~}^a}                          {set m {~}^a}
+# un appel se construit par list, qui garde la tête : eval la rend au verbe
+montre {eval [list cherche {~}^a $L]}         {eval [list cherche {~}^a $L]}
 
 puts "\n3. Une préposition par argument : des unités"
 #    distance {km}1.2 {m}300 {mi}1   -> mètres

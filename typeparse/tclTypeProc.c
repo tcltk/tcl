@@ -4089,6 +4089,24 @@ TclTypedIsScript(Tcl_Obj *o)
     return tp->reserved == TCLT_RESERVED_SCRIPT;
 }
 
+/* 13 décembre : une valeur de type command (une commande seule, /l /s /e) :
+ * évaluée comme un script d'une commande, sans passer par sa chaîne (une
+ * commande /l garde les têtes de ses mots). */
+int
+TclTypedIsCommand(Tcl_Obj *o)
+{
+    TclType *tp = NULL;
+    const TclType *root;
+
+    if (TclAnnotInfo(o, NULL, &tp, NULL, NULL) != 1 || tp == NULL) {
+	return 0;
+    }
+    root = TclTypeSumRoot(tp);
+    return root != NULL && root->kind == TCLT_SUM && root->reserved == 1
+	    && (strcmp(root->name, "command") == 0
+		|| strcmp(root->name, "::command") == 0);
+}
+
 /* La commande n de la liste des commandes : sa variante (son nom) et son
  * contenu. 0 si elle ne se lit pas. */
 static int
@@ -4126,15 +4144,33 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
     Tcl_Size n, i;
     int code = TCL_OK;
 
+    Tcl_Obj *one[1];
+    const TclType *cmdT;
+
     Tcl_IncrRefCount(objPtr);
-    if (TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1 || tp == NULL
-	    || tp->elem == NULL) {
-	Tcl_DecrRefCount(objPtr);
-	return TCL_ERROR;
+    if (TclTypedIsCommand(objPtr)) {
+	/* une commande seule : un script d'une commande */
+	if (TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1) {
+	    Tcl_DecrRefCount(objPtr);
+	    return TCL_ERROR;
+	}
+	cmdT = TclTypeSumRoot(tp);
+	one[0] = objPtr;
+	n = 1;
+	ev = one;
+	lst = objPtr;
+    } else {
+	if (TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1 || tp == NULL
+		|| tp->elem == NULL) {
+	    Tcl_DecrRefCount(objPtr);
+	    return TCL_ERROR;
+	}
+	cmdT = tp->elem;
+	lst = ScriptBare(objPtr);
     }
-    lst = ScriptBare(objPtr);
     Tcl_IncrRefCount(lst);
-    if (Tcl_ListObjGetElements(interp, lst, &n, &ev) != TCL_OK) {
+    if (lst != objPtr
+	    && Tcl_ListObjGetElements(interp, lst, &n, &ev) != TCL_OK) {
 	Tcl_DecrRefCount(lst);
 	Tcl_DecrRefCount(objPtr);
 	return TCL_ERROR;
@@ -4147,7 +4183,7 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
 	const char *kind;
 	Tcl_Obj *c;
 
-	if (!ScriptCommand(tp->elem, ev[i], &kind, &c)) {
+	if (!ScriptCommand(cmdT, ev[i], &kind, &c)) {
 	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("script: command %"
 		    TCL_SIZE_MODIFIER "d is not a command (%s)", i + 1,
 		    Tcl_GetString(ev[i])));
@@ -4197,10 +4233,21 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
 static void
 ScriptWordText(Tcl_Obj *w, Tcl_DString *ds)
 {
-    TclAnnotView vw_[1], *vw = TclAnnotGetView(w, vw_);
+    TclAnnotView vw_[1], *vw;
     Tcl_Obj *one, *bare;
     const char *s;
     Tcl_Size l;
+
+    if (TCL_WORD_P(w)) {
+	/* 13 décembre : un mot qui porte une tête ({~}^b, {&}exec) : la tête
+	 * fait partie de la syntaxe de l'appel */
+	Tcl_DStringAppend(ds, "{", 1);
+	Tcl_DStringAppend(ds, Tcl_GetString(TCL_WORD_HEAD(w)),
+		TCL_AUTO_LENGTH);
+	Tcl_DStringAppend(ds, "}", 1);
+	w = TCL_WORD_CONTENT(w);
+    }
+    vw = TclAnnotGetView(w, vw_);
 
     if (vw != NULL && (vw->t != NULL || vw->n != NULL)) {
 	Tcl_Obj *notes = TclAnnotNotesText(w);
@@ -4238,6 +4285,36 @@ ScriptWordText(Tcl_Obj *w, Tcl_DString *ds)
     s = Tcl_GetStringFromObj(one, &l);
     Tcl_DStringAppend(ds, s, l);
     Tcl_DecrRefCount(one);
+}
+
+/* 13 décembre : le texte d'une commande /l seule (call), ses têtes
+ * comprises ; NULL pour une autre variante (sa chaîne reste son contenu). */
+Tcl_Obj *
+TclTypedCommandText(Tcl_Obj *objPtr)
+{
+    TclType *tp = NULL;
+    const char *kind;
+    Tcl_Obj *c, **wv, *res;
+    Tcl_Size wc, k;
+    Tcl_DString ds;
+
+    if (!TclTypedIsCommand(objPtr)
+	    || TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1
+	    || !ScriptCommand(TclTypeSumRoot(tp), objPtr, &kind, &c)
+	    || kind[0] != 'l' || kind[1] != '\0'
+	    || Tcl_ListObjGetElements(NULL, c, &wc, &wv) != TCL_OK) {
+	return NULL;
+    }
+    Tcl_DStringInit(&ds);
+    for (k = 0; k < wc; k++) {
+	if (k > 0) {
+	    Tcl_DStringAppend(&ds, " ", 1);
+	}
+	ScriptWordText(wv[k], &ds);
+    }
+    res = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
+    Tcl_DStringFree(&ds);
+    return res;
 }
 
 Tcl_Obj *

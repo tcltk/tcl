@@ -1,0 +1,29 @@
+-- une donnée
+set x {~}5                           ERREUR annotation {~} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
+set {int}x {-v}5                     ERREUR annotation {-v} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
+set {list}L {~}5 7                   ERREUR annotation {~} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
+lappend N {~}5                       ERREUR annotation {~} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
+lappend N {zz}5                      ERREUR unknown type "zz" (a note is written {(zz)})
+lappend N {(zz)}5 : une note         zz
+lset N 0 {~}9                        ERREUR annotation {~} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
+linsert $N 0 {~}9                    ERREUR annotation {~} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
+lreplace $N 0 0 {~}9                 ERREUR annotation {~} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
+set x {(zz)}5 : une note             zz
+lappend : étiquette                  temp/celsius temp/fahrenheit
+-- list et lappend sans type : ambivalents
+list : un appel                      1
+lappend : un appel                   1
+list : l'erreur à l'évaluation       ERREUR unknown annotation "zz": "concat" accepts none
+-- call : un appel
+call                                 command/l 1
+sa chaîne garde les têtes            lsearch {a b} {~}^b
+la rection à la construction         ERREUR unknown annotation "zz": "concat" accepts none
+une tête que le verbe ne régit pas   ERREUR unknown annotation "zz": must be ~, eq or ==
+verbe pas encore défini              command/l
+défini ensuite : à l'évaluation      ~
+uplevel                              0
+after                                1
+un adverbe                           {&}exec true
+dans un script                       1
+sans argument                        ERREUR wrong # args: should be "call command ?arg ...?"
+command /s, /e                       8 1

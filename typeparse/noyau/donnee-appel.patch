@@ -1,0 +1,46 @@
+diff -ruN a/generic/tclBasic.c b/generic/tclBasic.c
+--- a/generic/tclBasic.c	2026-12-13 08:16:49.083561204 +0100
++++ b/generic/tclBasic.c	2026-12-13 08:16:49.111994269 +0100
+@@ -6244,10 +6244,12 @@
+      * finally direct evaluation. Precisely one of these blocks will be run.
+      */
+ 
+-    if (TCL_ANNOT_P(objPtr) && TclTypedIsScript(objPtr)) {
++    if (TCL_ANNOT_P(objPtr) && (TclTypedIsScript(objPtr)
++	    || TclTypedIsCommand(objPtr))) {
+ 	/*
+-	 * A structured script (a typed list of commands): evaluated command
+-	 * by command, without going through its string.
++	 * A structured script (a typed list of commands), or a single typed
++	 * command: evaluated command by command, without going through its
++	 * string (the words of a /l command keep their heads).
+ 	 */
+ 
+ 	return TclTypedEvalScript(interp, objPtr, flags);
+diff -ruN a/generic/tclVar.c b/generic/tclVar.c
+--- a/generic/tclVar.c	2026-12-13 08:13:40.385960816 +0100
++++ b/generic/tclVar.c	2026-12-13 08:13:40.404152383 +0100
+@@ -1575,18 +1575,11 @@
+ 	}
+     }
+     if (objc == 3 && TCL_WORD_P(objv[2]) && !TclIsAnnotated(objv[1])
+-	    && !TclLabelIs(Tcl_GetString(TCL_WORD_HEAD(objv[2])),
+-		    TCL_WORD_HEAD(objv[2])->length)
+-	    && TclAnnotClassify(interp, TCL_WORD_HEAD(objv[2]), NULL, NULL,
+-		    NULL) == ANN_LOCAL) {
+-	/* set x {~}v : ranger, c'est prendre le contenu (TIP 1 § 3.8) ; un type
+-	 * en attente ({int}5) suit le chemin du contrat (TclSetAnnotatedCmd) */
+-	Tcl_Obj *nv[3];
+-
+-	nv[0] = objv[0];
+-	nv[1] = objv[1];
+-	nv[2] = TCL_WORD_CONTENT(objv[2]);
+-	return Tcl_SetObjCmd(NULL, interp, 3, nv);
++	    && TclAnnotCheckDataWord(interp, objv[2]) != TCL_OK) {
++	/* set x {~}v : une valeur rangée est une donnée ; une préposition n'y
++	 * a pas de sens (13 décembre) ; un type en attente ({int}5) suit le
++	 * chemin du contrat (TclSetAnnotatedCmd) */
++	return TCL_ERROR;
+     }
+     if (objc >= 2) {
+ 	/* typed values: set {type}x ... ; and paths: set x(a.b) ... */

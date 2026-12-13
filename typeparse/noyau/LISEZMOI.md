@@ -3280,3 +3280,10 @@ Les notes entre parenthèses (13 décembre) : `notes-foret.patch` (après `tetes
 Les notes s'écrivent `{{T}(forêt)}mot`, `{(forêt)}mot` ; la lecture est dans les fichiers
 des types (livrés entiers). Ce patch ne change que le message de `set x {zz}5` dans
 `tclVar.c` : « write {(zz)} for a note » au lieu de `{{}zz}`.
+
+Une donnée ou un appel (13 décembre) : `donnee-appel.patch` (après `notes-foret`).
+`tclVar.c` : `set x {~}5` refuse une préposition (une valeur rangée est une donnée) au lieu
+d'en prendre le contenu. `tclBasic.c` : une valeur de type `command` s'évalue comme un script
+d'une commande, sans passer par sa chaîne (une commande `/l` construite par `call` garde les
+têtes de ses mots). La commande `call` et les vérifications des listes typées sont dans les
+fichiers des types.

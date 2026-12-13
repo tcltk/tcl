@@ -17,7 +17,7 @@ proc sans rection                    ERREUR unknown annotation "~": "P0" accepts
 adverbe inconnu                      ERREUR unknown adverb "-x": must be -nonewline
 adverbe non régi                     ERREUR unknown adverb "-nonewline": "lsearch" accepts none
 -- ranger : la préposition tombe
-set m {~}^a                          ^a {}
+set m {~}^a : refusé                 ERREUR annotation {~} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
 le pronom : lsearch $m               
 -- les procédures : annot par le nom
 args, foreach                        ~:a :b -v:c

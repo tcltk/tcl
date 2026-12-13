@@ -1279,10 +1279,21 @@ after 100 [script {/l}[list set a 1] \
   niveau global. `errorInfo` dit où : `(structured script, command 2, /s)`. Partout où
   le cœur évalue un objet (`eval`, `uplevel`, `after`, `catch`, `if`…) le script marche
   donc tel quel.
-* **Les déclarations** : `{/l}[list set {int}b 0]` — `list` garde le mot avec sa
-  préposition, l'évaluation de `/l` est une citation et la livre à `set` (§ 3.8).
-  Aujourd'hui, `list` consomme encore l'annotation (expiration) : écrire `{/s}{set {int}b 0}`
-  en attendant les deux enveloppes.
+* **Les déclarations** : `[call set {int}b 0]` — `call` construit une commande `/l` qui
+  garde les têtes de ses mots ; l'évaluation de `/l` est une citation et les livre au verbe
+  (§ 3.8). Une valeur `command` seule s'évalue aussi sans passer par sa chaîne (`eval`,
+  `uplevel`, `after`), et sa chaîne garde les têtes.
+* **Une donnée ou un appel** (13 décembre). Une liste sert à deux choses : une donnée, et un
+  appel. `list` et `lappend` sans type restent ambivalents (ils gardent les têtes ; la
+  commande construite les vérifie à l'évaluation). Une valeur rangée (`set`, une liste typée
+  et `lappend`, `lset`, `linsert`, `lreplace` sur elle) est une donnée : une préposition y
+  est refusée. `call VERBE ?ARG …?` est la construction d'un appel : une valeur `command/l`,
+  dont la rection est vérifiée **dès la construction** quand le verbe existe
+  (`call concat {zz}5` échoue là où on l'écrit), à l'évaluation sinon. Réalisation :
+  `CallObjCmd`, `TclAnnotCheckDataWord` (`tclAnnotObj.c`), `TclTypedIsCommand`,
+  `TclTypedCommandText` (`tclTypeProc.c`) ; patch `donnee-appel` (`tclVar.c` : `set` d'une
+  préposition ; `tclBasic.c` : une valeur `command` s'évalue comme un script d'une
+  commande) ; t182.
 * **La chaîne par jointure** : les textes source des commandes, un par ligne — `/l` en
   liste canonique, `/s` tel quel, `/e` en `expr {…}`, et un mot annoté **avec son
   annotation** (texte canonique : l'annotation fait partie de la syntaxe du langage).
