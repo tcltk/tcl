@@ -39,15 +39,15 @@ lset : la rection du verbe           ERREUR unknown annotation "zz": must be ~, 
 -- la tête de type sur l'argument liste
 lappend sous contrat command         command/l 1
 lappend sous contrat : la rection    ERREUR unknown annotation "zz": must be ~, eq or ==
-lappend sous contrat : /s            ERREUR a list command works on a command in list form, not on command/s
+lappend sous contrat : /s en mots    lsearch {a b} b {~}x
 linsert en fin : la rection          ERREUR unknown annotation "zz": must be ~, eq or ==
 linsert {command} : liste            command/l 1
 linsert {command} : un call          command/l 0
 linsert {command/l}                  command/l
 lreplace {command}                   command/l 1
 {command} : la rection               ERREUR unknown annotation "zz": must be ~, eq or ==
-{command} sur /s                     ERREUR a list command works on a command in list form, not on command/s
-{command/s} écrit                    ERREUR a list command works on a command in list form, not on command/s
+{command} sur /s : ses mots          lsearch {a b} b x
+{command/s} écrit : des mots         lsearch {a b} x
 lappend {command} : pose le contrat  command/l 1
 lappend {command} : même contrat     command/l
 lappend : un autre contrat           ERREUR type mismatch: expected int but got command (use an explicit cast)

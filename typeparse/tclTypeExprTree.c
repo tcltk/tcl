@@ -1410,12 +1410,14 @@ TclExprTreeNormalize(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *content)
     }
     if (TclTypeIsWords(tp)) {
 	/* un texte : une commande, lue en mots. Une liste bâtie sans texte
-	 * (lappend, un chemin) est déjà des mots ; un texte, même déjà lu
-	 * comme liste ailleurs, se relit en commande (sa chaîne est la
-	 * commande, EIAS) */
-	if (TclIsAnnotated(content) || (content->bytes == NULL
-		&& TclHasInternalRep(content, &tclListType))) {
+	 * (les commandes de liste, un chemin) est déjà des mots ; un texte,
+	 * même déjà lu comme liste ailleurs, se relit en commande (sa
+	 * chaîne est la commande) */
+	if (TclIsAnnotated(content)) {
 	    return TCL_OK;
+	}
+	if (content->bytes == NULL && TclHasInternalRep(content, &tclListType)) {
+	    return TCL_OK;		/* une liste bâtie : déjà des mots */
 	}
 	s = Tcl_GetStringFromObj(content, &len);
 	r = TclWordsOfText(interp, s, len);
@@ -1583,5 +1585,6 @@ TclIsWordsValue(Tcl_Obj *a)
     if (TclTypeIsWords(tp)) {
 	return 1;
     }
-    return TclTypedCommandKind(a) == 'w';
+    /* 13 décembre : un appel /s se complète en mots, comme /words */
+    return TclTypedCommandKind(a) == 'w' || TclTypedCommandKind(a) == 's';
 }

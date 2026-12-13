@@ -135,6 +135,16 @@ AnnotListView(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj **contentPtr)
 	    return 0;
 	}
     }
+    if (tp != NULL && TclTypedCommandKind(aPtr) == 's') {
+	/* 13 décembre : un appel /s se lit en mots source */
+	Tcl_Obj *w = TclAnnotWordsView(aPtr, content);
+
+	if (w != NULL) {
+	    *contentPtr = w;
+	    return 1;
+	}
+	return 0;
+    }
     kind = TclAnnotEffectiveKind(tp, variant, content);
     /* v16t : les conteneurs (list, dict, produit) se déplient ; un scalaire
      * (chaîne, nombre, littéral d'une somme) est UN élément : une chaîne
@@ -1049,6 +1059,24 @@ TclAnnotSetContent(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj *wPtr)
 	Tcl_DecrRefCount(nw);
 	return TCL_OK;
     }
+    if (wPtr != NULL && interp != NULL && TclTypedCommandKind(aPtr) == 's') {
+	/* 13 décembre : un appel /s complété devient ses mots (/words) */
+	TclType *ct = NULL;
+	const TclType *root;
+	int wi;
+
+	(void) TclAnnotInfo(aPtr, NULL, &ct, NULL, NULL);
+	root = TclTypeSumRoot(ct);
+	wi = (int) TclTypeFieldIndex(root, "words");
+	if (wi >= 0) {
+	    Tcl_Obj *nw = TclNewAnnotated(interp, (TclType *) root, wi, wPtr);
+
+	    Tcl_IncrRefCount(nw);
+	    TclSetDuplicateObj(aPtr, nw);
+	    Tcl_DecrRefCount(nw);
+	    return TCL_OK;
+	}
+    }
     if (wPtr != NULL && interp != NULL && TclTypedIsCommand(aPtr)) {
 	TclType *ct = NULL;
 	int cv = -1;
@@ -1178,7 +1206,7 @@ int
 TclAnnotListReplace(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size first,
 	Tcl_Size numToDelete, Tcl_Size numToInsert, Tcl_Obj *const insertObjs[])
 {
-    Tcl_Obj *w = AnnotListCopy(interp, aPtr), *ins = NULL, **iv;
+    Tcl_Obj *w, *ins = NULL, **iv;
     Tcl_Size k;
     int rc;
     /* 13 décembre : un appel construit (command/l) garde les têtes de ses
@@ -1186,6 +1214,11 @@ TclAnnotListReplace(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size first,
     int isCall = (interp != NULL && TclTypedIsCommand(aPtr));
     int isWords = (interp != NULL && TclIsWordsValue(aPtr));
     Tcl_Obj *src = NULL;
+
+    if (isCall && TclCommandListForm(interp, aPtr) != TCL_OK) {
+	return TCL_ERROR;		/* /e, ou un /s de plusieurs commandes */
+    }
+    w = AnnotListCopy(interp, aPtr);
 
     if (isWords) {
 	/* 13 décembre : des mots source : un argument est un mot-valeur,
@@ -1302,8 +1335,14 @@ TclAnnotListSetElement(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size indexCount,
 	/* 13 décembre : lset dans un appel construit (command/l) : le mot
 	 * garde sa tête, la rection du verbe est vérifiée ; dans des mots
 	 * source, la valeur devient un mot-valeur protégé */
-	Tcl_Obj *cw = AnnotListCopy(interp, aPtr), *cr, *ct, *sv = NULL;
+	Tcl_Obj *cw, *cr, *ct, *sv = NULL;
 	int words = TclIsWordsValue(aPtr);
+
+	if (TclTypedIsCommand(aPtr)
+		&& TclCommandListForm(interp, aPtr) != TCL_OK) {
+	    return NULL;
+	}
+	cw = AnnotListCopy(interp, aPtr);
 
 	if (words) {
 	    sv = TclWordsSourceOf(valueObj);

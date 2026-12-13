@@ -21,3 +21,11 @@ script évalué
 le membre script d'un nœud cmd       words {llength $L} 4
 lui ajouter un argument              {[list $x $x] eq {5 5}} 1
 plusieurs commandes : une chaîne     n {str {[a; b]}} eq {lit 1}
+-- un appel /s se lit en mots
+llength, lindex                      2 {"x vaut $x"}
+linsert : command/words              {puts -nonewline "x vaut $x"} command/words
+lappend sous contrat                 {lsearch $L b} command/words 1
+lset                                 {lsearch $L c} 2
+plusieurs commandes : refus          ERREUR words: "a; b" holds more than one command
+/e : refus                           ERREUR a list command works on a command in list form, not on command/e
+foreach : les mots                   puts {"x vaut $x"}

@@ -1355,6 +1355,12 @@ chaîne `$x`) ; `{words}X` ajoute le **source** `X` (`lappend c {words}{$x}` : l
 
 Plusieurs commandes entre crochets (`[a; b]`) restent une chaîne à substitution (`str`).
 
+Un appel `/s` (une commande en texte) se lit en mots par les commandes de liste : `llength`,
+`lindex`, `foreach` y voient ses mots source (`lindex $s 1` vaut `"x vaut $x"`, guillemets
+compris), et `lappend`, `linsert`, `lreplace`, `lset` le complètent en `command/words`, avec la
+même règle des mots-valeurs. Un `/s` de plusieurs commandes est refusé (« holds more than one
+command »), un `/e` aussi (sa forme structurée est l'arbre : `$c(e.left)`).
+
 Une commande `/e` (le type `command`, le script structuré) est une valeur de ce type :
 `set {command}c {/e}{$a * 2}` range l'arbre, `eval $c` évalue son texte source, et
 `$c(e.left.name)` vaut `a`.

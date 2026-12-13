@@ -1370,6 +1370,12 @@ after 100 [script {/l}[list set a 1] \
   mots. La rection d'un `/words` se vérifie à l'évaluation (ses mots sont du source).
   Réalisation : `TclWordsOfText`, `TclWordsText`, `TclWordsSourceOf`, `TclIsWordsValue`
   (`tclTypeExprTree.c`) ; t184.
+* **Un `/s` se lit en mots** (13 décembre, avec l'utilisateur) : une commande de liste prend un
+  appel `/s` par ses mots source (la vue liste, `TclAnnotWordsView`, gardée avec l'objet), et
+  une modification le rend `command/words` (`TclCommandSToWords`) ; avant, il était un seul
+  élément, et `lappend` sous contrat échouait par « fits variants ». `/e` reste refusé, un
+  `/s` de plusieurs commandes aussi. Une liste de valeurs mise sous `{command/words}` (ou
+  `{command/s}`) donne des mots-valeurs.
 * Plus tard : le bytecode des `/s` rangé dans l'enveloppe, à côté de la structure. Obstacle d'écosystème :
   les commandes qui stockent un script en `char *` (certains `bind`) perdent la structure.
 

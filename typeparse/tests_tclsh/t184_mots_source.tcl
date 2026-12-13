@@ -30,3 +30,13 @@ t {script évalué}                    {eval $s}
 t {le membre script d'un nœud cmd}   {set {expr}E {[llength $L] + 1}; list [type get $E(left.script)] $E(left.script) [expr $E]}
 t {lui ajouter un argument}          {set {expr}E {[list $x] eq "5 5"}; lappend {E(<**>((.kind eq "cmd")).script)} {words}{$x}; list $E [expr $E]}
 t {plusieurs commandes : une chaîne} {::tcl::expr::tree {"[a; b]" eq 1}}
+
+puts "-- un appel /s se lit en mots"
+set {command}s {/s}{puts "x vaut $x"}
+t {llength, lindex}                  {list [llength $s] [lindex $s 1]}
+t {linsert : command/words}          {set r [linsert $s 1 -nonewline]; list $r [type get $r]}
+t {lappend sous contrat}             {set {command}c {/s}{lsearch $L}; lappend c b; list $c [type get $c] [eval $c]}
+t {lset}                             {set {command}c {/s}{lsearch $L z}; lset c end c; list $c [eval $c]}
+t {plusieurs commandes : refus}      {set {command}m {/s}{a; b}; lappend m x}
+t {/e : refus}                       {set {command}e {/e}{$x + 1}; lappend e x}
+t {foreach : les mots}               {set r {}; foreach w $s {lappend r $w}; set r}

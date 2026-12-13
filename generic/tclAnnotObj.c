@@ -658,7 +658,14 @@ TclAnnotNormalize(Tcl_Interp *interp, Tcl_Obj *objPtr)
 typedef struct {
     int init;
     Tcl_HashTable cells;		/* Tcl_Obj* -> Tcl_Obj ** (1 case) */
+    Tcl_HashTable words;		/* 13 déc. : Tcl_Obj* -> WordsView *, la
+					 * vue en mots d'un appel command/s */
 } SelfCells;
+
+typedef struct {
+    Tcl_Obj *content;			/* le contenu dont elle vient */
+    Tcl_Obj *words;			/* ses mots source */
+} WordsView;
 
 static Tcl_ThreadDataKey selfCellsKey;
 static int selfCellsEver = 0;	/* une case a-t-elle déjà été créée ? (sinon,
@@ -690,6 +697,7 @@ GetSelfCells(void)
 
     if (!sc->init) {
 	Tcl_InitHashTable(&sc->cells, TCL_ONE_WORD_KEYS);
+	Tcl_InitHashTable(&sc->words, TCL_ONE_WORD_KEYS);
 	sc->init = 1;
     }
 #ifdef SELF_TLS
@@ -944,7 +952,63 @@ FreeAnnotated(Tcl_Obj *objPtr)
 	    Tcl_DeleteHashEntry(hPtr);
 	}
     }
+    if (sc->init && sc->words.numEntries > 0) {
+	Tcl_HashEntry *hPtr = Tcl_FindHashEntry(&sc->words, objPtr);
+
+	if (hPtr != NULL) {
+	    WordsView *wv = (WordsView *) Tcl_GetHashValue(hPtr);
+
+	    Tcl_DecrRefCount(wv->content);
+	    Tcl_DecrRefCount(wv->words);
+	    Tcl_Free(wv);
+	    Tcl_DeleteHashEntry(hPtr);
+	}
+    }
     FreeAnnotatedReps(objPtr);
+}
+
+/*
+ * 13 décembre : la vue en mots d'un appel command/s (une commande en texte) :
+ * ses mots source, gardés avec l'objet (une vue liste doit vivre autant que
+ * lui), refaite si le contenu a changé. NULL si le texte n'est pas une
+ * commande seule.
+ */
+Tcl_Obj *
+TclAnnotWordsView(Tcl_Obj *aPtr, Tcl_Obj *content)
+{
+    SelfCells *sc = GetSelfCells();
+    int isNew;
+    Tcl_HashEntry *hPtr = Tcl_CreateHashEntry(&sc->words, aPtr, &isNew);
+    WordsView *wv;
+    Tcl_Obj *w;
+    Tcl_Size len;
+    const char *s;
+
+    selfCellsEver = 1;
+    if (!isNew) {
+	wv = (WordsView *) Tcl_GetHashValue(hPtr);
+	if (wv->content == content) {
+	    return wv->words;
+	}
+	Tcl_DecrRefCount(wv->content);
+	Tcl_DecrRefCount(wv->words);
+	Tcl_Free(wv);
+	Tcl_DeleteHashEntry(hPtr);
+	hPtr = Tcl_CreateHashEntry(&sc->words, aPtr, &isNew);
+    }
+    s = Tcl_GetStringFromObj(content, &len);
+    w = TclWordsOfText(NULL, s, len);
+    if (w == NULL) {
+	Tcl_DeleteHashEntry(hPtr);
+	return NULL;
+    }
+    wv = (WordsView *) Tcl_Alloc(sizeof(WordsView));
+    wv->content = content;
+    Tcl_IncrRefCount(content);
+    wv->words = w;
+    Tcl_IncrRefCount(w);
+    Tcl_SetHashValue(hPtr, wv);
+    return w;
 }
 
 static void
@@ -5787,6 +5851,48 @@ CastToText(Tcl_Interp *interp, Tcl_Obj *value, Tcl_Obj *tt, Tcl_Obj **resPtr)
     return rc;
 }
 
+/* 13 décembre : un appel command/s converti en command/words (ses mots
+ * source), compte 0 ; NULL si ce n'est pas un /s (ou s'il n'est pas une
+ * commande seule : pas de message) */
+Tcl_Obj *
+TclCommandSToWords(Tcl_Interp *interp, Tcl_Obj *v)
+{
+    TclType *ct = NULL;
+    const TclType *root;
+    Tcl_Obj *c = NULL, *w;
+    int cv = -1, wi;
+    Tcl_Size len;
+    const char *s;
+
+    if (v == NULL || !TclTypedIsCommand(v)
+	    || TclAnnotInfo(v, &c, &ct, &cv, NULL) != 1 || ct == NULL) {
+	return NULL;
+    }
+    if (cv < 0 && ct->variantOf != NULL) {
+	cv = (int) ct->variantIdx;
+    }
+    root = TclTypeSumRoot(ct);
+    if (cv < 0 || cv >= root->nfields || root->fields[cv].name == NULL
+	    || strcmp(Tcl_GetString(root->fields[cv].name), "s") != 0
+	    || (wi = (int) TclTypeFieldIndex(root, "words")) < 0) {
+	return NULL;
+    }
+    s = Tcl_GetStringFromObj(c, &len);
+    w = TclWordsOfText(NULL, s, len);
+    if (w == NULL) {
+	return NULL;
+    }
+    (void) interp;
+    {
+	Tcl_Obj *r;
+
+	Tcl_IncrRefCount(w);
+	r = TclNewAnnotated(interp, (TclType *) root, wi, w);
+	Tcl_DecrRefCount(w);
+	return r;
+    }
+}
+
 /* Un appel typé command/X : TCL_OK si X est en forme de liste, sinon
  * l'erreur (une commande de liste travaille sur la forme liste). Une valeur
  * qui n'est pas un appel : TCL_OK. */
@@ -5806,7 +5912,23 @@ TclCommandListForm(Tcl_Interp *interp, Tcl_Obj *v)
     }
     root = TclTypeSumRoot(ct);
     if (cv >= 0 && cv < root->nfields && root->fields[cv].type != NULL
-	    && root->fields[cv].type->kind == TCLT_LIST) {
+	    && (root->fields[cv].type->kind == TCLT_LIST
+	    || (root->fields[cv].name != NULL
+	    && strcmp(Tcl_GetString(root->fields[cv].name), "s") == 0))) {
+	/* /s : lu en mots (13 déc.), s'il est une commande seule */
+	if (root->fields[cv].type->kind != TCLT_LIST) {
+	    Tcl_Obj *c = NULL, *w;
+	    Tcl_Size len;
+	    const char *s;
+
+	    (void) TclAnnotInfo(v, &c, NULL, NULL, NULL);
+	    s = Tcl_GetStringFromObj(c, &len);
+	    w = TclWordsOfText(interp, s, len);
+	    if (w == NULL) {
+		return TCL_ERROR;
+	    }
+	    TclDiscard(w);
+	}
 	return TCL_OK;
     }
     if (interp != NULL) {
@@ -5844,11 +5966,23 @@ ListFormType(Tcl_Interp *interp, Tcl_Obj *head, Tcl_Obj *content)
     }
     if (tp->variantOf != NULL) {
 	v = (int) tp->variantIdx;	/* {command/l} écrit */
+	if (root->fields[v].name != NULL
+		&& strcmp(Tcl_GetString(root->fields[v].name), "s") == 0) {
+	    v = TclTypeFieldIndex(root, "words");	/* /s : ses mots */
+	}
     } else if (TclTypedIsCommand(content)) {
 	if (TclCommandListForm(interp, content) != TCL_OK) {
 	    return NULL;
 	}
 	(void) TclAnnotInfo(content, NULL, &ct, &v, NULL);
+	if (v < 0 && ct != NULL && ct->variantOf != NULL) {
+	    v = (int) ct->variantIdx;
+	}
+	if (v >= 0 && v < root->nfields && root->fields[v].name != NULL
+		&& strcmp(Tcl_GetString(root->fields[v].name), "s") == 0) {
+	    /* un appel /s : ses mots (l'appelant l'a converti) */
+	    v = TclTypeFieldIndex(root, "words");
+	}
 	if (v < 0 && ct != NULL && ct->variantOf != NULL) {
 	    v = (int) ct->variantIdx;	/* la variante de la valeur */
 	}
@@ -5890,6 +6024,35 @@ TclListArgTyped(Tcl_Interp *interp, Tcl_Obj *word, Tcl_Obj **valuePtr,
     tt = ListFormType(interp, TCL_WORD_HEAD(word), content);
     if (tt == NULL) {
 	return TCL_ERROR;
+    }
+    {
+	Tcl_Obj *wv = TclCommandSToWords(interp, content);
+
+	if (wv == NULL && !TclIsAnnotated(content)
+		&& strstr(Tcl_GetString(tt), "/words") != NULL) {
+	    /* une liste de valeurs mise en mots : chacune un mot-valeur */
+	    Tcl_Obj **ev, *wl;
+	    Tcl_Size en, k;
+	    TclType *ct = TclTypeParse(interp, "command", 7);
+
+	    if (ct != NULL && Tcl_ListObjGetElements(interp, content, &en,
+		    &ev) == TCL_OK) {
+		wl = Tcl_NewListObj(0, NULL);
+		for (k = 0; k < en; k++) {
+		    Tcl_ListObjAppendElement(NULL, wl, TclWordsSourceOf(ev[k]));
+		}
+		Tcl_IncrRefCount(wl);
+		wv = TclNewAnnotated(interp, ct,
+			(int) TclTypeFieldIndex(ct, "words"), wl);
+		Tcl_DecrRefCount(wl);
+	    }
+	}
+	if (wv != NULL) {
+	    *valuePtr = wv;		/* /s : ses mots, command/words */
+	    Tcl_IncrRefCount(wv);
+	    *typePtr = tt;
+	    return TCL_OK;
+	}
     }
     rc = CastToText(interp, content, tt, valuePtr);
     if (rc != TCL_OK) {
@@ -5951,6 +6114,10 @@ TclListVarTyped(Tcl_Interp *interp, Tcl_Obj *name, Tcl_Obj **plainPtr)
     if (tt == head && TclAnnotInfo(cur, NULL, NULL, NULL, NULL) == 1) {
 	/* une valeur déjà typée : set {T}nom dit l'erreur d'un autre type */
 	val = cur;
+	rc = TCL_OK;
+    } else if ((val = TclCommandSToWords(interp, cur)) != NULL) {
+	Tcl_IncrRefCount(val);		/* /s : ses mots, command/words */
+	Tcl_DecrRefCount(cur);
 	rc = TCL_OK;
     } else {
 	/* une valeur ordinaire lue dans T ; pour command, la forme liste

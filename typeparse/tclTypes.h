@@ -483,6 +483,8 @@ int	TclListResultTyped(Tcl_Interp *interp, Tcl_Obj *tt, Tcl_Obj *result,
 	    Tcl_Obj **resPtr);
 int	TclListVarTyped(Tcl_Interp *interp, Tcl_Obj *name, Tcl_Obj **plainPtr);
 int	TclCommandListForm(Tcl_Interp *interp, Tcl_Obj *v);
+Tcl_Obj	*TclCommandSToWords(Tcl_Interp *interp, Tcl_Obj *v);
+Tcl_Obj	*TclAnnotWordsView(Tcl_Obj *aPtr, Tcl_Obj *content);
 int	TclListCmdTyped(Tcl_Interp *interp, int objc, Tcl_Obj *const objv[],
 	    Tcl_ObjCmdProc *proc, int isVar);
 int	TclAnnotBareMember(Tcl_Interp *interp, const TclType *tp,

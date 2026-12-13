@@ -59,15 +59,15 @@ t {lset : la rection du verbe}       {set cb [call lsearch {a b} x]; lset cb end
 puts "-- la tête de type sur l'argument liste"
 t {lappend sous contrat command}     {set {command}cv {/l}[list lsearch {a b}]; lappend cv {~}^b; list [type get $cv] [eval $cv]}
 t {lappend sous contrat : la rection} {set {command}cv {/l}[list lsearch {a b}]; lappend cv {zz}^b}
-t {lappend sous contrat : /s}        {set {command}cs {/s}{lsearch {a b} b}; lappend cs {~}x}
+t {lappend sous contrat : /s en mots}      {set {command}cs {/s}{lsearch {a b} b}; lappend cs {~}x}
 t {linsert en fin : la rection}      {linsert [call lsearch {a b}] end {zz}^b}
 t {linsert {command} : liste}        {set L [list lsearch {a b}]; set r [linsert {command}$L end {~}^b]; list [type get $r] [eval $r]}
 t {linsert {command} : un call}      {set r [linsert {command}[call lsearch {a b}] end {~}^a]; list [type get $r] [eval $r]}
 t {linsert {command/l}}              {type get [linsert {command/l}[list lsearch {a b}] end b]}
 t {lreplace {command}}               {set r [lreplace {command}[list lsearch {a b} x] end end b]; list [type get $r] [eval $r]}
 t {{command} : la rection}           {linsert {command}[list lsearch {a b}] end {zz}^b}
-t {{command} sur /s}                 {set {command}s {/s}{lsearch {a b} b}; linsert {command}$s end x}
-t {{command/s} écrit}                {linsert {command/s}[list lsearch {a b}] end x}
+t {{command} sur /s : ses mots}               {set {command}s {/s}{lsearch {a b} b}; linsert {command}$s end x}
+t {{command/s} écrit : des mots}              {linsert {command/s}[list lsearch {a b}] end x}
 t {lappend {command} : pose le contrat} {unset -nocomplain k; lappend {command}k lsearch {a b} b; list [type get $k] [eval $k]}
 t {lappend {command} : même contrat} {lappend {command}k x; type get $k}
 t {lappend : un autre contrat}       {lappend {list.int}k 1}
