@@ -2705,6 +2705,7 @@ TclTypesInit(Tcl_Interp *interp)
 	/* 13 décembre : l'expression en arbre étiqueté (tclTypeExprTree.c) ;
 	 * le premier champ (kind) est un littéral qui rend la somme disjointe */
 	(void) Tcl_EvalEx(interp,
+		"::type def ::words {list}; "
 		"::type def ::expr {"
 		"{{\"n\"}kind; {expr}left; {string}op; {expr}right}n"
 		" | {{\"pre\"}kind; {string}op; {expr}right}pre"
@@ -2715,12 +2716,12 @@ TclTypesInit(Tcl_Interp *interp)
 		" | {{\"word\"}kind; {string}text}word"
 		" | {{\"lit\"}kind; {string}text}lit"
 		" | {{\"str\"}kind; {string}text}str"
-		" | {{\"cmd\"}kind; {string}script}cmd"
+		" | {{\"cmd\"}kind; {words}script}cmd"
 		" | {{\"sub\"}kind; {expr}expr}sub}; "
 		"::type convert string expr {{{string}s} {::tcl::expr::tree $s}}",
 		-1, TCL_EVAL_GLOBAL);
 	(void) Tcl_EvalEx(interp, "::type def ::command "
-		"{{list}l, {string}s, {expr}e}; "
+		"{{list}l, {string}s, {expr}e, {words}words}; "
 		"::type def ::script {list.command}", -1, TCL_EVAL_GLOBAL);
 	Tcl_RestoreInterpState(interp, st);
 	hPtr = Tcl_FindHashEntry(&d->names, "::num");
@@ -2731,11 +2732,13 @@ TclTypesInit(Tcl_Interp *interp)
 	    ((TclType *) Tcl_GetHashValue(hPtr))->reserved = 1;
 	}
 	{
-	    static const char *const sn[] = {"::command", "::script", "::expr"};
-	    static const int sr[] = {1, TCLT_RESERVED_SCRIPT, TCLT_RESERVED_EXPR};
+	    static const char *const sn[] = {"::command", "::script", "::expr",
+		    "::words"};
+	    static const int sr[] = {1, TCLT_RESERVED_SCRIPT, TCLT_RESERVED_EXPR,
+		    TCLT_RESERVED_WORDS};
 	    int k;
 
-	    for (k = 0; k < 3; k++) {
+	    for (k = 0; k < 4; k++) {
 		hPtr = Tcl_FindHashEntry(&d->names, sn[k]);
 		if (hPtr == NULL) {
 		    hPtr = Tcl_FindHashEntry(&d->names, sn[k] + 2);

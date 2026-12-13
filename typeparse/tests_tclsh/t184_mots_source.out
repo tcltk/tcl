@@ -1,0 +1,23 @@
+-- une commande en mots
+{/words}                             {puts "x vaut $x"} command/words
+ses mots                             2 {"x vaut $x"}
+x vaut 6
+évaluée : substitutions alors        
+plusieurs commandes                  ERREUR words: "a; b" holds more than one command
+le type words                        words {puts "a b" $x} 3 {"a b"}
+-- compléter
+lappend : un mot-valeur              {list $x {a b}} {5 {a b}}
+lappend {words} : un mot source      {list $x [llength $L]} {5 3}
+un mot qui porte une tête            {lsearch {a b} {~}^b} 1
+linsert : la variante reste          {lsearch {a b c} b} command/words 1
+lset                                 {lsearch $L c} 2
+lreplace                             {lindex $L 2} c
+une valeur à substituer, protégée    {list {$x} {[f]}} {{$x} {[f]}}
+-- dans un script, dans expr
+script                               set y 1
+puts "y=$y"
+y=1
+script évalué                        
+le membre script d'un nœud cmd       words {llength $L} 4
+lui ajouter un argument              {[list $x $x] eq {5 5}} 1
+plusieurs commandes : une chaîne     n {str {[a; b]}} eq {lit 1}

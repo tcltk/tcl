@@ -4219,6 +4219,15 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
 		code = (wc == 0) ? TCL_OK : Tcl_EvalObjv(interp, wc, wv, 0);
 		Tcl_DecrRefCount(copy);
 	    }
+	} else if (strcmp(kind, "words") == 0) {
+	    /* 13 décembre : les mots source, joints : une commande évaluée
+	     * comme un script (les substitutions maintenant), son bytecode
+	     * gardé */
+	    Tcl_Obj *txt = TclWordsText(c);
+
+	    Tcl_IncrRefCount(txt);
+	    code = Tcl_EvalObjEx(interp, TclSourceCached(txt), 0);
+	    Tcl_DecrRefCount(txt);
 	} else if (kind[0] == 'e' && kind[1] == '\0') {
 	    /* 13 décembre : /e est un arbre (le type expr) : son texte
 	     * source, gardé avec son bytecode */
@@ -4315,10 +4324,13 @@ TclTypedCommandKind(Tcl_Obj *objPtr)
     if (!TclTypedIsCommand(objPtr)
 	    || TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1
 	    || !ScriptCommand(TclTypeSumRoot(tp), objPtr, &kind, &c)
-	    || kind[0] == '\0' || kind[1] != '\0') {
+	    || kind[0] == '\0') {
 	return 0;
     }
-    return kind[0];
+    if (strcmp(kind, "words") == 0) {
+	return 'w';
+    }
+    return (kind[1] == '\0') ? kind[0] : 0;
 }
 
 /* 13 décembre : le texte d'une commande /l seule (call), ses têtes
@@ -4339,6 +4351,9 @@ TclTypedCommandText(Tcl_Obj *objPtr)
     }
     if (kind[0] == 'e' && kind[1] == '\0') {
 	return TclExprTreeText(c);	/* 13 décembre : le texte de l'arbre */
+    }
+    if (strcmp(kind, "words") == 0) {
+	return TclWordsText(c);		/* les mots source joints */
     }
     if (kind[0] != 'l' || kind[1] != '\0'
 	    || Tcl_ListObjGetElements(NULL, c, &wc, &wv) != TCL_OK) {
@@ -4396,6 +4411,12 @@ TclTypedScriptText(Tcl_Obj *objPtr)
 		}
 		ScriptWordText(wv[k], &ds);
 	    }
+	} else if (strcmp(kind, "words") == 0) {
+	    Tcl_Obj *src = TclWordsText(c);
+
+	    Tcl_IncrRefCount(src);
+	    Tcl_DStringAppend(&ds, Tcl_GetString(src), TCL_AUTO_LENGTH);
+	    Tcl_DecrRefCount(src);
 	} else if (kind[0] == 'e' && kind[1] == '\0') {
 	    Tcl_Obj *src = TclExprTreeText(c);
 

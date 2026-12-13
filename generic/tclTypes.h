@@ -706,6 +706,7 @@ typedef struct TclTypeEdge {
 } TclTypeEdge;
 
 #define TCLT_RESERVED_EXPR	3	/* reserved : le type expr (13 déc.) */
+#define TCLT_RESERVED_WORDS	4	/* reserved : les mots source (13 déc.) */
 #define TCLT_RESERVED_SCRIPT	2	/* reserved : le type script (7 déc.) */
 
 typedef struct TclTypeProfile {
@@ -888,7 +889,13 @@ int	TclTypedIsScript(Tcl_Obj *o);
 int	TclTypedIsCommand(Tcl_Obj *o);
 int	TclTypedIsExpr(Tcl_Obj *o);
 int	TclTypedCommandKind(Tcl_Obj *objPtr);
+int	TclTypeIsWords(const struct TclType *tp);
+int	TclIsWordsValue(Tcl_Obj *a);
+Tcl_Obj	*TclWordsOfText(Tcl_Interp *interp, const char *s, Tcl_Size len);
+Tcl_Obj	*TclWordsText(Tcl_Obj *words);
+Tcl_Obj	*TclWordsSourceOf(Tcl_Obj *v);
 Tcl_Obj	*TclExprSourceCached(Tcl_Obj *tree);
+Tcl_Obj	*TclSourceCached(Tcl_Obj *txt);
 int	TclTypeIsExpr(const struct TclType *tp);
 int	TclExprTreeNormalize(Tcl_Interp *interp, const struct TclType *tp,
 	    Tcl_Obj *content);

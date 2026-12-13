@@ -942,7 +942,13 @@ ETLeaf(const char *s, Tcl_Size len)
 		    }
 		}
 		if (r == NULL) {
-		    r = ETPair("cmd", Tcl_NewStringObj(b, bl));
+		    /* une commande seule : ses mots source ; plusieurs
+		     * commandes ([a; b]) : une chaîne à substitution */
+		    Tcl_Obj *w = TclWordsOfText(NULL, b, bl);
+
+		    if (w != NULL) {
+			r = ETPair("cmd", w);
+		    }
 		}
 	    }
 	    Tcl_FreeParse(&p);
@@ -1208,9 +1214,13 @@ ETText(Tcl_Obj *node, Tcl_DString *ds, int depth)
 	Tcl_DStringAppend(ds, Tcl_GetString(v[1]), -1);
 	Tcl_DStringAppend(ds, "\"", 1);
     } else if (strcmp(k, "cmd") == 0) {
+	Tcl_Obj *w = TclWordsText(v[1]);
+
+	Tcl_IncrRefCount(w);
 	Tcl_DStringAppend(ds, "[", 1);
-	Tcl_DStringAppend(ds, Tcl_GetString(ETContent(v[1])), -1);
+	Tcl_DStringAppend(ds, Tcl_GetString(w), -1);
 	Tcl_DStringAppend(ds, "]", 1);
+	Tcl_DecrRefCount(w);
     } else if (strcmp(k, "sub") == 0) {
 	Tcl_DStringAppend(ds, "[(", 2);
 	ETText(v[1], ds, depth + 1);
@@ -1360,6 +1370,20 @@ ETNorm(Tcl_Interp *interp, Tcl_Obj *o, int depth)
 		e[1] = (k == 10) ? ETNorm(interp, v[1], depth + 1)
 			: ETNormList(interp, v[1], depth);
 		return e[1] ? Tcl_NewListObj(2, e) : NULL;
+	    case 9:			/* cmd : ses mots source */
+		e[0] = v[0];
+		e[1] = ETContent(v[1]);
+		if (e[1]->bytes != NULL
+			|| !TclHasInternalRep(e[1], &tclListType)) {
+		    s = Tcl_GetStringFromObj(e[1], &len);
+		    e[1] = TclWordsOfText(interp, s, len);
+		    if (e[1] == NULL) {
+			return NULL;
+		    }
+		} else {
+		    e[1] = Tcl_DuplicateObj(e[1]);
+		}
+		return Tcl_NewListObj(2, e);
 	    default:			/* une feuille */
 		e[0] = v[0];
 		e[1] = Tcl_DuplicateObj(ETContent(v[1]));
@@ -1378,9 +1402,30 @@ TclExprTreeNormalize(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *content)
 {
     const TclType *root;
     Tcl_Obj *r, **v;
-    Tcl_Size n;
+    Tcl_Size n, len;
+    const char *s;
 
     if (tp == NULL || Tcl_IsShared(content)) {
+	return TCL_OK;
+    }
+    if (TclTypeIsWords(tp)) {
+	/* un texte : une commande, lue en mots. Une liste bâtie sans texte
+	 * (lappend, un chemin) est déjà des mots ; un texte, même déjà lu
+	 * comme liste ailleurs, se relit en commande (sa chaîne est la
+	 * commande, EIAS) */
+	if (TclIsAnnotated(content) || (content->bytes == NULL
+		&& TclHasInternalRep(content, &tclListType))) {
+	    return TCL_OK;
+	}
+	s = Tcl_GetStringFromObj(content, &len);
+	r = TclWordsOfText(interp, s, len);
+	if (r == NULL) {
+	    return TCL_ERROR;
+	}
+	Tcl_IncrRefCount(r);
+	Tcl_ListObjGetElements(NULL, r, &n, &v);
+	Tcl_SetListObj(content, n, v);
+	Tcl_DecrRefCount(r);
 	return TCL_OK;
     }
     if (tp->kind == TCLT_LIST && tp->elem != NULL) {
@@ -1417,4 +1462,126 @@ TclTypeIsExpr(const TclType *tp)
 
     return root != NULL && root->kind == TCLT_SUM
 	    && root->reserved == TCLT_RESERVED_EXPR;
+}
+
+/*
+ * 13 décembre : les mots source d'une commande (le type réservé words, la
+ * variante command/words, le membre script d'un nœud cmd d'expr). Une liste
+ * dont chaque élément est le TEXTE SOURCE d'un mot ($L, "x $y", {a b},
+ * {~}^b, [f $x]) : les substitutions se font à l'évaluation. La chaîne
+ * d'une valeur words est la commande (les mots joints) ; un texte qui
+ * n'est pas déjà une liste est lu comme une commande.
+ */
+int
+TclTypeIsWords(const TclType *tp)
+{
+    return tp != NULL && tp->reserved == TCLT_RESERVED_WORDS;
+}
+
+/* les mots source d'une commande écrite en texte, ou NULL (message) */
+Tcl_Obj *
+TclWordsOfText(Tcl_Interp *interp, const char *s, Tcl_Size len)
+{
+    Tcl_Parse p;
+    Tcl_Obj *r;
+    Tcl_Token *t;
+    Tcl_Size i;
+    const char *end = s + len, *q;
+
+    r = Tcl_NewListObj(0, NULL);
+    q = s;
+    while (q < end && isspace(UCHAR(*q))) {
+	q++;
+    }
+    if (q == end) {
+	return r;			/* aucun mot */
+    }
+    if (Tcl_ParseCommand(interp, s, len, 0, &p) != TCL_OK) {
+	TclDiscard(r);
+	return NULL;
+    }
+    q = p.commandStart + p.commandSize;
+    while (q < end && (isspace(UCHAR(*q)) || *q == ';')) {
+	q++;
+    }
+    if (q < end) {
+	Tcl_FreeParse(&p);
+	TclDiscard(r);
+	if (interp != NULL) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("words: \"%.*s\" holds "
+		    "more than one command", (int) len, s));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "WORDS", (char *) NULL);
+	}
+	return NULL;
+    }
+    t = p.tokenPtr;
+    for (i = 0; i < p.numWords; i++) {
+	Tcl_ListObjAppendElement(NULL, r, Tcl_NewStringObj(t->start, t->size));
+	t += 1 + t->numComponents;
+    }
+    Tcl_FreeParse(&p);
+    return r;
+}
+
+/* la commande : les mots source joints (compte 0) */
+Tcl_Obj *
+TclWordsText(Tcl_Obj *words)
+{
+    Tcl_Obj **v, *r = Tcl_NewObj();
+    Tcl_Size n, k;
+
+    if (Tcl_ListObjGetElements(NULL, ETContent(words), &n, &v) != TCL_OK) {
+	Tcl_AppendObjToObj(r, words);
+	return r;
+    }
+    for (k = 0; k < n; k++) {
+	if (k > 0) {
+	    Tcl_AppendToObj(r, " ", 1);
+	}
+	Tcl_AppendObjToObj(r, v[k]);
+    }
+    return r;
+}
+
+/* le mot source qu'ajoute un argument d'une commande de liste : une valeur
+ * protégée (elle redonne cette valeur), {words}X le source X tel quel, une
+ * autre tête écrite devant la valeur protégée ({~}^b) */
+Tcl_Obj *
+TclWordsSourceOf(Tcl_Obj *v)
+{
+    Tcl_Obj *one, *r, *c = v;
+    const char *h = NULL;
+
+    if (TCL_WORD_P(v)) {
+	h = Tcl_GetString(TCL_WORD_HEAD(v));
+	c = TCL_WORD_CONTENT(v);
+	if (strcmp(h, "words") == 0) {
+	    return Tcl_NewStringObj(Tcl_GetString(c), -1);
+	}
+    }
+    one = Tcl_NewListObj(1, &c);
+    Tcl_IncrRefCount(one);
+    r = Tcl_NewObj();
+    if (h != NULL) {
+	Tcl_AppendPrintfToObj(r, "{%s}", h);
+    }
+    Tcl_AppendObjToObj(r, one);
+    Tcl_DecrRefCount(one);
+    return r;
+}
+
+/* une valeur dont les éléments sont des mots source : de type words, ou un
+ * appel command/words */
+int
+TclIsWordsValue(Tcl_Obj *a)
+{
+    TclType *tp = NULL;
+
+    if (TclAnnotInfo(a, NULL, &tp, NULL, NULL) != 1 || tp == NULL) {
+	return 0;
+    }
+    if (TclTypeIsWords(tp)) {
+	return 1;
+    }
+    return TclTypedCommandKind(a) == 'w';
 }

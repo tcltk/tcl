@@ -1331,11 +1331,30 @@ variante dont le premier membre, `kind`, dit la sorte :
 | `word` | `a` (la cible d'une affectation) | `text` |
 | `lit` | `4`, `{x y}`, `"a\nb"` | `text` (la valeur) |
 | `str` | `"x$a"` | `text` (substitutions gardées) |
-| `cmd` | `[llength $L]` | `script` |
+| `cmd` | `[llength $L]` | `script` (des mots source, type `words`) |
 | `sub` | `[( … )]` | `expr` (une expression imbriquée) |
 
 La définition (`type def expr`) : chaque variante est un produit dont le premier membre est
 une constante, `{{"n"}kind; {expr}left; {string}op; {expr}right}n | {{"pre"}kind; …}pre | …`.
+**Les mots source : le type `words`, la variante `command/words` (13 décembre).** Une liste
+dont chaque élément est le texte source d'un mot (`$L`, `"x $y"`, `{a b}`, `[f $x]`, `{~}^b`) :
+les substitutions se font à l'évaluation, dans le cadre qui évalue. `set {command}c
+{/words}{puts "x vaut $x"}` lit le texte en mots (une seule commande) ; la chaîne de la valeur
+est la commande, `eval $c` l'évalue. À côté de `call`, qui range les valeurs tout de suite
+(`/l`), `/words` garde le source : un rappel structuré.
+
+Les commandes de liste y ajoutent un mot par argument. Un argument est un **mot-valeur**,
+protégé pour redonner cette valeur (`lappend c {a b}` ajoute `{a b}`, `lappend c {$x}` la
+chaîne `$x`) ; `{words}X` ajoute le **source** `X` (`lappend c {words}{$x}` : la valeur de `x`
+à l'évaluation). Un mot qui porte une tête la garde (`{~}^b`). Le membre `script` d'un nœud
+`cmd` d'une expression est de type `words` :
+
+    set {expr}E {[list $x] eq "5 5"}
+    lappend {E(<**>((.kind eq "cmd")).script)} {words}{$x}
+    set E                     ;# [list $x $x] eq {5 5}
+
+Plusieurs commandes entre crochets (`[a; b]`) restent une chaîne à substitution (`str`).
+
 Une commande `/e` (le type `command`, le script structuré) est une valeur de ce type :
 `set {command}c {/e}{$a * 2}` range l'arbre, `eval $c` évalue son texte source, et
 `$c(e.left.name)` vaut `a`.

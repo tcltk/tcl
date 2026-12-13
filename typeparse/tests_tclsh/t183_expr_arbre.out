@@ -2,7 +2,7 @@
 a = 4; b = 5; $a*$b                  {seq {{n {word a} = {lit 4}} {n {word b} = {lit 5}} {n {var a} * {var b}}}} {a = 4; b = 5; $a * $b}
 max($a, 2*$b) + 1                    {n {call max {{var a} {n {lit 2} * {var b}}}} + {lit 1}} {max($a, 2 * $b) + 1}
 (a,b) = $P                           {n {tuple {{word a} {word b}}} = {var P}} {(a, b) = $P}
-[llength $L] + [( $a + 1 )]          {n {cmd {llength $L}} + {sub {n {var a} + {lit 1}}}} {[llength $L] + [($a + 1)]}
+[llength $L] + [( $a + 1 )]          {n {cmd {llength {$L}}} + {sub {n {var a} + {lit 1}}}} {[llength $L] + [($a + 1)]}
 "x$a" eq {y z}                       {n {str {x$a}} eq {lit {y z}}} {"x$a" eq {y z}}
 -$x ** 2                             {n {pre - {var x}} ** {lit 2}} {(-$x) ** 2}
 $x ? 1 : 2                           {n {var x} ? {n {lit 1} : {lit 2}}} {$x ? 1 : 2}
@@ -62,7 +62,7 @@ un champ constant                    {{"a"}k; {int}x}a, {{"b"}k; {string}y}b
 la variante se lit                   kc/a kc/b
 une autre valeur                     ERREUR value "c hi" matches no variant of kc
 omis : sa seule valeur               a 5
-expr : la définition                 {{"n"}kind; {expr}left; {string}op; {expr}right}n, {{"pre"}kind; {string}op; {expr}right}pre, {{"call"}kind; {string}fn; {list.expr}args}call, {{"tuple"}kind; {list.expr}items}tuple, {{"seq"}kind; {list.expr}items}seq, {{"var"}kind; {string}name}var, {{"word"}kind; {string}text}word, {{"lit"}kind; {string}text}lit, {{"str"}kind; {string}text}str, {{"cmd"}kind; {string}script}cmd, {{"sub"}kind; {expr}expr}sub
+expr : la définition                 {{"n"}kind; {expr}left; {string}op; {expr}right}n, {{"pre"}kind; {string}op; {expr}right}pre, {{"call"}kind; {string}fn; {list.expr}args}call, {{"tuple"}kind; {list.expr}items}tuple, {{"seq"}kind; {list.expr}items}seq, {{"var"}kind; {string}name}var, {{"word"}kind; {string}text}word, {{"lit"}kind; {string}text}lit, {{"str"}kind; {string}text}str, {{"cmd"}kind; {words}script}cmd, {{"sub"}kind; {expr}expr}sub
 expr/n par ses champs                {$a + 1} expr/n
 kind ne change pas                   ERREUR value "var" is not "lit" (a constant)
 -- command/e : une valeur expr
@@ -74,4 +74,4 @@ dans un script                       {set y 1
 expr {$y + $a}} 5
 une expression fausse                ERREUR missing operand at _@_
 in expression "1 +_@_"
-un texte nu : l ou s                 ERREUR value "x + 1" fits variants l and s of command: write {/l}{x + 1}, or set {command}z(l) {x + 1}
+un texte nu : l ou s                 ERREUR value "x + 1" fits variants l, words and s of command: write {/l}{x + 1}, or set {command}z(l) {x + 1}

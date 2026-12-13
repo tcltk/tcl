@@ -1251,7 +1251,7 @@ posé à la sortie) ; pour `any`, rendre l'élément lui-même (même pointeur q
 chaîne et l'on perd les objets. Un **script** typé est une liste de commandes :
 
 ```tcl
-type def command {{list}l, {string}s, {expr}e}      ;# une somme étiquetée
+type def command {{list}l, {string}s, {expr}e, {words}words}   ;# une somme étiquetée
 type def script  {list.command}                     ;# + chaîne par jointure (ci-dessous)
 ```
 
@@ -1269,6 +1269,7 @@ after 100 [script {/l}[list set a 1] \
 | `/l` | une commande déjà construite | `Tcl_EvalObjv` sur ses mots | aucune : objets intacts, pas d'injection |
 | `/s` | un morceau de script ordinaire | analysé puis évalué | à l'exécution |
 | `/e` | une expression (affectation comprise), rangée en arbre (type `expr`) | `Tcl_ExprObj` sur son texte source, bytecode gardé | à l'exécution |
+| `/words` | des mots source, une liste (type `words`) | les mots joints, évalués comme un script | à l'évaluation |
 
 * **L'ambiguïté levée par le type** : une liste de listes est aussi une commande valide
   (`eval {{puts a} {puts b}}` appelle une commande `puts a`) ; seule la métadonnée dit
@@ -1357,6 +1358,18 @@ after 100 [script {/l}[list set a 1] \
   source, `$c(e.left.name)` lit l'arbre ; un texte nu ne va plus dans `/e` (il n'est pas un
   arbre : « fits variants l and s »). Reste : le bytecode d'une valeur `expr` n'est gardé que
   dans un anneau par fil.
+* **Les mots source : `/words`** (13 décembre, décidé avec l'utilisateur : le nom des règles de
+  Tcl ; `/call` aurait doublé la commande `call` et la variante `call` d'`expr`). Une liste
+  dont chaque élément est le texte source d'un mot, substitué à l'évaluation : à côté de
+  `call` (des valeurs, tout de suite), un appel paresseux mais structuré (un rappel). Sert
+  aussi au membre `script` d'un nœud `cmd` d'`expr`, et aux scripts (une commande lue d'un
+  texte). Un argument d'une commande de liste donne **un mot** (comme `lappend` partout),
+  et ce mot est une **valeur**, protégée ; `{words}X` donne le source `X`. Règle d'EIAS : la
+  chaîne d'une valeur `words` est la commande ; un texte se lit en commande
+  (`Tcl_ParseCommand`), une liste bâtie sans texte (par les commandes de liste) est déjà des
+  mots. La rection d'un `/words` se vérifie à l'évaluation (ses mots sont du source).
+  Réalisation : `TclWordsOfText`, `TclWordsText`, `TclWordsSourceOf`, `TclIsWordsValue`
+  (`tclTypeExprTree.c`) ; t184.
 * Plus tard : le bytecode des `/s` rangé dans l'enveloppe, à côté de la structure. Obstacle d'écosystème :
   les commandes qui stockent un script en `char *` (certains `bind`) perdent la structure.
 

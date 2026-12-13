@@ -812,9 +812,11 @@ TclTypedConformHint(Tcl_Interp *interp, TclType *tp, Tcl_Obj *arg, int hint)
 	}
     }
     if (status == TCLA_RAW && !(variant >= 0 && TclSumTagged(at))
-	    && !((TclTypeIsExpr(at) || (at->kind == TCLT_SUM && variant >= 0
+	    && !((TclTypeIsExpr(at) || TclTypeIsWords(at)
+		    || (at->kind == TCLT_SUM && variant >= 0
 		    && variant < at->nfields
-		    && TclTypeIsExpr(at->fields[variant].type)))
+		    && (TclTypeIsExpr(at->fields[variant].type)
+		    || TclTypeIsWords(at->fields[variant].type))))
 		&& !TclIsAnnotated(content))
 	    && TclTypeValidate(interp, at, content, variant, NULL) != TCL_OK) {
 	return NULL;

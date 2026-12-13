@@ -1036,6 +1036,19 @@ TclAnnotSetContent(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj *wPtr)
      * quand on le complète (linsert, lappend, lreplace, lset) : une commande
      * de liste travaille sur la forme liste, la variante est gardée.
      */
+    if (wPtr != NULL && interp != NULL && !TclTypedIsCommand(aPtr)
+	    && TclIsWordsValue(aPtr)) {
+	/* des mots source complétés restent des mots */
+	TclType *wt = NULL;
+	Tcl_Obj *nw;
+
+	(void) TclAnnotInfo(aPtr, NULL, &wt, NULL, NULL);
+	nw = TclNewAnnotated(interp, wt, -1, wPtr);
+	Tcl_IncrRefCount(nw);
+	TclSetDuplicateObj(aPtr, nw);
+	Tcl_DecrRefCount(nw);
+	return TCL_OK;
+    }
     if (wPtr != NULL && interp != NULL && TclTypedIsCommand(aPtr)) {
 	TclType *ct = NULL;
 	int cv = -1;
@@ -1171,7 +1184,21 @@ TclAnnotListReplace(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size first,
     /* 13 décembre : un appel construit (command/l) garde les têtes de ses
      * mots ; une donnée typée refuse une préposition */
     int isCall = (interp != NULL && TclTypedIsCommand(aPtr));
+    int isWords = (interp != NULL && TclIsWordsValue(aPtr));
+    Tcl_Obj *src = NULL;
 
+    if (isWords) {
+	/* 13 décembre : des mots source : un argument est un mot-valeur,
+	 * protégé ; {words}X le source X */
+	src = Tcl_NewListObj(0, NULL);
+	Tcl_IncrRefCount(src);
+	for (k = 0; k < numToInsert; k++) {
+	    Tcl_ListObjAppendElement(NULL, src, TclWordsSourceOf(insertObjs[k]));
+	}
+	Tcl_ListObjGetElements(NULL, src, &k, &iv);
+	insertObjs = iv;
+	isCall = 1;			/* ni contrôle de donnée, ni lecture */
+    }
     for (k = 0; k < numToInsert && interp != NULL && !isCall; k++) {
 	if (TclAnnotCheckDataWord(interp, insertObjs[k]) != TCL_OK) {
 	    TclDiscard(w);		/* linsert $L 0 {~}x, L typée */
@@ -1209,7 +1236,10 @@ TclAnnotListReplace(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size first,
     if (ins != NULL) {
 	Tcl_DecrRefCount(ins);
     }
-    if (rc == TCL_OK && isCall) {
+    if (src != NULL) {
+	Tcl_DecrRefCount(src);
+    }
+    if (rc == TCL_OK && isCall && !isWords) {
 	rc = TclAnnotCheckCallRection(interp, w);
     }
     if (rc == TCL_OK) {
@@ -1267,18 +1297,29 @@ TclAnnotListSetElement(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Size indexCount,
     int rc;
     TclType *ltp = NULL;
 
-    if (interp != NULL && TclTypedIsCommand(aPtr)) {
+    if (interp != NULL && (TclTypedIsCommand(aPtr)
+	    || TclIsWordsValue(aPtr))) {
 	/* 13 décembre : lset dans un appel construit (command/l) : le mot
-	 * garde sa tête, la rection du verbe est vérifiée */
-	Tcl_Obj *cw = AnnotListCopy(interp, aPtr), *cr, *ct;
+	 * garde sa tête, la rection du verbe est vérifiée ; dans des mots
+	 * source, la valeur devient un mot-valeur protégé */
+	Tcl_Obj *cw = AnnotListCopy(interp, aPtr), *cr, *ct, *sv = NULL;
+	int words = TclIsWordsValue(aPtr);
 
+	if (words) {
+	    sv = TclWordsSourceOf(valueObj);
+	    Tcl_IncrRefCount(sv);
+	    valueObj = sv;
+	}
 	Tcl_IncrRefCount(cw);
 	cr = TclLsetFlat(interp, cw, indexCount, indexArray, valueObj);
 	Tcl_DecrRefCount(cw);
+	if (sv != NULL) {
+	    Tcl_DecrRefCount(sv);
+	}
 	if (cr == NULL) {
 	    return NULL;
 	}
-	if (TclAnnotCheckCallRection(interp, cr) != TCL_OK) {
+	if (!words && TclAnnotCheckCallRection(interp, cr) != TCL_OK) {
 	    Tcl_DecrRefCount(cr);
 	    return NULL;
 	}

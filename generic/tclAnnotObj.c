@@ -1017,6 +1017,17 @@ UpdateStringOfAnnotated(Tcl_Obj *objPtr)
 	    return;
 	}
     }
+    if (objPtr->typePtr == &tclTypedObjType && TclIsWordsValue(objPtr)
+	    && !TclTypedIsCommand(objPtr)) {
+	/* 13 décembre : des mots source s'écrivent en commande */
+	Tcl_Obj *txt = TclWordsText(vPtr);
+
+	Tcl_IncrRefCount(txt);
+	bytes = Tcl_GetStringFromObj(txt, &len);
+	Tcl_InitStringRep(objPtr, bytes, len);
+	Tcl_DecrRefCount(txt);
+	return;
+    }
     if (objPtr->typePtr == &tclTypedObjType && TclTypedIsExpr(objPtr)) {
 	/* 13 décembre : une expression en arbre s'écrit en texte source */
 	Tcl_Obj *txt = TclExprTreeText(vPtr);
@@ -1217,6 +1228,13 @@ ExprSourceOf(Tcl_Obj *o)
     return src;
 }
 
+/* un texte source, gardé dans l'anneau (son bytecode y reste) ; emprunté */
+Tcl_Obj *
+TclSourceCached(Tcl_Obj *txt)
+{
+    return ExprSourceOf(txt);
+}
+
 /* le texte source d'un arbre expr, gardé dans l'anneau (son bytecode y
  * reste d'un appel à l'autre) ; emprunté */
 Tcl_Obj *
@@ -1235,7 +1253,7 @@ AnnotContentProc(Tcl_Interp *interp, Tcl_Obj *o, int want, Tcl_Obj **cPtr)
 {
     if ((want == TCL_CONTENT_CACHE || want == TCL_CONTENT_STRING)
 	    && o->typePtr == &tclTypedObjType && (TclTypedIsExpr(o)
-	    || TclTypedCommandKind(o) == 'e')) {
+	    || TclTypedCommandKind(o) == 'e' || TclIsWordsValue(o))) {
 	*cPtr = ExprSourceOf(o);
 	return TCL_OK;
     }
