@@ -76,25 +76,26 @@ What follows (§ 2.1 to 2.3) describes the mechanisms; v18h changes their meanin
 * **In a constructor, an annotation on a value is a known type.** An unknown name is an error (`unknown type "zz"`); it no longer becomes a note. A bare value takes the type; a typed value is **checked, never converted**: `set y {m}$a` (a in mm) is an error that points to `type cast m $a`, the only conversion. `type {T}word` gives a type without converting.
 * **A note is data**, set by `note set` or `note add` (tree syntax: `style.(bold,color=red)`), kept by `list`, read by `note get`. It never becomes a type, even after its name is defined by `type def`.
 * **An untyped parameter receives an option**: what was written on the word expires at the binding and is read as notes, labels included. A relay to a constructor is written: `annotate NOTES $v` (the computed form of `{NOTES}$v`), `annotated $v`.
+* **13 December: notes are written in parentheses.** `{{T}(forest)}word` carries a type and notes, `{(forest)}word` notes only, `{{T}()}word` a type written explicitly. A note is never written as a head: `{zz}5` (when zz is not a type) and `{b=1}5` are errors, with the right spelling in the message. The old forms (`{T{ }n}`, `{T{notes}n}`, `{{ }n}`, `{{}n}`, `{X{}}`, `{T@notes}`) are refused the same way. An instrument note is an `@` root of the forest, possibly a tree (`{(@probe.(trace,step))}`); `{@name}` stays as its short form. Where a type is expected, a bare head first names a member of the expected type: `return {ok}$r`, `set {pt}a {age}12` (§ 2.3).
 
 #### 2.1 The note: the raw annotation
 
 A **note** is an annotation that no constructor has resolved. It follows the value: copies, procedure arguments, list elements. Since v16m it is **metadata**: it can be read (`note get`, `type get` with `@`), but an annotation acts only on the command that receives the word (§ 2.2); past that command, what was not resolved stays a note for good.
 
 ```tcl
-set x {mm}5
+set x {(mm)}5
 note get $x          ;# mm
 type get $x          ;# (empty: no resolved type)
 ```
 
-**Stacking.** You annotate a value that is already annotated; notes stack up, from the oldest to the most recent.
+**Adding notes.** `note add` adds notes to a value that already carries some; they form a set.
 
 ```tcl
-set y {px}$x
+set y [note add px $x]
 note get $y          ;# mm,px
 ```
 
-**Two uses of notes (v16y).** A note is a *proto-type*: a name put on values before the type exists (`{speed}12.5`), between plain Tcl and typed Tcl. A note that starts with `@` (`{@trace}`, `{@step}`) is an **instrument note**: never a type, it is used for debugging. Both are read by `type debug` (§ 3.1).
+**Two uses of notes (v16y).** A note is a *proto-type*: a name put on values before the type exists (`{(speed)}12.5`), between plain Tcl and typed Tcl. A note that starts with `@` (`{@trace}`, `{@step}`, or as a tree `{(@probe.(trace,step))}`) is an **instrument note**: never a type, it is used for debugging. Both are read by `type debug` (§ 3.1).
 
 The form `{a}{b}$x` (two annotations glued together) does not exist: it would be ambiguous with `{int}{300}`, an annotation on a braced literal. You stack by annotating a value that already is.
 
@@ -132,11 +133,11 @@ The error of a cast therefore always arises in the command that contains the wor
 
 #### 2.3 Two stacks and an unstacking rule
 
-An annotated value carries **two lists**: the **resolved type** (at most one) and the **stack of pending notes**. The display separates them with `@`:
+An annotated value carries **two lists**: the **resolved type** (at most one) and the **stack of pending annotations**, above its notes. The canonical form writes the type, then the notes in parentheses:
 
 ```
- list<int>@hello,mm
- └───────┘ └──────┘
+ {{list.int}(hello,mm)}{1 2}
+   └──────┘ └──────┘
  resolved type   notes: a set, sorted, separated by ","
 ```
 
@@ -150,13 +151,14 @@ A constructor **unstacks** from the top:
 
 ```tcl
 type def px int
-set z {px}$y         ;# y = @mm,px: px resolves, mm does not
+set y {(mm)}3
+set z {{px}()}$y     ;# px resolves, the note mm stays
 type get $z          ;# px      ; note get $z: mm
 ```
 
 This stack exists only for the annotations of **one word**, received by one constructor. A note set before its `type def` does not take on meaning later (v16m): the command that received it made it expire.
 
-**Labels (v16l).** A product field or a sum variant is named by a **label**, `{/name}value`: `set {pt}a {/age}12`, `set {S}v {/i}5`. A label is a local annotation: it can never be a type, so a global type of the same name changes nothing, and `{name}` without a colon is always a type or a note. It is read by the constructor that receives the word; through another command (`set {pt}a [concat {/age}12]`), it has expired (v16m) and the argument is positional. A label that no constructor reads is not stored. The old form `{age}12`, when `age` names a field and no type, is an error that gives the new spelling.
+**Labels (v16l).** A product field or a sum variant is named by a **label**, `{/name}value`: `set {pt}a {/age}12`, `set {S}v {/i}5`. A label is a local annotation: it can never be a type, so a global type of the same name changes nothing. Where a type is expected the bar may be left out (12 December): `{age}12` first names a member of the expected type; if a global type of the same name means something other than the member's type, the spelling is ambiguous and the message asks for `{/age}`. It is read by the constructor that receives the word; through another command (`set {pt}a [concat {/age}12]`), it has expired (v16m) and the argument is positional. A label that no constructor reads is not stored. The old form `{age:}` is refused with the new spelling.
 
 #### 2.4 Local annotations
 
@@ -169,7 +171,7 @@ set x {-v}$mot                   ;# refused: local annotation {-v} cannot be sto
 set {-v}q 1                      ;# refused: local annotation {-v} cannot declare a variable
 ```
 
-Two natural families, with no risk of collision with a type name: options as `-name` and questions as `name?`. A type name contains only ASCII letters, digits, `_` and non-ASCII bytes, and does not start with a digit.
+Three natural families, with no risk of collision with a type name: options as `-name`, questions as `name?` and labels as `/name`. A type name contains only ASCII letters, digits, `_` and non-ASCII bytes, and does not start with a digit.
 
 #### 2.5 The empty annotation `{}`
 
@@ -199,7 +201,7 @@ proc g {{bare}x} {...}           ;# only a bare value; g {int}$i: refused
 type def annotated {noted | typednoted}   ;# unions (meta-types are disjoint)
 set {list.typed}L {int}5 [type cast double 2.5]   ;# each element keeps its type
 type cast any $v                 ;# identity; so are {any}$v and set {any}v $v
-set {list.any}P 5 {this}6 $v     ;# bare, noted, typed: each as it is
+set {list.any}P 5 {(this)}6 $v     ;# bare, noted, typed: each as it is
 ```
 
 A meta-type in `set {typed}v $x` checks the value there, without setting a contract. Making a value bare is still `{}` (§ 2.5).
@@ -234,7 +236,7 @@ Tcl values are immutable: `note delete` **returns** a new value, it does not mod
 
 ```tcl
 set y {px}{mm}5              ;# extra characters after close-brace: no glued stacking
-set x {mm}5 ; set y {px}$x
+set y {(mm,px)}5             ;# or [note set mm,px 5]
 note get $y                  ;# mm,px
 note has $y mm               ;# 1
 note get [note delete $y px] ;# mm
@@ -247,7 +249,7 @@ proc longueur {v} {
     if {[note has $v mm]} {return "$v millimètres"}
     return $v
 }
-longueur {mm}12              ;# 12 millimètres
+longueur {(mm)}12            ;# 12 millimètres
 ```
 
 #### 3.1 Debugging: `type debug` (v16y)
@@ -265,7 +267,7 @@ type debug report          ;# the same, readable, with suggestions and checks
 type debug clear           ;# empties the inventory
 ```
 
-**Instrument notes.** `{@trace}` reports every command that receives the value; `{@step}` also stops there. Switched off, `type debug` costs nothing and `@` notes do nothing: they can stay in the code.
+**Instrument notes.** `{@trace}` reports every command that receives the value; `{@step}` also stops there. An instrument note may be a tree, `{(@probe.(trace,step))}`: the hook receives each leaf (`@probe.trace`), the leaf names the instrument, and `type debug when probe …` applies to the whole branch. Switched off, `type debug` costs nothing and `@` notes do nothing: they can stay in the code.
 
 ```tcl
 type def pt {{double}x; {double}y}
@@ -339,7 +341,7 @@ type debug hook rec
 ```tcl
 type def point {{double}x; {double}y}
 type debug on
-set a {pointt}{3 4}
+set a {(pointt)}{3 4}
 set v {speed}12.5
 set w {speed}abc
 type debug off
@@ -748,22 +750,22 @@ The `catch … m` trap of earlier versions is therefore gone.
 
 #### 6.3b `type canonic` and `type parse`: the text form of a typed value (v17c)
 
-The type is never in a value's string (EIAS). Where only text is kept (a file, a Tk tag, a key), `type canonic V` gives a text that keeps it: `{T}content`, with `T` the type's text (its name when it is named, qualified for a namespace's type; without the variant: a tagged sum carries it in its content, a union reads it from its own) and the content in its canonical form (numbers normalised, lists, dicts, products and sums rebuilt by the type), quoted as one list element. Notes are a set: `{double@alpha,zeta}5.0`, sorted, without duplicates, comma-separated; in a note any ASCII character other than letters, digits, `_` and `.` is written `%XX`. A value with notes only gives `{@vitesse}5`; a bare value `{bare}5`. `-type -notes` gives `T@notes` without the content (v18k: `-notes` alone, the notes alone).
+The type is never in a value's string (EIAS). Where only text is kept (a file, a Tk tag, a key), `type canonic V` gives a text that keeps it: `{T}content`, with `T` the type's text (its name when it is named, qualified for a namespace's type; without the variant: a tagged sum carries it in its content, a union reads it from its own) and the content in its canonical form (numbers normalised, lists, dicts, products and sums rebuilt by the type), quoted as one list element. Notes are a set, written in parentheses after the type: `{{double}(alpha,zeta)}5.0`, sorted, without duplicates, comma-separated; a note that would not read back as it is gets quoted. A value with notes only gives `{(vitesse)}5`; a bare value `{bare}5`. `-type -notes` gives `{T}(notes)` without the content; `-notes` alone, the notes alone.
 
-**Modes and depth (v18k).** `-type`, `-notes`, `-value`, `-deep`, `-list`, the same options for `type parse`; with none, everything at any depth: an element writes as a prefix its notes (`{list.mm}{{{@ok}5} 7}`) and, under `any`, its type (`{list.any}{{{mm}3} x}`). `-list` gives `{type notes value}` (notes in the form of `note get`). `type parse -value` gives the ordinary string, `-notes` reads without the types (an unknown type is not an error), `type parse -list` splits the text by syntax alone. See MANUAL, "Notes and types together".
+**Modes and depth (v18k).** `-type`, `-notes`, `-value`, `-deep`, `-list`, the same options for `type parse`; with none, everything at any depth: an element writes as a prefix its notes (`{list.mm}{{{(ok)}5} 7}`) and, under `any`, its type (`{list.any}{{{mm}3} x}`). `-list` gives `{type notes value}` (notes in the form of `note get`). `type parse -value` gives the ordinary string, `-notes` reads without the types (an unknown type is not an error), `type parse -list` splits the text by syntax alone. See MANUAL, "Notes and types together".
 
-`type parse TEXT` reads `{T}content`, `{T@notes}content` or `{@notes}content`: the type must exist (checked against the current definition), the content must fit it, then the notes are added. Two laws: `type parse [type canonic $v]` is `$v`, and `type canonic [type parse $t]` is `$t` when `$t` is canonical.
+`type parse TEXT` reads `{T}content`, `{{T}(notes)}content` or `{(notes)}content`: the type must exist (checked against the current definition), the content must fit it, then the notes are added. Two laws: `type parse [type canonic $v]` is `$v`, and `type canonic [type parse $t]` is `$t` when `$t` is canonical.
 
 ```tcl
 type canonic [type cast int 0x10]                 ;# {int}16
 type canonic [type cast list.int "1   2"]         ;# {list.int}{1 2}
-type canonic {vitesse}[type cast double 5]        ;# {double@vitesse}5.0
+type canonic [note set vitesse [type cast double 5]] ;# {{double}(vitesse)}5.0
 type get [type parse {{pt}{1 2.5}}]               ;# pt
 ```
 
-Not kept: the notes of elements inside a container, the types of the elements of a `list.any`, the `{-compact}` option (a representation). A bare value is written `{bare}text` (v17e).
+Kept since v18k, at any depth: the notes of elements inside a container, the types of the elements of a `list.any`. Not kept: the `{-compact}` option (a representation). A bare value is written `{bare}text` (v17e).
 
-**`{T@notes}` in a constructor (v17f).** The form written by `type canonic` is also read by a constructor: `set v {int@this}5` is an `int` noted `this`; `{double@zeta,alpha}5` carries two notes; `%XX` is decoded, the dot stays in the note (`{int@aspect.pente}1`). `{int@}5` is `{int}5`. Not on a variable name (`set {int@a}v`: a name takes a type), and `{@step}` stays an instrument note.
+**The canonical form in a constructor.** The form written by `type canonic` is also read by a constructor: `set v {{int}(this)}5` is an `int` noted `this`; `{{double}(zeta,alpha)}5` carries two notes; notes are a forest (`{{int}(aspect.pente)}1`). `{{int}()}5` is `{int}5`, written explicitly. Not on a variable name (`set {{int}(a)}v`: a name takes a type), and `{@step}` stays an instrument note. The old form `{T@notes}` is refused with the new spelling.
 
 #### 6.4 Typed procedures (v16p)
 

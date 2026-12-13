@@ -4,6 +4,8 @@
 
 *Andere Sprachen: [Français](ANNOTATIONS.fr.md) (Referenz) · [English](ANNOTATIONS.en.md) · [Nederlands](ANNOTATIONS.nl.md) · [Español](ANNOTATIONS.es.md) · [Português](ANNOTATIONS.pt.md) · [Italiano](ANNOTATIONS.it.md)*
 
+*Hinweis (13. Dezember 2026): Dieses Dokument beschreibt Version v13. Die heutige Schreibweise der Notizen steht in der französischen Referenz und der englischen Fassung: Notizen stehen in Klammern (`{{T}(u=kg)}5`, `{(u=kg)}5`), ein unbekannter Name wie `{zz}5` ist ein Fehler, Feldnamen werden `{/name}` geschrieben.*
+
 ## Vorwort
 
 **Autoren**: Florent MERLET, mit Claude (Anthropic).

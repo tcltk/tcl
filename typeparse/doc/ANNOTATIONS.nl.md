@@ -4,6 +4,8 @@
 
 *Andere talen: [Français](ANNOTATIONS.fr.md) (referentie) · [English](ANNOTATIONS.en.md) · [Deutsch](ANNOTATIONS.de.md) · [Español](ANNOTATIONS.es.md) · [Português](ANNOTATIONS.pt.md) · [Italiano](ANNOTATIONS.it.md)*
 
+*Opmerking (13 december 2026): dit document beschrijft versie v13. De huidige schrijfwijze van notities staat in de Franse referentie en de Engelse versie: notities staan tussen haakjes (`{{T}(u=kg)}5`, `{(u=kg)}5`), een onbekende naam zoals `{zz}5` is een fout, labels schrijf je `{/naam}`.*
+
 ## Voorwoord
 
 **Auteurs**: Florent MERLET, met Claude (Anthropic).

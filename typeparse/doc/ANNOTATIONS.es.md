@@ -4,6 +4,8 @@
 
 *Otros idiomas: [Français](ANNOTATIONS.fr.md) (referencia) · [English](ANNOTATIONS.en.md) · [Deutsch](ANNOTATIONS.de.md) · [Nederlands](ANNOTATIONS.nl.md) · [Português](ANNOTATIONS.pt.md) · [Italiano](ANNOTATIONS.it.md)*
 
+*Aviso (13 de diciembre de 2026): este documento describe la versión v13. La escritura actual de las notas está en la referencia francesa y en la versión inglesa: las notas van entre paréntesis (`{{T}(u=kg)}5`, `{(u=kg)}5`), un nombre desconocido como `{zz}5` es un error, las etiquetas se escriben `{/nombre}`.*
+
 ## Prólogo
 
 **Autores**: Florent MERLET, con Claude (Anthropic).

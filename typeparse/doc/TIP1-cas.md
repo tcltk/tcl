@@ -1251,7 +1251,7 @@ posé à la sortie) ; pour `any`, rendre l'élément lui-même (même pointeur q
 chaîne et l'on perd les objets. Un **script** typé est une liste de commandes :
 
 ```tcl
-type def command {{list}l, {string}s, {string}e}    ;# une somme étiquetée
+type def command {{list}l, {string}s, {expr}e}      ;# une somme étiquetée
 type def script  {list.command}                     ;# + chaîne par jointure (ci-dessous)
 ```
 
@@ -1268,7 +1268,7 @@ after 100 [script {/l}[list set a 1] \
 |---|---|---|---|
 | `/l` | une commande déjà construite | `Tcl_EvalObjv` sur ses mots | aucune : objets intacts, pas d'injection |
 | `/s` | un morceau de script ordinaire | analysé puis évalué | à l'exécution |
-| `/e` | une expression (affectation comprise) | `Tcl_ExprObj`, bytecode gardé sur l'objet | à l'exécution |
+| `/e` | une expression (affectation comprise), rangée en arbre (type `expr`) | `Tcl_ExprObj` sur son texte source, bytecode gardé | à l'exécution |
 
 * **L'ambiguïté levée par le type** : une liste de listes est aussi une commande valide
   (`eval {{puts a} {puts b}}` appelle une commande `puts a`) ; seule la métadonnée dit
@@ -1332,7 +1332,10 @@ after 100 [script {/l}[list set a 1] \
   Chaque nœud est une liste dont le premier élément, `kind`, dit la variante (`n`, `pre`,
   `call`, `tuple`, `seq`, `var`, `word`, `lit`, `str`, `cmd`, `sub`) : la somme est disjointe
   par ce littéral (une chaîne seule ne dirait pas une feuille d'un nœud de trois éléments,
-  EIAS). Chaque variante expose son contenu dans le type qui a déjà les opérations : les
+  EIAS). Le littéral s'écrit en type constant, `{"n"}kind` (décidé avec l'utilisateur : le
+  sens de `"n"` dans une somme, sans types auxiliaires) ; un champ constant omis prend sa
+  seule valeur. Écarté : un défaut `{string}kind ?= n`, qui ne restreint pas la valeur (la
+  somme ne serait plus disjointe). Chaque variante expose son contenu dans le type qui a déjà les opérations : les
   arguments d'une fonction, les éléments d'un tuple, les instructions d'une suite sont des
   listes d'expressions (les chaînes de `,` et de `;`, binaires dans l'arbre canonique, y sont
   à plat ; l'écriture les reconstruit) ; une chaîne se complète par `append` ; une expression
@@ -1349,8 +1352,11 @@ after 100 [script {/l}[list set a 1] \
   texte devient un arbre à la validation), `tclTypePath.c` (`IS_PRED`, `PredHolds`,
   `PredWrite` ; deux arêtes qui ne diffèrent que par la variante se suivent par un pas
   transparent), `tclAnnotObj.c` (la chaîne et le contenu lu par le cœur) ; pas de patch du
-  cœur ; t183. Reste : `command/e` garde son texte (relier `/e` au type `expr`) ; le
-  bytecode d'une valeur `expr` n'est gardé que dans un anneau par fil.
+  cœur ; t183. `command/e` est une valeur du type `expr` (13 décembre, après midi) :
+  `set {command}c {/e}{$a * 2}` range l'arbre, la chaîne est le source, `eval` évalue le
+  source, `$c(e.left.name)` lit l'arbre ; un texte nu ne va plus dans `/e` (il n'est pas un
+  arbre : « fits variants l and s »). Reste : le bytecode d'une valeur `expr` n'est gardé que
+  dans un anneau par fil.
 * Plus tard : le bytecode des `/s` rangé dans l'enveloppe, à côté de la structure. Obstacle d'écosystème :
   les commandes qui stockent un script en `char *` (certains `bind`) perdent la structure.
 

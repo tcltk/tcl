@@ -4220,9 +4220,11 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
 		Tcl_DecrRefCount(copy);
 	    }
 	} else if (kind[0] == 'e' && kind[1] == '\0') {
+	    /* 13 décembre : /e est un arbre (le type expr) : son texte
+	     * source, gardé avec son bytecode */
 	    Tcl_Obj *r = NULL;
 
-	    code = Tcl_ExprObj(interp, c, &r);
+	    code = Tcl_ExprObj(interp, TclExprSourceCached(c), &r);
 	    if (code == TCL_OK) {
 		Tcl_SetObjResult(interp, r);
 		Tcl_DecrRefCount(r);
@@ -4302,6 +4304,23 @@ ScriptWordText(Tcl_Obj *w, Tcl_DString *ds)
     Tcl_DecrRefCount(one);
 }
 
+/* 13 décembre : la variante d'une commande typée ('l', 's', 'e'), 0 sinon */
+int
+TclTypedCommandKind(Tcl_Obj *objPtr)
+{
+    TclType *tp = NULL;
+    const char *kind;
+    Tcl_Obj *c;
+
+    if (!TclTypedIsCommand(objPtr)
+	    || TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1
+	    || !ScriptCommand(TclTypeSumRoot(tp), objPtr, &kind, &c)
+	    || kind[0] == '\0' || kind[1] != '\0') {
+	return 0;
+    }
+    return kind[0];
+}
+
 /* 13 décembre : le texte d'une commande /l seule (call), ses têtes
  * comprises ; NULL pour une autre variante (sa chaîne reste son contenu). */
 Tcl_Obj *
@@ -4315,8 +4334,13 @@ TclTypedCommandText(Tcl_Obj *objPtr)
 
     if (!TclTypedIsCommand(objPtr)
 	    || TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1
-	    || !ScriptCommand(TclTypeSumRoot(tp), objPtr, &kind, &c)
-	    || kind[0] != 'l' || kind[1] != '\0'
+	    || !ScriptCommand(TclTypeSumRoot(tp), objPtr, &kind, &c)) {
+	return NULL;
+    }
+    if (kind[0] == 'e' && kind[1] == '\0') {
+	return TclExprTreeText(c);	/* 13 décembre : le texte de l'arbre */
+    }
+    if (kind[0] != 'l' || kind[1] != '\0'
 	    || Tcl_ListObjGetElements(NULL, c, &wc, &wv) != TCL_OK) {
 	return NULL;
     }
@@ -4373,9 +4397,13 @@ TclTypedScriptText(Tcl_Obj *objPtr)
 		ScriptWordText(wv[k], &ds);
 	    }
 	} else if (kind[0] == 'e' && kind[1] == '\0') {
+	    Tcl_Obj *src = TclExprTreeText(c);
+
+	    Tcl_IncrRefCount(src);
 	    Tcl_DStringAppend(&ds, "expr {", 6);
-	    Tcl_DStringAppend(&ds, Tcl_GetString(c), TCL_AUTO_LENGTH);
+	    Tcl_DStringAppend(&ds, Tcl_GetString(src), TCL_AUTO_LENGTH);
 	    Tcl_DStringAppend(&ds, "}", 1);
+	    Tcl_DecrRefCount(src);
 	} else {
 	    Tcl_DStringAppend(&ds, Tcl_GetString(c), TCL_AUTO_LENGTH);
 	}

@@ -84,6 +84,18 @@ Le dict, lui, garde sa forme clé/valeur : un dict n'a pas de forme positionnell
 * Un format avec plusieurs formes possibles (PNG, GIF…) : une **somme**
   de produits (voir `exemples/png_somme.tcl`).
 
+## Le type constant `{"n"}` (13 décembre)
+
+Un littéral entre guillemets, là où un type est attendu, est le type dont la seule valeur est
+ce littéral, comme `"nil"` dans une somme. Dans un produit, il sert d'étiquette : une union de
+produits qui commencent par des constantes différentes est disjointe, la variante se lit sur
+la valeur.
+
+    type def forme {{{"c"}k; {double}r}cercle | {{"r"}k; {double}l; {double}h}rect}
+    type get [type cast forme {c 2.0}]        ;# forme/cercle
+    set {forme/cercle}f {/r}2.0               ;# c 2.0 : un champ constant omis prend sa valeur
+    set f(k) r                                ;# value "r" is not "c" (a constant)
+
 ## Types restreints par un prédicat : `T((expression))`
 
 Un prédicat restreint un type aux valeurs pour lesquelles une expression est
@@ -1321,6 +1333,15 @@ variante dont le premier membre, `kind`, dit la sorte :
 | `str` | `"x$a"` | `text` (substitutions gardées) |
 | `cmd` | `[llength $L]` | `script` |
 | `sub` | `[( … )]` | `expr` (une expression imbriquée) |
+
+La définition (`type def expr`) : chaque variante est un produit dont le premier membre est
+une constante, `{{"n"}kind; {expr}left; {string}op; {expr}right}n | {{"pre"}kind; …}pre | …`.
+Une commande `/e` (le type `command`, le script structuré) est une valeur de ce type :
+`set {command}c {/e}{$a * 2}` range l'arbre, `eval $c` évalue son texte source, et
+`$c(e.left.name)` vaut `a`.
+
+Un nœud se construit aussi par ses champs, sans écrire la sorte :
+`set {expr/n}x {/left}{$a} {/op}+ {/right}1` vaut `$a + 1`.
 
 Les arêtes sont `n.left`, `n.right`, `pre.right`, `call.args.*`, `tuple.items.*`,
 `seq.items.*`, `sub.expr` : `<left>`, `<right>` (celle de la variante courante, `n` ou `pre`),

@@ -887,6 +887,8 @@ int	TclTypePathConstruct(Tcl_Interp *interp, TclType *tp,
 int	TclTypedIsScript(Tcl_Obj *o);
 int	TclTypedIsCommand(Tcl_Obj *o);
 int	TclTypedIsExpr(Tcl_Obj *o);
+int	TclTypedCommandKind(Tcl_Obj *objPtr);
+Tcl_Obj	*TclExprSourceCached(Tcl_Obj *tree);
 int	TclTypeIsExpr(const struct TclType *tp);
 int	TclExprTreeNormalize(Tcl_Interp *interp, const struct TclType *tp,
 	    Tcl_Obj *content);

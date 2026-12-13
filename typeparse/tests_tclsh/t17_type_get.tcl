@@ -11,7 +11,7 @@ puts "z      : [type get $z]"
 set s hello
 puts "s      : <[type get $s]> (variable non typée)"
 puts "n+1    : <[type get [expr {$n + 1}]]>"
-set M {list}{}
+set M {{list}()}{}
 puts "M      : [type get $M]"
 puts "copie  : [type get [set c $L]]"
 proc ty {v} { type get $v }

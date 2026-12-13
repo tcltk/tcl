@@ -1248,7 +1248,8 @@ TclExprTreeObjCmd(TCL_UNUSED(void *), Tcl_Interp *interp, Tcl_Size objc,
 	return TCL_ERROR;
     }
     s = Tcl_GetStringFromObj(ETContent(objv[1]), &len);
-    if (TclIsAnnotated(objv[1]) && TclTypedIsExpr(objv[1])) {
+    if (TclIsAnnotated(objv[1]) && (TclTypedIsExpr(objv[1])
+	    || TclTypedCommandKind(objv[1]) == 'e')) {
 	Tcl_SetObjResult(interp, Tcl_DuplicateObj(ETContent(objv[1])));
 	return TCL_OK;
     }

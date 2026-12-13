@@ -2416,8 +2416,10 @@ BuildGroup(Tcl_Interp *interp, TypeEnv *envPtr)
 
     /* v16w : {{double}r}cercle, un champ seul nommé : un produit à un
      * champ (comme type def C {{double}r}) */
+    /* 13 décembre : {"n"}nom, un champ de type constant (le type anonyme
+     * dont la seule valeur est n), comme "n" dans une somme */
     if ((x->kind != SK_TYPE) && (x->kind != SK_COMP)
-	    && (x->kind != SK_FIELD)) {
+	    && (x->kind != SK_FIELD) && (x->kind != SK_VALUE)) {
 	ERR(interp, "SYNTAX", "\"%s\" can only name a type, not a "
 		"value", Tcl_GetString(name.obj));
 	goto done;

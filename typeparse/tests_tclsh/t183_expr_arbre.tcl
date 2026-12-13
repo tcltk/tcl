@@ -86,3 +86,22 @@ proc f {} {
     list $E [expr $E] $E(<**>((.kind eq "var")).name)
 }
 t {compilé}                          {f}
+
+puts "-- le type constant {\"n\"}"
+t {un champ constant}                {type def kc {{{"a"}k; {int}x}a | {{"b"}k; {string}y}b}; type def kc}
+t {la variante se lit}               {list [type get [type cast kc {a 5}]] [type get [type cast kc {b hi}]]}
+t {une autre valeur}                 {type cast kc {c hi}}
+t {omis : sa seule valeur}           {set {kc/a}v {/x}5; set v}
+t {expr : la définition}             {type def expr}
+t {expr/n par ses champs}            {set {expr/n}x {/left}{$a} {/op}+ {/right}1; list $x [type get $x]}
+t {kind ne change pas}               {set {expr}E {a = 4}; set E(right.kind) var}
+
+puts "-- command/e : une valeur expr"
+set a 4
+t {set {command} {/e}}               {set {command}c {/e}{$a * 2}; list $c [type get $c] [eval $c]}
+t {l'arbre}                          {::tcl::expr::tree $c}
+t {un chemin dans l'arbre}           {set c(e.left.name)}
+t {écrire dans l'arbre}              {set c(e.right) {$a + 1}; list $c [eval $c]}
+t {dans un script}                   {set {script}s [call set y 1] {/e}{$y + $a}; list $s [eval $s]}
+t {une expression fausse}            {set {command}z {/e}{1 +}}
+t {un texte nu : l ou s}             {set {command}z {x + 1}}

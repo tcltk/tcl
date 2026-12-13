@@ -1,6 +1,6 @@
 constructeur : variantes             script {l e s}
 set {script}s : même chose           l s
-sans étiquette : ambigu              ERREUR argument "args": value "set a 1" fits variants l, s and e of command: write {/l}{set a 1}
+sans étiquette : ambigu              ERREUR argument "args": value "set a 1" fits variants l and s of command: write {/l}{set a 1}
 args en list.command                 l s
 list.command vers script : cast      ERREUR type mismatch: expected script but got list<command> (use an explicit cast)
 évaluation                           31 int

@@ -5,7 +5,7 @@ proc check {script expected} {
     set r [uplevel 1 $script]
     if {$r ne $expected} { puts "ECHEC: $script -> '$r' (attendu '$expected')" } else { puts "ok: $script" }
 }
-set S {string}{hello world}
+set S {{string}()}{hello world}
 check {lindex $S 0} {hello world}
 check {llength $S} 1
 check {lindex $S 1} {}

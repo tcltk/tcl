@@ -1217,11 +1217,25 @@ ExprSourceOf(Tcl_Obj *o)
     return src;
 }
 
+/* le texte source d'un arbre expr, gardé dans l'anneau (son bytecode y
+ * reste d'un appel à l'autre) ; emprunté */
+Tcl_Obj *
+TclExprSourceCached(Tcl_Obj *tree)
+{
+    Tcl_Obj *txt = TclExprTreeText(tree), *r;
+
+    Tcl_IncrRefCount(txt);
+    r = ExprSourceOf(txt);
+    Tcl_DecrRefCount(txt);
+    return r;
+}
+
 static int
 AnnotContentProc(Tcl_Interp *interp, Tcl_Obj *o, int want, Tcl_Obj **cPtr)
 {
     if ((want == TCL_CONTENT_CACHE || want == TCL_CONTENT_STRING)
-	    && o->typePtr == &tclTypedObjType && TclTypedIsExpr(o)) {
+	    && o->typePtr == &tclTypedObjType && (TclTypedIsExpr(o)
+	    || TclTypedCommandKind(o) == 'e')) {
 	*cPtr = ExprSourceOf(o);
 	return TCL_OK;
     }

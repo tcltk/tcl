@@ -812,7 +812,10 @@ TclTypedConformHint(Tcl_Interp *interp, TclType *tp, Tcl_Obj *arg, int hint)
 	}
     }
     if (status == TCLA_RAW && !(variant >= 0 && TclSumTagged(at))
-	    && !(TclTypeIsExpr(at) && !TclIsAnnotated(content))
+	    && !((TclTypeIsExpr(at) || (at->kind == TCLT_SUM && variant >= 0
+		    && variant < at->nfields
+		    && TclTypeIsExpr(at->fields[variant].type)))
+		&& !TclIsAnnotated(content))
 	    && TclTypeValidate(interp, at, content, variant, NULL) != TCL_OK) {
 	return NULL;
     }
@@ -1530,6 +1533,20 @@ BuildProductEx(Tcl_Interp *interp, TclType *tp, Tcl_Size n,
 		Tcl_IncrRefCount(res);
 		slot[i] = TclTypedConform(interp, tp->fields[i].type, res);
 		Tcl_DecrRefCount(res);
+		if (slot[i] == NULL) {
+		    goto done;
+		}
+		continue;
+	    }
+	    if (tp->fields[i].defval == NULL && tp->fields[i].type != NULL
+		    && tp->fields[i].type->kind == TCLT_SUM
+		    && tp->fields[i].type->nfields == 1
+		    && tp->fields[i].type->fields[0].type == NULL
+		    && tp->fields[i].type->fields[0].literal != NULL) {
+		/* 13 décembre : un champ de type constant {"n"}k prend sa
+		 * seule valeur */
+		slot[i] = TclTypedConform(interp, tp->fields[i].type,
+			tp->fields[i].type->fields[0].literal);
 		if (slot[i] == NULL) {
 		    goto done;
 		}
