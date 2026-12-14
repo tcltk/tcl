@@ -164,6 +164,23 @@ certifiée.
   retour est optionnel (absent : pas de contrainte). Les noms servent la lecture, la
   comparaison est positionnelle. Une signature se nomme : `type def comparateur
   {verb({{string}a; {string}b}, int)}`.
+* **Les facilités des signatures typées** (13 décembre, avec l'utilisateur) : variadique
+  n'importe où (TIP 288, répétitions d'un produit), liens `{var.T}` des deux côtés (le
+  receveur qui passe des noms, comme `trace`, l'écrit `{var.U}x`), défauts dans la signature
+  attendue, pas d'options (refusées), `--` ajouté après les options du préfixe d'une
+  procédure typée à options (le piège : `lsort -command cmpO {-no …}` lisait `-no` comme
+  `-nocase`), retour déplié (`{{*}T}`) compté comme non déclaré. Réalisation : `VerbParams`
+  (fixes avant, groupe variadique, fixes après), `VPAssign` (TIP 288), `VPMatch` (les nombres
+  que la signature peut donner), `ProcOptWalk`.
+* **Plus tard : la rection attendue** (13 décembre, noté avec l'utilisateur, pas réalisé).
+  Un receveur qui construit un appel à la manière d'`exec` (`{*}$cmd {>>}journal.log`)
+  exige que la cible régisse ses têtes. Aujourd'hui, le contrat les laisse passer et la
+  rection de la cible les vérifie à l'appel, avec un message net. Pour l'exiger dès
+  l'entrée : un troisième paramètre de la famille, la liste des têtes à régir,
+  `verb(signature, retour, rection)` (`type def tuyau {verb({args}, {}, {| > >> --})}`),
+  comparé à la table de la cible (`annot admit` ; une commande qui accepte toute tête
+  passe). Pas dans les champs de la signature : une préposition est la tête d'un mot, pas
+  un paramètre, et `{>>}out` s'y lirait comme un type.
 * **Vérifier là où le code finit en bytecode**, selon l'espèce : une procédure ou une
   lambda typée, à l'entrée : les mots du préfixe remplissent ses premiers paramètres, les
   types ajoutés doivent entrer dans les suivants (nombre, défauts, `args`), le retour

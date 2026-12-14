@@ -62,3 +62,29 @@ une commande C                       -1
 relu : pas deux fois                 1
 after                                fait
 trace                                write
+-- la rection passe par le contrat
+sous contrat : la tête passe         1
+la rection de la cible               ERREUR unknown annotation "zz": must be ~, eq or ==
+call : vérifiée à la construction    ^b
+une cible sans rection               ERREUR unknown annotation "~": "::mp" accepts none
+-- les facilités des signatures typées
+variadique au milieu, 4 mots         verb({\{string\}a; \{string\}b; \{string\}c; \{string\}d},int)/proc
+variadique au milieu, 2 mots         verb({\{string\}a; \{string\}b},int)/proc
+au moins une répétition              ERREUR verb ::cmpV1 takes 3 or more arguments after its prefix, the signature gives 2
+variadique des deux côtés            verb({\{string\}a; \{string\}x...; \{string\}b},int)/proc
+répétition d'un produit              verb({\{double\}a; \{double\}b},int)/proc
+un mot de trop                       ERREUR verb ::pts takes 2 or more arguments (by 2) after its prefix, the signature gives 3
+lien : la signature donne un nom     verb({\{var.int\}x},{})/proc
+lien : une valeur                    ERREUR verb ::lien: parameter "n" takes a variable name, the signature gives a value ("x")
+lien : la variable d'un autre type   ERREUR verb ::lien: argument 1 of the signature (x, a variable name, var.string) does not enter parameter "n" (a variable name, var.int)
+lien : signature non typée           verb(x,{})/proc
+un nom pour une cible non typée      verb({\{var.int\}x},{})/proc
+un nom pour un int                   ERREUR verb ::ival: parameter "n" takes a value, the signature gives a variable name ("x")
+options : « -- » ajouté              ::cmpO --
+une valeur « -no » reste valeur      xx -no -nocase
+après les options du préfixe         {::cmpO -nocase --} {xx -no -nocase}
+un positionnel au préfixe            ::cmpO abc
+retour déplié : vérifié à l'appel    {::tcl::verb::call {{double}h} point ::v} point
+défaut dans la signature             verb({\{string\}a; \{string\}b ?= x},{})/proc
+défauts : trop de mots possibles     ERREUR verb ::ex takes 1 to 2 arguments after its prefix, the signature gives 1 to 3
+une option dans la signature         ERREUR a verb signature gives positional arguments: option "-x" makes no sense

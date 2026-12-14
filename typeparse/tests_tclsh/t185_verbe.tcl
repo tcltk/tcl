@@ -102,3 +102,45 @@ t {une commande C}                   {set {comparateur}n {string compare}; {*}$n
 t {relu : pas deux fois}             {set {comparateur}c2 $c; expr {$c2 eq $c}}
 t {after}                            {set ::rr {}; set {verb({x})}af {lappend ::rr}; after 0 [list {*}$af fait]; update; set ::rr}
 t {trace}                            {set {verb({a b op})}tr {apply {{a b op} {set ::tt $op}}}; set ::v 0; trace add variable ::v write $tr; set ::v 1; set ::tt}
+
+puts "-- la rection passe par le contrat"
+set Lr {a b c}
+set {verb({{list}l; {string}p})}fr lsearch
+t {sous contrat : la tête passe}     {{*}$fr $Lr {~}^b}
+t {la rection de la cible}           {{*}$fr $Lr {zz}^b}
+t {call : vérifiée à la construction} {lindex [call {*}$fr $Lr {~}^b] end}
+proc mp {l p} {list $l $p}
+set {verb({{list}l; {string}p}, int)}hr mp
+t {une cible sans rection}           {{*}$hr $Lr {~}^b}
+
+puts "-- les facilités des signatures typées"
+proc {int}cmpV2 {{string}a; {string}args... ?= {}; {string}b} {llength $args}
+proc {int}cmpV1 {{string}a; {string}args...; {string}b} {llength $args}
+t {variadique au milieu, 4 mots}     {type get [type cast {verb({{string}a; {string}b; {string}c; {string}d}, int)} cmpV2]}
+t {variadique au milieu, 2 mots}     {type get [type cast {verb({{string}a; {string}b}, int)} cmpV2]}
+t {au moins une répétition}          {type cast {verb({{string}a; {string}b}, int)} cmpV1}
+t {variadique des deux côtés}        {type get [type cast {verb({{string}a; {string}x...; {string}b}, int)} cmpV1]}
+proc {int}pts {{{double}x; {double}y}p...} {llength $p}
+t {répétition d'un produit}          {type get [type cast {verb({{double}a; {double}b}, int)} pts]}
+t {un mot de trop}                   {type cast {verb({{double}a; {double}b; {double}c}, int)} pts}
+proc lien {{var.int}n} {incr n}
+t {lien : la signature donne un nom} {type get [type cast {verb({{var.int}x})} lien]}
+t {lien : une valeur}                {type cast {verb({{string}x})} lien}
+t {lien : la variable d'un autre type} {type cast {verb({{var.string}x})} lien}
+t {lien : signature non typée}       {type get [type cast {verb({x})} lien]}
+proc nom {n} {return $n}
+proc {int}ival {{int}n} {return $n}
+t {un nom pour une cible non typée}  {type get [type cast {verb({{var.int}x})} nom]}
+t {un nom pour un int}               {type cast {verb({{var.int}x})} ival}
+proc {int}cmpO {{flag}-nocase; {string}a; {string}b} {expr {[string length $a] - [string length $b]}}
+t {options : « -- » ajouté}          {set {verb}o cmpO; set o}
+t {une valeur « -no » reste valeur}  {lsort -command $o {-no xx -nocase}}
+t {après les options du préfixe}     {set {verb}o2 {cmpO -nocase}; list $o2 [lsort -command $o2 {-no xx -nocase}]}
+t {un positionnel au préfixe}        {set {verb}o3 {cmpO abc}; set o3}
+type def point {{double}x; {double}y}
+proc {{*}point}v {{double}h} {list 0 $h}
+t {retour déplié : vérifié à l'appel} {set {verb({{double}h}, point)}uv v; list $uv [type get [{*}$uv 5]]}
+proc ex {a {b 0}} {list $a $b}
+t {défaut dans la signature}         {type get [type cast {verb({{string}a; {string}b ?= x})} ex]}
+t {défauts : trop de mots possibles} {type cast {verb({{string}a; {string}b ?= x; {string}c ?= y})} ex}
+t {une option dans la signature}     {type cast {verb({{flag}-x; {string}a})} ex}

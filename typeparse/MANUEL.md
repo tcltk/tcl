@@ -139,6 +139,18 @@ trier cmpI $L        ;# verb ::cmpI: argument 1 of the signature (a, string) doe
 set {verb({x y})}f {trois X}   ;# trois {x a b} : le préfixe donne x, restent a b
 ```
 
+**Les facilités des signatures typées.** La comparaison suit la lecture des arguments d'une
+procédure typée : un variadique n'importe où (`{T}args...`, au moins une répétition sans
+`?=`, de la taille du produit `T`), avec les fixes d'avant et d'après comme dans TIP 288 ;
+un lien `{var.T}n` : la signature le dit de même, `{var.U}x` (le receveur passe un nom de
+variable ; `U` doit entrer dans `T`), une valeur pour un lien ou un nom pour un paramètre
+typé sont refusés ; une signature peut avoir des défauts (`{string}b ?= x` : le receveur
+peut l'omettre, la cible doit accepter chaque nombre), pas d'options (le receveur ne donne
+que des positionnels). Une procédure typée qui a des options reçoit `--` après les options
+de son préfixe (`cmpO` devient `::cmpO --`) : une valeur `-no` ajoutée par `lsort` n'est
+jamais lue comme `-nocase`. Un retour déplié (`proc {{*}point}v`) rend des données sans
+type : il compte comme non déclaré, et le contrat le vérifie et le rend en `point`.
+
 **Le contrat à l'appel.** Ce que l'entrée n'a pas pu prouver (un retour attendu que la
 cible ne déclare pas, un argument typé par la signature qu'elle ne type pas, une commande C)
 est vérifié à chaque appel : le préfixe certifié passe alors par

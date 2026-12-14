@@ -6202,6 +6202,7 @@ AnnotWordInit(Tcl_Interp *interp)
     static const char *const holders[] = {
 	"set", "list", "lappend", "linsert", "lreplace", "lset", "type",
 	"call",
+	"::tcl::verb::call",	/* 13 déc. : transparent, la cible régit */
 	"annot", "annotate", "annotated", "note",
 	/* les définisseurs lisent les types écrits sur les noms */
 	"proc", "apply", "foreach", "lmap", "return", "::oo::define::method",
