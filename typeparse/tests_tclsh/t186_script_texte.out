@@ -32,3 +32,10 @@ expr-ch      {$x*2} 10 expr/n
 deux-sites   1 1
 texte-lu     {set a 1} 15
 expr-lu      6 x
+mixte-l      12
+yield-l      7 2
+erreur-l         (structured script, command 2, /l)
+break-l      1
+global-l     6
+global-e     6
+profond      0

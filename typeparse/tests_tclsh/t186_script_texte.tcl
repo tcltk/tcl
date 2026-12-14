@@ -80,3 +80,20 @@ proc ligne {} {
 t deux-sites {ligne}
 t texte-lu  {set {script}s8 {set a 1; incr a}; list [string range $s8 0 6] [string length $s8]}
 t expr-lu   {set {expr}e3 {$x+1}; list [expr $e3] [string range $e3 1 1]}
+
+# --- un script /l (commande par commande) sans pile C : yield, profondeur
+set {script}m3 [call set zz 1] {/words}{incr zz} [call incr zz 10]
+t mixte-l   {eval $m3; set zz}
+t yield-l   {list [coroutine co3 apply {{} {
+    set {script}y [call set q 1] [call yield 7] {/words}{incr q}
+    eval $y; set q }}] [co3]}
+t erreur-l  {set {script}er [call set z 1] [call error boom]; catch {eval $er} m o
+             lindex [split [dict get $o -errorinfo] \n] 3}
+t break-l   {set n 0; foreach i {1 2 3} { set {script}br [call incr n] [call break]; eval $br }; set n}
+proc g {} { set {script}gl [call set gv 5] {/words}{incr gv}; uplevel #0 $gl; namespace eval :: $gl; set ::gv }
+t global-l  {g}
+t global-e  {set {script}ge [call set ::gx 2] {/e}{$::gx * 3}; namespace eval :: $ge}
+interp recursionlimit {} 200000
+proc rec1 {k} { if {$k == 0} { return 0 }; set {script}s [call rec1 [expr {$k-1}]]; eval $s }
+t profond   {rec1 20000}
+interp recursionlimit {} 1000

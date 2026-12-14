@@ -4315,17 +4315,153 @@ TclTypedEvalSlow(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags,
     return 1;
 }
 
+/*
+ * 14 décembre : un script évalué commande par commande, en NR. L'état vit
+ * le temps de l'évaluation ; chaque étape pose le rappel de la suivante
+ * puis rend la commande au moteur (TclNREvalObjv pour /l, ses mots gardant
+ * leurs têtes ; TclNREvalObjEx sur la source d'une commande en texte ;
+ * Tcl_NRExprObj pour /e).
+ */
+typedef struct {
+    Tcl_Obj *obj;		/* la valeur évaluée (le type y vit) */
+    Tcl_Obj *lst;		/* ses commandes */
+    const TclType *cmdT;	/* le type d'une commande */
+    Tcl_Size i, n;		/* la commande courante, leur nombre */
+    int flags;			/* TCL_EVAL_GLOBAL ou 0 */
+} ScriptRun;
+
+static int ScriptStep(Tcl_Interp *interp, ScriptRun *run);
+
+static void
+ScriptRunFree(ScriptRun *run)
+{
+    Tcl_DecrRefCount(run->lst);
+    Tcl_DecrRefCount(run->obj);
+    Tcl_Free(run);
+}
+
+/* data : l'état, l'objet tenu pendant la commande, le résultat d'une
+ * expression, le nom de la variante */
+static int
+ScriptNext(void *data[], Tcl_Interp *interp, int result)
+{
+    ScriptRun *run = (ScriptRun *) data[0];
+    Tcl_Obj *hold = (Tcl_Obj *) data[1], *r = (Tcl_Obj *) data[2];
+    const char *kind = (const char *) data[3];
+
+    if (r != NULL) {
+	if (result == TCL_OK) {
+	    Tcl_SetObjResult(interp, r);
+	}
+	Tcl_DecrRefCount(r);
+    }
+    if (hold != NULL) {
+	Tcl_DecrRefCount(hold);
+    }
+    if (result != TCL_OK) {
+	if (result == TCL_ERROR) {
+	    Tcl_AppendObjToErrorInfo(interp, Tcl_ObjPrintf(
+		    "\n    (structured script, command %" TCL_SIZE_MODIFIER
+		    "d, /%s)", run->i + 1, kind));
+	}
+	ScriptRunFree(run);
+	return result;
+    }
+    if (++run->i >= run->n) {
+	ScriptRunFree(run);
+	return TCL_OK;
+    }
+    return ScriptStep(interp, run);
+}
+
+static int
+ScriptStep(Tcl_Interp *interp, ScriptRun *run)
+{
+    Tcl_Obj *e, *c, *hold;
+    const char *kind;
+
+    Tcl_ListObjIndex(NULL, run->lst, run->i, &e);
+    if (e == NULL || !ScriptCommand(run->cmdT, e, &kind, &c)) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("script: command %"
+		TCL_SIZE_MODIFIER "d is not a command (%s)", run->i + 1,
+		e ? Tcl_GetString(e) : ""));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "SCRIPT", (char *) NULL);
+	ScriptRunFree(run);
+	return TCL_ERROR;
+    }
+    if (kind[0] == 'l' && kind[1] == '\0') {
+	/* les mots, têtes comprises : une copie privée, tenue jusqu'au
+	 * rappel (le moteur lit son tableau) */
+	Tcl_Size wc;
+	Tcl_Obj **wv;
+
+	hold = TclListObjCopy(NULL, c);
+	if (hold == NULL) {
+	    hold = c;
+	    Tcl_IncrRefCount(hold);
+	    TclNRAddCallback(interp, ScriptNext, run, hold, NULL,
+		    (void *) kind);
+	    return TclNREvalObjEx(interp, c, run->flags, NULL, 0);
+	}
+	Tcl_IncrRefCount(hold);
+	Tcl_ListObjGetElements(NULL, hold, &wc, &wv);
+	TclNRAddCallback(interp, ScriptNext, run, hold, NULL, (void *) kind);
+	if (wc == 0) {
+	    return TCL_OK;
+	}
+	return TclNREvalObjv(interp, wc, wv, run->flags, NULL);
+    }
+    if (strcmp(kind, "words") == 0 || (kind[0] == 'e' && kind[1] == '\0')) {
+	/* une commande en texte : sa source (le nœud) quand elle est une
+	 * valeur typée ; sinon le texte, refait */
+	int isE = (kind[0] == 'e');
+
+	if (e->typePtr == &tclTypedObjType) {
+	    hold = TclTypedSourceOf(e, isE);
+	} else {
+	    hold = isE ? TclExprTreeText(c) : TclWordsText(c);
+	}
+	Tcl_IncrRefCount(hold);
+	if (isE && !(run->flags & TCL_EVAL_GLOBAL)) {
+	    Tcl_Obj *r;
+
+	    TclNewObj(r);
+	    Tcl_IncrRefCount(r);
+	    TclNRAddCallback(interp, ScriptNext, run, hold, r, (void *) kind);
+	    return Tcl_NRExprObj(interp, hold, r);
+	}
+	if (isE) {
+	    /* une expression au niveau global : la commande expr, sur la
+	     * source (son bytecode gardé), évaluée comme un mot */
+	    Tcl_Obj *w[2], **wv;
+	    Tcl_Size wc;
+
+	    w[0] = Tcl_NewStringObj("::expr", -1);
+	    w[1] = hold;
+	    c = Tcl_NewListObj(2, w);
+	    Tcl_DecrRefCount(hold);
+	    hold = c;
+	    Tcl_IncrRefCount(hold);
+	    Tcl_ListObjGetElements(NULL, hold, &wc, &wv);
+	    TclNRAddCallback(interp, ScriptNext, run, hold, NULL,
+		    (void *) kind);
+	    return TclNREvalObjv(interp, wc, wv, run->flags, NULL);
+	}
+	TclNRAddCallback(interp, ScriptNext, run, hold, NULL, (void *) kind);
+	return TclNREvalObjEx(interp, hold, run->flags, NULL, 0);
+    }
+    Tcl_IncrRefCount(c);
+    TclNRAddCallback(interp, ScriptNext, run, c, NULL, (void *) kind);
+    return TclNREvalObjEx(interp, c, run->flags, NULL, 0);
+}
+
 int
 TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
 {
-    Interp *iPtr = (Interp *) interp;
-    CallFrame *savedFramePtr = iPtr->varFramePtr;
     TclType *tp = NULL;
-    Tcl_Obj *lst, **ev;
-    Tcl_Size n, i;
-    int code = TCL_OK;
-
-    Tcl_Obj *one[1];
+    Tcl_Obj *lst;
+    Tcl_Size n;
+    ScriptRun *run;
     const TclType *cmdT;
 
     {
@@ -4354,102 +4490,45 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
 	    return TclTypedEvalSource(interp, src, flags, isExpr, cf, word);
 	}
     }
-    Tcl_IncrRefCount(objPtr);
     if (TclTypedIsCommand(objPtr)) {
 	/* une commande seule : un script d'une commande */
 	if (TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1) {
-	    Tcl_DecrRefCount(objPtr);
 	    return TCL_ERROR;
 	}
 	cmdT = TclTypeSumRoot(tp);
-	one[0] = objPtr;
-	n = 1;
-	ev = one;
-	lst = objPtr;
+	lst = Tcl_NewListObj(1, &objPtr);
     } else {
 	if (TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1 || tp == NULL
 		|| tp->elem == NULL) {
-	    Tcl_DecrRefCount(objPtr);
 	    return TCL_ERROR;
 	}
 	cmdT = tp->elem;
 	lst = ScriptBare(objPtr);
     }
     Tcl_IncrRefCount(lst);
-    if (lst != objPtr
-	    && Tcl_ListObjGetElements(interp, lst, &n, &ev) != TCL_OK) {
+    if (TclListObjLength(interp, lst, &n) != TCL_OK) {
 	Tcl_DecrRefCount(lst);
-	Tcl_DecrRefCount(objPtr);
 	return TCL_ERROR;
     }
-    if (flags & TCL_EVAL_GLOBAL) {
-	iPtr->varFramePtr = iPtr->rootFramePtr;
-    }
     Tcl_ResetResult(interp);
-    for (i = 0; i < n && code == TCL_OK; i++) {
-	const char *kind;
-	Tcl_Obj *c;
-
-	if (!ScriptCommand(cmdT, ev[i], &kind, &c)) {
-	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("script: command %"
-		    TCL_SIZE_MODIFIER "d is not a command (%s)", i + 1,
-		    Tcl_GetString(ev[i])));
-	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "SCRIPT", (char *) NULL);
-	    code = TCL_ERROR;
-	    break;
-	}
-	Tcl_IncrRefCount(c);
-	if (kind[0] == 'l' && kind[1] == '\0') {
-	    Tcl_Size wc;
-	    Tcl_Obj **wv, *copy = TclListObjCopy(NULL, c);
-
-	    if (copy == NULL) {
-		code = Tcl_EvalObjEx(interp, c, 0);
-	    } else {
-		Tcl_IncrRefCount(copy);
-		Tcl_ListObjGetElements(NULL, copy, &wc, &wv);
-		code = (wc == 0) ? TCL_OK : Tcl_EvalObjv(interp, wc, wv, 0);
-		Tcl_DecrRefCount(copy);
-	    }
-	} else if (strcmp(kind, "words") == 0
-		|| (kind[0] == 'e' && kind[1] == '\0')) {
-	    /* 13 décembre : les mots source joints, ou l'arbre /e : une
-	     * commande évaluée par son texte. 14 décembre : la commande garde
-	     * sa source (le nœud) quand elle est une valeur typée ; sinon le
-	     * texte est refait */
-	    int isE = (kind[0] == 'e');
-	    Tcl_Obj *src, *r = NULL;
-
-	    if (ev[i]->typePtr == &tclTypedObjType) {
-		src = TclTypedSourceOf(ev[i], isE);
-	    } else {
-		src = isE ? TclExprTreeText(c) : TclWordsText(c);
-	    }
-	    Tcl_IncrRefCount(src);
-	    if (isE) {
-		code = Tcl_ExprObj(interp, src, &r);
-		if (code == TCL_OK) {
-		    Tcl_SetObjResult(interp, r);
-		    Tcl_DecrRefCount(r);
-		}
-	    } else {
-		code = Tcl_EvalObjEx(interp, src, 0);
-	    }
-	    Tcl_DecrRefCount(src);
-	} else {
-	    code = Tcl_EvalObjEx(interp, c, 0);
-	}
-	Tcl_DecrRefCount(c);
-	if (code == TCL_ERROR) {
-	    Tcl_AppendObjToErrorInfo(interp, Tcl_ObjPrintf(
-		    "\n    (structured script, command %" TCL_SIZE_MODIFIER
-		    "d, /%s)", i + 1, kind));
-	}
+    if (n == 0) {
+	Tcl_DecrRefCount(lst);
+	return TCL_OK;
     }
-    iPtr->varFramePtr = savedFramePtr;
-    Tcl_DecrRefCount(lst);
-    Tcl_DecrRefCount(objPtr);
-    return code;
+    /*
+     * 14 décembre : commande par commande, sans pile C (NR) : chaque
+     * commande est rendue au moteur avec le rappel de la suivante ; un
+     * yield passe entre deux commandes comme au milieu d'une.
+     */
+    run = (ScriptRun *) Tcl_Alloc(sizeof(ScriptRun));
+    run->obj = objPtr;
+    Tcl_IncrRefCount(objPtr);
+    run->lst = lst;
+    run->cmdT = cmdT;
+    run->i = 0;
+    run->n = n;
+    run->flags = flags & TCL_EVAL_GLOBAL;
+    return ScriptStep(interp, run);
 }
 
 /* Un mot d'une commande /l, en texte source : un mot annoté garde son

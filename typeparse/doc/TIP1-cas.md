@@ -249,7 +249,11 @@ la ligne dans le corps). La chaîne de la valeur est ce texte, commentaires comp
 valeur construite (`call`, liste de commandes) ou modifiée reçoit un texte recomposé à sa
 première évaluation. L'évaluation est un appel terminal (`TclNREvalObjEx`,
 `Tcl_NRExprObj`) : un `yield` dans le corps ou la condition passe. Un script qui contient
-une commande `/l` reste évalué commande par commande (ses mots gardent leurs têtes).
+une commande `/l` reste évalué commande par commande (ses mots gardent leurs têtes), sans
+pile C lui non plus : une chaîne de rappels NR, chaque commande rendue au moteur
+(`TclNREvalObjv` pour `/l`, `TclNREvalObjEx` sur la source d'une commande en texte,
+`Tcl_NRExprObj` pour `/e`) avec le rappel de la suivante ; un `yield` y passe, et une
+récursion de 20 000 niveaux à travers de tels scripts tient comme en Tcl habituel.
 Le nœud dit aussi comment s'évaluer (deux types : script, expression) : le relais du cœur ne
 lit rien d'autre. Un script qui garde sa source est remplacé par elle dans le même
 `TclNREvalObjEx` ; la recherche de position TIP 280 d'`uplevel`, `eval` se fait sur la
