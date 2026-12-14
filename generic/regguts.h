@@ -420,9 +420,14 @@ struct guts {
 /*
  * Protection of the recursive functions against stack overflow.  The stack
  * used by one compile or execution, measured from a local variable of
- * compile() or exec(), is limited to REG_MAX_STACK_DEPTH, and to the stack
- * left in the current thread minus REG_STACK_MARGIN when that is known.
- * [Bug 7d47ba7d94]
+ * compile() or exec(), is limited to the stack left in the current thread
+ * minus REG_STACK_MARGIN, or to REG_MAX_STACK_DEPTH when the size of the
+ * stack is not known.  [Bug 7d47ba7d94]
+ *
+ * Do not limit the depth further when the stack is known: the depth needed
+ * for a pattern depends on the size of the stack frames, which differs
+ * between platforms, and the compile space limit (REG_MAX_COMPILE_SPACE)
+ * already limits the size of the NFA.  [Bug 154e5e679a]
  *
  * REG_STACK_ADDR(local) gives a stack address of the current function.  With
  * GCC and Clang it is the frame address: AddressSanitizer may move local
@@ -449,17 +454,13 @@ stackdepthlimit(
     const char *base)		/* stack address at entry */
 {
     const char *limit = TclpGetCStackLimit();
-    size_t depth = REG_MAX_STACK_DEPTH;
 
     if (limit != NULL && (uintptr_t) base > (uintptr_t) limit) {
 	size_t room = (size_t) ((uintptr_t) base - (uintptr_t) limit);
 
-	room = (room > REG_STACK_MARGIN) ? room - REG_STACK_MARGIN : 0;
-	if (room < depth) {
-	    depth = room;
-	}
+	return (room > REG_STACK_MARGIN) ? room - REG_STACK_MARGIN : 0;
     }
-    return depth;
+    return REG_MAX_STACK_DEPTH;
 }
 
 static inline int
