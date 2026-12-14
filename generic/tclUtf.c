@@ -2419,17 +2419,20 @@ UniCharMatch(
 
 	if (p == '[') {
 	    Tcl_UniChar ch1, startChar, endChar;
+	    const Tcl_UniChar *setStart = ++pattern;
 
-	    pattern++;
 	    ch1 = (nocase ? Tcl_UniCharToLower(*string) : *string);
 	    string++;
 	    while (1) {
-		if ((*pattern == ']') || (pattern == patternEnd)) {
+		/* A "]" first in the set is a literal character. */
+		if (((*pattern == ']') && (pattern != setStart))
+			|| (pattern == patternEnd)) {
 		    return 0;
 		}
 		startChar = (nocase ? Tcl_UniCharToLower(*pattern) : *pattern);
 		pattern++;
-		if (*pattern == '-') {
+		if ((*pattern == '-') && ((pattern + 1 == patternEnd)
+			|| (pattern[1] != ']'))) {
 		    pattern++;
 		    if (pattern == patternEnd) {
 			return 0;
