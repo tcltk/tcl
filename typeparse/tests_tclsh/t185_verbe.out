@@ -88,3 +88,20 @@ retour déplié : vérifié à l'appel    {::tcl::verb::call {{double}h} point :
 défaut dans la signature             verb({\{string\}a; \{string\}b ?= x},{})/proc
 défauts : trop de mots possibles     ERREUR verb ::ex takes 1 to 2 arguments after its prefix, the signature gives 1 to 3
 une option dans la signature         ERREUR a verb signature gives positional arguments: option "-x" makes no sense
+-- les mots du préfixe, la sous-commande d'un ensemble
+un mot qui entre : rangé typé        {::cmpDecale 2} int {bb a ccc}
+un mot qui n'entre pas               ERREUR verb ::cmpDecale: prefix word 1 ("abc") does not fit parameter "d": expected integer but got "abc"
+sans signature aussi                 ERREUR verb ::cmpDecale: prefix word 1 ("abc") does not fit parameter "d": expected integer but got "abc"
+les mots d'un alias                  ERREUR verb cmpDecale: prefix word 1 ("abc") does not fit parameter "d": expected integer but got "abc"
+lambda typée                         ERREUR verb lambda: prefix word 1 ("zz") does not fit parameter "x": expected integer but got "zz"
+sous-commande inconnue               ERREUR verb ::string: unknown subcommand "lenght": must be one of cat compare equal first index insert is last length map match range repeat replace reverse tolower toupper totitle trim trimleft trimright wordend wordstart
+sous-commande et préfixe unique      verb/ensemble
+ensemble suivi jusqu'à la cible      {::monens carre} 9
+sa sous-commande inconnue            ERREUR verb ::monens: unknown subcommand "cube": must be one of carre
+le mot d'après la sous-commande      ERREUR verb ::monens::carre: prefix word 1 ("abc") does not fit parameter "x": expected integer but got "abc"
+-- compléter un verbe sous contrat
+complété : application partielle     {::tcl::verb::call {{string}a; {string}b} int ::cmpLen abc} verb/proc 1
+le mot ajouté compte                 ERREUR verb ::cmpLen called with 3 arguments, its signature gives 2
+ne va plus dans comparateur          ERREUR verb ::cmpLen takes 1 argument after its prefix, the signature gives 2
+va dans un verbe à un argument       {::tcl::verb::call {{string}b} int {::cmpLen abc}} 1
+verb tout court : déroulé            ::cmpLen abc

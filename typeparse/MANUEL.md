@@ -151,6 +151,20 @@ de son préfixe (`cmpO` devient `::cmpO --`) : une valeur `-no` ajoutée par `ls
 jamais lue comme `-nocase`. Un retour déplié (`proc {{*}point}v`) rend des données sans
 type : il compte comme non déclaré, et le contrat le vérifie et le rend en `point`.
 
+**Les mots du préfixe et les ensembles (14 décembre).** Les mots que le préfixe donne
+lui-même se vérifient aussi, dès l'entrée, contre les paramètres qu'ils remplissent, avec
+ou sans signature : `{cmpDecale abc}` est refusé si `d` est un `int` (« prefix word 1
+("abc") does not fit parameter "d" »), et un mot qui entre est rangé typé (la cible ne le
+revérifie pas à chaque appel). Les mots d'un alias comptent de même. Un ensemble est suivi
+par sa sous-commande (`{string lenght}` : « unknown subcommand ») jusqu'à la commande visée,
+dont les paramètres et la signature se vérifient (`{monens carre}`). Un verbe se range dans
+un verbe d'une autre signature (ou sans) en étant relu contre elle.
+
+Compléter un verbe sous contrat (`lappend f abc`) est une application partielle : le mot
+ajouté est le premier argument de la signature, vérifié avec elle à l'appel. Le verbe
+complété n'a plus la signature d'origine (`set {comparateur}g $f` est refusé), mais il entre
+dans un verbe d'un argument de moins (`type def unaire {verb({{string}b}, int)}`).
+
 **Le contrat à l'appel.** Ce que l'entrée n'a pas pu prouver (un retour attendu que la
 cible ne déclare pas, un argument typé par la signature qu'elle ne type pas, une commande C)
 est vérifié à chaque appel : le préfixe certifié passe alors par

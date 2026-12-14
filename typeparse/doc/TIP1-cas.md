@@ -172,6 +172,14 @@ certifiée.
   `-nocase`), retour déplié (`{{*}T}`) compté comme non déclaré. Réalisation : `VerbParams`
   (fixes avant, groupe variadique, fixes après), `VPAssign` (TIP 288), `VPMatch` (les nombres
   que la signature peut donner), `ProcOptWalk`.
+* **Les mots du préfixe, les ensembles, le verbe complété** (14 décembre) : chaque mot du
+  préfixe contre le paramètre qu'il remplit (avec ou sans signature ; rangé typé s'il entre ;
+  un lien n'est pas vérifié, son nom désigne une variable du cadre de l'appel) ; la
+  sous-commande d'un ensemble (liste de sous-commandes, table, ou commandes exportées ; un
+  ensemble à paramètres ou à gestionnaire `unknown` attend l'appel), suivie jusqu'à la
+  commande visée ; un verbe d'une autre signature relu contre le type du contrat. Compléter
+  un verbe sous contrat est une application partielle : le mot ajouté compte pour la
+  signature, ce qui est le sens voulu.
 * **Plus tard : la rection attendue** (13 décembre, noté avec l'utilisateur, pas réalisé).
   Un receveur qui construit un appel à la manière d'`exec` (`{*}$cmd {>>}journal.log`)
   exige que la cible régisse ses têtes. Aujourd'hui, le contrat les laisse passer et la

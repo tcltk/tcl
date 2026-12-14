@@ -144,3 +144,29 @@ proc ex {a {b 0}} {list $a $b}
 t {défaut dans la signature}         {type get [type cast {verb({{string}a; {string}b ?= x})} ex]}
 t {défauts : trop de mots possibles} {type cast {verb({{string}a; {string}b ?= x; {string}c ?= y})} ex}
 t {une option dans la signature}     {type cast {verb({{flag}-x; {string}a})} ex}
+
+puts "-- les mots du préfixe, la sous-commande d'un ensemble"
+proc {int}cmpDecale {{int}d; {string}a; {string}b} {expr {[string length $a] - [string length $b] + $d}}
+t {un mot qui entre : rangé typé}    {set {comparateur}cd {cmpDecale 2}; list $cd [type get [lindex $cd 1]] [lsort -command $cd {ccc a bb}]}
+t {un mot qui n'entre pas}           {set {comparateur}cd {cmpDecale abc}}
+t {sans signature aussi}             {set {verb}cd {cmpDecale abc}}
+interp alias {} cd2 {} cmpDecale abc
+t {les mots d'un alias}              {set {verb}cd cd2}
+t {lambda typée}                     {set {verb}ld {apply {{{int}x; {string}y} {list $x $y}} zz}}
+t {sous-commande inconnue}           {set {verb}e {string lenght}}
+t {sous-commande et préfixe unique}  {set {verb}e {string len}; type get $e}
+namespace eval monens { namespace export *; namespace ensemble create; proc {int}carre {{int}x} {expr {$x*$x}} }
+t {ensemble suivi jusqu'à la cible}  {set {verb({{int}x}, int)}me {monens carre}; list $me [{*}$me 3]}
+t {sa sous-commande inconnue}        {set {verb}me {monens cube}}
+t {le mot d'après la sous-commande}  {set {verb}me {monens carre abc}}
+
+puts "-- compléter un verbe sous contrat"
+set {comparateur}cc cmpLen
+set fc $cc
+lappend fc abc
+t {complété : application partielle} {list $fc [type get $fc] [{*}$fc xy]}
+t {le mot ajouté compte}             {{*}$fc x y}
+t {ne va plus dans comparateur}      {set {comparateur}g $fc}
+type def unaire {verb({{string}b}, int)}
+t {va dans un verbe à un argument}   {set {unaire}u $fc; list $u [{*}$u xy]}
+t {verb tout court : déroulé}        {set {verb}h $fc; set h}

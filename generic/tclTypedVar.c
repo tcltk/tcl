@@ -45,6 +45,24 @@ ImplicitTo(Tcl_Interp *interp, TclType *tp, TclType *at, Tcl_Obj *arg)
     Tcl_Obj *r = NULL;
     int rc;
 
+    if (at != NULL && TclTypeIsVerb(tp) && TclTypeIsVerb(at)) {
+	/* 14 décembre : un verbe d'une autre signature (ou sans) : son
+	 * préfixe relu contre ce type (déroulé, vérifié, remis sous contrat) */
+	Tcl_Obj *c = NULL, *copy;
+	TclType *root = (TclType *) TclTypeSumRoot(tp);
+	int v = -1, hint = (tp->variantOf != NULL) ? (int) tp->variantIdx : -1;
+
+	(void) TclAnnotInfo(arg, &c, NULL, NULL, NULL);
+	copy = Tcl_DuplicateObj(c != NULL ? c : arg);
+	Tcl_IncrRefCount(copy);
+	if (TclTypeComplete(interp, root, copy, hint, &v) != TCL_OK) {
+	    Tcl_DecrRefCount(copy);
+	    return NULL;
+	}
+	r = TclNewAnnotated(interp, root, v, copy);
+	Tcl_DecrRefCount(copy);
+	return r;
+    }
     rc = TclTypeCastImplicit(interp, arg, tp, &r);
     if (rc == TCL_OK) {
 	if (r == arg) {

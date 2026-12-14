@@ -4523,8 +4523,10 @@ TclVerbNormalize(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *content,
 	/* déjà sous contrat : le préfixe intérieur (et ce qui a été ajouté
 	 * après), relu, puis remis sous le contrat de ce type */
 	Tcl_Obj *in = Tcl_DuplicateObj(v[3]);
+	Tcl_Size il = 0;
 
-	Tcl_ListObjReplace(NULL, in, TCL_INDEX_END + 1, 0, n - 4, v + 4);
+	Tcl_ListObjLength(NULL, in, &il);
+	Tcl_ListObjReplace(NULL, in, il, 0, n - 4, v + 4);
 	Tcl_IncrRefCount(in);
 	Tcl_ListObjGetElements(NULL, in, &n, &v);
 	Tcl_SetListObj(c, n, v);
@@ -5244,24 +5246,242 @@ ProcOptWalk(TclTypedSig *sig, Tcl_Obj *const *v, Tcl_Size n, int *ddPtr)
 }
 
 /*
- * Le préfixe (déjà qualifié, privé) contre la signature de la famille
- * verb(signature, retour) de root. Une procédure, une lambda, un alias
- * (suivi) se vérifient ; les autres espèces attendent l'appel. Une
- * procédure typée qui a des options reçoit un « -- » après les options de
- * son préfixe : les valeurs ajoutées par le receveur ne sont jamais lues
- * comme des options (même sans signature).
+ * 14 décembre : les mots du préfixe contre les paramètres qu'ils
+ * remplissent. words[k] (idx[k] : sa place dans le préfixe, ou -1 pour un
+ * mot venu d'un alias ou d'un ensemble). Un mot qui n'entre pas est refusé ;
+ * un mot qui entre est rangé typé dans le préfixe (la cible ne le revérifie
+ * pas). Un lien, un mot qui porte une tête, un paramètre non typé : rien.
+ */
+static int
+VPCheckPrefix(Tcl_Interp *interp, const char *who, const VerbParams *tgt,
+	Tcl_Obj *words, Tcl_Size *idx, Tcl_Obj *prefix)
+{
+    Tcl_Size m, N, k, lo, hi;
+    Tcl_Obj **w;
+    const VPar **ta;
+    int found = 0;
+
+    Tcl_ListObjGetElements(NULL, words, &m, &w);
+    if (m == 0) {
+	return TCL_OK;
+    }
+    lo = VPMin(tgt) > m ? VPMin(tgt) : m;
+    hi = lo + (tgt->hasVar ? tgt->group : 0) + 2;
+    ta = (const VPar **) Tcl_Alloc(sizeof(VPar *) * (hi + 1));
+    for (N = lo; N <= hi && !found; N++) {
+	found = VPAssign(tgt, N, ta);
+    }
+    if (!found) {
+	Tcl_Free((void *) ta);
+	return TCL_OK;			/* l'arité le dira */
+    }
+    for (k = 0; k < m; k++) {
+	const VPar *p = ta[k];
+	Tcl_Obj *c;
+
+	if (p->isVar || p->tp == NULL || TCL_WORD_P(w[k])
+		|| TclTypeIsPlainString(p->tp) || TclTypeIsAny(p->tp)) {
+	    continue;
+	}
+	c = TclTypedConform(interp, (TclType *) p->tp, w[k]);
+	if (c == NULL) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("verb %s: prefix word %"
+		    TCL_SIZE_MODIFIER "d (\"%s\") does not fit parameter "
+		    "\"%s\": %s", who, k + 1, Tcl_GetString(w[k]), p->name,
+		    Tcl_GetString(Tcl_GetObjResult(interp))));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "VERB", "PREFIX",
+		    (char *) NULL);
+	    Tcl_Free((void *) ta);
+	    return TCL_ERROR;
+	}
+	if (idx[k] >= 0) {
+	    Tcl_Obj *t = TclNewAnnotated(interp, (TclType *) p->tp, -1, c);
+
+	    Tcl_ListObjReplace(NULL, prefix, idx[k], 1, 1, &t);
+	} else {
+	    TclDiscard(c);
+	}
+    }
+    Tcl_Free((void *) ta);
+    return TCL_OK;
+}
+
+/*
+ * 14 décembre : la sous-commande d'un ensemble, si le préfixe la contient.
+ * Rend la commande visée (une référence) et ses mots ajoutés (*mapPtr,
+ * une liste, ou NULL), ou NULL avec *errPtr : erreur posée. Un ensemble à
+ * paramètres, ou qui a un gestionnaire « unknown », n'est pas vérifié
+ * (NULL, sans erreur).
+ */
+static Tcl_Obj *
+EnsembleTarget(Tcl_Interp *interp, Tcl_Command cmd, Tcl_Obj *sub,
+	Tcl_Obj **mapPtr, int *errPtr)
+{
+    Tcl_Obj *map = NULL, *list = NULL, *params = NULL, *unk = NULL, *found
+	    = NULL, *target = NULL, **cv, *own = NULL;
+    Tcl_Size nc = 0, k, nfound = 0, sl;
+    int flags = 0;
+    const char *sw = Tcl_GetStringFromObj(sub, &sl);
+    Tcl_Namespace *ns = NULL;
+
+    *errPtr = 0;
+    *mapPtr = NULL;
+    if (Tcl_GetEnsembleParameterList(NULL, cmd, &params) == TCL_OK
+	    && params != NULL) {
+	Tcl_Size np = 0;
+
+	Tcl_ListObjLength(NULL, params, &np);
+	if (np > 0) {
+	    return NULL;
+	}
+    }
+    if (Tcl_GetEnsembleUnknownHandler(NULL, cmd, &unk) == TCL_OK
+	    && unk != NULL && Tcl_GetCharLength(unk) > 0) {
+	return NULL;
+    }
+    (void) Tcl_GetEnsembleFlags(NULL, cmd, &flags);
+    (void) Tcl_GetEnsembleMappingDict(NULL, cmd, &map);
+    (void) Tcl_GetEnsembleSubcommandList(NULL, cmd, &list);
+    (void) Tcl_GetEnsembleNamespace(NULL, cmd, &ns);
+    if (list != NULL && Tcl_ListObjLength(NULL, list, &nc) == TCL_OK
+	    && nc > 0) {
+	Tcl_ListObjGetElements(NULL, list, &nc, &cv);
+    } else if (map != NULL) {
+	Tcl_DictSearch ds;
+	Tcl_Obj *key;
+	int done;
+
+	list = Tcl_NewListObj(0, NULL);
+	Tcl_IncrRefCount(list);
+	Tcl_DictObjFirst(NULL, map, &ds, &key, NULL, &done);
+	for (; !done; Tcl_DictObjNext(&ds, &key, NULL, &done)) {
+	    Tcl_ListObjAppendElement(NULL, list, key);
+	}
+	Tcl_DictObjDone(&ds);
+	Tcl_ListObjGetElements(NULL, list, &nc, &cv);
+	Tcl_DecrRefCount(list);		/* gardée par les clés du dict */
+	list = NULL;
+	if (nc == 0) {
+	    return NULL;
+	}
+    } else if (ns != NULL) {
+	/* les commandes exportées de l'espace de noms de l'ensemble */
+	Namespace *nsPtr = (Namespace *) ns;
+	Tcl_HashSearch hs;
+	Tcl_HashEntry *h;
+	Tcl_Obj *pats = Tcl_NewListObj(0, NULL), **pv;
+	Tcl_Size np, q;
+
+	Tcl_IncrRefCount(pats);
+	if (Tcl_AppendExportList(NULL, ns, pats) != TCL_OK
+		|| Tcl_ListObjGetElements(NULL, pats, &np, &pv) != TCL_OK
+		|| np == 0) {
+	    Tcl_DecrRefCount(pats);
+	    return NULL;
+	}
+	list = Tcl_NewListObj(0, NULL);
+	for (h = Tcl_FirstHashEntry(&nsPtr->cmdTable, &hs); h != NULL;
+		h = Tcl_NextHashEntry(&hs)) {
+	    const char *cn = (const char *) Tcl_GetHashKey(&nsPtr->cmdTable, h);
+
+	    for (q = 0; q < np; q++) {
+		if (Tcl_StringMatch(cn, Tcl_GetString(pv[q]))) {
+		    Tcl_ListObjAppendElement(NULL, list,
+			    Tcl_NewStringObj(cn, -1));
+		    break;
+		}
+	    }
+	}
+	Tcl_DecrRefCount(pats);
+	Tcl_IncrRefCount(list);
+	own = list;
+	Tcl_ListObjGetElements(NULL, list, &nc, &cv);
+	if (nc == 0) {
+	    Tcl_DecrRefCount(own);
+	    return NULL;
+	}
+    } else {
+	return NULL;
+    }
+    for (k = 0; k < nc; k++) {
+	const char *c = Tcl_GetString(cv[k]);
+
+	if (strcmp(c, sw) == 0) {
+	    found = cv[k];
+	    nfound = 1;
+	    break;
+	}
+	if ((flags & TCL_ENSEMBLE_PREFIX) && strncmp(c, sw, (size_t) sl) == 0) {
+	    found = cv[k];
+	    nfound++;
+	}
+    }
+    if (nfound != 1) {
+	Tcl_Obj *names = Tcl_NewListObj(nc, cv);
+
+	Tcl_IncrRefCount(names);
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("%s subcommand \"%s\": must "
+		"be one of %s", nfound ? "ambiguous" : "unknown", sw,
+		Tcl_GetString(names)));
+	Tcl_DecrRefCount(names);
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "VERB", "SUBCOMMAND",
+		(char *) NULL);
+	*errPtr = 1;
+	if (own != NULL) {
+	    Tcl_DecrRefCount(own);
+	}
+	return NULL;
+    }
+    Tcl_IncrRefCount(found);
+    if (own != NULL) {
+	Tcl_DecrRefCount(own);
+    }
+    if (map != NULL) {
+	Tcl_Obj *to = NULL;
+
+	if (Tcl_DictObjGet(NULL, map, found, &to) == TCL_OK && to != NULL) {
+	    Tcl_Obj **tv;
+	    Tcl_Size tn;
+
+	    if (Tcl_ListObjGetElements(NULL, to, &tn, &tv) == TCL_OK && tn > 0) {
+		target = tv[0];
+		Tcl_IncrRefCount(target);
+		if (tn > 1) {
+		    *mapPtr = Tcl_NewListObj(tn - 1, tv + 1);
+		}
+		Tcl_DecrRefCount(found);
+		return target;
+	    }
+	}
+    }
+    if (ns != NULL) {
+	target = Tcl_ObjPrintf("%s::%s", strcmp(ns->fullName, "::") == 0 ? ""
+		: ns->fullName, Tcl_GetString(found));
+	Tcl_IncrRefCount(target);
+    }
+    Tcl_DecrRefCount(found);
+    return target;
+}
+
+/*
+ * Le préfixe (déjà qualifié, privé) contre sa cible : ses mots contre les
+ * paramètres qu'ils remplissent, la sous-commande d'un ensemble, et la
+ * signature de la famille verb(signature, retour) de root. Une procédure,
+ * une lambda, un alias et un ensemble (suivis) se vérifient ; les autres
+ * espèces attendent l'appel. Une procédure typée qui a des options reçoit un
+ * « -- » après les options de son préfixe : les valeurs ajoutées par le
+ * receveur ne sont jamais lues comme des options (même sans signature).
  */
 int
 TclVerbCheckSignature(Tcl_Interp *interp, const TclType *root, Tcl_Obj *prefix,
 	int *needsCallPtr)
 {
-    Tcl_Obj *sigText = NULL, *retText = NULL, **v;
-    Tcl_Size n, fa = 0, m, depth = 0;
+    Tcl_Obj *sigText = NULL, *retText = NULL, **v, *words, *name;
+    Tcl_Size n, fa = 0, m, depth = 0, k, *idx;
     VerbParams exp, tgt;
     const TclType *expRet = NULL, *tgtRet = NULL;
     Tcl_Command cmd;
-    Tcl_Obj *name;
-    int rc = TCL_OK, hasSig = 0, aliased = 0;
+    int rc = TCL_OK, hasSig = 0, foreign = 0;
 
     *needsCallPtr = 0;
     memset(&exp, 0, sizeof(exp));
@@ -5288,14 +5508,24 @@ TclVerbCheckSignature(Tcl_Interp *interp, const TclType *root, Tcl_Obj *prefix,
 	VPFree(&exp);
 	return TCL_ERROR;
     }
+    /* les mots qui suivent la commande visée, et leur place au préfixe */
     name = v[0];
-    m = n - 1;
     Tcl_IncrRefCount(name);
+    words = Tcl_NewListObj(n - 1, v + 1);
+    Tcl_IncrRefCount(words);
+    idx = (Tcl_Size *) Tcl_Alloc(sizeof(Tcl_Size) * (n + 1024));
+    for (k = 1; k < n; k++) {
+	idx[k - 1] = k;
+    }
     while (1) {
 	Command *cmdPtr;
 	Proc *procPtr;
 	const char *nm = Tcl_GetString(name);
+	Tcl_Obj **wv;
+	Tcl_Size wn;
 
+	Tcl_ListObjGetElements(NULL, words, &wn, &wv);
+	m = wn;
 	cmd = Tcl_FindCommand(interp, nm, NULL, TCL_GLOBAL_ONLY);
 	if (cmd == NULL) {
 	    if (hasSig) {
@@ -5308,61 +5538,136 @@ TclVerbCheckSignature(Tcl_Interp *interp, const TclType *root, Tcl_Obj *prefix,
 	cmdPtr = (Command *) cmd;
 	if ((procPtr = TclIsProc(cmdPtr)) != NULL) {
 	    TclTypedSig *sig = (TclTypedSig *) procPtr->typedSig;
+	    Tcl_Size first = 0;
 
-	    if (!aliased && sig != NULL && sig->n >= 0 && sig->nopts > 0) {
-		/* les options du préfixe, puis « -- » */
+	    if (sig != NULL && sig->n >= 0 && sig->nopts > 0) {
+		/* les options en tête des mots, puis « -- » */
+		Tcl_Obj **tv = (Tcl_Obj **) Tcl_Alloc(sizeof(Tcl_Obj *)
+			* (wn + 1));
 		int dd;
-		Tcl_Size first = ProcOptWalk(sig, v, n, &dd);
 
-		if (!dd && first == n) {
+		tv[0] = name;
+		memcpy(tv + 1, wv, sizeof(Tcl_Obj *) * wn);
+		first = ProcOptWalk(sig, tv, wn + 1, &dd) - 1;
+		Tcl_Free((void *) tv);
+		if (!dd && first == wn && !foreign) {
 		    Tcl_Obj *d = Tcl_NewStringObj("--", 2);
 
 		    Tcl_ListObjAppendElement(NULL, prefix, d);
-		    Tcl_ListObjGetElements(NULL, prefix, &n, &v);
-		    dd = 1;
-		    first = n;
 		}
-		m = n - first;		/* les positionnels du préfixe */
+		if (first > wn) {
+		    first = wn;
+		}
 	    }
-	    if (hasSig && VPFromProc(interp, procPtr, &tgt, &tgtRet)
-		    == TCL_OK) {
-		rc = VPMatch(interp, nm, &tgt, m, &exp, tgtRet, expRet,
-			needsCallPtr);
+	    if (VPFromProc(interp, procPtr, &tgt, &tgtRet) == TCL_OK) {
+		Tcl_Obj *pw = Tcl_NewListObj(wn - first, wv + first);
+
+		Tcl_IncrRefCount(pw);
+		m = wn - first;
+		rc = VPCheckPrefix(interp, nm, &tgt, pw, idx + first, prefix);
+		Tcl_DecrRefCount(pw);
+		if (rc == TCL_OK && hasSig) {
+		    rc = VPMatch(interp, nm, &tgt, m, &exp, tgtRet, expRet,
+			    needsCallPtr);
+		}
 		VPFree(&tgt);
 	    }
 	    break;
 	}
-	if (strcmp(nm, "::apply") == 0 && n >= 2) {
+	if (strcmp(nm, "::apply") == 0 && wn >= 1) {
 	    Tcl_Obj **lv;
 	    Tcl_Size ln;
 
-	    if (hasSig && Tcl_ListObjGetElements(NULL, v[1], &ln, &lv)
-		    == TCL_OK && ln >= 2
-		    && VPFromText(interp, lv[0], &tgt) == TCL_OK) {
-		rc = VPMatch(interp, "lambda", &tgt, n - 2, &exp, NULL,
-			expRet, needsCallPtr);
+	    if (Tcl_ListObjGetElements(NULL, wv[0], &ln, &lv) == TCL_OK
+		    && ln >= 2 && VPFromText(interp, lv[0], &tgt) == TCL_OK) {
+		Tcl_Obj *pw = Tcl_NewListObj(wn - 1, wv + 1);
+
+		Tcl_IncrRefCount(pw);
+		rc = VPCheckPrefix(interp, "lambda", &tgt, pw, idx + 1, prefix);
+		Tcl_DecrRefCount(pw);
+		if (rc == TCL_OK && hasSig) {
+		    rc = VPMatch(interp, "lambda", &tgt, wn - 1, &exp, NULL,
+			    expRet, needsCallPtr);
+		}
 		VPFree(&tgt);
 	    } else {
 		Tcl_ResetResult(interp);
 	    }
 	    break;
 	}
+	if (Tcl_IsEnsemble(cmd) && wn >= 1 && depth++ < 16) {
+	    /* un ensemble : sa sous-commande, puis la commande visée */
+	    Tcl_Obj *map = NULL, *tn;
+	    int err;
+
+	    tn = EnsembleTarget(interp, cmd, wv[0], &map, &err);
+	    if (err) {
+		Tcl_Obj *msg = Tcl_ObjPrintf("verb %s: %s", nm,
+			Tcl_GetString(Tcl_GetObjResult(interp)));
+
+		Tcl_SetObjResult(interp, msg);
+		rc = TCL_ERROR;
+		break;
+	    }
+	    if (tn != NULL && map != NULL) {
+		Tcl_Size ml = 0;
+
+		Tcl_ListObjLength(NULL, map, &ml);
+		if (wn + ml >= n + 1000) {
+		    Tcl_DecrRefCount(tn);
+		    tn = NULL;
+		}
+	    }
+	    if (tn != NULL) {
+		Tcl_Size mn = 0, j;
+		Tcl_Obj *nw = Tcl_NewListObj(0, NULL);
+
+		if (map != NULL) {
+		    Tcl_IncrRefCount(map);
+		    Tcl_ListObjLength(NULL, map, &mn);
+		    Tcl_ListObjAppendList(NULL, nw, map);
+		    Tcl_DecrRefCount(map);
+		}
+		Tcl_ListObjReplace(NULL, nw, mn, 0, wn - 1, wv + 1);
+		/* les places : -1 pour les mots de l'ensemble */
+		memmove(idx + mn, idx + 1, sizeof(Tcl_Size) * (wn - 1));
+		for (j = 0; j < mn; j++) {
+		    idx[j] = -1;
+		}
+		Tcl_DecrRefCount(words);
+		words = nw;
+		Tcl_IncrRefCount(words);
+		Tcl_DecrRefCount(name);
+		name = tn;
+		foreign = 1;
+		continue;
+	    }
+	}
 	{
 	    /* un alias : sa cible et ses mots, puis le reste du préfixe */
 	    Tcl_Interp *ti = NULL;
 	    const char *tc = NULL;
-	    Tcl_Size ac = 0;
+	    Tcl_Size ac = 0, j;
 	    Tcl_Obj **av = NULL;
 	    const char *an = (nm[0] == ':' && nm[1] == ':'
 		    && strstr(nm + 2, "::") == NULL) ? nm + 2 : nm;
 
 	    if (depth++ < 16 && Tcl_GetAliasObj(interp, an, &ti, &tc, &ac,
-		    &av) == TCL_OK && ti == interp) {
+		    &av) == TCL_OK && ti == interp && wn + ac < n + 1000) {
+		Tcl_Obj *nw = Tcl_NewListObj(ac, av);
+
+		Tcl_ListObjAppendList(NULL, nw, words);
+		memmove(idx + ac, idx, sizeof(Tcl_Size) * wn);
+		for (j = 0; j < ac; j++) {
+		    idx[j] = -1;
+		}
+		Tcl_DecrRefCount(words);
+		words = nw;
+		Tcl_IncrRefCount(words);
 		Tcl_DecrRefCount(name);
 		name = Tcl_NewStringObj(tc, -1);
 		Tcl_IncrRefCount(name);
-		m += ac;
-		aliased = 1;
+		foreign = 1;
 		continue;
 	    }
 	    Tcl_ResetResult(interp);
@@ -5374,6 +5679,8 @@ TclVerbCheckSignature(Tcl_Interp *interp, const TclType *root, Tcl_Obj *prefix,
 	break;
     }
     Tcl_DecrRefCount(name);
+    Tcl_DecrRefCount(words);
+    Tcl_Free(idx);
     VPFree(&exp);
     return rc;
 }
