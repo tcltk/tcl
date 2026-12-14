@@ -396,11 +396,14 @@ MODULE_SCOPE int	TclSetCommandAnnotations(Tcl_Interp *interp,
  * bytecode). Un cache : il ne sort jamais. TCL_ANNOT_V le traverse ;
  * TCL_ANNOT_SLOT est la case elle-même (les détenteurs de la référence).
  */
-MODULE_SCOPE const Tcl_ObjType tclSourcedObjType;
+MODULE_SCOPE const Tcl_ObjType tclSourcedObjTypes[2];	/* script, expr */
+#define TclIsSourcedNode(v) \
+    ((v)->typePtr == &tclSourcedObjTypes[0] \
+	    || (v)->typePtr == &tclSourcedObjTypes[1])
 static inline Tcl_Obj *
 TclAnnotVOf(Tcl_Obj *v)
 {
-    return (v != NULL && v->typePtr == &tclSourcedObjType)
+    return (v != NULL && TclIsSourcedNode(v))
 	    ? (Tcl_Obj *) v->internalRep.twoPtrValue.ptr1 : v;
 }
 #define TCL_ANNOT_SLOT(o)	TCL_ANNOT_IR_V(&(o)->internalRep)
@@ -918,13 +921,10 @@ int	TclVerbCallObjCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc,
 int	TclIsWordsValue(Tcl_Obj *a);
 Tcl_Obj	*TclWordsOfText(Tcl_Interp *interp, const char *s, Tcl_Size len);
 Tcl_Obj	*TclScriptOfText(Tcl_Interp *interp, const char *s, Tcl_Size len);
-Tcl_Obj	*TclTypedPeekSource(Tcl_Obj *a);
-Tcl_Obj	*TclTypedSourceOf(Tcl_Obj *a);
+Tcl_Obj	*TclTypedSourceOf(Tcl_Obj *a, int isExpr);
 void	TclTypedSetSource(Tcl_Obj *a, Tcl_Obj *arg);
 Tcl_Obj	*TclWordsText(Tcl_Obj *words);
 Tcl_Obj	*TclWordsSourceOf(Tcl_Obj *v);
-Tcl_Obj	*TclExprSourceCached(Tcl_Obj *tree);
-Tcl_Obj	*TclSourceCached(Tcl_Obj *txt);
 int	TclTypeIsExpr(const struct TclType *tp);
 int	TclExprTreeNormalize(Tcl_Interp *interp, const struct TclType *tp,
 	    Tcl_Obj *content);
@@ -935,6 +935,67 @@ int	TclExprTreeObjCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc,
 int	TclExprSourceObjCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc,
 	    Tcl_Obj *const objv[]);
 int	TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags);
+int	TclTypedEvalSlow(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags,
+	    const void *invoker, int word, int *codePtr);
+int	TclTypedEvalSource(Tcl_Interp *interp, Tcl_Obj *src, int flags,
+	    int isExpr, const void *invoker, int word);
+
+/*
+ * 14 décembre : le texte source gardé d'une valeur typée (le nœud), s'il
+ * est encore valide (la valeur a sa chaîne) ; NULL sinon. Emprunté.
+ */
+static inline Tcl_Obj *
+TclTypedPeekSource(Tcl_Obj *a)
+{
+    Tcl_Obj *node;
+
+    if (a->typePtr != &tclTypedObjType || a->bytes == NULL) {
+	return NULL;
+    }
+    node = TCL_ANNOT_SLOT(a);
+    return (node != NULL && TclIsSourcedNode(node))
+	    ? (Tcl_Obj *) node->internalRep.twoPtrValue.ptr2 : NULL;
+}
+
+/*
+ * Le texte source gardé d'un script (un nœud de script valide) : le cœur
+ * l'évalue à la place de la valeur, dans le même TclNREvalObjEx. Emprunté.
+ */
+static inline Tcl_Obj *
+TclTypedScriptSource(Tcl_Obj *a)
+{
+    Tcl_Obj *node;
+
+    if (a->typePtr != &tclTypedObjType || a->bytes == NULL) {
+	return NULL;
+    }
+    node = TCL_ANNOT_SLOT(a);
+    return (node != NULL && node->typePtr == &tclSourcedObjTypes[0])
+	    ? (Tcl_Obj *) node->internalRep.twoPtrValue.ptr2 : NULL;
+}
+
+/*
+ * Le relais de TclNREvalObjEx (patch eval-un-test) : 1 si la valeur est
+ * une valeur typée évaluable (un script, une commande, une expression), son
+ * code dans *codePtr ; 0 sinon. Une source gardée valide dit seule comment
+ * s'évaluer : rien d'autre n'est lu.
+ */
+static inline int
+TclTypedEvalObj(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags,
+	const void *invoker, int word, int *codePtr)
+{
+    Tcl_Obj *node;
+
+    if (objPtr->typePtr == &tclTypedObjType && objPtr->bytes != NULL
+	    && (node = TCL_ANNOT_SLOT(objPtr)) != NULL
+	    && TclIsSourcedNode(node)) {
+	*codePtr = TclTypedEvalSource(interp,
+		(Tcl_Obj *) node->internalRep.twoPtrValue.ptr2, flags,
+		node->typePtr == &tclSourcedObjTypes[1], invoker, word);
+	return 1;
+    }
+    return TclTypedEvalSlow(interp, objPtr, flags, invoker, word, codePtr);
+}
 Tcl_Obj *TclTypedScriptText(Tcl_Obj *objPtr);
 Tcl_Obj *TclTypedCommandText(Tcl_Obj *objPtr);
 int	TclTypedBuildArgs(Tcl_Interp *interp, TclType *tp, Tcl_Size n,

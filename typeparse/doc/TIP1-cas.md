@@ -250,6 +250,12 @@ valeur construite (`call`, liste de commandes) ou modifiée reçoit un texte rec
 première évaluation. L'évaluation est un appel terminal (`TclNREvalObjEx`,
 `Tcl_NRExprObj`) : un `yield` dans le corps ou la condition passe. Un script qui contient
 une commande `/l` reste évalué commande par commande (ses mots gardent leurs têtes).
+Le nœud dit aussi comment s'évaluer (deux types : script, expression) : le relais du cœur ne
+lit rien d'autre. Un script qui garde sa source est remplacé par elle dans le même
+`TclNREvalObjEx` ; la recherche de position TIP 280 d'`uplevel`, `eval` se fait sur la
+source. Le coût d'une évaluation est celui du Tcl habituel, à une trentaine d'instructions
+près ; une condition `{expr}` est plus rapide que `[list expr $c]`. La lecture en texte
+(`string range`, `expr $e`) passe par la même source : il n'y a plus d'anneau de sources.
 Écarté : une table annexe indexée par l'objet (recherche à chaque évaluation, invalidation
 à la main, une recompilation par copie et par appel).
 
@@ -1449,8 +1455,8 @@ after 100 [script {/l}[list set a 1] \
   cœur ; t183. `command/e` est une valeur du type `expr` (13 décembre, après midi) :
   `set {command}c {/e}{$a * 2}` range l'arbre, la chaîne est le source, `eval` évalue le
   source, `$c(e.left.name)` lit l'arbre ; un texte nu ne va plus dans `/e` (il n'est pas un
-  arbre : « fits variants l and s »). Reste : le bytecode d'une valeur `expr` n'est gardé que
-  dans un anneau par fil.
+  arbre : « fits variants l and s »). Le bytecode d'une valeur `expr` est gardé par sa
+  source (le nœud Source, § 0 ter).
 * **Les mots source : `/words`** (13 décembre, décidé avec l'utilisateur : le nom des règles de
   Tcl ; `/call` aurait doublé la commande `call` et la variante `call` d'`expr`). Une liste
   dont chaque élément est le texte source d'un mot, substitué à l'évaluation : à côté de

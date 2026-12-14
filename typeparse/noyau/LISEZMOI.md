@@ -3301,3 +3301,11 @@ Une expression évaluée comme un script (14 décembre) : `expr-eval.patch` (apr
 `tete-liste`). `tclBasic.c` : `TclEvalObjEx` passe aussi une valeur de type `expr` au relais
 `TclTypedEvalScript` (fichiers des types), qui l'évalue comme la commande `(…)` : `eval $e`,
 `uplevel 1 $c` rendent la valeur de l'expression, son bytecode gardé.
+
+Le relais en un test (14 décembre) : `eval-un-test.patch` (après `expr-eval`). `tclBasic.c` :
+`TclNREvalObjEx` ne pose plus trois questions (script ? commande ? expression ?) : un script qui
+garde sa source (le nœud Source, fichiers des types) est remplacé par elle et s'évalue dans le
+même appel, comme un texte ordinaire ; sinon `TclTypedEvalObj` (en ligne, `tclTypes.h`) dit si la
+valeur s'évalue et comment. `TclArgumentGet` cherche la position d'une valeur typée sur sa
+source (le littéral de l'appelant) : `uplevel 1 $corps` donne la position TIP 280 sans seconde
+recherche.

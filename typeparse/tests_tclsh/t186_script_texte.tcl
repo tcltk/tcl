@@ -71,3 +71,12 @@ t ecrit     {set {script}s5 {set w 1}; eval $s5; lappend s5 {/words}{incr w}
 t copie     {set {script}s6 {set w 10}; set {script}s7 $s6; eval $s6
              lappend s7 {/words}{incr w}; list [eval $s6] [eval $s7]}
 t expr-ch   {set {expr}e2 {$x*2}; list $e2 [eval $e2] [type get $e2]}
+# --- deux appels, le même texte : la même réponse que le Tcl habituel
+proc ligne {} {
+    set r {}
+    lappend r [b1 {dict get [info frame 0] line}]
+    lappend r [b1 {dict get [info frame 0] line}]
+}
+t deux-sites {ligne}
+t texte-lu  {set {script}s8 {set a 1; incr a}; list [string range $s8 0 6] [string length $s8]}
+t expr-lu   {set {expr}e3 {$x+1}; list [expr $e3] [string range $e3 1 1]}

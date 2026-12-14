@@ -1046,7 +1046,7 @@ DupSourced(Tcl_Obj *src, Tcl_Obj *dup)
     Tcl_IncrRefCount(s);
     ir.twoPtrValue.ptr1 = v;
     ir.twoPtrValue.ptr2 = s;
-    Tcl_StoreInternalRep(dup, &tclSourcedObjType, &ir);
+    Tcl_StoreInternalRep(dup, src->typePtr, &ir);
 }
 
 static void
@@ -1059,10 +1059,15 @@ UpdateStringOfSourced(Tcl_Obj *o)
     Tcl_InitStringRep(o, b, len);
 }
 
-const Tcl_ObjType tclSourcedObjType = {
+/* deux types, pour que le nœud dise comment s'évalue sa source : un
+ * script (0) ou une expression (1) ; le relais n'a rien d'autre à lire */
+const Tcl_ObjType tclSourcedObjTypes[2] = {{
     "sourced", FreeSourced, DupSourced, UpdateStringOfSourced, NULL,
     TCL_OBJTYPE_V0
-};
+}, {
+    "sourcedExpr", FreeSourced, DupSourced, UpdateStringOfSourced, NULL,
+    TCL_OBJTYPE_V0
+}};
 
 /* Retirer le nœud : la case reprend V. */
 static void
@@ -1070,7 +1075,7 @@ SourceStrip(Tcl_Obj *a)
 {
     Tcl_Obj *node = TCL_ANNOT_SLOT(a), *v;
 
-    if (node == NULL || node->typePtr != &tclSourcedObjType) {
+    if (node == NULL || !TclIsSourcedNode(node)) {
 	return;
     }
     v = (Tcl_Obj *) node->internalRep.twoPtrValue.ptr1;
@@ -1081,7 +1086,7 @@ SourceStrip(Tcl_Obj *a)
 
 /* Poser le nœud (V, src) ; la case passe sa référence à V au nœud. */
 static void
-SourceInstall(Tcl_Obj *a, Tcl_Obj *src)
+SourceInstall(Tcl_Obj *a, Tcl_Obj *src, int isExpr)
 {
     Tcl_Obj *node, *v;
     Tcl_ObjInternalRep ir;
@@ -1093,29 +1098,15 @@ SourceInstall(Tcl_Obj *a, Tcl_Obj *src)
     Tcl_IncrRefCount(src);
     ir.twoPtrValue.ptr1 = v;		/* la référence de la case */
     ir.twoPtrValue.ptr2 = src;
-    Tcl_StoreInternalRep(node, &tclSourcedObjType, &ir);
+    Tcl_StoreInternalRep(node, &tclSourcedObjTypes[isExpr != 0], &ir);
     Tcl_IncrRefCount(node);
     TCL_ANNOT_IR_SETV(&a->internalRep, node);
-}
-
-/* Le texte source gardé, s'il est encore valide ; NULL sinon. Emprunté. */
-Tcl_Obj *
-TclTypedPeekSource(Tcl_Obj *a)
-{
-    Tcl_Obj *node;
-
-    if (a->typePtr != &tclTypedObjType || a->bytes == NULL) {
-	return NULL;
-    }
-    node = TCL_ANNOT_SLOT(a);
-    return (node != NULL && node->typePtr == &tclSourcedObjType)
-	    ? (Tcl_Obj *) node->internalRep.twoPtrValue.ptr2 : NULL;
 }
 
 /* Le texte source, posé au besoin (la chaîne de la valeur, une fois).
  * Emprunté. */
 Tcl_Obj *
-TclTypedSourceOf(Tcl_Obj *a)
+TclTypedSourceOf(Tcl_Obj *a, int isExpr)
 {
     Tcl_Obj *src = TclTypedPeekSource(a);
     Tcl_Size len;
@@ -1127,7 +1118,7 @@ TclTypedSourceOf(Tcl_Obj *a)
     SourceStrip(a);			/* périmé : V a changé */
     b = Tcl_GetStringFromObj(a, &len);
     src = Tcl_NewStringObj(b, len);
-    SourceInstall(a, src);
+    SourceInstall(a, src, isExpr);
     return src;
 }
 
@@ -1152,7 +1143,7 @@ TclTypedSetSource(Tcl_Obj *a, Tcl_Obj *arg)
 	    || root->reserved != TCLT_RESERVED_EXPR)) {
 	return;
     }
-    SourceInstall(a, arg);
+    SourceInstall(a, arg, tp->reserved != TCLT_RESERVED_SCRIPT);
     b = Tcl_GetStringFromObj(arg, &len);
     TclInvalidateStringRep(a);
     Tcl_InitStringRep(a, b, len);
@@ -1382,83 +1373,6 @@ TclAnnotContent(Tcl_Obj *o)
  * règles strictes des types (TclAnnotUnwrap : un int typé ne se lit pas
  * comme booléen, etc.).
  */
-/*
- * 13 décembre : une valeur du type expr est lue par le noyau dans son texte
- * source (expr $E, une représentation à porter), pas dans son arbre. Le
- * texte est un objet neuf, gardé dans un anneau par fil : l'appelant
- * l'emprunte, comme le contenu.
- */
-#define EXPR_SRC_RING 64
-typedef struct { Tcl_Obj *ring[EXPR_SRC_RING]; int next; } ExprSrcTSD;
-static Tcl_ThreadDataKey exprSrcKey;
-
-static void
-ExprSrcExit(void *cd)
-{
-    ExprSrcTSD *t = (ExprSrcTSD *) cd;
-    int k;
-
-    for (k = 0; k < EXPR_SRC_RING; k++) {
-	if (t->ring[k] != NULL) {
-	    Tcl_DecrRefCount(t->ring[k]);
-	    t->ring[k] = NULL;
-	}
-    }
-}
-
-static Tcl_Obj *
-ExprSourceOf(Tcl_Obj *o)
-{
-    ExprSrcTSD *t = (ExprSrcTSD *) Tcl_GetThreadData(&exprSrcKey,
-	    sizeof(ExprSrcTSD));
-    Tcl_Obj *src;
-    Tcl_Size len;
-    const char *b = Tcl_GetStringFromObj(o, &len);	/* le texte source */
-    int k;
-
-    for (k = 0; k < EXPR_SRC_RING; k++) {
-	/* le même texte déjà là : sa représentation (bytecode) resservira */
-	Tcl_Obj *r = t->ring[k];
-	Tcl_Size rl;
-
-	if (r != NULL && (Tcl_GetStringFromObj(r, &rl), rl == len)
-		&& memcmp(Tcl_GetString(r), b, (size_t) len) == 0) {
-	    return r;
-	}
-    }
-    if (t->next == 0 && t->ring[0] == NULL) {
-	Tcl_CreateThreadExitHandler(ExprSrcExit, t);
-    }
-    src = Tcl_NewStringObj(b, len);
-    Tcl_IncrRefCount(src);
-    if (t->ring[t->next] != NULL) {
-	Tcl_DecrRefCount(t->ring[t->next]);
-    }
-    t->ring[t->next] = src;
-    t->next = (t->next + 1) % EXPR_SRC_RING;
-    return src;
-}
-
-/* un texte source, gardé dans l'anneau (son bytecode y reste) ; emprunté */
-Tcl_Obj *
-TclSourceCached(Tcl_Obj *txt)
-{
-    return ExprSourceOf(txt);
-}
-
-/* le texte source d'un arbre expr, gardé dans l'anneau (son bytecode y
- * reste d'un appel à l'autre) ; emprunté */
-Tcl_Obj *
-TclExprSourceCached(Tcl_Obj *tree)
-{
-    Tcl_Obj *txt = TclExprTreeText(tree), *r;
-
-    Tcl_IncrRefCount(txt);
-    r = ExprSourceOf(txt);
-    Tcl_DecrRefCount(txt);
-    return r;
-}
-
 static int
 AnnotContentProc(Tcl_Interp *interp, Tcl_Obj *o, int want, Tcl_Obj **cPtr)
 {
@@ -1468,8 +1382,10 @@ AnnotContentProc(Tcl_Interp *interp, Tcl_Obj *o, int want, Tcl_Obj **cPtr)
 	    || TclIsWordsValue(o))) {
 	/* 13 décembre : une expression, un appel, un script se lisent en
 	 * texte par leur chaîne (têtes des mots comprises), pas par leur
-	 * contenu : string range, string first voient ce qu'affiche puts */
-	*cPtr = ExprSourceOf(o);
+	 * contenu : string range, string first voient ce qu'affiche puts.
+	 * 14 décembre : par la source gardée (le nœud), sans anneau */
+	*cPtr = TclTypedSourceOf(o, TclTypedIsExpr(o) || (TclTypedIsCommand(o)
+		&& TclTypedCommandKind(o) == 'e'));
 	return TCL_OK;
     }
     switch (want) {

@@ -4249,8 +4249,9 @@ SourceExprCallback(void *data[], Tcl_Interp *interp, int result)
  * son appel dure) ; une expression par Tcl_NRExprObj. Sans niveau de pile
  * C : yield passe.
  */
-static int
-EvalSource(Tcl_Interp *interp, Tcl_Obj *src, int flags, int isExpr)
+int
+TclTypedEvalSource(Tcl_Interp *interp, Tcl_Obj *src, int flags, int isExpr,
+	const void *invoker, int word)
 {
     if (isExpr) {
 	Tcl_Obj *r;
@@ -4277,12 +4278,41 @@ EvalSource(Tcl_Interp *interp, Tcl_Obj *src, int flags, int isExpr)
 	TclNRAddCallback(interp, SourceExprCallback, r, src, NULL, NULL);
 	return Tcl_NRExprObj(interp, src, r);
     } else {
-	CmdFrame *invoker = NULL;
-	int word = 0;
-
-	TclArgumentGet(interp, src, &invoker, &word);
-	return TclNREvalObjEx(interp, src, flags, invoker, word);
+	/* la position : celle que l'appelant (uplevel, eval) a cherchée pour
+	 * la valeur, donc pour sa source (TclArgumentGet), comme en Tcl
+	 * habituel ; aucune recherche de plus */
+	return TclNREvalObjEx(interp, src, flags, (const CmdFrame *) invoker,
+		word);
     }
+}
+
+/*
+ * 14 décembre : le relais de TclNREvalObjEx, sans source gardée valide
+ * (TclTypedEvalObj, en ligne dans tclTypes.h, a déjà essayé le nœud) : 1 si
+ * la valeur est une valeur typée évaluable, son code dans *codePtr ; 0
+ * sinon, le cœur l'évalue comme d'habitude.
+ */
+int
+TclTypedEvalSlow(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags,
+	const void *invoker, int word, int *codePtr)
+{
+    TclType *tp = NULL;
+    const TclType *root;
+
+    (void) invoker;
+    (void) word;
+    if (TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1 || tp == NULL) {
+	return 0;
+    }
+    root = TclTypeSumRoot(tp);
+    if (tp->reserved != TCLT_RESERVED_SCRIPT && (root == NULL
+	    || root->kind != TCLT_SUM || (root->reserved != TCLT_RESERVED_EXPR
+	    && !(root->reserved == 1 && (strcmp(root->name, "command") == 0
+	    || strcmp(root->name, "::command") == 0))))) {
+	return 0;
+    }
+    *codePtr = TclTypedEvalScript(interp, objPtr, flags);
+    return 1;
 }
 
 int
@@ -4308,14 +4338,20 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
 	if (src == NULL) {
 	    isExpr = SourceEligible(objPtr);
 	    if (isExpr >= 0) {
-		src = TclTypedSourceOf(objPtr);
+		src = TclTypedSourceOf(objPtr, isExpr);
 	    }
 	} else {
-	    isExpr = TclTypedIsExpr(objPtr) || (TclTypedIsCommand(objPtr)
-		    && TclTypedCommandKind(objPtr) == 'e');
+	    isExpr = TclIsSourcedNode(TCL_ANNOT_SLOT(objPtr))
+		    && TCL_ANNOT_SLOT(objPtr)->typePtr == &tclSourcedObjTypes[1];
 	}
 	if (src != NULL) {
-	    return EvalSource(interp, src, flags, isExpr);
+	    /* la première fois : la source vient d'être posée, l'appelant n'a
+	     * pas pu la trouver ; la chercher ici, une fois */
+	    CmdFrame *cf = NULL;
+	    int word = 0;
+
+	    TclArgumentGet(interp, src, &cf, &word);
+	    return TclTypedEvalSource(interp, src, flags, isExpr, cf, word);
 	}
     }
     Tcl_IncrRefCount(objPtr);
@@ -4375,25 +4411,31 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
 		code = (wc == 0) ? TCL_OK : Tcl_EvalObjv(interp, wc, wv, 0);
 		Tcl_DecrRefCount(copy);
 	    }
-	} else if (strcmp(kind, "words") == 0) {
-	    /* 13 décembre : les mots source, joints : une commande évaluée
-	     * comme un script (les substitutions maintenant), son bytecode
-	     * gardé */
-	    Tcl_Obj *txt = TclWordsText(c);
+	} else if (strcmp(kind, "words") == 0
+		|| (kind[0] == 'e' && kind[1] == '\0')) {
+	    /* 13 décembre : les mots source joints, ou l'arbre /e : une
+	     * commande évaluée par son texte. 14 décembre : la commande garde
+	     * sa source (le nœud) quand elle est une valeur typée ; sinon le
+	     * texte est refait */
+	    int isE = (kind[0] == 'e');
+	    Tcl_Obj *src, *r = NULL;
 
-	    Tcl_IncrRefCount(txt);
-	    code = Tcl_EvalObjEx(interp, TclSourceCached(txt), 0);
-	    Tcl_DecrRefCount(txt);
-	} else if (kind[0] == 'e' && kind[1] == '\0') {
-	    /* 13 décembre : /e est un arbre (le type expr) : son texte
-	     * source, gardé avec son bytecode */
-	    Tcl_Obj *r = NULL;
-
-	    code = Tcl_ExprObj(interp, TclExprSourceCached(c), &r);
-	    if (code == TCL_OK) {
-		Tcl_SetObjResult(interp, r);
-		Tcl_DecrRefCount(r);
+	    if (ev[i]->typePtr == &tclTypedObjType) {
+		src = TclTypedSourceOf(ev[i], isE);
+	    } else {
+		src = isE ? TclExprTreeText(c) : TclWordsText(c);
 	    }
+	    Tcl_IncrRefCount(src);
+	    if (isE) {
+		code = Tcl_ExprObj(interp, src, &r);
+		if (code == TCL_OK) {
+		    Tcl_SetObjResult(interp, r);
+		    Tcl_DecrRefCount(r);
+		}
+	    } else {
+		code = Tcl_EvalObjEx(interp, src, 0);
+	    }
+	    Tcl_DecrRefCount(src);
 	} else {
 	    code = Tcl_EvalObjEx(interp, c, 0);
 	}

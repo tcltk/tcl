@@ -6121,6 +6121,18 @@ TclArgumentGet(
     CmdFrame *framePtr;
 
     /*
+     * A typed value is never a literal itself; the source text it keeps (a
+     * script or an expression given as text) is the caller's literal.
+     */
+
+    if (obj->typePtr == &tclTypedObjType) {
+	obj = TclTypedPeekSource(obj);
+	if (obj == NULL) {
+	    return;
+	}
+    }
+
+    /*
      * An object which either has no string rep or else is a canonical list is
      * guaranteed to have been generated dynamically: bail out, this cannot
      * have a usable absolute location. _Do not touch_ the information the set
@@ -6244,16 +6256,27 @@ TclNREvalObjEx(
      * finally direct evaluation. Precisely one of these blocks will be run.
      */
 
-    if (TCL_ANNOT_P(objPtr) && (TclTypedIsScript(objPtr)
-	    || TclTypedIsCommand(objPtr) || TclTypedIsExpr(objPtr))) {
+    if (TCL_ANNOT_P(objPtr)) {
 	/*
 	 * A structured script (a typed list of commands), or a single typed
-	 * command: evaluated command by command, without going through its
-	 * string (the words of a /l command keep their heads). A typed
-	 * expression evaluated as a script is the command (...): its value.
+	 * command: evaluated by the source it keeps, or command by command
+	 * (the words of a /l command keep their heads). A typed expression
+	 * evaluated as a script is the command (...): its value. One test:
+	 * the value says itself whether and how it evaluates. A script that
+	 * keeps its source is that source: evaluated below, as usual.
 	 */
 
-	return TclTypedEvalScript(interp, objPtr, flags);
+	Tcl_Obj *srcPtr = TclTypedScriptSource(objPtr);
+
+	if (srcPtr != NULL) {
+	    objPtr = srcPtr;
+	} else {
+	    int code;
+
+	    if (TclTypedEvalObj(interp, objPtr, flags, invoker, word, &code)) {
+		return code;
+	    }
+	}
     }
 
     if (TclListObjIsCanonical(objPtr)) {

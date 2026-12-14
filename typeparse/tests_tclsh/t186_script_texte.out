@@ -29,3 +29,6 @@ yield-e      6
 ecrit        2 2
 copie        10 11
 expr-ch      {$x*2} 10 expr/n
+deux-sites   1 1
+texte-lu     {set a 1} 15
+expr-lu      6 x
