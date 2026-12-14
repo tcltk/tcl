@@ -1264,6 +1264,11 @@ test reg-33.34 {nested lookahead constraints} {
 test reg-33.35 {nested parentheses} {
     regexp [string repeat ( 500]a[string repeat ) 500] a
 } 1
+test reg-33.36 {long pattern} {
+    # The pattern should only be limited by the size of the NFA, not by
+    # the size of the stack frames.  [Bug 154e5e679a]
+    regexp [string repeat a 14000] [string repeat a 14000]
+} 1
 
 
 # cleanup
