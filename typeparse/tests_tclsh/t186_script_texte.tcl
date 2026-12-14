@@ -50,3 +50,24 @@ t break     {set n 0; foreach i {1 2 3} { h {if {$i == 2} break}; incr n }; set 
 set {script}s2 [call set z 1] {/words}{puts "z=$z"}
 t mixte     {eval $s2}
 t texte     {set {script}s3 {set w 3; expr {$w + 1}}; eval $s3}
+
+# --- la source gardée : le texte d'origine (lignes, commentaires, position)
+proc b1 {{script}corps} { uplevel 1 $corps }
+t chaine    {set {script}s4 {set a 1 ;# note
+    set b 2}; set s4}
+t ligne     {catch {b1 {set a 1; set b 2
+    error boom}} m o; lindex [split [dict get $o -errorinfo] \n] 3}
+b1 {
+    set f [info frame 0]
+    puts [format "%-12s %s %s %s" position [dict get $f type] \
+	    [dict get $f line] [file tail [dict get $f file]]]
+}
+t yield     {coroutine co1 apply {{} { b1 { yield 1 }; return 2 }}; co1}
+proc a1 {{expr}c} { uplevel 1 $c }
+t yield-e   {coroutine co2 apply {{} { a1 {[yield 1] + 1} }}; co2 5}
+# --- une écriture refait la source ; une copie ne touche pas l'original
+t ecrit     {set {script}s5 {set w 1}; eval $s5; lappend s5 {/words}{incr w}
+             list [eval $s5] [llength $s5]}
+t copie     {set {script}s6 {set w 10}; set {script}s7 $s6; eval $s6
+             lappend s7 {/words}{incr w}; list [eval $s6] [eval $s7]}
+t expr-ch   {set {expr}e2 {$x*2}; list $e2 [eval $e2] [type get $e2]}

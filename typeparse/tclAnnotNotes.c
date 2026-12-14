@@ -1698,7 +1698,7 @@ Tcl_SetAnnotatedValue(Tcl_Interp *interp, Tcl_Obj *objPtr, Tcl_Obj *valuePtr)
     }
     if (objPtr->typePtr == &tclAnnotatedObjType
 	    && valuePtr->typePtr == &tclTypedObjType) {
-	Tcl_Obj *old = TCL_ANNOT_V(objPtr), *t, *n;
+	Tcl_Obj *old = TCL_ANNOT_SLOT(objPtr), *t, *n;
 
 	if (Tcl_IsShared(objPtr)) {
 	    Tcl_Panic("%s called with shared object", "Tcl_SetAnnotatedValue");

@@ -2576,6 +2576,9 @@ TclSetAnnotatedCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 	    valueA = TclNewAnnotated(interp, tp, variant, c);
 	    TclDiscard(c);
 	}
+	if (nargs == 1) {
+	    TclTypedSetSource(valueA, sa[0]);	/* 14 déc. : un texte, source */
+	}
 	if (np > 0 && tp->kind == TCLT_SUM) {
 	    /* v18b : la chaîne {/some/celsius}, lue par le constructeur, ne
 	     * suit pas la valeur */

@@ -1014,8 +1014,148 @@ TclAnnotWordsView(Tcl_Obj *aPtr, Tcl_Obj *content)
 static void
 FreeAnnotatedReps(Tcl_Obj *objPtr)
 {
-    Tcl_DecrRefCount(TCL_ANNOT_V(objPtr));
+    Tcl_DecrRefCount(TCL_ANNOT_SLOT(objPtr));
     Tcl_DecrRefCount(TCL_ANNOT_S(objPtr));
+}
+
+/* --------------------------------------------------------------------
+ * 14 décembre : le nœud Source(V, src). Une valeur typée évaluable (un
+ * script, une expression, une commande en texte) garde à côté de son
+ * contenu V le texte source qu'elle évalue : l'objet passé par l'appelant
+ * (le littéral, qui porte son bytecode et que la TIP 280 retrouve par son
+ * adresse), ou un texte recomposé une fois. Le nœud n'est valide que tant
+ * que la valeur a sa chaîne : toute écriture de V l'efface, et une chaîne
+ * refaite ensuite repart de V (le nœud est alors retiré).
+ * -------------------------------------------------------------------- */
+
+static void
+FreeSourced(Tcl_Obj *o)
+{
+    Tcl_DecrRefCount((Tcl_Obj *) o->internalRep.twoPtrValue.ptr1);
+    Tcl_DecrRefCount((Tcl_Obj *) o->internalRep.twoPtrValue.ptr2);
+}
+
+static void
+DupSourced(Tcl_Obj *src, Tcl_Obj *dup)
+{
+    Tcl_ObjInternalRep ir;
+    Tcl_Obj *v = Tcl_DuplicateObj((Tcl_Obj *) src->internalRep.twoPtrValue.ptr1);
+    Tcl_Obj *s = (Tcl_Obj *) src->internalRep.twoPtrValue.ptr2;
+
+    Tcl_IncrRefCount(v);
+    Tcl_IncrRefCount(s);
+    ir.twoPtrValue.ptr1 = v;
+    ir.twoPtrValue.ptr2 = s;
+    Tcl_StoreInternalRep(dup, &tclSourcedObjType, &ir);
+}
+
+static void
+UpdateStringOfSourced(Tcl_Obj *o)
+{
+    Tcl_Size len;
+    const char *b = Tcl_GetStringFromObj(
+	    (Tcl_Obj *) o->internalRep.twoPtrValue.ptr1, &len);
+
+    Tcl_InitStringRep(o, b, len);
+}
+
+const Tcl_ObjType tclSourcedObjType = {
+    "sourced", FreeSourced, DupSourced, UpdateStringOfSourced, NULL,
+    TCL_OBJTYPE_V0
+};
+
+/* Retirer le nœud : la case reprend V. */
+static void
+SourceStrip(Tcl_Obj *a)
+{
+    Tcl_Obj *node = TCL_ANNOT_SLOT(a), *v;
+
+    if (node == NULL || node->typePtr != &tclSourcedObjType) {
+	return;
+    }
+    v = (Tcl_Obj *) node->internalRep.twoPtrValue.ptr1;
+    Tcl_IncrRefCount(v);
+    TCL_ANNOT_IR_SETV(&a->internalRep, v);
+    Tcl_DecrRefCount(node);
+}
+
+/* Poser le nœud (V, src) ; la case passe sa référence à V au nœud. */
+static void
+SourceInstall(Tcl_Obj *a, Tcl_Obj *src)
+{
+    Tcl_Obj *node, *v;
+    Tcl_ObjInternalRep ir;
+
+    SourceStrip(a);
+    v = TCL_ANNOT_SLOT(a);
+    TclNewObj(node);
+    TclInvalidateStringRep(node);
+    Tcl_IncrRefCount(src);
+    ir.twoPtrValue.ptr1 = v;		/* la référence de la case */
+    ir.twoPtrValue.ptr2 = src;
+    Tcl_StoreInternalRep(node, &tclSourcedObjType, &ir);
+    Tcl_IncrRefCount(node);
+    TCL_ANNOT_IR_SETV(&a->internalRep, node);
+}
+
+/* Le texte source gardé, s'il est encore valide ; NULL sinon. Emprunté. */
+Tcl_Obj *
+TclTypedPeekSource(Tcl_Obj *a)
+{
+    Tcl_Obj *node;
+
+    if (a->typePtr != &tclTypedObjType || a->bytes == NULL) {
+	return NULL;
+    }
+    node = TCL_ANNOT_SLOT(a);
+    return (node != NULL && node->typePtr == &tclSourcedObjType)
+	    ? (Tcl_Obj *) node->internalRep.twoPtrValue.ptr2 : NULL;
+}
+
+/* Le texte source, posé au besoin (la chaîne de la valeur, une fois).
+ * Emprunté. */
+Tcl_Obj *
+TclTypedSourceOf(Tcl_Obj *a)
+{
+    Tcl_Obj *src = TclTypedPeekSource(a);
+    Tcl_Size len;
+    const char *b;
+
+    if (src != NULL || a->typePtr != &tclTypedObjType) {
+	return src;
+    }
+    SourceStrip(a);			/* périmé : V a changé */
+    b = Tcl_GetStringFromObj(a, &len);
+    src = Tcl_NewStringObj(b, len);
+    SourceInstall(a, src);
+    return src;
+}
+
+/*
+ * Une valeur typée évaluable faite d'un texte : ce texte (l'objet même) en
+ * est la source, et sa chaîne. arg est le mot de l'appelant.
+ */
+void
+TclTypedSetSource(Tcl_Obj *a, Tcl_Obj *arg)
+{
+    TclType *tp = NULL;
+    const TclType *root;
+    Tcl_Size len;
+    const char *b;
+
+    if (a == arg || a->typePtr != &tclTypedObjType || TclIsAnnotated(arg)
+	    || TclAnnotInfo(a, NULL, &tp, NULL, NULL) != 1 || tp == NULL) {
+	return;
+    }
+    root = TclTypeSumRoot(tp);
+    if (tp->reserved != TCLT_RESERVED_SCRIPT && (root == NULL
+	    || root->reserved != TCLT_RESERVED_EXPR)) {
+	return;
+    }
+    SourceInstall(a, arg);
+    b = Tcl_GetStringFromObj(arg, &len);
+    TclInvalidateStringRep(a);
+    Tcl_InitStringRep(a, b, len);
 }
 
 /*
@@ -1029,7 +1169,9 @@ DupAnnotated(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
     Tcl_ObjInternalRep ir;
     Tcl_Obj *vPtr, *tPtr = TCL_ANNOT_S(srcPtr);
 
-    vPtr = Tcl_DuplicateObj(TCL_ANNOT_V(srcPtr));
+    /* 14 décembre : un nœud Source se recopie avec V, sa source partagée
+     * (la copie reçoit aussi la chaîne, qui le garde valide) */
+    vPtr = Tcl_DuplicateObj(TCL_ANNOT_SLOT(srcPtr));
 
     Tcl_IncrRefCount(vPtr);
     Tcl_IncrRefCount(tPtr);
@@ -1041,9 +1183,14 @@ DupAnnotated(Tcl_Obj *srcPtr, Tcl_Obj *dupPtr)
 static void
 UpdateStringOfAnnotated(Tcl_Obj *objPtr)
 {
-    Tcl_Obj *vPtr = TCL_ANNOT_V(objPtr);
+    Tcl_Obj *vPtr;
     Tcl_Size len;
     const char *bytes;
+
+    /* 14 décembre : une chaîne refaite vient de V ; un nœud Source n'est
+     * plus à jour (V a changé depuis) */
+    SourceStrip(objPtr);
+    vPtr = TCL_ANNOT_V(objPtr);
 
     if (objPtr->typePtr == &tclTypedObjType && (TclTypedIsScript(objPtr)
 	    || TclTypedIsCommand(objPtr))) {

@@ -16,7 +16,7 @@ pas une expression                   ERREUR missing operand at _@_
 in expression "1 +_@_"
 -- une valeur expr
 set {expr}                           expr/seq
-sa chaîne : le source                a = 4; b = 5; $a * $b
+sa chaîne : le source                a = 4; b = 5; $a*$b
 expr l'évalue                        20
 une variante                         expr/n
 un champ                             4

@@ -1178,12 +1178,12 @@ TclAnnotSetContent(Tcl_Interp *interp, Tcl_Obj *aPtr, Tcl_Obj *wPtr)
 	nPtr = TclAnnotMake(Tcl_DuplicateObj(wPtr),
 		TCL_ANNOT_S(aPtr));
     }
-    newV = TCL_ANNOT_V(nPtr);
+    newV = TCL_ANNOT_SLOT(nPtr);
     newT = TCL_ANNOT_S(nPtr);
     if (keepNotes != NULL) {
 	newT = TclAnnotStateObj(newT, keepNotes);	/* les notes suivent la valeur */
     }
-    oldV = TCL_ANNOT_V(aPtr);
+    oldV = TCL_ANNOT_SLOT(aPtr);
     oldT = TCL_ANNOT_S(aPtr);
     Tcl_IncrRefCount(newV);
     Tcl_IncrRefCount(newT);
@@ -1352,7 +1352,7 @@ TclAnnotSwapContent(Tcl_Obj *a, Tcl_Obj *v)
 	TclInvalidateStringRep(a);
 	return 1;
     }
-    old = TCL_ANNOT_V(a);
+    old = TCL_ANNOT_SLOT(a);
     Tcl_IncrRefCount(v);
     TCL_ANNOT_IR_SETV(&a->internalRep, v);
     if (old != NULL) {

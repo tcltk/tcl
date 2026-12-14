@@ -1477,6 +1477,9 @@ de `[list expr $c]` :
     set k 0; tantque {$k < 3} { incr k }      ;# k vaut 3
 
 Les codes de retour (`break`, `return`, les erreurs) sont ceux d'un `uplevel` ordinaire.
+Le corps est évalué par le texte même que l'appelant a écrit : sa chaîne (`puts $corps`)
+le montre commentaires compris, `errorInfo` donne ses lignes, `info frame` le fichier et la
+ligne de l'appel, son bytecode est gardé d'un appel à l'autre, et un `yield` y passe.
 
 Un nœud se construit aussi par ses champs, sans écrire la sorte :
 `set {expr/n}x {/left}{$a} {/op}+ {/right}1` vaut `$a + 1`.

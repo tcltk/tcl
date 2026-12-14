@@ -20,3 +20,12 @@ break        ERREUR invoked "break" outside of a loop
 z=1
 mixte        
 texte        4
+chaine       set a 1 ;# note
+    set b 2
+ligne            ("uplevel" body line 2)
+position     source 61 t186_script_texte.tcl
+yield        2
+yield-e      6
+ecrit        2 2
+copie        10 11
+expr-ch      {$x*2} 10 expr/n

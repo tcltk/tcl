@@ -389,7 +389,22 @@ MODULE_SCOPE int	TclSetCommandAnnotations(Tcl_Interp *interp,
 	((ir)->twoPtrValue.ptr1 = (v), (ir)->twoPtrValue.ptr2 = (st))
 #define TCL_ANNOT_IR_SETV(ir, v)	((ir)->twoPtrValue.ptr1 = (v))
 #define TCL_ANNOT_IR_SETS(ir, st)	((ir)->twoPtrValue.ptr2 = (st))
-#define TCL_ANNOT_V(o)		TCL_ANNOT_IR_V(&(o)->internalRep)
+/*
+ * 14 décembre : le nœud Source(V, src) d'une valeur typée évaluable (script,
+ * expression) : le premier pointeur de Typé désigne alors ce nœud, qui
+ * garde V et son texte source (l'objet passé par l'appelant, qui porte le
+ * bytecode). Un cache : il ne sort jamais. TCL_ANNOT_V le traverse ;
+ * TCL_ANNOT_SLOT est la case elle-même (les détenteurs de la référence).
+ */
+MODULE_SCOPE const Tcl_ObjType tclSourcedObjType;
+static inline Tcl_Obj *
+TclAnnotVOf(Tcl_Obj *v)
+{
+    return (v != NULL && v->typePtr == &tclSourcedObjType)
+	    ? (Tcl_Obj *) v->internalRep.twoPtrValue.ptr1 : v;
+}
+#define TCL_ANNOT_SLOT(o)	TCL_ANNOT_IR_V(&(o)->internalRep)
+#define TCL_ANNOT_V(o)		TclAnnotVOf(TCL_ANNOT_SLOT(o))
 #define TCL_ANNOT_S(o)		TCL_ANNOT_IR_S(&(o)->internalRep)
 /* Le contenu : un niveau logique (Annot(Typé(V)) rend V). */
 Tcl_Obj *TclAnnotContent(Tcl_Obj *o);
@@ -903,6 +918,9 @@ int	TclVerbCallObjCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc,
 int	TclIsWordsValue(Tcl_Obj *a);
 Tcl_Obj	*TclWordsOfText(Tcl_Interp *interp, const char *s, Tcl_Size len);
 Tcl_Obj	*TclScriptOfText(Tcl_Interp *interp, const char *s, Tcl_Size len);
+Tcl_Obj	*TclTypedPeekSource(Tcl_Obj *a);
+Tcl_Obj	*TclTypedSourceOf(Tcl_Obj *a);
+void	TclTypedSetSource(Tcl_Obj *a, Tcl_Obj *arg);
 Tcl_Obj	*TclWordsText(Tcl_Obj *words);
 Tcl_Obj	*TclWordsSourceOf(Tcl_Obj *v);
 Tcl_Obj	*TclExprSourceCached(Tcl_Obj *tree);

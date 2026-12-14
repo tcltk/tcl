@@ -2646,6 +2646,9 @@ DeclareField(Tcl_Interp *interp, TypedArg *a, Tcl_Obj *v)
 	    != TCL_OK) {
 	return TCL_ERROR;
     }
+    /* 14 décembre : un script, une expression donnés en texte gardent ce
+     * texte (le littéral de l'appelant) comme source */
+    TclTypedSetSource(typed, v);
     Tcl_IncrRefCount(typed);
     varPtr = TclTypeFieldVar(interp, a);
     res = (varPtr != NULL)
@@ -4184,6 +4187,104 @@ ScriptCommand(const TclType *cmdT, Tcl_Obj *e, const char **kindPtr,
     return 1;
 }
 
+/*
+ * 14 décembre : une valeur s'évalue-t-elle par son texte ? 1 une
+ * expression (une commande /e comprise), 0 un script ou une commande en
+ * texte, -1 non (une commande /l, ou un script qui en contient une : ses
+ * mots gardent leurs têtes, commande par commande).
+ */
+static int
+SourceEligible(Tcl_Obj *objPtr)
+{
+    TclType *tp = NULL;
+    Tcl_Obj **ev;
+    Tcl_Size n, i;
+
+    if (TclTypedIsExpr(objPtr)) {
+	return 1;
+    }
+    if (TclTypedIsCommand(objPtr)) {
+	switch (TclTypedCommandKind(objPtr)) {
+	case 'e':
+	    return 1;
+	case 'l':
+	    return -1;
+	default:
+	    return 0;
+	}
+    }
+    if (TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1 || tp == NULL
+	    || tp->elem == NULL || Tcl_ListObjGetElements(NULL,
+	    ScriptBare(objPtr), &n, &ev) != TCL_OK) {
+	return -1;
+    }
+    for (i = 0; i < n; i++) {
+	const char *kind;
+	Tcl_Obj *c;
+
+	if (!ScriptCommand(tp->elem, ev[i], &kind, &c)
+		|| (kind[0] == 'l' && kind[1] == '\0')) {
+	    return -1;
+	}
+    }
+    return 0;
+}
+
+static int
+SourceExprCallback(void *data[], Tcl_Interp *interp, int result)
+{
+    Tcl_Obj *r = (Tcl_Obj *) data[0], *src = (Tcl_Obj *) data[1];
+
+    if (result == TCL_OK) {
+	Tcl_SetObjResult(interp, r);
+    }
+    Tcl_DecrRefCount(r);
+    Tcl_DecrRefCount(src);
+    return result;
+}
+
+/*
+ * Évaluer une source : un script par TclNREvalObjEx, avec la position que
+ * la TIP 280 connaît pour cet objet (le littéral de l'appelant, tant que
+ * son appel dure) ; une expression par Tcl_NRExprObj. Sans niveau de pile
+ * C : yield passe.
+ */
+static int
+EvalSource(Tcl_Interp *interp, Tcl_Obj *src, int flags, int isExpr)
+{
+    if (isExpr) {
+	Tcl_Obj *r;
+
+	if (flags & TCL_EVAL_GLOBAL) {
+	    Interp *iPtr = (Interp *) interp;
+	    CallFrame *saved = iPtr->varFramePtr;
+	    int code;
+
+	    Tcl_IncrRefCount(src);
+	    iPtr->varFramePtr = iPtr->rootFramePtr;
+	    code = Tcl_ExprObj(interp, src, &r);
+	    iPtr->varFramePtr = saved;
+	    Tcl_DecrRefCount(src);
+	    if (code == TCL_OK) {
+		Tcl_SetObjResult(interp, r);
+		Tcl_DecrRefCount(r);
+	    }
+	    return code;
+	}
+	TclNewObj(r);
+	Tcl_IncrRefCount(r);
+	Tcl_IncrRefCount(src);
+	TclNRAddCallback(interp, SourceExprCallback, r, src, NULL, NULL);
+	return Tcl_NRExprObj(interp, src, r);
+    } else {
+	CmdFrame *invoker = NULL;
+	int word = 0;
+
+	TclArgumentGet(interp, src, &invoker, &word);
+	return TclNREvalObjEx(interp, src, flags, invoker, word);
+    }
+}
+
 int
 TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
 {
@@ -4197,24 +4298,27 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
     Tcl_Obj *one[1];
     const TclType *cmdT;
 
-    Tcl_IncrRefCount(objPtr);
-    if (TclTypedIsExpr(objPtr)) {
-	/* 14 décembre : une expression évaluée comme un script (eval,
-	 * uplevel) : la commande (…) de la TIP 759, son bytecode gardé */
-	Tcl_Obj *r = NULL;
+    {
+	/* 14 décembre : une valeur évaluable par son texte (une expression,
+	 * une commande en texte, un script sans commande /l) s'évalue par sa
+	 * source gardée : un appel terminal, comme le Tcl habituel */
+	Tcl_Obj *src = TclTypedPeekSource(objPtr);
+	int isExpr;
 
-	if (flags & TCL_EVAL_GLOBAL) {
-	    iPtr->varFramePtr = iPtr->rootFramePtr;
+	if (src == NULL) {
+	    isExpr = SourceEligible(objPtr);
+	    if (isExpr >= 0) {
+		src = TclTypedSourceOf(objPtr);
+	    }
+	} else {
+	    isExpr = TclTypedIsExpr(objPtr) || (TclTypedIsCommand(objPtr)
+		    && TclTypedCommandKind(objPtr) == 'e');
 	}
-	code = Tcl_ExprObj(interp, TclExprSourceCached(objPtr), &r);
-	iPtr->varFramePtr = savedFramePtr;
-	if (code == TCL_OK) {
-	    Tcl_SetObjResult(interp, r);
-	    Tcl_DecrRefCount(r);
+	if (src != NULL) {
+	    return EvalSource(interp, src, flags, isExpr);
 	}
-	Tcl_DecrRefCount(objPtr);
-	return code;
     }
+    Tcl_IncrRefCount(objPtr);
     if (TclTypedIsCommand(objPtr)) {
 	/* une commande seule : un script d'une commande */
 	if (TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1) {
@@ -4241,56 +4345,6 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
 	Tcl_DecrRefCount(lst);
 	Tcl_DecrRefCount(objPtr);
 	return TCL_ERROR;
-    }
-    if (lst != objPtr && n > 0) {
-	/* 14 décembre : un script dont toutes les commandes s'écrivent en
-	 * texte (mots source, /s, /e) s'évalue par son texte, gardé compilé :
-	 * le corps d'une structure maison se compile une fois */
-	int text = 1;
-
-	for (i = 0; i < n && text; i++) {
-	    const char *kind;
-	    Tcl_Obj *c;
-
-	    if (!ScriptCommand(cmdT, ev[i], &kind, &c)
-		    || (kind[0] == 'l' && kind[1] == '\0')) {
-		text = 0;
-	    }
-	}
-	if (text) {
-	    Tcl_Obj *src = Tcl_NewObj();
-
-	    for (i = 0; i < n; i++) {
-		Tcl_Obj *ct;
-		const char *kind;
-		Tcl_Obj *c;
-
-		(void) ScriptCommand(cmdT, ev[i], &kind, &c);
-		if (kind[0] == 'e' && kind[1] == '\0') {
-		    Tcl_Obj *et = TclExprTreeText(c);
-
-		    Tcl_IncrRefCount(et);
-		    ct = Tcl_ObjPrintf("expr {%s}", Tcl_GetString(et));
-		    Tcl_DecrRefCount(et);
-		} else if (strcmp(kind, "words") == 0) {
-		    ct = TclWordsText(c);
-		} else {
-		    ct = Tcl_DuplicateObj(c);
-		}
-		if (i > 0) {
-		    Tcl_AppendToObj(src, "\n", 1);
-		}
-		Tcl_AppendObjToObj(src, ct);
-		TclDiscard(ct);
-	    }
-	    Tcl_IncrRefCount(src);
-	    code = Tcl_EvalObjEx(interp, TclSourceCached(src),
-		    flags & TCL_EVAL_GLOBAL);
-	    Tcl_DecrRefCount(src);
-	    Tcl_DecrRefCount(lst);
-	    Tcl_DecrRefCount(objPtr);
-	    return code;
-	}
     }
     if (flags & TCL_EVAL_GLOBAL) {
 	iPtr->varFramePtr = iPtr->rootFramePtr;

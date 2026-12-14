@@ -223,7 +223,7 @@ bytecode gardé sur l'objet. Un paramètre `{expr}c` ou `{script}corps` garde le
 compilé et sait qu'il s'évalue chez l'appelant : `uplevel 1 $c` et `eval $c` reconnaissent
 le type. Une valeur `expr` évaluée comme un script est l'expression (la commande `(…)` de la
 TIP 759) ; un texte donné à `{script}` devient un script, commande par commande (des
-`command/words`, commentaires sautés), et s'évalue par son texte gardé compilé :
+`command/words`, commentaires sautés), et s'évalue par ce texte même, gardé compilé :
 
 ```tcl
 proc tantque {{expr}c; {script}corps} {
@@ -234,6 +234,24 @@ tantque {$k < 3} { incr k }
 
 Écarté : une commande dédiée (`evalhere $c`) ; le type suffit, et les codes de retour
 (`break`, `return`) restent ceux d'un `uplevel` ordinaire.
+
+**La source gardée : le nœud (Type, (Valeur, Source)).** Une valeur typée évaluable garde
+à côté de son contenu le texte qu'elle évalue : l'enveloppe typée pointe alors sur un nœud
+`Source(V, src)` au lieu de V. Ce nœud est un cache, jamais rendu : les lecteurs du contenu
+le traversent (une comparaison de pointeur, +0,15 % d'instructions sur les fuzzers), les
+détenteurs de la référence voient la case. Il n'est valide que tant que la valeur a sa
+chaîne : une écriture de V efface la chaîne, et une chaîne refaite repart de V en retirant
+le nœud. Une copie le recopie avec la source partagée. `src` est **l'objet même passé par
+l'appelant** quand la valeur vient d'un texte : le littéral, qui garde son bytecode d'un
+appel à l'autre (une compilation en tout, comme `uplevel 1 $corps` en Tcl habituel), et que
+la TIP 280 retrouve par son adresse tant que l'appel dure (`info frame` donne le fichier et
+la ligne dans le corps). La chaîne de la valeur est ce texte, commentaires compris ; une
+valeur construite (`call`, liste de commandes) ou modifiée reçoit un texte recomposé à sa
+première évaluation. L'évaluation est un appel terminal (`TclNREvalObjEx`,
+`Tcl_NRExprObj`) : un `yield` dans le corps ou la condition passe. Un script qui contient
+une commande `/l` reste évalué commande par commande (ses mots gardent leurs têtes).
+Écarté : une table annexe indexée par l'objet (recherche à chaque évaluation, invalidation
+à la main, une recompilation par copie et par appel).
 
 **La TIP 280 et la position du code.** La TIP 280 (`info frame`, lignes de `errorInfo`)
 est citée environ 180 fois dans 17 fichiers de `generic/`. Toute sa complication vient
@@ -1352,9 +1370,9 @@ after 100 [script {/l}[list set a 1] \
 * **Un texte devient un script.** `set {script}s {set a 1; puts $a}` ou un paramètre
   `{script}corps` lit le texte commande par commande (`Tcl_ParseCommand`) : chaque commande
   est un `command/words`, les commentaires disparaissent. Une liste bâtie sans texte reste
-  une liste de commandes. Un script dont aucune commande n'est `/l` s'évalue par son texte
-  joint, compilé une fois et gardé ; un `/l` impose l'évaluation commande par commande (ses
-  mots gardent leurs têtes).
+  une liste de commandes. Un script dont aucune commande n'est `/l` s'évalue par sa source
+  gardée (le texte d'origine, ou un texte recomposé une fois ; § 0 ter), compilée une fois ;
+  un `/l` impose l'évaluation commande par commande (ses mots gardent leurs têtes).
 * **Les déclarations** : `[call set {int}b 0]` — `call` construit une commande `/l` qui
   garde les têtes de ses mots ; l'évaluation de `/l` est une citation et les livre au verbe
   (§ 3.8). Une valeur `command` seule s'évalue aussi sans passer par sa chaîne (`eval`,
