@@ -1459,6 +1459,25 @@ Une commande `/e` (le type `command`, le script structuré) est une valeur de ce
 `set {command}c {/e}{$a * 2}` range l'arbre, `eval $c` évalue son texte source, et
 `$c(e.left.name)` vaut `a`.
 
+Une valeur `expr` évaluée comme un script est l'expression (la commande `(…)`) :
+`set {expr}e {$x * 2}; eval $e` vaut 10 si `x` vaut 5, et `uplevel 1 $e` l'évalue chez
+l'appelant, son bytecode gardé.
+
+**Structures de contrôle maison.** Un paramètre `{script}` reçoit un texte et le lit en
+script, commande par commande (chaque commande un `command/words`, commentaires sautés) ;
+`uplevel 1 $corps` l'évalue par son texte, compilé une fois. Un paramètre `{expr}` se passe
+de `[list expr $c]` :
+
+    proc repeter {{int}n; {script}corps} {
+        for {set i 0} {$i < $n} {incr i} { uplevel 1 $corps }
+    }
+    proc tantque {{expr}c; {script}corps} {
+        while {[uplevel 1 $c]} { uplevel 1 $corps }
+    }
+    set k 0; tantque {$k < 3} { incr k }      ;# k vaut 3
+
+Les codes de retour (`break`, `return`, les erreurs) sont ceux d'un `uplevel` ordinaire.
+
 Un nœud se construit aussi par ses champs, sans écrire la sorte :
 `set {expr/n}x {/left}{$a} {/op}+ {/right}1` vaut `$a + 1`.
 

@@ -1408,6 +1408,24 @@ TclExprTreeNormalize(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *content)
     if (tp == NULL || Tcl_IsShared(content)) {
 	return TCL_OK;
     }
+    if (tp->reserved == TCLT_RESERVED_SCRIPT && !TclIsAnnotated(content)
+	    && !(content->bytes == NULL
+	    && TclHasInternalRep(content, &tclListType))) {
+	/* 14 décembre : un texte devient un script, commande par commande :
+	 * chacune un command/words (ses mots source, substitués à
+	 * l'évaluation). Une liste bâtie sans texte est déjà des commandes. */
+	r = TclScriptOfText(interp, Tcl_GetString(content),
+		Tcl_GetCharLength(content) >= 0 ? (Tcl_Size) strlen(
+		Tcl_GetString(content)) : 0);
+	if (r == NULL) {
+	    return TCL_ERROR;
+	}
+	Tcl_IncrRefCount(r);
+	Tcl_ListObjGetElements(NULL, r, &n, &v);
+	Tcl_SetListObj(content, n, v);
+	Tcl_DecrRefCount(r);
+	return TCL_OK;
+    }
     if (TclTypeIsWords(tp)) {
 	/* un texte : une commande, lue en mots. Une liste bâtie sans texte
 	 * (les commandes de liste, un chemin) est déjà des mots ; un texte,
@@ -1587,4 +1605,55 @@ TclIsWordsValue(Tcl_Obj *a)
     }
     /* 13 décembre : un appel /s se complète en mots, comme /words */
     return TclTypedCommandKind(a) == 'w' || TclTypedCommandKind(a) == 's';
+}
+
+
+/*
+ * 14 décembre : un texte lu en script : ses commandes (Tcl_ParseCommand,
+ * commentaires sautés), chacune un command/words. Une liste (compte 0), ou
+ * NULL (message).
+ */
+Tcl_Obj *
+TclScriptOfText(Tcl_Interp *interp, const char *s, Tcl_Size len)
+{
+    const char *p = s, *end = s + len;
+    Tcl_Obj *r = Tcl_NewListObj(0, NULL);
+    TclType *ct = TclTypeParse(interp, "command", 7);
+    int wi;
+
+    if (ct == NULL) {
+	TclDiscard(r);
+	return NULL;
+    }
+    wi = (int) TclTypeFieldIndex(ct, "words");
+    while (p < end) {
+	Tcl_Parse ps;
+	Tcl_Token *t;
+	Tcl_Size i;
+
+	if (Tcl_ParseCommand(interp, p, end - p, 0, &ps) != TCL_OK) {
+	    TclDiscard(r);
+	    return NULL;
+	}
+	if (ps.numWords > 0) {
+	    Tcl_Obj *w = Tcl_NewListObj(0, NULL), *c;
+
+	    t = ps.tokenPtr;
+	    for (i = 0; i < ps.numWords; i++) {
+		Tcl_ListObjAppendElement(NULL, w,
+			Tcl_NewStringObj(t->start, t->size));
+		t += 1 + t->numComponents;
+	    }
+	    Tcl_IncrRefCount(w);
+	    c = TclNewAnnotated(interp, ct, wi, w);
+	    Tcl_DecrRefCount(w);
+	    Tcl_ListObjAppendElement(NULL, r, c);
+	}
+	p = ps.commandStart + ps.commandSize;
+	Tcl_FreeParse(&ps);
+	if (ps.commandSize == 0) {
+	    break;
+	}
+    }
+    return r;
 }

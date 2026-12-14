@@ -220,8 +220,20 @@ structure (un visa, un cache).
 **Le cadre d'évaluation.** Une structure de contrôle maison écrit aujourd'hui
 `uplevel 1 [list expr $c]` : le `list` reconstruit une chaîne à chaque tour et perd le
 bytecode gardé sur l'objet. Un paramètre `{expr}c` ou `{script}corps` garde le code
-compilé et sait qu'il s'évalue chez l'appelant. Question ouverte : comment le corps le
-déclenche (une commande dédiée, ou `uplevel 1 $c` qui reconnaît le type).
+compilé et sait qu'il s'évalue chez l'appelant : `uplevel 1 $c` et `eval $c` reconnaissent
+le type. Une valeur `expr` évaluée comme un script est l'expression (la commande `(…)` de la
+TIP 759) ; un texte donné à `{script}` devient un script, commande par commande (des
+`command/words`, commentaires sautés), et s'évalue par son texte gardé compilé :
+
+```tcl
+proc tantque {{expr}c; {script}corps} {
+    while {[uplevel 1 $c]} { uplevel 1 $corps }
+}
+tantque {$k < 3} { incr k }
+```
+
+Écarté : une commande dédiée (`evalhere $c`) ; le type suffit, et les codes de retour
+(`break`, `return`) restent ceux d'un `uplevel` ordinaire.
 
 **La TIP 280 et la position du code.** La TIP 280 (`info frame`, lignes de `errorInfo`)
 est citée environ 180 fois dans 17 fichiers de `generic/`. Toute sa complication vient
@@ -1337,6 +1349,12 @@ after 100 [script {/l}[list set a 1] \
   niveau global. `errorInfo` dit où : `(structured script, command 2, /s)`. Partout où
   le cœur évalue un objet (`eval`, `uplevel`, `after`, `catch`, `if`…) le script marche
   donc tel quel.
+* **Un texte devient un script.** `set {script}s {set a 1; puts $a}` ou un paramètre
+  `{script}corps` lit le texte commande par commande (`Tcl_ParseCommand`) : chaque commande
+  est un `command/words`, les commentaires disparaissent. Une liste bâtie sans texte reste
+  une liste de commandes. Un script dont aucune commande n'est `/l` s'évalue par son texte
+  joint, compilé une fois et gardé ; un `/l` impose l'évaluation commande par commande (ses
+  mots gardent leurs têtes).
 * **Les déclarations** : `[call set {int}b 0]` — `call` construit une commande `/l` qui
   garde les têtes de ses mots ; l'évaluation de `/l` est une citation et les livre au verbe
   (§ 3.8). Une valeur `command` seule s'évalue aussi sans passer par sa chaîne (`eval`,

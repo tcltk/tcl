@@ -1,0 +1,22 @@
+llength      3
+types        command/words command/words command/words
+mots         puts "a=$a"
+a=1
+eval         2
+vide         0 {}
+comment      0 {}
+syntaxe      ERREUR missing "
+repeter      10
+tantque      3
+cadre        14 14
+typeparam    0
+eval-e       10
+uplevel-e    10
+cadres-e     6 101
+erreur-e     ERREUR divide by zero
+erreur       ERREUR boom
+retour       0
+break        ERREUR invoked "break" outside of a loop
+z=1
+mixte        
+texte        4

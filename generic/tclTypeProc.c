@@ -4198,6 +4198,23 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
     const TclType *cmdT;
 
     Tcl_IncrRefCount(objPtr);
+    if (TclTypedIsExpr(objPtr)) {
+	/* 14 décembre : une expression évaluée comme un script (eval,
+	 * uplevel) : la commande (…) de la TIP 759, son bytecode gardé */
+	Tcl_Obj *r = NULL;
+
+	if (flags & TCL_EVAL_GLOBAL) {
+	    iPtr->varFramePtr = iPtr->rootFramePtr;
+	}
+	code = Tcl_ExprObj(interp, TclExprSourceCached(objPtr), &r);
+	iPtr->varFramePtr = savedFramePtr;
+	if (code == TCL_OK) {
+	    Tcl_SetObjResult(interp, r);
+	    Tcl_DecrRefCount(r);
+	}
+	Tcl_DecrRefCount(objPtr);
+	return code;
+    }
     if (TclTypedIsCommand(objPtr)) {
 	/* une commande seule : un script d'une commande */
 	if (TclAnnotInfo(objPtr, NULL, &tp, NULL, NULL) != 1) {
@@ -4224,6 +4241,56 @@ TclTypedEvalScript(Tcl_Interp *interp, Tcl_Obj *objPtr, int flags)
 	Tcl_DecrRefCount(lst);
 	Tcl_DecrRefCount(objPtr);
 	return TCL_ERROR;
+    }
+    if (lst != objPtr && n > 0) {
+	/* 14 décembre : un script dont toutes les commandes s'écrivent en
+	 * texte (mots source, /s, /e) s'évalue par son texte, gardé compilé :
+	 * le corps d'une structure maison se compile une fois */
+	int text = 1;
+
+	for (i = 0; i < n && text; i++) {
+	    const char *kind;
+	    Tcl_Obj *c;
+
+	    if (!ScriptCommand(cmdT, ev[i], &kind, &c)
+		    || (kind[0] == 'l' && kind[1] == '\0')) {
+		text = 0;
+	    }
+	}
+	if (text) {
+	    Tcl_Obj *src = Tcl_NewObj();
+
+	    for (i = 0; i < n; i++) {
+		Tcl_Obj *ct;
+		const char *kind;
+		Tcl_Obj *c;
+
+		(void) ScriptCommand(cmdT, ev[i], &kind, &c);
+		if (kind[0] == 'e' && kind[1] == '\0') {
+		    Tcl_Obj *et = TclExprTreeText(c);
+
+		    Tcl_IncrRefCount(et);
+		    ct = Tcl_ObjPrintf("expr {%s}", Tcl_GetString(et));
+		    Tcl_DecrRefCount(et);
+		} else if (strcmp(kind, "words") == 0) {
+		    ct = TclWordsText(c);
+		} else {
+		    ct = Tcl_DuplicateObj(c);
+		}
+		if (i > 0) {
+		    Tcl_AppendToObj(src, "\n", 1);
+		}
+		Tcl_AppendObjToObj(src, ct);
+		TclDiscard(ct);
+	    }
+	    Tcl_IncrRefCount(src);
+	    code = Tcl_EvalObjEx(interp, TclSourceCached(src),
+		    flags & TCL_EVAL_GLOBAL);
+	    Tcl_DecrRefCount(src);
+	    Tcl_DecrRefCount(lst);
+	    Tcl_DecrRefCount(objPtr);
+	    return code;
+	}
     }
     if (flags & TCL_EVAL_GLOBAL) {
 	iPtr->varFramePtr = iPtr->rootFramePtr;

@@ -6245,11 +6245,12 @@ TclNREvalObjEx(
      */
 
     if (TCL_ANNOT_P(objPtr) && (TclTypedIsScript(objPtr)
-	    || TclTypedIsCommand(objPtr))) {
+	    || TclTypedIsCommand(objPtr) || TclTypedIsExpr(objPtr))) {
 	/*
 	 * A structured script (a typed list of commands), or a single typed
 	 * command: evaluated command by command, without going through its
-	 * string (the words of a /l command keep their heads).
+	 * string (the words of a /l command keep their heads). A typed
+	 * expression evaluated as a script is the command (...): its value.
 	 */
 
 	return TclTypedEvalScript(interp, objPtr, flags);

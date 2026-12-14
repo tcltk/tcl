@@ -3296,3 +3296,8 @@ une tête (`{command}$L`, `{list.int}$L`) au relais `TclListCmdTyped` (fichiers 
 `tclVar.c` : même relais pour `lappend {T}nom` ; un appel sous contrat `command` est complété
 par le chemin des listes (têtes gardées, rection vérifiée, variante `/l` gardée), et un appel
 `/s` ou `/e` refusé.
+
+Une expression évaluée comme un script (14 décembre) : `expr-eval.patch` (après
+`tete-liste`). `tclBasic.c` : `TclEvalObjEx` passe aussi une valeur de type `expr` au relais
+`TclTypedEvalScript` (fichiers des types), qui l'évalue comme la commande `(…)` : `eval $e`,
+`uplevel 1 $c` rendent la valeur de l'expression, son bytecode gardé.

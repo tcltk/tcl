@@ -1920,6 +1920,13 @@ BuildValue(Tcl_Interp *interp, TclType *tp, int forced, Tcl_Size n,
 	*contentPtr = TclTypedConform(interp, tp, a[0]);
 	return (*contentPtr != NULL) ? TCL_OK : TCL_ERROR;
     case TCLT_LIST:
+	if (tp->reserved == TCLT_RESERVED_SCRIPT && n == 1
+		&& !TclIsAnnotated(a[0])) {
+	    /* 14 décembre : set {script}s TEXTE : le texte, lu en script
+	     * (un mot seul n'est pas une commande isolée) */
+	    *contentPtr = TclTypedConform(interp, tp, a[0]);
+	    return (*contentPtr != NULL) ? TCL_OK : TCL_ERROR;
+	}
 	return BuildList(interp, tp, n, a, contentPtr);
     case TCLT_DICT:
 	return BuildDict(interp, tp, n, a, contentPtr);

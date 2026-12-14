@@ -1,0 +1,18 @@
+diff -ruN a/generic/tclBasic.c b/generic/tclBasic.c
+--- a/generic/tclBasic.c	2026-12-14 08:29:08.421372809 +0100
++++ b/generic/tclBasic.c	2026-12-14 08:29:20.232064405 +0100
+@@ -6245,11 +6245,12 @@
+      */
+ 
+     if (TCL_ANNOT_P(objPtr) && (TclTypedIsScript(objPtr)
+-	    || TclTypedIsCommand(objPtr))) {
++	    || TclTypedIsCommand(objPtr) || TclTypedIsExpr(objPtr))) {
+ 	/*
+ 	 * A structured script (a typed list of commands), or a single typed
+ 	 * command: evaluated command by command, without going through its
+-	 * string (the words of a /l command keep their heads).
++	 * string (the words of a /l command keep their heads). A typed
++	 * expression evaluated as a script is the command (...): its value.
+ 	 */
+ 
+ 	return TclTypedEvalScript(interp, objPtr, flags);

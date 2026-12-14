@@ -902,6 +902,7 @@ int	TclVerbCallObjCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc,
 	    Tcl_Obj *const objv[]);
 int	TclIsWordsValue(Tcl_Obj *a);
 Tcl_Obj	*TclWordsOfText(Tcl_Interp *interp, const char *s, Tcl_Size len);
+Tcl_Obj	*TclScriptOfText(Tcl_Interp *interp, const char *s, Tcl_Size len);
 Tcl_Obj	*TclWordsText(Tcl_Obj *words);
 Tcl_Obj	*TclWordsSourceOf(Tcl_Obj *v);
 Tcl_Obj	*TclExprSourceCached(Tcl_Obj *tree);
