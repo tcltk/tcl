@@ -1415,6 +1415,17 @@ test string-11.54.$noComp {string match, failure} {
 test string-11.55.$noComp {string match, invalid binary optimization} {
     [format string] match \u0141 [binary format c 65]
 } 0
+test string-11.59.$noComp {string match, unterminated set: bug 6170eb88ae} -body {
+    set res {}
+    foreach {p str} {{[} [ {[} a {[]} \] {[a} a {[a} b {[ab} b {[a-} a
+	    {[a-z} b {[a-z} - {x[a} xa {*[a} xa {*[ab} xb} {
+	lappend res [run {string match $p $str}]
+	lappend res [run {string match [binary format a* $p] [binary format a* $str]}]
+    }
+    set res
+} -cleanup {
+    unset -nocomplain res p str
+} -result {0 0 0 0 0 0 1 1 0 0 1 1 0 0 1 1 0 0 1 1 1 1 1 1}
 
 test string-12.1.$noComp {string range} {
     list [catch {run {string range}} msg] $msg
