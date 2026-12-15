@@ -144,7 +144,7 @@ TclUtfCount(
  *	prevent this.
  *
  *	Given a pointer to something else (an ASCII byte, a trail byte,
- *	or another byte	that can never begin a valid byte sequence such
+ *	or another byte that can never begin a valid byte sequence such
  *	as \xF5) this routine returns false.  That makes the routine poorly
  *	named, as it does not detect and report all invalid sequences.
  *
@@ -268,7 +268,7 @@ Tcl_UniCharToUtf(
 	    buf[3] = (char) (0x80 | (0x3F & ch));
 	    buf[2] = (char) (0x80 | (0x3F & (ch >> 6)));
 	    buf[1] = (char) (0x80 | (0x3F & (ch >> 12)));
-	    buf[0] = (char) (0xF0 |         (ch >> 18));
+	    buf[0] = (char) (0xF0 | (ch >> 18));
 	    return 4;
 	}
     } else if (ch == -1) {
@@ -290,7 +290,7 @@ Tcl_UniCharToUtf(
 three:
     buf[2] = (char) (0x80 | (0x3F & ch));
     buf[1] = (char) (0x80 | (0x3F & (ch >> 6)));
-    buf[0] = (char) (0xE0 |         (ch >> 12));
+    buf[0] = (char) (0xE0 | (ch >> 12));
     return 3;
 }
 
@@ -530,7 +530,8 @@ Tcl_Size
 Tcl_UtfToChar16(
     const char *src,		/* The UTF-8 string. */
     unsigned short *chPtr)	/* Filled with the Tcl_UniChar represented by
-				 * the UTF-8 string. This could be a surrogate too. */
+				 * the UTF-8 string. This could be a surrogate
+				 * too. */
 {
     unsigned short byte;
 
@@ -808,7 +809,7 @@ Tcl_Size
 Tcl_NumUtfChars(
     const char *src,		/* The UTF-8 string to measure. */
     Tcl_Size length)		/* The length of the string in bytes, or
-			 * negative value for strlen(src). */
+				 * negative value for strlen(src). */
 {
     Tcl_UniChar ch = 0;
     Tcl_Size i = 0;
@@ -860,7 +861,7 @@ Tcl_Size
 TclNumUtfChars(
     const char *src,		/* The UTF-8 string to measure. */
     Tcl_Size length)		/* The length of the string in bytes, or
-			 * negative for strlen(src). */
+				 * negative for strlen(src). */
 {
     unsigned short ch = 0;
     Tcl_Size i = 0;
@@ -907,7 +908,7 @@ TclNumUtfChars(
     }
     return i;
 }
-
+
 /*
  *---------------------------------------------------------------------------
  *
@@ -1248,7 +1249,7 @@ TclUtfAtIndex(
     }
     return src;
 }
-
+
 /*
  *---------------------------------------------------------------------------
  *
@@ -1566,9 +1567,9 @@ TclUtfNcmp(
 	if (ch1 != ch2) {
 	    /* Surrogates always report higher than non-surrogates */
 	    if (((ch1 & 0xFC00) == 0xD800)) {
-	    if ((ch2 & 0xFC00) != 0xD800) {
-		return ch1;
-	    }
+		if ((ch2 & 0xFC00) != 0xD800) {
+		    return ch1;
+		}
 	    } else if ((ch2 & 0xFC00) == 0xD800) {
 		return -ch2;
 	    }
@@ -1645,9 +1646,9 @@ TclUtfNcasecmp(
 	if (ch1 != ch2) {
 	    /* Surrogates always report higher than non-surrogates */
 	    if (((ch1 & 0xFC00) == 0xD800)) {
-	    if ((ch2 & 0xFC00) != 0xD800) {
-		return ch1;
-	    }
+		if ((ch2 & 0xFC00) != 0xD800) {
+		    return ch1;
+		}
 	    } else if ((ch2 & 0xFC00) == 0xD800) {
 		return -ch2;
 	    }
@@ -1687,7 +1688,7 @@ Tcl_UtfNcasecmp(
     }
     return 0;
 }
-
+
 /*
  *----------------------------------------------------------------------
  *
@@ -1824,7 +1825,7 @@ Tcl_UniCharToLower(
     /* Clear away extension bits, if any */
     return ch & 0x1FFFFF;
 }
-
+
 /*
  *----------------------------------------------------------------------
  *
@@ -1894,7 +1895,7 @@ Tcl_Char16Len(
     }
     return len;
 }
-
+
 /*
  *----------------------------------------------------------------------
  *
@@ -2643,12 +2644,12 @@ UniCharMatch(
 	    ch1 = (nocase ? Tcl_UniCharToLower(*string) : *string);
 	    string++;
 	    while (1) {
-		if ((*pattern == ']') || (pattern == patternEnd)) {
+		if ((pattern == patternEnd) || (*pattern == ']')) {
 		    return 0;
 		}
 		startChar = (nocase ? Tcl_UniCharToLower(*pattern) : *pattern);
 		pattern++;
-		if (*pattern == '-') {
+		if ((pattern < patternEnd) && (*pattern == '-')) {
 		    pattern++;
 		    if (pattern == patternEnd) {
 			return 0;
@@ -2667,14 +2668,12 @@ UniCharMatch(
 		    break;
 		}
 	    }
-	    while (*pattern != ']') {
-		if (pattern == patternEnd) {
-		    pattern--;
-		    break;
-		}
+	    while ((pattern < patternEnd) && (*pattern != ']')) {
 		pattern++;
 	    }
-	    pattern++;
+	    if (pattern < patternEnd) {
+		pattern++;
+	    }
 	    continue;
 	}
 

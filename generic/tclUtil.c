@@ -903,15 +903,15 @@ Tcl_SplitList(
     size = TclMaxListLength(list, TCL_INDEX_NONE, &end) + 1;
     length = end - list;
     if (size >= (Tcl_Size) (TCL_SIZE_MAX/sizeof(char *)) ||
-	length > (Tcl_Size) (TCL_SIZE_MAX - 1 - (size * sizeof(char *)))) {
+	    length > (Tcl_Size) (TCL_SIZE_MAX - 1 - (size * sizeof(char *)))) {
 	goto memerror;
     }
     argv = (const char **)Tcl_AttemptAlloc((size * sizeof(char *)) + length + 1);
     if (!argv) {
     memerror:
 	if (interp) {
-	    Tcl_SetResult(
-		interp, "memory allocation limit exceeded", TCL_STATIC);
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj("cannot allocate", -1));
+	    Tcl_SetErrorCode(interp, "TCL", "MEMORY", (char *)NULL);
 	}
 	return TCL_ERROR;
     }
@@ -983,7 +983,7 @@ Tcl_Size
 Tcl_ScanElement(
     const char *src,		/* String to convert to list element. */
     int *flagPtr)		/* Where to store information to guide
-			 * Tcl_ConvertCountedElement. */
+				 * Tcl_ConvertCountedElement. */
 {
     return Tcl_ScanCountedElement(src, TCL_INDEX_NONE, flagPtr);
 }
@@ -2386,7 +2386,8 @@ Tcl_StringCaseMatch(
  *	Parallels tclUtf.c:TclUniCharMatch, adjusted for char* and sans nocase.
  *
  * Results:
- *	The return value is 1 if string matches pattern, and 0 otherwise. The
+ *	The return value is 1 if string matches pattern, -1 if the string is
+ *	exhausted and the pattern is not fully matched, and 0 otherwise. The
  *	matching operation permits the following special characters in the
  *	pattern: *?\[] (see the manual entry for details on what these mean).
  *
@@ -2496,12 +2497,12 @@ ByteArrayMatch(
 	    ch1 = *string;
 	    string++;
 	    while (1) {
-		if ((*pattern == ']') || (pattern == patternEnd)) {
+		if ((pattern == patternEnd) || (*pattern == ']')) {
 		    return 0;
 		}
 		startChar = *pattern;
 		pattern++;
-		if (*pattern == '-') {
+		if ((pattern < patternEnd) && (*pattern == '-')) {
 		    pattern++;
 		    if (pattern == patternEnd) {
 			return 0;
@@ -2520,14 +2521,12 @@ ByteArrayMatch(
 		    break;
 		}
 	    }
-	    while (*pattern != ']') {
-		if (pattern == patternEnd) {
-		    pattern--;
-		    break;
-		}
+	    while ((pattern < patternEnd) && (*pattern != ']')) {
 		pattern++;
 	    }
-	    pattern++;
+	    if (pattern < patternEnd) {
+		pattern++;
+	    }
 	    continue;
 	}
 
@@ -2609,14 +2608,14 @@ TclStringMatchObj(
 	Tcl_UniChar *udata, *uptn;
 
 	udata = Tcl_GetUnicodeFromObj(strObj, &length);
-	uptn  = Tcl_GetUnicodeFromObj(ptnObj, &plen);
+	uptn = Tcl_GetUnicodeFromObj(ptnObj, &plen);
 	match = TclUniCharMatch(udata, length, uptn, plen, flags);
     } else if (TclIsPureByteArray(strObj) && TclIsPureByteArray(ptnObj)
-		&& !flags) {
+	    && !flags) {
 	unsigned char *data, *ptn;
 
 	data = Tcl_GetBytesFromObj(NULL, strObj, &length);
-	ptn  = Tcl_GetBytesFromObj(NULL, ptnObj, &plen);
+	ptn = Tcl_GetBytesFromObj(NULL, ptnObj, &plen);
 	match = TclByteArrayMatch(data, length, ptn, plen, 0);
     } else {
 	match = Tcl_StringCaseMatch(TclGetString(strObj),
@@ -4337,10 +4336,10 @@ TclGetProcessGlobalValue(
 	    Tcl_MutexLock(&pgvPtr->mutex);
 	    epoch = ++pgvPtr->epoch;
 	    Tcl_UtfToExternalDStringEx(NULL, pgvPtr->encoding, pgvPtr->value,
-		pgvPtr->numBytes, TCL_ENCODING_PROFILE_TCL8, &native, NULL);
+		    pgvPtr->numBytes, TCL_ENCODING_PROFILE_TCL8, &native, NULL);
 	    Tcl_ExternalToUtfDStringEx(NULL, current, Tcl_DStringValue(&native),
-		Tcl_DStringLength(&native), TCL_ENCODING_PROFILE_TCL8,
-		&newValue, NULL);
+		    Tcl_DStringLength(&native), TCL_ENCODING_PROFILE_TCL8,
+		    &newValue, NULL);
 	    Tcl_DStringFree(&native);
 	    Tcl_Free(pgvPtr->value);
 	    pgvPtr->value = (char *)Tcl_Alloc(Tcl_DStringLength(&newValue) + 1);
@@ -4507,7 +4506,7 @@ TclSetObjNameOfShlib(
 {
     TclSetProcessGlobalValue(&shlibName, name);
 }
-
+
 /*
  *----------------------------------------------------------------------
  *
@@ -4949,7 +4948,7 @@ TclMSB(
 #undef LEAD
 #endif
 }
-
+
 /*
  * Local Variables:
  * mode: c
