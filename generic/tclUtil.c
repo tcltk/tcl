@@ -6,7 +6,7 @@
  *
  * Copyright (c) 1987-1993 The Regents of the University of California.
  * Copyright (c) 1994-1998 Sun Microsystems, Inc.
- * Copyright (c) 2001 by Kevin B. Kenny. All rights reserved.
+ * Copyright (c) 2001 Kevin B. Kenny. All rights reserved.
  *
  * See the file "license.terms" for information on usage and redistribution of
  * this file, and for a DISCLAIMER OF ALL WARRANTIES.
@@ -2498,17 +2498,19 @@ TclByteArrayMatch(
 
 	if (p == '[') {
 	    unsigned char ch1, startChar, endChar;
+	    const unsigned char *setStart = ++pattern;
 
-	    pattern++;
 	    ch1 = *string;
 	    string++;
 	    while (1) {
-		if ((*pattern == ']') || (pattern == patternEnd)) {
+		if ((pattern == patternEnd)
+			|| ((*pattern == ']') && (pattern != setStart))) {
 		    return 0;
 		}
 		startChar = *pattern;
 		pattern++;
-		if (*pattern == '-') {
+		if ((pattern < patternEnd) && (*pattern == '-')
+			&& ((pattern + 1 == patternEnd) || (pattern[1] != ']'))) {
 		    pattern++;
 		    if (pattern == patternEnd) {
 			return 0;
@@ -2527,14 +2529,12 @@ TclByteArrayMatch(
 		    break;
 		}
 	    }
-	    while (*pattern != ']') {
-		if (pattern == patternEnd) {
-		    pattern--;
-		    break;
-		}
+	    while ((pattern < patternEnd) && (*pattern != ']')) {
 		pattern++;
 	    }
-	    pattern++;
+	    if (pattern < patternEnd) {
+		pattern++;
+	    }
 	    continue;
 	}
 
