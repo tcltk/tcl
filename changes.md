@@ -134,7 +134,7 @@ to the userbase.
  - msgcat 1.7.2
  - platform 1.1.2
  - sqlite3 3.54.1
- - tcltest 2.6.1
+ - tcltest 2.6.2
  - tcl::idna 1.0.2
  - tcltest 2.6.0
  - thread 3.0.7
