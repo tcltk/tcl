@@ -35,7 +35,7 @@ to the userbase.
  - msgcat 1.7.2
  - sqlite3 3.55.0
  - thread 3.0.8
- - tcltest 2.6.1
+ - tcltest 2.6.2
  - tcl::idna 1.0.2
  - tzdata 2026f
  - zlib 1.4.0
