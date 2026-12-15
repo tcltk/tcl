@@ -1195,6 +1195,38 @@ proc tcltest::Asciify {s} {
     return $print
 }
 
+# tcltest::ShortenMismatch --
+#
+#	Shortens the actual and expected values of a failed test.
+#
+# Arguments:
+#	what        - name of the compared values, used in the report
+#	match       - the matching mode
+#	actualVar   - name of the variable holding the actual value
+#	expectedVar - name of the variable holding the expected value
+#
+# Results:
+#	None.
+#
+# Side effects:
+#	Modifies the variables, may print the place of the first difference.
+
+proc tcltest::ShortenMismatch {what match actualVar expectedVar} {
+    variable Option
+    upvar 1 $actualVar actual $expectedVar expected
+    if {[string length $actual] > 1020 && [string length $expected] > 1020
+	    && [string range $actual 500 end-500] eq [string range $expected 500 end-500]} {
+	set actual [string cat \
+			      [string range $actual 0 499] \
+			      "(long output elided)" \
+			      [string range $actual end-499 end]]
+	set expected [string cat \
+			      [string range $expected 0 499] \
+			      "(long output elided)" \
+			      [string range $expected end-499 end]]
+    }
+}
+
 # tcltest::ConstraintInitializer --
 #
 #	Get or set a script that when evaluated in the tcltest namespace
@@ -2304,17 +2336,7 @@ proc tcltest::TestOnce {name description args} {
 	if {$scriptCompare} {
 	    puts [outputChannel] "---- Error testing result: $scriptMatch"
 	} else {
-	    if {[string length $actualAnswer] > 1020 && [string length $result] > 1020
-		    && [string range $actualAnswer 500 end-500] eq [string range $result 500 end-500]} {
-		set actualAnswer [string cat \
-				      [string range $actualAnswer 0 499] \
-				      "(long output elided)" \
-				      [string range $actualAnswer end-499 end]]
-		set result [string cat \
-				      [string range $result 0 499] \
-				      "(long output elided)" \
-				      [string range $result end-499 end]]
-	    }
+	    ShortenMismatch Result $match actualAnswer result
 	    if {[catch {
 		puts [outputChannel] "---- Result was:\n[Asciify $actualAnswer]"
 	    } errMsg]} {
@@ -2351,6 +2373,7 @@ proc tcltest::TestOnce {name description args} {
 	if {$outputCompare} {
 	    puts [outputChannel] "---- Error testing output: $outputMatch"
 	} else {
+	    ShortenMismatch Output $match outData output
 	    puts [outputChannel] "---- Output was:\n$outData"
 	    puts [outputChannel] "---- Output should have been\
 		    ($match matching):\n$output"
@@ -2360,6 +2383,7 @@ proc tcltest::TestOnce {name description args} {
 	if {$errorCompare} {
 	    puts [outputChannel] "---- Error testing errorOutput: $errorMatch"
 	} else {
+	    ShortenMismatch "Error output" $match errData errorOutput
 	    puts [outputChannel] "---- Error output was:\n$errData"
 	    puts [outputChannel] "---- Error output should have\
 		    been ($match matching):\n$errorOutput"
