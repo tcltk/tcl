@@ -2080,14 +2080,17 @@ Tcl_UniCharIsWordChar(
  *----------------------------------------------------------------------
  */
 
-int
-Tcl_UniCharCaseMatch(
+/* Returns 1, 0 or -1 (string exhausted), see StringCaseMatch in tclUtil.c. */
+
+static int
+UniCharCaseMatch(
     const Tcl_UniChar *uniStr,	/* Unicode String. */
     const Tcl_UniChar *uniPattern,
 				/* Pattern, which may contain special
 				 * characters. */
     int nocase)			/* 0 for case sensitive, 1 for insensitive */
 {
+    int result;
     Tcl_UniChar ch1 = 0, p;
 
     while (1) {
@@ -2103,7 +2106,7 @@ Tcl_UniCharCaseMatch(
 	    return (*uniStr == 0);
 	}
 	if ((*uniStr == 0) && (p != '*')) {
-	    return 0;
+	    return -1;
 	}
 
 	/*
@@ -2148,11 +2151,12 @@ Tcl_UniCharCaseMatch(
 			}
 		    }
 		}
-		if (Tcl_UniCharCaseMatch(uniStr, uniPattern, nocase)) {
-		    return 1;
+		result = UniCharCaseMatch(uniStr, uniPattern, nocase);
+		if (result != 0) {
+		    return result;
 		}
 		if (*uniStr == 0) {
-		    return 0;
+		    return -1;
 		}
 		uniStr++;
 	    }
@@ -2246,6 +2250,17 @@ Tcl_UniCharCaseMatch(
 	uniPattern++;
     }
 }
+
+int
+Tcl_UniCharCaseMatch(
+    const Tcl_UniChar *uniStr,	/* Unicode String. */
+    const Tcl_UniChar *uniPattern,
+				/* Pattern, which may contain special
+				 * characters. */
+    int nocase)			/* 0 for case sensitive, 1 for insensitive */
+{
+    return UniCharCaseMatch(uniStr, uniPattern, nocase) == 1;
+}
 
 /*
  *----------------------------------------------------------------------
@@ -2268,8 +2283,8 @@ Tcl_UniCharCaseMatch(
  *----------------------------------------------------------------------
  */
 
-int
-TclUniCharMatch(
+static int
+UniCharMatch(
     const Tcl_UniChar *string,	/* Unicode String. */
     int strLen,			/* Length of String */
     const Tcl_UniChar *pattern,	/* Pattern, which may contain special
@@ -2277,6 +2292,7 @@ TclUniCharMatch(
     int ptnLen,			/* Length of Pattern */
     int nocase)			/* 0 for case sensitive, 1 for insensitive */
 {
+    int result;
     const Tcl_UniChar *stringEnd, *patternEnd;
     Tcl_UniChar p;
 
@@ -2295,7 +2311,7 @@ TclUniCharMatch(
 	}
 	p = *pattern;
 	if ((string == stringEnd) && (p != '*')) {
-	    return 0;
+	    return -1;
 	}
 
 	/*
@@ -2340,12 +2356,13 @@ TclUniCharMatch(
 			}
 		    }
 		}
-		if (TclUniCharMatch(string, stringEnd - string,
-			pattern, patternEnd - pattern, nocase)) {
-		    return 1;
+		result = UniCharMatch(string, stringEnd - string,
+			pattern, patternEnd - pattern, nocase);
+		if (result != 0) {
+		    return result;
 		}
 		if (string == stringEnd) {
-		    return 0;
+		    return -1;
 		}
 		string++;
 	    }
@@ -2436,6 +2453,18 @@ TclUniCharMatch(
 	string++;
 	pattern++;
     }
+}
+
+int
+TclUniCharMatch(
+    const Tcl_UniChar *string,	/* Unicode String. */
+    int strLen,			/* Length of String */
+    const Tcl_UniChar *pattern,	/* Pattern, which may contain special
+				 * characters. */
+    int ptnLen,			/* Length of Pattern */
+    int nocase)			/* 0 for case sensitive, 1 for insensitive */
+{
+    return UniCharMatch(string, strLen, pattern, ptnLen, nocase) == 1;
 }
 
 /*

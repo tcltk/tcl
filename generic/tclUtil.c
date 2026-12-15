@@ -6,7 +6,7 @@
  *
  * Copyright (c) 1987-1993 The Regents of the University of California.
  * Copyright (c) 1994-1998 Sun Microsystems, Inc.
- * Copyright (c) 2001 by Kevin B. Kenny. All rights reserved.
+ * Copyright (c) 2001 Kevin B. Kenny. All rights reserved.
  *
  * See the file "license.terms" for information on usage and redistribution of
  * this file, and for a DISCLAIMER OF ALL WARRANTIES.
@@ -2170,15 +2170,23 @@ Tcl_StringMatch(
  *----------------------------------------------------------------------
  */
 
-int
-Tcl_StringCaseMatch(
+/*
+ * The static helpers return 1 for a match, 0 for no match and -1 if the
+ * string ran out before the pattern: then no outer '*' can do better by
+ * consuming more characters, so retrying stops. This keeps the matching time
+ * polynomial instead of exponential. [Bug a4a7f2abd3]
+ */
+
+static int
+StringCaseMatch(
     const char *str,		/* String. */
     const char *pattern,	/* Pattern, which may contain special
 				 * characters. */
     int nocase)			/* 0 for case sensitive, 1 for insensitive */
 {
-    int p, charLen;
-    int ch1 = 0, ch2 = 0;
+    int result;
+    int charLen;
+    int p, ch1 = 0, ch2 = 0;
 
     while (1) {
 	p = *pattern;
@@ -2190,10 +2198,10 @@ Tcl_StringCaseMatch(
 	 */
 
 	if (p == '\0') {
-	    return (*str == '\0');
+	    return *str == '\0';
 	}
 	if ((*str == '\0') && (p != '*')) {
-	    return 0;
+	    return -1;
 	}
 
 	/*
@@ -2208,7 +2216,9 @@ Tcl_StringCaseMatch(
 	     * Skip all successive *'s in the pattern
 	     */
 
-	    while (*(++pattern) == '*') {}
+	    while (*(++pattern) == '*') {
+		// Empty body
+	    }
 	    p = *pattern;
 	    if (p == '\0') {
 		return 1;
@@ -2260,11 +2270,12 @@ Tcl_StringCaseMatch(
 			}
 		    }
 		}
-		if (Tcl_StringCaseMatch(str, pattern, nocase)) {
-		    return 1;
+		result = StringCaseMatch(str, pattern, nocase);
+		if (result != 0) {
+		    return result;
 		}
 		if (*str == '\0') {
-		    return 0;
+		    return -1;
 		}
 		str += TclUtfToUCS4(str, &ch1);
 	    }
@@ -2348,7 +2359,7 @@ Tcl_StringCaseMatch(
 		    /* We ran out of pattern after matching something in
 		     * (unclosed!) brackets. So long as we ran out of string
 		     * at the same time, we have a match. Otherwise, not. */
-		    return (*str == '\0');
+		    return *str == '\0';
 		}
 		pattern++;
 	    }
@@ -2384,6 +2395,16 @@ Tcl_StringCaseMatch(
 	}
     }
 }
+
+int
+Tcl_StringCaseMatch(
+    const char *str,		/* String. */
+    const char *pattern,	/* Pattern, which may contain special
+				 * characters. */
+    int nocase)			/* 0 for case sensitive, 1 for insensitive */
+{
+    return StringCaseMatch(str, pattern, nocase) == 1;
+}
 
 /*
  *----------------------------------------------------------------------
@@ -2405,8 +2426,8 @@ Tcl_StringCaseMatch(
  *----------------------------------------------------------------------
  */
 
-int
-TclByteArrayMatch(
+static int
+ByteArrayMatch(
     const unsigned char *string,/* String. */
     int strLen,			/* Length of String */
     const unsigned char *pattern,
@@ -2415,6 +2436,7 @@ TclByteArrayMatch(
     int ptnLen,			/* Length of Pattern */
     int flags)
 {
+    int result;
     const unsigned char *stringEnd, *patternEnd;
     unsigned char p;
 
@@ -2429,11 +2451,11 @@ TclByteArrayMatch(
 	 */
 
 	if (pattern == patternEnd) {
-	    return (string == stringEnd);
+	    return string == stringEnd;
 	}
 	p = *pattern;
 	if ((string == stringEnd) && (p != '*')) {
-	    return 0;
+	    return -1;
 	}
 
 	/*
@@ -2468,12 +2490,13 @@ TclByteArrayMatch(
 			string++;
 		    }
 		}
-		if (TclByteArrayMatch(string, stringEnd - string,
-				pattern, patternEnd - pattern, 0)) {
-		    return 1;
+		result = ByteArrayMatch(string, stringEnd - string,
+			pattern, patternEnd - pattern, 0);
+		if (result != 0) {
+		    return result;
 		}
 		if (string == stringEnd) {
-		    return 0;
+		    return -1;
 		}
 		string++;
 	    }
@@ -2561,6 +2584,19 @@ TclByteArrayMatch(
 	pattern++;
     }
 }
+
+int
+TclByteArrayMatch(
+    const unsigned char *string,/* String. */
+    int strLen,			/* Length of String */
+    const unsigned char *pattern,
+				/* Pattern, which may contain special
+				 * characters. */
+    int ptnLen,			/* Length of Pattern */
+    int flags)
+{
+    return ByteArrayMatch(string, strLen, pattern, ptnLen, flags) == 1;
+}
 
 /*
  *----------------------------------------------------------------------
@@ -2589,7 +2625,8 @@ TclStringMatchObj(
     int flags)			/* Only TCL_MATCH_NOCASE should be passed, or
 				 * 0. */
 {
-    int match, length, plen;
+    int match;
+    int length = 0, plen = 0;
 
     /*
      * Promote based on the type of incoming object.
@@ -2667,11 +2704,11 @@ Tcl_DStringInit(
 char *
 Tcl_DStringAppend(
     Tcl_DString *dsPtr,		/* Structure describing dynamic string. */
-    const char *bytes,		/* String to append. If length is -1 then this
-				 * must be null-terminated. */
+    const char *bytes,		/* String to append. If length is < 0
+				 * then this must be null-terminated. */
     int length)			/* Number of bytes from "bytes" to append. If
-				 * < 0, then append all of bytes, up to null
-				 * at end. */
+				 * < 0, then append all of bytes, up
+				 * to null at end. */
 {
     int newSize;
 
@@ -2699,11 +2736,10 @@ Tcl_DStringAppend(
 	    /* See [16896d49fd] */
 	    if (bytes >= dsPtr->string
 		    && bytes <= dsPtr->string + dsPtr->length) {
+		/* Source string is within this DString. Note offset */
 		offset = bytes - dsPtr->string;
 	    }
-
 	    dsPtr->string = (char *)ckrealloc(dsPtr->string, dsPtr->spaceAvl);
-
 	    if (offset >= 0) {
 		bytes = dsPtr->string + offset;
 	    }
@@ -2737,7 +2773,7 @@ TclDStringAppendObj(
     Tcl_Obj *objPtr)
 {
     int length;
-    char *bytes = TclGetStringFromObj(objPtr, &length);
+    const char *bytes = TclGetStringFromObj(objPtr, &length);
 
     return Tcl_DStringAppend(dsPtr, bytes, length);
 }
