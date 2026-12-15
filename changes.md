@@ -28,6 +28,7 @@ to the userbase.
  - ["gets" > 2 GB panicked](https://core.tcl-lang.org/tcl/tktview/69b4f7)
  - [delete and copy fail in linux when path contains ".."](https://core.tcl-lang.org/tcl/tktview/182700)
  - [regexp engine rejected long patterns as too complex](https://core.tcl-lang.org/tcl/tktview/154e5e)
+ - ["string match" reads past the end of a byte array pattern](https://core.tcl-lang.org/tcl/tktview/6170eb)
 
 # Updated bundled packages, libraries, standards, data
  - http 2.10.3
