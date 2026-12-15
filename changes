@@ -9475,8 +9475,6 @@ Many code fixes to avoid overflow or undefined behavior.  Thanks chrstphrchvz.
 
 2026-10-02 tzdata updated to Olson's tzdata2026e (nijtmans)
 
-2026-10-02 tcltest => 2.6.0 (nijtmans)
-
 2026-10-11 regexp sometimes allows an invalid backref to be matched (lane)
 
 2026-10-11 regexp -all did not try to match at the end of the string (storchaka)
@@ -9518,8 +9516,6 @@ Many code fixes to avoid overflow or undefined behavior.  Thanks chrstphrchvz.
 2026-10-21 viewport meta tag in the generated HTML pages for mobile browsers (storchaka)
 
 2026-10-23 Windows (msvcrt): format printed infinities as "1.#INF", or as a wrong number like "1" for %.0f (storchaka)
-
-2026-10-26 tcltest => 2.6.1 (nijtmans)
 
 2026-10-26 tcl_startOfPreviousWord ignores the last character when start is the string length (storchaka)
 
@@ -9604,5 +9600,7 @@ Many code fixes to avoid overflow or undefined behavior.  Thanks chrstphrchvz.
 2026-12-11 an error in an execution trace lost the frame of the traced command (storchaka)
 
 2026-12-11 compiled [self n] should be ambiguous (storchaka)
+
+2026-12-15 tcltest => 2.6.2 (nijtmans)
 
 - Released 8.6.19, Dec 18, 2026 - details at https://core.tcl-lang.org/tcl/ -
