@@ -4173,6 +4173,12 @@ ArraySetCmd(
 	    Tcl_SetErrorCode(interp, "TCL", "WRITE", "ARRAY", (char *)NULL);
 	    return TCL_ERROR;
 	}
+	if (TclIsVarDeadHash(varPtr)) {
+	    TclObjVarErrMsg(interp, arrayNameObj, NULL, "array set",
+		    DANGLINGVAR, -1);
+	    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "VARNAME", (char *)NULL);
+	    return TCL_ERROR;
+	}
     }
     TclInitArrayVar(varPtr);
     return TCL_OK;
@@ -6931,6 +6937,13 @@ ArrayDefaultCmd(
 	}
 
 	if (!TclIsVarArray(varPtr)) {
+	    if (TclIsVarDeadHash(varPtr)) {
+		TclObjVarErrMsg(interp, arrayNameObj, NULL,
+			"array default set", DANGLINGVAR, -1);
+		Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "VARNAME",
+			(char *)NULL);
+		return TCL_ERROR;
+	    }
 	    TclInitArrayVar(varPtr);
 	}
 	defaultValueObj = objv[3];

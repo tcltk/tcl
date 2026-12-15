@@ -25,6 +25,7 @@ to the userbase.
  - [clock: use-after-free, and memory errors](https://core.tcl-lang.org/tcl/tktview/891164)
  - [regexp engine rejected long patterns as too complex](https://core.tcl-lang.org/tcl/tktview/154e5e)
  - ["string match" reads past the end of a byte array pattern](https://core.tcl-lang.org/tcl/tktview/6170eb)
+ - [upvar-11.4 memory leak](https://core.tcl-lang.org/tcl/tktview/4379c3)
 
 Release Tcl 9.0.5 arises from the check-in with tag `core-9-0-5`.
 
