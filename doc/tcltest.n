@@ -1053,6 +1053,20 @@ of \fBerrorChannel\fR.
 \fB\-iterations \fIcount\fR
 .
 Sets the number of times each test is executed. Default value is \fB1\fR.
+.\" OPTION: -maxlength
+.TP
+\fB\-maxlength \fIlength\fR
+.
+Sets the maximal number of characters shown for a result or an output
+of a failed test.  If the actual or the expected value is longer, parts
+of both are left out, and each left out part is replaced by a note
+telling how many characters and lines it contained.  With
+\fB\-match exact\fR, the parts common to both values are shortened,
+so the place where they first differ is always shown, and that place
+is reported by its line, column and index.  With other matching modes,
+the middle of each value is left out.  Parts are left out by whole
+lines where possible.  The value \fB0\fR means no limit.  Default
+value is \fB1000\fR.
 .SH "CREATING TEST SUITES WITH TCLTEST"
 .PP
 The fundamental element of a test suite is the individual \fBtest\fR

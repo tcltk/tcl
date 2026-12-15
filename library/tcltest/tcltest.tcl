@@ -777,6 +777,11 @@ namespace eval tcltest {
 	number of times to run each test
     } AcceptInteger testIterations
 
+    # Default is to shorten long values in reports of failed tests
+    Option -maxlength 1000 {
+	maximum length of a value shown for a failed test, 0 for no limit
+    } AcceptInteger
+
     proc AcceptTemporaryDirectory { directory } {
 	set directory [AcceptAbsolutePath $directory]
 	if {![file exists $directory]} {
@@ -1193,6 +1198,200 @@ proc tcltest::Asciify {s} {
 	}
     }
     return $print
+}
+
+# tcltest::ShortenMismatch --
+#
+#	Shortens the actual and expected values of a failed test if any of
+#	them is longer than the -maxlength option.  For exact matching, the
+#	parts common to both values are shortened, so that the place where
+#	they first differ is always shown, and that place is reported.
+#	Otherwise the middle of each value is left out.
+#
+# Arguments:
+#	what        - name of the compared values, used in the report
+#	match       - the matching mode
+#	actualVar   - name of the variable holding the actual value
+#	expectedVar - name of the variable holding the expected value
+#
+# Results:
+#	None.
+#
+# Side effects:
+#	Modifies the variables, may print the place of the first difference.
+
+proc tcltest::ShortenMismatch {what match actualVar expectedVar} {
+    variable Option
+    upvar 1 $actualVar actual $expectedVar expected
+    set limit $Option(-maxlength)
+    set la [string length $actual]
+    set lb [string length $expected]
+    if {$limit <= 0 || ($la <= $limit && $lb <= $limit)} {
+	return
+    }
+    if {$match ne "exact"} {
+	set actual [Elide $actual 0 [expr {$la - 1}] \
+		[expr {$limit / 2}] [expr {$limit / 2}]]
+	set expected [Elide $expected 0 [expr {$lb - 1}] \
+		[expr {$limit / 2}] [expr {$limit / 2}]]
+	return
+    }
+
+    # Split both values into the common prefix, the differing parts and
+    # the common suffix.  Keep 1/10 of the limit at both ends of the
+    # common parts and 3/10 at both ends of the differing parts.
+    set p [CommonPrefixLength $actual $expected]
+    set s [CommonSuffixLength $actual $expected [expr {min($la, $lb) - $p}]]
+    set c [expr {$limit / 10}]
+    set d [expr {$limit * 3 / 10}]
+
+    set line 1
+    for {set i [string first \n $actual]} {$i >= 0 && $i < $p} \
+	    {set i [string first \n $actual [incr i]]} {
+	incr line
+    }
+    set column [expr {$p - [string last \n $actual [expr {$p - 1}]]}]
+    puts [outputChannel] "---- $what differs at line $line,\
+	    column $column (index $p)"
+
+    set prefix [Elide $actual 0 [expr {$p - 1}] $c $c]
+    set suffix [Elide $actual [expr {$la - $s}] [expr {$la - 1}] $c $c]
+    set actual $prefix[Elide $actual $p [expr {$la - $s - 1}] $d $d]$suffix
+    set expected $prefix[Elide $expected $p [expr {$lb - $s - 1}] $d $d]$suffix
+    return
+}
+
+# tcltest::Elide --
+#
+#	Shortens a part of a string, keeping some characters at its start
+#	and at its end and replacing the rest with a note telling how many
+#	characters and lines were left out.  The cuts are moved to line
+#	boundaries if that keeps at least half of the characters at that
+#	end; then the note is on a line of its own.
+#
+# Arguments:
+#	s     - the string
+#	first - index of the first character of the part
+#	last  - index of the last character of the part
+#	head  - number of characters to keep at the start
+#	tail  - number of characters to keep at the end
+#
+# Results:
+#	The shortened part.
+#
+# Side effects:
+#	None.
+
+proc tcltest::Elide {s first last head tail} {
+    if {$last - $first + 1 <= $head + $tail} {
+	return [string range $s $first $last]
+    }
+    # Leave out the characters from index $i to $j-1.
+    set i [expr {$first + $head}]
+    set nl [string last \n $s $i]
+    if {$nl >= $first + $head / 2} {
+	set i [expr {$nl + 1}]
+    }
+    set j [expr {$last + 1 - $tail}]
+    set nl [string first \n $s [expr {$j - 1}]]
+    if {$nl >= 0 && $nl <= $last - ($tail + 1) / 2} {
+	set j [expr {$nl + 1}]
+    }
+    if {$i >= $j} {
+	return [string range $s $first $last]
+    }
+    set n [expr {$j - $i}]
+    set lines 0
+    for {set k [string first \n $s $i]} {$k >= 0 && $k < $j} \
+	    {set k [string first \n $s [incr k]]} {
+	incr lines
+    }
+    set note "$n character[expr {$n == 1 ? "" : "s"}]"
+    if {$lines} {
+	set note "$lines line[expr {$lines == 1 ? "" : "s"}], $note"
+    }
+    # If the left out part ends with a newline, keep it visible.
+    if {[string index $s [expr {$j - 1}]] eq "\n"} {
+	append note " elided)\n"
+    } else {
+	append note " elided)"
+    }
+    return "[string range $s $first [expr {$i - 1}]]($note[string range $s $j $last]"
+}
+
+# tcltest::CommonPrefixLength --
+#
+#	Returns the length of the common prefix of two strings.  Compares
+#	them in chunks, so that very long strings are not copied.
+#
+# Arguments:
+#	a, b - the strings
+#
+# Results:
+#	The length of the common prefix.
+#
+# Side effects:
+#	None.
+
+proc tcltest::CommonPrefixLength {a b} {
+    set n [expr {min([string length $a], [string length $b])}]
+    set chunk 65536
+    for {set i 0} {$i < $n} {incr i $chunk} {
+	set j [expr {min($i + $chunk, $n)}]
+	if {![string equal [string range $a $i $j-1] \
+		[string range $b $i $j-1]]} {
+	    # The first difference is between $i and $j-1.
+	    while {$j - $i > 1} {
+		set m [expr {($i + $j) / 2}]
+		if {[string equal [string range $a $i $m-1] \
+			[string range $b $i $m-1]]} {
+		    set i $m
+		} else {
+		    set j $m
+		}
+	    }
+	    return $i
+	}
+    }
+    return $n
+}
+
+# tcltest::CommonSuffixLength --
+#
+#	Returns the length of the common suffix of two strings, but not
+#	more than the given length.  Compares them in chunks, so that very
+#	long strings are not copied.
+#
+# Arguments:
+#	a, b - the strings
+#	n    - the maximal length
+#
+# Results:
+#	The length of the common suffix.
+#
+# Side effects:
+#	None.
+
+proc tcltest::CommonSuffixLength {a b n} {
+    set chunk 65536
+    for {set i 0} {$i < $n} {incr i $chunk} {
+	set j [expr {min($i + $chunk, $n)}]
+	if {![string equal [string range $a end-[expr {$j - 1}] end-$i] \
+		[string range $b end-[expr {$j - 1}] end-$i]]} {
+	    # The last difference is between end-$i and end-($j-1).
+	    while {$j - $i > 1} {
+		set m [expr {($i + $j) / 2}]
+		if {[string equal [string range $a end-[expr {$m - 1}] end-$i] \
+			[string range $b end-[expr {$m - 1}] end-$i]]} {
+		    set i $m
+		} else {
+		    set j $m
+		}
+	    }
+	    return $i
+	}
+    }
+    return $n
 }
 
 # tcltest::ConstraintInitializer --
@@ -2304,18 +2503,7 @@ proc tcltest::TestOnce {name description args} {
 	if {$scriptCompare} {
 	    puts [outputChannel] "---- Error testing result: $scriptMatch"
 	} else {
-	    if {[string length $actualAnswer] > 1000} {
-		set actualAnswer [string cat \
-				      [string range $actualAnswer 0 499] \
-				      "(long output elided)" \
-				      [string range $actualAnswer end-499 end]]
-	    }
-	    if {[string length $result] > 1000} {
-		set result [string cat \
-				      [string range $result 0 499] \
-				      "(long output elided)" \
-				      [string range $result end-499 end]]
-	    }
+	    ShortenMismatch Result $match actualAnswer result
 	    if {[catch {
 		puts [outputChannel] "---- Result was:\n[Asciify $actualAnswer]"
 	    } errMsg]} {
@@ -2352,6 +2540,7 @@ proc tcltest::TestOnce {name description args} {
 	if {$outputCompare} {
 	    puts [outputChannel] "---- Error testing output: $outputMatch"
 	} else {
+	    ShortenMismatch Output $match outData output
 	    puts [outputChannel] "---- Output was:\n$outData"
 	    puts [outputChannel] "---- Output should have been\
 		    ($match matching):\n$output"
@@ -2361,6 +2550,7 @@ proc tcltest::TestOnce {name description args} {
 	if {$errorCompare} {
 	    puts [outputChannel] "---- Error testing errorOutput: $errorMatch"
 	} else {
+	    ShortenMismatch "Error output" $match errData errorOutput
 	    puts [outputChannel] "---- Error output was:\n$errData"
 	    puts [outputChannel] "---- Error output should have\
 		    been ($match matching):\n$errorOutput"

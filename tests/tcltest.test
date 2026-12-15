@@ -2041,6 +2041,160 @@ test tcltest-29.3 {runAllTests returns its result with Tk if the all file is not
 } -body {
     string match "*result 1" [string trim [exec [interpreter] $app]]
 } -result 1
+
+# Shortening long values in reports of failed tests, bug 4c34e22bd1
+set shortenSetup {
+    set v [verbose]
+    set fail $::tcltest::currentFailure
+    set maxlength [configure -maxlength]
+    verbose {}
+    configure -maxlength 20
+}
+set shortenCleanup {
+    set ::tcltest::currentFailure $fail
+    verbose $v
+    configure -maxlength $maxlength
+}
+test tcltest-30.1 {short values are not shortened} -setup $shortenSetup -body {
+    test tcltest-30.1.0 {} -body {
+	return [string repeat x 19]A
+    } -result [string repeat x 19]B
+} -cleanup $shortenCleanup -match glob -result {} -output {*FAILED
+---- Result was:
+xxxxxxxxxxxxxxxxxxxA
+---- Result should have been (exact matching):
+xxxxxxxxxxxxxxxxxxxB
+==== tcltest-30.1.0 FAILED*}
+test tcltest-30.2 {difference in the middle} -setup $shortenSetup -body {
+    test tcltest-30.2.0 {} -body {
+	return [string repeat a 50]X[string repeat b 50]
+    } -result [string repeat a 50]Y[string repeat b 50]
+} -cleanup $shortenCleanup -match glob -result {} -output {*FAILED
+---- Result differs at line 1, column 51 (index 50)
+---- Result was:
+aa(46 characters elided)aaXbb(46 characters elided)bb
+---- Result should have been (exact matching):
+aa(46 characters elided)aaYbb(46 characters elided)bb
+==== tcltest-30.2.0 FAILED*}
+test tcltest-30.3 {long differing parts} -setup $shortenSetup -body {
+    test tcltest-30.3.0 {} -body {
+	return [string repeat a 50][string repeat X 30][string repeat b 50]
+    } -result [string repeat a 50][string repeat Y 40][string repeat b 50]
+} -cleanup $shortenCleanup -match glob -result {} -output {*FAILED
+---- Result differs at line 1, column 51 (index 50)
+---- Result was:
+aa(46 characters elided)aaXXXXXX(18 characters elided)XXXXXXbb(46 characters elided)bb
+---- Result should have been (exact matching):
+aa(46 characters elided)aaYYYYYY(28 characters elided)YYYYYYbb(46 characters elided)bb
+==== tcltest-30.3.0 FAILED*}
+test tcltest-30.4 {difference at the start and at the end} -setup $shortenSetup -body {
+    test tcltest-30.4.0 {} -body {
+	return X[string repeat a 50]
+    } -result Y[string repeat a 50]
+    test tcltest-30.4.1 {} -body {
+	return [string repeat a 50]X
+    } -result [string repeat a 50]Y
+} -cleanup $shortenCleanup -match glob -result {} -output {*FAILED
+---- Result differs at line 1, column 1 (index 0)
+---- Result was:
+Xaa(46 characters elided)aa
+---- Result should have been (exact matching):
+Yaa(46 characters elided)aa
+==== tcltest-30.4.0 FAILED*FAILED
+---- Result differs at line 1, column 51 (index 50)
+---- Result was:
+aa(46 characters elided)aaX
+---- Result should have been (exact matching):
+aa(46 characters elided)aaY
+==== tcltest-30.4.1 FAILED*}
+test tcltest-30.5 {one value is a prefix of the other} -setup $shortenSetup -body {
+    test tcltest-30.5.0 {} -body {
+	string repeat a 50
+    } -result [string repeat a 50][string repeat b 50]
+} -cleanup $shortenCleanup -match glob -result {} -output {*FAILED
+---- Result differs at line 1, column 51 (index 50)
+---- Result was:
+aa(46 characters elided)aa
+---- Result should have been (exact matching):
+aa(46 characters elided)aabbbbbb(38 characters elided)bbbbbb
+==== tcltest-30.5.0 FAILED*}
+test tcltest-30.6 {cuts at line boundaries} -setup $shortenSetup -body {
+    test tcltest-30.6.0 {} -body {
+	return [string repeat "a\n" 20]X[string repeat "\nb" 20]
+    } -result [string repeat "a\n" 20]Y[string repeat "\nb" 20]
+} -cleanup $shortenCleanup -match glob -result {} -output {*FAILED
+---- Result differs at line 21, column 1 (index 40)
+---- Result was:
+a
+(18 lines, 36 characters elided)
+a
+X
+b
+(18 lines, 36 characters elided)
+b
+---- Result should have been (exact matching):
+a
+(18 lines, 36 characters elided)
+a
+Y
+b
+(18 lines, 36 characters elided)
+b
+==== tcltest-30.6.0 FAILED*}
+test tcltest-30.7 {glob matching} -setup $shortenSetup -body {
+    test tcltest-30.7.0 {} -match glob -body {
+	string repeat a 50
+    } -result [string repeat b 50]*
+} -cleanup $shortenCleanup -match glob -result {} -output {*FAILED
+---- Result was:
+aaaaaaaaaa(30 characters elided)aaaaaaaaaa
+---- Result should have been (glob matching):
+bbbbbbbbbb(31 characters elided)bbbbbbbbb\*
+==== tcltest-30.7.0 FAILED*}
+test tcltest-30.8 {-maxlength 0} -setup $shortenSetup -body {
+    configure -maxlength 0
+    test tcltest-30.8.0 {} -body {
+	string repeat a 50
+    } -result [string repeat a 51]
+} -cleanup $shortenCleanup -match glob -result {} -output "*FAILED
+---- Result was:
+[string repeat a 50]
+---- Result should have been (exact matching):
+[string repeat a 51]
+==== tcltest-30.8.0 FAILED*"
+test tcltest-30.9 {output} -constraints exec -setup {
+    set f [makeFile {
+	package require tcltest
+	tcltest::configure -verbose {} -maxlength 20
+	tcltest::test tcltest-30.9.0 {} -body {
+	    puts -nonewline [string repeat a 50]X[string repeat b 50]
+	} -output [string repeat a 50]Y[string repeat b 50]
+    } output.test]
+} -body {
+    exec [interpreter] $f
+} -cleanup {
+    removeFile output.test
+    unset f
+} -match glob -result {*FAILED
+---- Output differs at line 1, column 51 (index 50)
+---- Output was:
+aa(46 characters elided)aaXbb(46 characters elided)bb
+---- Output should have been (exact matching):
+aa(46 characters elided)aaYbb(46 characters elided)bb
+==== tcltest-30.9.0 FAILED*}
+test tcltest-30.10 {large values} -setup $shortenSetup -body {
+    set a [string repeat a 10000000]
+    test tcltest-30.10.0 {} -body {
+	return ${a}X$a
+    } -result ${a}Y$a
+} -cleanup "$shortenCleanup; unset a" -match glob -result {} -output {*FAILED
+---- Result differs at line 1, column 10000001 (index 10000000)
+---- Result was:
+aa(9999996 characters elided)aaXaa(9999996 characters elided)aa
+---- Result should have been (exact matching):
+aa(9999996 characters elided)aaYaa(9999996 characters elided)aa
+==== tcltest-30.10.0 FAILED*}
+unset shortenSetup shortenCleanup
 
 cleanupTests
 }
