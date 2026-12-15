@@ -3804,6 +3804,12 @@ ArraySetCmd(
 	    Tcl_SetErrorCode(interp, "TCL", "WRITE", "ARRAY", (char *)NULL);
 	    return TCL_ERROR;
 	}
+	if (TclIsVarDeadHash(varPtr)) {
+	    TclObjVarErrMsg(interp, arrayNameObj, NULL, "array set",
+		    DANGLINGVAR, -1);
+	    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "VARNAME", (char *)NULL);
+	    return TCL_ERROR;
+	}
     }
     TclSetVarArray(varPtr);
     varPtr->value.tablePtr = ckalloc(sizeof(TclVarHashTable));
