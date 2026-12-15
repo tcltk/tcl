@@ -2141,6 +2141,54 @@ Tcl_ConcatObj(
  */
 
 /*
+ * A "[" starts a set only if a closing "]" follows.  A "]" right after the
+ * "[" is a member of the set, not its end, so "[]" is not a set.  Otherwise
+ * the "[" is an ordinary character, as in POSIX.  The argument points right
+ * after the "[".
+ */
+
+static inline int
+SetIsClosed(
+    const char *pattern,	/* Points right after the "[". */
+    const char **lastClosePtr)	/* Last "]" in the pattern, computed when
+				 * first needed, so that a pattern with many
+				 * "[" is not scanned many times. */
+{
+    if (*lastClosePtr == NULL) {
+	const char *last = strrchr(pattern, ']');
+
+	*lastClosePtr = (last != NULL) ? last : pattern - 1;
+    }
+    if (*pattern == ']') {
+	pattern++;
+    }
+    return *lastClosePtr >= pattern;
+}
+
+static inline int
+ByteSetIsClosed(
+    const unsigned char *pattern,	/* Points right after the "[". */
+    const unsigned char *patternEnd,
+    const unsigned char **lastClosePtr)
+				/* Last "]" in the pattern, computed when
+				 * first needed. */
+{
+    if (*lastClosePtr == NULL) {
+	const unsigned char *last = patternEnd;
+
+	while ((last > pattern) && (*--last != ']')) {
+	    /* Empty body */
+	}
+	*lastClosePtr = ((last >= pattern) && (last < patternEnd)
+		&& (*last == ']')) ? last : pattern - 1;
+    }
+    if ((pattern < patternEnd) && (*pattern == ']')) {
+	pattern++;
+    }
+    return *lastClosePtr >= pattern;
+}
+
+/*
  * The static helpers return 1 for a match, 0 for no match and -1 if the
  * string ran out before the pattern: then no outer '*' can do better by
  * consuming more characters, so retrying stops. This keeps the matching time
@@ -2152,7 +2200,8 @@ StringCaseMatch(
     const char *str,		/* String. */
     const char *pattern,	/* Pattern, which may contain special
 				 * characters. */
-    int nocase)			/* 0 for case sensitive, 1 for insensitive */
+    int nocase,			/* 0 for case sensitive, 1 for insensitive */
+    const char **lastClosePtr)	/* For SetIsClosed(). */
 {
     int result;
     Tcl_Size charLen;
@@ -2240,7 +2289,7 @@ StringCaseMatch(
 			}
 		    }
 		}
-		result = StringCaseMatch(str, pattern, nocase);
+		result = StringCaseMatch(str, pattern, nocase, lastClosePtr);
 		if (result != 0) {
 		    return result;
 		}
@@ -2265,10 +2314,11 @@ StringCaseMatch(
 	/*
 	 * Check for a "[" as the next pattern character. It is followed by a
 	 * list of characters that are acceptable, or by a range (two
-	 * characters separated by "-").
+	 * characters separated by "-").  Without a closing "]" it is an
+	 * ordinary character.
 	 */
 
-	if (p == '[') {
+	if ((p == '[') && SetIsClosed(pattern + 1, lastClosePtr)) {
 	    int startChar = 0, endChar = 0;
 	    const char *setStart = ++pattern;
 
@@ -2375,7 +2425,9 @@ Tcl_StringCaseMatch(
 				 * characters. */
     int nocase)			/* 0 for case sensitive, 1 for insensitive */
 {
-    return StringCaseMatch(str, pattern, nocase) == 1;
+    const char *lastClose = NULL;
+
+    return StringCaseMatch(str, pattern, nocase, &lastClose) == 1;
 }
 
 /*
@@ -2399,15 +2451,16 @@ Tcl_StringCaseMatch(
  *----------------------------------------------------------------------
  */
 
-int
-TclByteArrayMatch(
+static int
+ByteArrayMatch(
     const unsigned char *string,/* String. */
     Tcl_Size strLen,		/* Length of String */
     const unsigned char *pattern,
 				/* Pattern, which may contain special
 				 * characters. */
     Tcl_Size ptnLen,		/* Length of Pattern */
-    TCL_UNUSED(int) /*flags*/)
+    const unsigned char **lastClosePtr)
+				/* For ByteSetIsClosed(). */
 {
     int result;
     const unsigned char *stringEnd, *patternEnd;
@@ -2463,8 +2516,8 @@ TclByteArrayMatch(
 			string++;
 		    }
 		}
-		result = TclByteArrayMatch(string, stringEnd - string,
-			pattern, patternEnd - pattern, 0);
+		result = ByteArrayMatch(string, stringEnd - string,
+			pattern, patternEnd - pattern, lastClosePtr);
 		if (result != 0) {
 		    return result;
 		}
@@ -2492,7 +2545,8 @@ TclByteArrayMatch(
 	 * characters separated by "-").
 	 */
 
-	if (p == '[') {
+	if ((p == '[') && ByteSetIsClosed(pattern + 1, patternEnd,
+		lastClosePtr)) {
 	    unsigned char ch1, startChar, endChar;
 	    const unsigned char *setStart = ++pattern;
 
@@ -2557,6 +2611,21 @@ TclByteArrayMatch(
 	string++;
 	pattern++;
     }
+}
+
+int
+TclByteArrayMatch(
+    const unsigned char *string,/* String. */
+    Tcl_Size strLen,		/* Length of String */
+    const unsigned char *pattern,
+				/* Pattern, which may contain special
+				 * characters. */
+    Tcl_Size ptnLen,		/* Length of Pattern */
+    TCL_UNUSED(int) /*flags*/)
+{
+    const unsigned char *lastClose = NULL;
+
+    return ByteArrayMatch(string, strLen, pattern, ptnLen, &lastClose);
 }
 
 /*

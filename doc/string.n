@@ -305,6 +305,9 @@ set, so {[a\-]} matches
 .QW a
 or
 .QW \- .
+A \fB[\fR without a closing \fB]\fR is an ordinary character, so {[a}
+matches only
+.QW [a .
 .IP \fB\e\fIx\fR 10
 Matches the single character \fIx\fR.  This provides a way of avoiding
 the special interpretation of the characters \fB*?[]\e\fR in

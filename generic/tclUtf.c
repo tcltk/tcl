@@ -2315,6 +2315,37 @@ Tcl_UniCharIsWordChar(
  *----------------------------------------------------------------------
  */
 
+/*
+ * A "[" starts a set only if a closing "]" follows.  A "]" right after the
+ * "[" is a member of the set, not its end, so "[]" is not a set.  Otherwise
+ * the "[" is an ordinary character, as in POSIX.  The argument points right
+ * after the "[".
+ */
+
+static inline int
+UniSetIsClosed(
+    const Tcl_UniChar *pattern,	/* Points right after the "[". */
+    const Tcl_UniChar *patternEnd,
+    const Tcl_UniChar **lastClosePtr)
+				/* Last "]" in the pattern, computed when
+				 * first needed, so that a pattern with many
+				 * "[" is not scanned many times. */
+{
+    if (*lastClosePtr == NULL) {
+	const Tcl_UniChar *last = patternEnd;
+
+	while ((last > pattern) && (*--last != ']')) {
+	    /* Empty body */
+	}
+	*lastClosePtr = ((last >= pattern) && (last < patternEnd)
+		&& (*last == ']')) ? last : pattern - 1;
+    }
+    if ((pattern < patternEnd) && (*pattern == ']')) {
+	pattern++;
+    }
+    return *lastClosePtr >= pattern;
+}
+
 static int
 UniCharMatch(
     const Tcl_UniChar *string,	/* Unicode String. */
@@ -2322,7 +2353,9 @@ UniCharMatch(
     const Tcl_UniChar *pattern,	/* Pattern, which may contain special
 				 * characters. */
     Tcl_Size ptnLen,		/* Length of Pattern */
-    int nocase)			/* 0 for case sensitive, 1 for insensitive */
+    int nocase,			/* 0 for case sensitive, 1 for insensitive */
+    const Tcl_UniChar **lastClosePtr)
+				/* For UniSetIsClosed(). */
 {
     int result;
     const Tcl_UniChar *stringEnd, *patternEnd;
@@ -2389,7 +2422,8 @@ UniCharMatch(
 		    }
 		}
 		result = UniCharMatch(string, stringEnd - string,
-			pattern, patternEnd - pattern, nocase);
+			pattern, patternEnd - pattern, nocase,
+			lastClosePtr);
 		if (result != 0) {
 		    return result;
 		}
@@ -2417,7 +2451,8 @@ UniCharMatch(
 	 * characters separated by "-").
 	 */
 
-	if (p == '[') {
+	if ((p == '[')
+		&& UniSetIsClosed(pattern + 1, patternEnd, lastClosePtr)) {
 	    Tcl_UniChar ch1, startChar, endChar;
 	    const Tcl_UniChar *setStart = ++pattern;
 
@@ -2497,7 +2532,10 @@ TclUniCharMatch(
     Tcl_Size ptnLen,		/* Length of Pattern */
     int nocase)			/* 0 for case sensitive, 1 for insensitive */
 {
-    return UniCharMatch(string, strLen, pattern, ptnLen, nocase) == 1;
+    const Tcl_UniChar *lastClose = NULL;
+
+    return UniCharMatch(string, strLen, pattern, ptnLen, nocase,
+	    &lastClose) == 1;
 }
 
 /*
