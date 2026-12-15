@@ -1433,6 +1433,17 @@ test string-11.56.$noComp {string match, no exponential backtracking: bug a4a7f2
 } -cleanup {
     unset -nocomplain res s p t c nocase
 } -result {0 1 0 1 0 1 0 1 0 1 0 1 1 1 0}
+test string-11.59.$noComp {string match, unterminated set: bug 6170eb88ae} -body {
+    set res {}
+    foreach {p str} {{[} [ {[} a {[]} \] {[a} a {[a} b {[ab} b {[a-} a
+	    {[a-z} b {[a-z} - {x[a} xa {*[a} xa {*[ab} xb} {
+	lappend res [run {string match $p $str}]
+	lappend res [run {string match [binary format a* $p] [binary format a* $str]}]
+    }
+    set res
+} -cleanup {
+    unset -nocomplain res p str
+} -result {0 0 0 0 0 0 1 1 0 0 1 1 0 0 1 1 0 0 1 1 1 1 1 1}
 
 test string-12.1.$noComp {string range} {
     list [catch {run {string range}} msg] $msg

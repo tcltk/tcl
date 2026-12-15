@@ -9605,4 +9605,6 @@ Many code fixes to avoid overflow or undefined behavior.  Thanks chrstphrchvz.
 
 2026-12-15 glob matching can take exponential time (storchaka)
 
+2026-12-15 "string match" read past the end of a byte array pattern (storchaka)
+
 - Released 8.6.19, Dec 18, 2026 - details at https://core.tcl-lang.org/tcl/ -
