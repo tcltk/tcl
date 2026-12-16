@@ -30,6 +30,7 @@ to the userbase.
  - [regexp engine rejected long patterns as too complex](https://core.tcl-lang.org/tcl/tktview/154e5e)
  - ["string match" reads past the end of a byte array pattern](https://core.tcl-lang.org/tcl/tktview/6170eb)
  - [upvar-11.4 memory leak](https://core.tcl-lang.org/tcl/tktview/4379c3)
+ - [after an execution trace callback deletion, commands were no longer compiled inline](https://core.tcl-lang.org/tcl/tktview/21ba1d)
 
 # Updated bundled packages, libraries, standards, data
  - http 2.10.3
