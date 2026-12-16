@@ -180,8 +180,7 @@ exec(
     AllocVars(v);
     char stackmarker;
     int st, backref;
-    size_t n;
-    size_t i;
+    int n, i;
 #define	LOCALMAT	20
     regmatch_t mat[LOCALMAT];
 #define LOCALDFAS	40

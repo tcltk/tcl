@@ -517,7 +517,7 @@ TraceExecutionObjCmd(
 		 * pieces of the trace mechanism.
 		 */
 
-		if ((tcmdPtr->length == length)
+		if ((tcmdPtr->length == (size_t)length)
 			&& ((tcmdPtr->flags & (TCL_TRACE_ANY_EXEC |
 				TCL_TRACE_RENAME | TCL_TRACE_DELETE)) == flags)
 			&& (strncmp(command, tcmdPtr->command,
@@ -743,7 +743,7 @@ TraceCommandObjCmd(
 	    FOREACH_COMMAND_TRACE(interp, name, clientData) {
 		TraceCommandInfo *tcmdPtr = (TraceCommandInfo *)clientData;
 
-		if ((tcmdPtr->length == length) && (tcmdPtr->flags == flags)
+		if ((tcmdPtr->length == (size_t)length) && (tcmdPtr->flags == flags)
 			&& (strncmp(command, tcmdPtr->command,
 				length) == 0)) {
 		    Tcl_UntraceCommand(interp, name, flags | TCL_TRACE_DELETE,
@@ -940,7 +940,7 @@ TraceVariableObjCmd(
 	    FOREACH_VAR_TRACE(interp, name, clientData) {
 		TraceVarInfo *tvarPtr = (TraceVarInfo *)clientData;
 
-		if ((tvarPtr->length == length)
+		if ((tvarPtr->length == (size_t)length)
 			&& ((tvarPtr->flags
 #ifndef TCL_REMOVE_OBSOLETE_TRACES
 & ~TCL_TRACE_OLD_STYLE
