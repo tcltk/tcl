@@ -3363,3 +3363,7 @@ Un nom typé garde son type (17 décembre) : `nom-annote.patch` (après `lien`).
 `TclObjLookupVarEx` cherche une variable dont le nom est une valeur annotée par une copie de son
 texte (la recherche rangeait son analyse dans l'objet : `upvar 0 $lien L` ou `set $vn`
 effaçait le type du lien).
+
+`{|<}` et le mot de commande (17 décembre) : `deplacer-mot.patch` (après `nom-annote`).
+`tclParse.c` : `PREFIX_MOVE` seulement sur un argument, comme `PREFIX_LINK` ; sur le mot de
+commande, `{|<}` est l'annotation de la commande. `parse.test` : parse-30.4.

@@ -156,6 +156,31 @@ TclTypeIsOpObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
     if (want == NULL) {
 	return TCL_ERROR;
     }
+    if (want->variantOf != NULL) {
+	/*
+	 * 17 décembre : le cas courant, x is S/v sur une variable qui tient
+	 * une valeur typée de S (la fin d'une liste chaînée : c is
+	 * linkCell/fin) : la variable lue directement, sans nom canonique.
+	 * Tout autre cas suit le chemin général ci-dessous.
+	 */
+	Tcl_Obj *fv = Tcl_ObjGetVar2(interp, objv[1], NULL, 0);
+	TclType *vt = NULL;
+	int vv = -1;
+
+	if (fv != NULL && TclAnnotInfo(fv, &content, &vt, &vv, NULL) == 1
+		&& vt != NULL && (vt->variantOf != NULL ? vt->variantOf : vt)
+			== want->variantOf) {
+	    TclType *root = want->variantOf;
+	    int vi = (int) want->variantIdx;
+
+	    result = (vv == vi && (vt == want
+		    || want->fields[vi].type == root->fields[vi].type
+		    || TclTypeValidate(NULL, want, content, vi, NULL)
+		    == TCL_OK));
+	    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(result));
+	    return TCL_OK;
+	}
+    }
     {
 	/* v18e : à gauche, un nom de variable. Une variable qui n'existe
 	 * pas : faux ; mais un texte qui est un type ([type get $r] is T,

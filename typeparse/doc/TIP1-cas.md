@@ -645,8 +645,8 @@ si x est typée, `var` sinon ; `frame:N:x` pour une locale), `{&}A(k)` vers un �
 tableau, `{&}P(c.next)` le lien rangé dans `next` sans le suivre (les liens du début du chemin
 sont suivis, comme par `$P(c)`), `{&}$n` vers la variable dont le nom est dans n (`$$n`).
 `{&}P(c.data)` est une erreur : aucune variable ne tient cette valeur. Un préfixe du parseur,
-comme `{|<}` : une substitution d'un autre genre, compilée en `::tcl::link MOT`. Jamais sur le
-mot de commande : là, `{&}` reste l'annotation de la commande (`{&}exec`) ; dans `call`, qui
+comme `{|<}` : une substitution d'un autre genre, compilée en `::tcl::link MOT`. Comme `{|<}`,
+jamais sur le mot de commande : là, `{&}` reste l'annotation de la commande (`{&}exec`) ; dans `call`, qui
 reçoit le mot de commande en argument, l'adverbe s'écrit `"&"exec`.
 
 **Écrire.** Un lien rangé dans un champ lien le rattache (`set P(c.next) {&}X`, ou un `$q` qui
@@ -1364,15 +1364,18 @@ set bilan [{|#!sql}select ip from journaux where jour = {#!tcl}$jour \
 d'ajouter des textes. Le canal marqué lève l'ambiguïté :
 
 ```tcl
-puts {>}stderr "x = " $x ", y = " $y     ;# concaténés (string cat)
-puts "a" $b "c"                          ;# plus de deux mots, sans canal : stdout
+puts {>@}stderr "x = " $x ", y = " $y    ;# un canal ; les données, bout à bout
+puts {>}journal.txt "x = " $x           ;# un fichier (comme pour exec)
 ```
 
-* `{>}` : annotation locale de `puts` (même signe que la sortie d'`exec`).
-* `puts a b c` sans `-nonewline` est aujourd'hui `wrong # args` : rien ne casse. `puts a b`
-  garde son sens (canal `a`) ; écrire `puts {>}stdout a b`.
+* `{>@}`, `{>}`, `{>>}` : la famille « destination » du registre (§ 2 bis), le vocabulaire
+  d'`exec` : `{>@}` un canal, `{>}` un fichier écrasé, `{>>}` un fichier complété.
+  `{>}stdout` écrit donc dans un fichier nommé `stdout`.
+* `puts a b c` sans tête est aujourd'hui `wrong # args`, et le reste : plusieurs données
+  seulement si une tête le dit. `puts a b` garde son sens (canal `a`) ; écrire
+  `puts {>@}stdout a b`.
 * Règle générale possible : l'étiquette `{/chan}stderr` (arguments nommés pour les
-  commandes C) ; `{>}` en est le raccourci.
+  commandes C).
 * `"x = "$x` ne concatène pas : la zone des guillemets est l'annotation substituée (§ 3.7).
 
 **`{--}mot` : « ce mot n'est pas une option ».** Sens générique, lu par le receveur. Règle

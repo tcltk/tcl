@@ -238,8 +238,9 @@ ParsePrefixKind(
 	return PREFIX_EXPAND;
     }
     if ((2 == expPtr->size) && (expPtr->start[0] == '|')
-	    && (expPtr->start[1] == '<')) {
-	return PREFIX_MOVE;
+	    && (expPtr->start[1] == '<') && (parsePtr->numWords > 1)) {
+	return PREFIX_MOVE;		/* jamais sur le mot de commande : là, une
+					 * tête est l'annotation de la commande */
     }
     if ((1 == expPtr->size) && (expPtr->start[0] == '&')
 	    && (parsePtr->numWords > 1)) {

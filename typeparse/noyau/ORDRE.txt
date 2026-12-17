@@ -118,3 +118,4 @@ liste-donnees.patch
 motif-glob.patch
 lien.patch
 nom-annote.patch
+deplacer-mot.patch

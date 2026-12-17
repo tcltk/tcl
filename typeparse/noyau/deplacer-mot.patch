@@ -1,0 +1,28 @@
+diff -ruN a/generic/tclParse.c b/generic/tclParse.c
+--- a/generic/tclParse.c	2026-12-17 20:57:06.954113729 +0100
++++ b/generic/tclParse.c	2026-12-17 20:57:06.955385398 +0100
+@@ -238,8 +238,9 @@
+ 	return PREFIX_EXPAND;
+     }
+     if ((2 == expPtr->size) && (expPtr->start[0] == '|')
+-	    && (expPtr->start[1] == '<')) {
+-	return PREFIX_MOVE;
++	    && (expPtr->start[1] == '<') && (parsePtr->numWords > 1)) {
++	return PREFIX_MOVE;		/* jamais sur le mot de commande : là, une
++					 * tête est l'annotation de la commande */
+     }
+     if ((1 == expPtr->size) && (expPtr->start[0] == '&')
+ 	    && (parsePtr->numWords > 1)) {
+diff -ruN a/tests/parse.test b/tests/parse.test
+--- a/tests/parse.test	2026-12-17 20:57:06.957889845 +0100
++++ b/tests/parse.test	2026-12-17 20:57:06.959205326 +0100
+@@ -1169,6 +1169,9 @@
+ test parse-30.2 {{&}: an annotation on the command word} testparser {
+     testparser {{&}exec x} 0
+ } {- {{&}exec x} 2 word {{&}exec} 2 annot & 0 text exec 0 simple x 1 text x 0 {}}
++test parse-30.4 {{|<}: an annotation on the command word} testparser {
++    testparser {{|<}$x y} 0
++} {- {{|<}$x y} 2 word {{|<}$x} 3 annot |< 0 variable {$x} 1 text x 0 simple y 1 text y 0 {}}
+ test parse-30.3 {{&}: the link to a variable} -setup {
+     set y 1
+ } -body {

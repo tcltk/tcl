@@ -236,6 +236,22 @@ suit `$v(cell.next)`. Un chemin de un ou deux pas (`champ`, `variante.champ`) pr
 rapide ; un chemin plus long passe par la lecture de chemin générale (un cycle n'y est
 reconnu qu'au-delà de 2²⁴ pas).
 
+## Bâtir par lots : `type fold`
+
+    type fold S/v NEXT ITEMS TAIL ?-into NS?
+
+l'inverse de `type unfold` : bâtit en C, depuis la fin de `ITEMS`, une chaîne de cellules de la
+variante `v` (un produit) ; le champ `NEXT` de chacune reçoit la suite, `TAIL` pour la dernière ;
+les autres champs, l'élément (un seul autre champ) ou ses éléments.
+
+    type fold linkCell/cell next {{k 1} {k 2}} fin          ;# une valeur
+    type fold plink/cell next {a b c} {&}${L}::FIN -into $L ;# des cellules-variables
+
+Avec `-into NS`, chaque cellule est une variable typée neuve `NS::c<k>` (`k` pris dans
+`NS::id`), `NEXT` un lien, `TAIL` un lien (`{&}…`) ; le résultat est le lien vers la tête. Les
+paquets de `exemples/linklist/` s'en servent : `plist prepend $L a b c`, `plist insertAfter $L $c
+x y`, et `linklist` pour refaire le début d'une liste en valeur.
+
 ## Types restreints par un prédicat : `T((expression))`
 
 Un prédicat restreint un type aux valeurs pour lesquelles une expression est

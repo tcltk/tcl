@@ -2446,3 +2446,17 @@ Mesures (`/tmp/crible/b.tcl`, tclsh typeparse v17k), N = 100 000 :
   contenu nu. 10 000 cellules : pointeurs 10 ms → 0,68 ms ; valeur 15 ms → 0,57 ms. Trouvé :
   `upvar 0 $lien L` effaçait le type du lien (l'objet nom recevait l'analyse de la recherche) :
   patch `nom-annote` (`tclVar.c`) ; t147 : la « limite » du nom de variable est levée. t197.
+
+* **v18n (17 décembre, « tout ça dans l'ordre »)** : `{|<}` jamais sur le mot de commande
+  (patch `deplacer-mot`, parse-30.4) ; `x is S/v` lit la variable directement quand elle tient
+  une valeur de S (0,7 → 0,18 µs) ; `type fold S/v NEXT ITEMS TAIL ?-into NS?` (l'inverse
+  d'unfold, en C ; `-into` : cellules-variables typées, `TclTypedVarDeclare`, liens par
+  `TclLinkWord`) ; `plist prepend`/`insertAfter` acceptent plusieurs données ; `linklist::Fold`
+  par `type fold` (insertion au milieu, 10 000 : 16 ms → 7 ms). t198. Puis : brouillon TIP 1.
+
+* **Brouillon de la TIP 1 (17 décembre)** : `doc/TIP-annotations.md` (anglais), sur le modèle de
+  `doc/TIP-code.md` : syntaxe, trois sortes de têtes, livraison et règle stricte, registre,
+  cas (motifs, `uplevel`, `puts`, `exec`, ensembles), notes, marques des procédures, EDIAS/ECIAL,
+  `{|<}` et `{&}`, interface C ; compatibilité, implantation (liste des patchs), alternatives
+  écartées, questions ouvertes. Exemples vérifiés sur l'arbre. Corrigé au passage dans la note
+  de conception (§ 4 bis) : `puts {>@}stderr …` (`{>}` est un fichier, comme pour `exec`).

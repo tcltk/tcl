@@ -475,6 +475,214 @@ TypeUnfoldCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_ERROR;
 }
 
+/*
+ * 17 décembre (TIP 6, par lots) : l'inverse de type unfold.
+ *
+ *   type fold S/v NEXT ITEMS TAIL ?-into NS?
+ *
+ * Bâtit, depuis la fin de ITEMS, une chaîne de cellules de la variante v
+ * (un produit) de la somme S : le champ NEXT de chaque cellule reçoit la
+ * suite (TAIL pour la dernière) ; les autres champs, l'élément (un seul
+ * autre champ) ou ses éléments (plusieurs). Rend la tête.
+ *
+ *   sans -into : une valeur (NEXT est de type S) ; TAIL une valeur de S ;
+ *   -into NS   : chaque cellule dans une variable typée neuve NS::c<k> (k
+ *		  pris dans NS::id, incrémenté) ; NEXT est un lien var.S ;
+ *		  TAIL un lien ({&}…) ; le résultat, le lien vers la tête.
+ */
+static int
+TypeFoldCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    TclType *want, *root, *ptp, *nt, *lt = NULL;
+    Tcl_Size ni, nitems, i, j, m, id = 0;
+    int vi, into = 0, rc = TCL_ERROR;
+    Tcl_Obj **items, *acc, *tail, *ns = NULL, *idName = NULL, *lc = NULL;
+    const char *tt;
+    Tcl_Size tl;
+
+    if (objc != 6 && objc != 8) {
+	goto usage;
+    }
+    if (objc == 8) {
+	if (strcmp(Tcl_GetString(objv[6]), "-into") != 0) {
+	    goto usage;
+	}
+	into = 1;
+    }
+    tt = Tcl_GetStringFromObj(objv[2], &tl);
+    want = TclTypeParse(interp, tt, tl);
+    if (want == NULL) {
+	return TCL_ERROR;
+    }
+    if (want->variantOf != NULL) {
+	root = want->variantOf;
+	vi = (int) want->variantIdx;
+	ptp = root->fields[vi].type;
+    } else {
+	root = NULL;
+	vi = -1;
+	ptp = want;
+    }
+    if (ptp == NULL || ptp->kind != TCLT_PRODUCT) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("type fold: \"%s\" is not a "
+		"variant with fields (S/v, v a product)", tt));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "FOLD", (char *) NULL);
+	return TCL_ERROR;
+    }
+    if (root == NULL) {
+	root = want;			/* un produit récursif sans somme */
+    }
+    ni = TclTypeFieldIndex(ptp, Tcl_GetString(objv[3]));
+    if (ni < 0) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("type fold: %s has no field "
+		"\"%s\"", ptp->name, Tcl_GetString(objv[3])));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "FOLD", (char *) NULL);
+	return TCL_ERROR;
+    }
+    nt = ptp->fields[ni].type;
+    if (into ? (nt->kind != TCLT_VAR || nt->elem != root)
+	    : (nt != root)) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("type fold: the field \"%s\" "
+		"must be %s%s", Tcl_GetString(objv[3]), into ? "a link to "
+		: "of type ", root->name));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "FOLD", (char *) NULL);
+	return TCL_ERROR;
+    }
+    if (Tcl_ListObjGetElements(interp, objv[4], &nitems, &items) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    m = ptp->nfields - 1;
+    tail = objv[5];
+
+    /* la queue */
+    if (into) {
+	if (TclAnnotInfo(tail, &lc, &lt, NULL, NULL) != 1 || lt == NULL
+		|| lt->kind != TCLT_VAR || (lt->elem != root && lt->elem != NULL
+		&& lt->elem->kind != TCLT_STRING)) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("type fold: with -into, "
+		    "the tail is a link (write {&}%s)", Tcl_GetString(tail)));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "FOLD", (char *) NULL);
+	    return TCL_ERROR;
+	}
+	acc = lc;			/* le nom canonique */
+	ns = objv[7];
+	idName = Tcl_ObjPrintf("%s::id", Tcl_GetString(ns));
+	Tcl_IncrRefCount(idName);
+	{
+	    Tcl_Obj *idv = Tcl_ObjGetVar2(interp, idName, NULL, 0);
+
+	    if (idv != NULL && Tcl_GetSizeIntFromObj(NULL, idv, &id) != TCL_OK) {
+		id = 0;
+	    }
+	}
+    } else {
+	TclType *tv = NULL;
+
+	if (TclAnnotCertified(tail, &tv, &vi) && tv == root) {
+	    acc = tail;
+	} else {
+	    int dv = -1;
+
+	    if (TclTypeValidate(interp, root, TCL_ANNOT_CONTENT(tail), -1, &dv)
+		    != TCL_OK) {
+		return TCL_ERROR;
+	    }
+	    acc = TclNewAnnotated(interp, root, dv, TCL_ANNOT_CONTENT(tail));
+	}
+	vi = want->variantOf != NULL ? (int) want->variantIdx : -1;
+    }
+    Tcl_IncrRefCount(acc);
+
+    for (i = nitems - 1; i >= 0; i--) {
+	Tcl_Obj *cell = Tcl_NewListObj(ptp->nfields, NULL), **iv = &items[i],
+		*val, *next;
+	Tcl_Size ic = 1, k = 0;
+
+	if (m > 1 && Tcl_ListObjGetElements(interp, items[i], &ic, &iv)
+		!= TCL_OK) {
+	    Tcl_DecrRefCount(cell);
+	    goto done;
+	}
+	if (m != 1 && ic != m) {
+	    Tcl_DecrRefCount(cell);
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("type fold: item %"
+		    TCL_SIZE_MODIFIER "d has %" TCL_SIZE_MODIFIER "d values, "
+		    "%s needs %" TCL_SIZE_MODIFIER "d", i, ic, ptp->name, m));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "FOLD", (char *) NULL);
+	    goto done;
+	}
+	for (j = 0; j < ptp->nfields; j++) {
+	    if (j == ni) {
+		Tcl_ListObjAppendElement(NULL, cell, acc);
+		continue;
+	    }
+	    if (TclTypeValidate(interp, ptp->fields[j].type,
+		    TCL_ANNOT_CONTENT(iv[k]), -1, NULL) != TCL_OK) {
+		Tcl_DecrRefCount(cell);
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf("type fold: item %"
+			TCL_SIZE_MODIFIER "d, field \"%s\": %s", i,
+			Tcl_GetString(ptp->fields[j].name),
+			Tcl_GetString(Tcl_GetObjResult(interp))));
+		goto done;
+	    }
+	    Tcl_ListObjAppendElement(NULL, cell, iv[k]);
+	    k++;
+	}
+	val = TclNewAnnotated(interp, root, vi, cell);
+	if (into) {
+	    Tcl_Obj *name, *link, *lcn;
+	    TclType *ltp;
+
+	    name = Tcl_ObjPrintf("%s::c%" TCL_SIZE_MODIFIER "d",
+		    Tcl_GetString(ns), ++id);
+	    Tcl_IncrRefCount(name);
+	    /* déclarer, comme set {S}nom valeur : le contrat de la variable */
+	    Tcl_IncrRefCount(val);
+	    next = TclTypedVarDeclare(interp, name, val);
+	    Tcl_DecrRefCount(val);
+	    if (next == NULL || TclLinkWord(interp, name, &link) != TCL_OK) {
+		Tcl_DecrRefCount(name);
+		goto done;
+	    }
+	    Tcl_DecrRefCount(name);
+	    Tcl_IncrRefCount(link);
+	    TclAnnotInfo(link, &lcn, &ltp, NULL, NULL);
+	    next = TCL_ANNOT_CONTENT(link);
+	    Tcl_IncrRefCount(next);
+	    Tcl_DecrRefCount(link);
+	} else {
+	    next = val;
+	    Tcl_IncrRefCount(next);
+	}
+	Tcl_DecrRefCount(acc);
+	acc = next;
+    }
+    if (into) {
+	Tcl_Obj *res;
+
+	if (Tcl_ObjSetVar2(interp, idName, NULL, Tcl_NewWideIntObj(id),
+		TCL_LEAVE_ERR_MSG) == NULL) {
+	    goto done;
+	}
+	res = TclNewAnnotated(interp, lt, -1, acc);
+	Tcl_SetObjResult(interp, res);
+    } else {
+	Tcl_SetObjResult(interp, acc);
+    }
+    rc = TCL_OK;
+
+  done:
+    Tcl_DecrRefCount(acc);
+    if (idName != NULL) {
+	Tcl_DecrRefCount(idName);
+    }
+    return rc;
+
+  usage:
+    Tcl_WrongNumArgs(interp, 2, objv, "S/variant next items tail ?-into ns?");
+    return TCL_ERROR;
+}
+
 /* --------------------------------------------------------------------
  * La commande "type" : def, alias, convert
  * -------------------------------------------------------------------- */
@@ -2284,6 +2492,9 @@ TclTypeObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
     if (strcmp(sub, "unfold") == 0) {
 	return TypeUnfoldCmd(interp, objc, objv);	/* 17 déc. */
     }
+    if (strcmp(sub, "fold") == 0) {
+	return TypeFoldCmd(interp, objc, objv);		/* 17 déc. */
+    }
     if (strcmp(sub, "meta") == 0) {
 	return TclTypeMetaCmd(interp, objc, objv);	/* v17e */
     }
@@ -2581,7 +2792,7 @@ TclTypeObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	return TCL_OK;
     }
     ERR(interp, "SUBCMD", "bad subcommand \"%s\": must be def, alias, "
-	    "call, canonic, cast, convert, debug, deref, eq, export, forget, get, include, is, literal, map, match, meta, ops, parse, proc, repeat, unfold, var, variant "
+	    "call, canonic, cast, convert, debug, deref, eq, export, fold, forget, get, include, is, literal, map, match, meta, ops, parse, proc, repeat, unfold, var, variant "
 	    "or binary", sub);
     return TCL_ERROR;
 }

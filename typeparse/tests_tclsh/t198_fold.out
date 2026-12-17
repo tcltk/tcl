@@ -1,0 +1,23 @@
+-- en valeur
+trois cellules                           {{k 1} {{k 2} {{k 3} fin}}} linkCell/cell
+aller-retour avec unfold                 {k 1} {k 2} {k 3}
+devant une queue existante               {k 0} {k 1} {k 2} {k 3}
+aucun élément : la queue                 fin
+un élément refusé                        ERREUR type fold: item 1, field "data": missing value to go with key
+une queue refusée                        ERREUR value "42" matches no variant of linkCell
+un champ inconnu                         ERREUR type fold: prod<data:dict;next:linkCell;> has no field "suite"
+pas une variante produit                 ERREUR type fold: "linkCell/fin" is not a variant with fields (S/v, v a product)
+-- en cellules-variables (-into)
+la tête est un lien                      var<plink>
+aller-retour avec unfold                 a b c
+le compteur de l'arène                   3
+les cellules sont typées                 ERREUR value "42" matches no variant of plink
+une queue sans {&}                       ERREUR type fold: with -into, the tail is a link (write {&}::plist::L1::FIN)
+-- les paquets
+plist prepend, plusieurs                 a b c d
+plist insertAfter, plusieurs             a x y b c d
+linklist (type fold dedans)              {k 1} {k 1.5} {k 2}
+-- x is S/v
+la fin                                   1
+une cellule                              1 0
+une valeur sans type                     0

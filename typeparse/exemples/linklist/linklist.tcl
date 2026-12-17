@@ -27,13 +27,10 @@ proc ::linklist::New {{var}name} {
     set {::linkHead}name
 }
 
-# Fold : accroche les données (dans l'ordre) devant la queue `tail`.
+# Fold : accroche les données (dans l'ordre) devant la queue `tail`, en C
+# (type fold, l'inverse de type unfold).
 proc ::linklist::Fold {{list.dict}datas; {linkCell}tail} {
-    set c $tail
-    foreach d [lreverse $datas] {
-        set {linkCell}c [list $d $c]
-    }
-    return $c
+    type fold linkCell/cell next $datas $tail
 }
 
 # Split : les données des `pos` premières cellules, et la cellule à `pos`.
