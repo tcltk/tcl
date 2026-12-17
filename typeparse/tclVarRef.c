@@ -306,6 +306,96 @@ TclVarRefCanon(Tcl_Interp *interp, Tcl_Obj *nameObj, Tcl_Obj **canonPtr)
     return TCL_OK;
 }
 
+/*
+ * 17 décembre (mesure) : le pointeur. Le nom canonique d'un lien vers une
+ * variable d'espace de noms (scalaire) garde dans sa représentation interne
+ * la variable résolue (Var *, retenue par son compteur de hachage, comme
+ * upvar) et l'interpréteur. La lecture passe par TclPtrGetVarIdx (les
+ * traces sont respectées). Une variable supprimée (VAR_DEAD_HASH) ou un
+ * autre interpréteur : on relit le nom. La chaîne reste le nom.
+ */
+
+static void FreeVarPtrRep(Tcl_Obj *objPtr);
+static void DupVarPtrRep(Tcl_Obj *src, Tcl_Obj *dup);
+
+static const Tcl_ObjType varPtrType = {
+    "varpointer", FreeVarPtrRep, DupVarPtrRep, NULL, NULL,
+    TCL_OBJTYPE_V0
+};
+
+static void
+FreeVarPtrRep(Tcl_Obj *objPtr)
+{
+    Var *varPtr = (Var *) objPtr->internalRep.twoPtrValue.ptr1;
+
+    VarHashRefCount(varPtr)--;
+    TclCleanupVar(varPtr, NULL);
+    objPtr->typePtr = NULL;
+}
+
+static void
+DupVarPtrRep(Tcl_Obj *src, Tcl_Obj *dup)
+{
+    Var *varPtr = (Var *) src->internalRep.twoPtrValue.ptr1;
+
+    VarHashRefCount(varPtr)++;
+    dup->internalRep = src->internalRep;
+    dup->typePtr = &varPtrType;
+}
+
+static int VarPtrOff = -1;
+
+int
+TclVarRefGetObj(Tcl_Interp *interp, Tcl_Obj *nameObj, Tcl_Obj **valuePtr)
+{
+    Var *varPtr, *arrayPtr = NULL;
+    Tcl_Obj *v;
+    const char *canon;
+
+    if (VarPtrOff < 0) {
+	VarPtrOff = getenv("TCL_TYPE_NOVARPTR") != NULL;
+    }
+    if (VarPtrOff) {
+	return TclVarRefGet(interp, Tcl_GetString(nameObj), valuePtr);
+    }
+    if (nameObj->typePtr == &varPtrType
+	    && nameObj->internalRep.twoPtrValue.ptr2 == (void *) interp) {
+	varPtr = (Var *) nameObj->internalRep.twoPtrValue.ptr1;
+	if (!TclIsVarDeadHash(varPtr)) {
+	    v = TclPtrGetVarIdx(interp, varPtr, NULL, nameObj, NULL,
+		    TCL_LEAVE_ERR_MSG, -1);
+	    if (v == NULL) {
+		return TCL_ERROR;
+	    }
+	    *valuePtr = v;
+	    return TCL_OK;
+	}
+    }
+    canon = Tcl_GetString(nameObj);
+    if (canon[0] != ':' || canon[1] != ':'
+	    || canon[strlen(canon) - 1] == ')') {
+	return TclVarRefGet(interp, canon, valuePtr);	/* locale, élément */
+    }
+    varPtr = TclLookupVar(interp, canon, NULL, TCL_GLOBAL_ONLY, "read", 0, 0,
+	    &arrayPtr);
+    if (varPtr == NULL || arrayPtr != NULL || !TclIsVarInHash(varPtr)) {
+	Tcl_ResetResult(interp);
+	return TclVarRefGet(interp, canon, valuePtr);
+    }
+    VarHashRefCount(varPtr)++;		/* avant de libérer l'ancienne */
+    TclFreeInternalRep(nameObj);
+    nameObj->internalRep.twoPtrValue.ptr1 = varPtr;
+    nameObj->internalRep.twoPtrValue.ptr2 = interp;
+    nameObj->typePtr = &varPtrType;
+    v = TclPtrGetVarIdx(interp, varPtr, NULL, nameObj, NULL,
+	    TCL_LEAVE_ERR_MSG, -1);
+    if (v == NULL) {
+	return TCL_ERROR;
+    }
+    *valuePtr = v;
+    return TCL_OK;
+}
+
 int
 TclVarRefGet(Tcl_Interp *interp, const char *canon, Tcl_Obj **valuePtr)
 {

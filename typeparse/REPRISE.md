@@ -2392,3 +2392,34 @@ Mesures (`/tmp/crible/b.tcl`, tclsh typeparse v17k), N = 100 000 :
 * **Étape 4 (17 décembre)** : `{dict.T}args` (paires, `restDict`) ; `keys.(…)`, `values.(…)`
   (`MarksSplitSub`, `restKeys`, `restValues`, parité dans `CheckPerPos`) ; t191. Pas de patch du
   cœur.
+
+* **Étape 5 (17 décembre)** : `%` = motif glob (registre, `TclPatternSigns`, `TclMeaningMatch`,
+  `lsearch`, `switch`, `mark match`) ; `exec {%}motif` développe les noms de fichiers (aucun :
+  erreur ; lecture stricte forcée) ; la variable de `cmd` devient `{%%}NOM` ; l'arbre des marques :
+  déclaration `<<.(~,eq,%)` (gardée en `nom#sub#<<`), appel `{<<(%)}` (la forme qualifiée
+  existante), vérifié par `CheckSubMarks` dans `CheckPerPos` ; patch `motif-glob` (`tclCmdIL.c`,
+  `tclIOCmd.c`, `tclPipe.c`, `win/tclWinPipe.c`, `exec.test`) ; t192 ; t173, t176 (`{zz}`), t179
+  (`{%%}`). Plan en cinq étapes terminé. Suite : brouillon de la TIP 1 (anglais).
+
+* **Liste chaînée (17 décembre, question de l'utilisateur)** : un type récursif bâti cellule
+  par cellule était cubique (4000 cellules : des minutes). Trois causes : la queue déjà typée
+  revérifiée en entier ; la garde de récursion comparait les textes de tous les ancêtres ; le
+  littéral "fin" écrivait le texte de la queue pour le comparer. Corrigé : `TclAnnotCertified`
+  (une valeur typée sans note est un certificat) au début de `TclTypeValidateG` ; la garde
+  compare les longueurs d'abord ; `TclTypeVariantAccepts` compare d'abord les longueurs de
+  liste. Linéaire (4000 : 10 ms). Pas de patch du cœur. t193 ; `exemples/linklist/`.
+
+* **Étiquettes {/variante/champ} (17 décembre)** : `set {S}x {/v/f}a {/v/g}b` construit la
+  variante produit `v` (comme `set {S/v}x {/f}a {/g}b`) ; avant, les étiquettes restaient dans
+  les champs (valeur impossible à ranger : « local annotation … cannot be stored »). Deux
+  variantes, ou un champ inconnu : refusé. `tclTypedVar.c` ; t194. Discussion en cours : les
+  listes à pointeurs (liens `var`), voir la réponse sur la page du wiki « linked lists ».
+
+* **Le pointeur (17 décembre)** : le nom canonique d'un lien `var` vers un scalaire d'espace de
+  noms garde la variable résolue (type d'objet `varpointer` : `Var *` retenu par
+  `VarHashRefCount`, l'interpréteur) ; `TclVarRefGetObj` lit par `TclPtrGetVarIdx` (traces
+  gardées), relit le nom si la variable est morte (`VAR_DEAD_HASH`) ou l'interpréteur autre.
+  Suivre un lien : 2 150 → 135 instructions ; une marche de 2 000 cellules 0,75 → 0,58 µs par
+  pas. Le reste : la lecture par chemin (`PathRead`, ~46 %) et `$v ne "Fin"` qui écrit le texte
+  de la cellule (~22 %). `TCL_TYPE_NOVARPTR=1` pour comparer. t195 (identique avec et sans).
+  Locales et éléments de tableau : par le nom. `tclVarRef.c`, `tclTypePath.c` (`DerefSlot`).

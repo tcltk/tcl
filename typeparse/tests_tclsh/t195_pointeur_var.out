@@ -1,0 +1,10 @@
+lecture                                2
+relecture (pointeur gardé)             2
+la cible a changé                      20
+trace de lecture                       lu
+cible supprimée                        ERREUR can't read "::p195::b": no such variable
+cible recréée                          3
+espace supprimé                        ERREUR can't read "::p195::b": no such variable
+espace recréé                          4
+un autre interpréteur                  4
+une copie garde le pointeur            4

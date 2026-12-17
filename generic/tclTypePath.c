@@ -2093,7 +2093,7 @@ DerefSlot(Tcl_Interp *interp, TclType *vt, Tcl_Obj *name)
     TclType *tp;
     int variant = -1;
 
-    if (TclVarRefGet(interp, Tcl_GetString(name), &val) != TCL_OK) {
+    if (TclVarRefGetObj(interp, name, &val) != TCL_OK) {
 	return NULL;
     }
     if (TclAnnotInfo(val, &content, &tp, &variant, NULL) == 1) {

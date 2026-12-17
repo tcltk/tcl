@@ -1740,6 +1740,26 @@ TclTypeValidateG(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *value,
 	    return TCL_OK;
 	}
     }
+    {
+	/*
+	 * 17 décembre : une valeur déjà certifiée de ce type (le même type
+	 * interné) n'est pas revérifiée : sa validation a eu lieu quand elle
+	 * l'a reçu. Sans ce raccourci, une valeur récursive (une liste
+	 * chaînée faite cellule par cellule) revérifiait toute sa queue à
+	 * chaque cellule.
+	 */
+	TclType *ownTp = NULL;
+	int ownVariant = -1;
+
+	if (TclAnnotCertified(value, &ownTp, &ownVariant) && ownTp == tp
+		&& (variantHint < 0 || tp->kind != TCLT_SUM
+			|| variantHint == ownVariant)) {
+	    if (variantOut != NULL) {
+		*variantOut = tp->kind == TCLT_SUM ? ownVariant : -1;
+	    }
+	    return TCL_OK;
+	}
+    }
     if (variantHint < 0 && tp->kind == TCLT_SUM) {
 	/* Un élément déjà balisé ({tEXt}...) garde sa variante. */
 	TclType *ownTp = NULL;
@@ -1781,9 +1801,22 @@ TclTypeValidateG(Tcl_Interp *interp, const TclType *tp, Tcl_Obj *value,
     if (tp->kind != TCLT_INT && tp->kind != TCLT_DOUBLE
 	    && tp->kind != TCLT_STRING) {
 	for (g = up; g != NULL; g = g->up) {
-	    if (g->tp == tp && (g->value == value
-		    || strcmp(Tcl_GetString(g->value),
-			    Tcl_GetString(value)) == 0)) {
+	    Tcl_Size la, lb;
+	    const char *sa, *sb;
+
+	    if (g->tp != tp) {
+		continue;
+	    }
+	    if (g->value != value) {
+		/* 17 décembre : la longueur d'abord (une queue est plus
+		 * courte que sa cellule : rien à comparer) */
+		sa = Tcl_GetStringFromObj(g->value, &la);
+		sb = Tcl_GetStringFromObj(value, &lb);
+		if (la != lb || memcmp(sa, sb, la) != 0) {
+		    continue;
+		}
+	    }
+	    {
 		if (variantOut != NULL) {
 		    *variantOut = -1;
 		}

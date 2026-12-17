@@ -184,6 +184,25 @@ lsort -command $m $L        ;# verb ::mauvais returned "abc": expected integer b
 Un verbe complété (`lappend f x`, ou `lsort -command` qui ajoute ses arguments pour
 l'appeler) perd sa signature : il redevient un `verb` tout court.
 
+## Une valeur typée est un certificat ; les types récursifs
+
+Une valeur qui a reçu un type a été vérifiée à ce moment-là, et une valeur Tcl ne change pas :
+quand elle entre dans une valeur du même type (un champ, un élément, la suite d'une cellule),
+elle n'est pas revérifiée. Une liste chaînée bâtie cellule par cellule coûte donc une
+vérification par cellule, pas une par cellule et par élément de la queue :
+
+    type def linkCell { "fin" | { {dict}data; {linkCell}next }cell }
+    set {linkCell}c fin
+    foreach d $donnees { set {linkCell}c [list $d $c] }   ;# linéaire
+
+Une variante imposée (`{linkCell/fin}x`) et un autre type de même forme restent vérifiés. Une
+note qui nomme un type n'est pas un certificat.
+
+Lire les membres : un chemin écrit dans le code (`$c(cell.data)`, `$c(cell.next.cell.data)`)
+descend d'autant de pas ; un chemin calculé dans une variable reste une clé (`$c($p)` ne
+découpe pas `$p`). Pour la cellule de rang *n*, on marche : `set c $c(cell.next)`, *n* fois.
+Voir `exemples/linklist/`.
+
 ## Types restreints par un prédicat : `T((expression))`
 
 Un prédicat restreint un type aux valeurs pour lesquelles une expression est
@@ -845,7 +864,7 @@ est un cache (un motif `{~}` reste compilé).
 | signe | sens | adhérents |
 |---|---|---|
 | `{~}` | expression régulière | `lsearch`, `switch`, procédures |
-| `{glob}` | motif glob | `lsearch`, `switch`, procédures |
+| `{glob}`, `{%}` | motif glob (`%` : le signe court) | `lsearch`, `switch`, procédures ; `exec` (`{%}`, les noms de fichiers) |
 | `{eq}` | chaîne exacte | `lsearch`, `switch`, procédures |
 | `{==}` | nombre | `lsearch`, `switch`, procédures |
 | `{<}` `{<@}` `{<<}` | source : chemin, canal, donnée | `exec`, `puts` |
@@ -908,6 +927,22 @@ des clés et des valeurs :
     }
     mon-switch $s {~}^a corps1 {eq}b corps2
     ;# {<<}a en clé : annotation {<<} (data) is not accepted by argument "args" (key) of …
+
+**L'arbre des marques.** Une marque peut avoir ses paramètres ; la déclaration les dit sous la
+marque, avec un point, et l'appel les écrit entre parenthèses (la forme qualifiée) :
+
+    proc lis {{{string}(<<.(~,eq,%), <)}f} { list [mark get f] [mark params f] $f }
+    lis {<<(%)}file*        ;# <<(%) … file*
+    lis {<<(glob)}x         ;# annotation {<<(glob)} is not accepted by argument "f" of "lis":
+                            ;# {<<} admits ~, eq or %
+    lis {<(enc=utf-8)}x     ;# sans sous-arbre déclaré, les paramètres sont libres
+
+**`exec {%}motif`.** Le motif est remplacé par les noms des fichiers, avant la lecture du
+pipeline, et la commande est lue en syntaxe stricte (un nom de fichier n'est jamais une
+redirection) ; aucun fichier : erreur, comme `glob`.
+
+    exec wc -l {%}*.c               ;# ≡ exec wc -l {*}[glob *.c]
+    exec $bat {%%}COMSPEC           ;# Windows : %COMSPEC%, développé par cmd (un .bat seulement)
 
 **`puts` et les sources.** `puts {<}$fichier` écrit le contenu du fichier, `puts {<@}$canal`
 ce qui reste à lire du canal (laissé ouvert), `puts {<<}$texte` le texte (comme sans tête).

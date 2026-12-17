@@ -1,0 +1,11 @@
+deux champs                          {x 2} S194/c
+un champ, l'autre au défaut          {x 7} S194/c
+ordre libre                          {y 3} S194/c
+les champs se relisent               x 2
+deux variantes : refusé              ERREUR field labels {/variant/field} in a S194 constructor must all name fields of the same variant
+champ inconnu : refusé               ERREUR field labels {/variant/field} in a S194 constructor must all name fields of the same variant
+valeur refusée par le champ          ERREUR expected integer but got "deux"
+la forme S/v, inchangée              S194/c
+-- une cellule à lien
+le lien par étiquette                a ::B
+le lien se suit                      b

@@ -301,6 +301,7 @@ Tcl_Obj *TclNewAnnotatedOwn(Tcl_Obj *content, Tcl_Obj *typeRef);
 Tcl_Obj *TclNewAnnotatedShared(Tcl_Interp *interp, TclType *tp, int variant,
 	    Tcl_Obj *content);
 int	TclIsAnnotated(Tcl_Obj *objPtr);
+int	TclAnnotCertified(Tcl_Obj *objPtr, TclType **tpPtr, int *variantPtr);
 int	TclAnnotInfo(Tcl_Obj *objPtr, Tcl_Obj **contentPtr, TclType **tpPtr,
 	    int *variantPtr, Tcl_Obj **rawTypePtr);
 int	TclAnnotResolve(Tcl_Interp *interp, Tcl_Obj *objPtr, const TclType *ctx,
@@ -610,6 +611,7 @@ int		TclTypeCompleteBare(Tcl_Interp *interp, const TclType *tp,
  */
 int	TclVarRefCanon(Tcl_Interp *interp, Tcl_Obj *name, Tcl_Obj **canonPtr);
 int	TclVarRefGet(Tcl_Interp *interp, const char *canon, Tcl_Obj **valuePtr);
+int	TclVarRefGetObj(Tcl_Interp *interp, Tcl_Obj *nameObj, Tcl_Obj **valuePtr);
 int	TclVarRefSet(Tcl_Interp *interp, const char *canon, Tcl_Obj *value);
 TclType *TclVarRefType(Tcl_Interp *interp, const char *canon);
 /* Appelé par Tcl_PopCallFrame : l'appel se termine, ses liens deviennent

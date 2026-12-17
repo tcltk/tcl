@@ -1646,6 +1646,27 @@ TclAnnotNumericContent(Tcl_Obj *objPtr)
     return c;
 }
 
+/*
+ * 17 décembre : une valeur typée, sans note, est un certificat : sa
+ * validation contre son type a eu lieu quand elle l'a reçu, et une valeur
+ * Tcl ne change pas. 1 si objPtr est une telle valeur (tpPtr, variantPtr
+ * remplis), 0 sinon (une note, même nommant un type, n'est pas un
+ * certificat).
+ */
+int
+TclAnnotCertified(Tcl_Obj *objPtr, TclType **tpPtr, int *variantPtr)
+{
+    TclAnnotView ir_[1], *ir = TclAnnotGetView(objPtr, ir_);
+
+    if (ir == NULL || ir->n != NULL || ir->t == NULL
+	    || ir->t->typePtr != &tclTypeRefObjType) {
+	return 0;
+    }
+    *tpPtr = TYPEREF_TP(ir->t);
+    *variantPtr = TYPEREF_VARIANT(ir->t);
+    return 1;
+}
+
 /* 0 : pas annoté ; 1 : typé (tpPtr, variantPtr remplis) ; 2 : brut. */
 int
 TclAnnotInfo(Tcl_Obj *objPtr, Tcl_Obj **contentPtr, TclType **tpPtr,
@@ -5667,6 +5688,66 @@ static Tcl_Obj *MeaningLabel(const char *core, Tcl_Size cl);
  * têtes (types, étiquettes) : seules les significations enregistrées y sont
  * vérifiées contre le paramètre.
  */
+/*
+ * 17 décembre (étape 5) : l'arbre des marques. Une déclaration
+ * {(<<.(~,eq,%))}f dit les paramètres que la marque << admet sur f ; à
+ * l'appel, ils s'écrivent comme ceux d'une marque qualifiée : {<<(%)}x. Sans
+ * sous-arbre déclaré, les paramètres sont libres (la commande les lit).
+ */
+static int
+CheckSubMarks(Tcl_Interp *interp, Command *cmdPtr, Tcl_Obj *const objv[],
+	Tcl_Size i, Tcl_Obj *name, const char *core, Tcl_Size cl)
+{
+    Proc *procPtr = TclIsProc(cmdPtr);
+    Tcl_Obj *spec, *params, *key, *sub = NULL, *got, *verb;
+    Tcl_Size len;
+    const char *t;
+    Tcl_DictSearch search;
+    Tcl_Obj *k, *v;
+    int done, rc = TCL_OK;
+
+    if (procPtr == NULL || (spec = (Tcl_Obj *) procPtr->markSpec) == NULL) {
+	return TCL_OK;
+    }
+    t = Tcl_GetStringFromObj(TCL_WORD_HEAD(objv[i]), &len);
+    if (HeadParen(t, len) < 0) {
+	return TCL_OK;			/* pas de paramètres */
+    }
+    Tcl_ListObjIndex(NULL, spec, 0, &params);
+    key = Tcl_ObjPrintf("%s#sub#%.*s", Tcl_GetString(name), (int) cl, core);
+    Tcl_IncrRefCount(key);
+    Tcl_DictObjGet(NULL, params, key, &sub);
+    Tcl_DecrRefCount(key);
+    if (sub == NULL) {
+	return TCL_OK;
+    }
+    got = Tcl_NewDictObj();
+    Tcl_IncrRefCount(got);
+    if (HeadParams(interp, t, len, got) != TCL_OK) {
+	Tcl_DecrRefCount(got);
+	return TCL_ERROR;
+    }
+    verb = TCL_WORD_P(objv[0]) ? TCL_WORD_CONTENT(objv[0]) : objv[0];
+    Tcl_DictObjFirst(NULL, got, &search, &k, &v, &done);
+    for (; !done && rc == TCL_OK; Tcl_DictObjNext(&search, &k, &v, &done)) {
+	if (!InListN(sub, Tcl_GetString(k), (Tcl_Size) strlen(Tcl_GetString(k)))) {
+	    Tcl_Obj *m = Tcl_ObjPrintf("annotation {%.*s(%s)} is not accepted by"
+		    " argument \"%s\" of \"%s\": {%.*s} admits ", (int) cl, core,
+		    Tcl_GetString(k), Tcl_GetString(name), Tcl_GetString(verb),
+		    (int) cl, core);
+
+	    AppendChoices(m, NULL, sub);
+	    Tcl_SetObjResult(interp, m);
+	    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION",
+		    Tcl_GetString(k), (char *) NULL);
+	    rc = TCL_ERROR;
+	}
+    }
+    Tcl_DictObjDone(&search);
+    Tcl_DecrRefCount(got);
+    return rc;
+}
+
 static int
 CheckPerPos(Tcl_Interp *interp, Rection *r, Command *cmdPtr,
 	Tcl_Obj *const objv[], Tcl_Size i, const char *core, Tcl_Size cl,
@@ -5703,7 +5784,7 @@ CheckPerPos(Tcl_Interp *interp, Rection *r, Command *cmdPtr,
     Tcl_ListObjIndex(NULL, r->perPos, pos, &list);
     Tcl_ListObjIndex(NULL, r->perNames, pos, &name);
     if (InListN(list, core, cl)) {
-	return TCL_OK;
+	return CheckSubMarks(interp, cmdPtr, objv, i, name, core, cl);
     }
     if (TclIsProc(cmdPtr) != NULL && TclIsProc(cmdPtr)->typedSig != NULL
 	    && MeaningFind(core, cl) == NULL) {
@@ -6092,6 +6173,12 @@ TclMarksStrip(
 			    split = 1;
 			} else {
 			    Tcl_ListObjAppendElement(NULL, flat, mv[j]);
+			    if (kv != NULL) {
+				/* 17 déc. (étape 5) : <<.(~,eq,%) : les
+				 * paramètres admis de la marque << */
+				Tcl_DictObjPut(NULL, params, Tcl_ObjPrintf(
+					"%.*s#sub#%s", (int) nl, nm, mk), kv);
+			    }
 			}
 		    }
 		    if (split) {
@@ -6604,6 +6691,7 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 static const MeaningDef builtinMeanings[] = {
     {"~",    "pattern", "regexp",         "regular expression"},
     {"glob", "pattern", "",               "glob pattern"},
+    {"%",    "pattern", "",               "glob pattern"},	/* 17 déc. */
     {"eq",   "pattern", "string",         "exact string"},
     {"==",   "pattern", "int, double",    "number"},
     {"<",    "source",  "path",           "file name"},
@@ -6617,7 +6705,7 @@ static const MeaningDef builtinMeanings[] = {
 };
 
 /* Les signes de la famille des motifs, dans l'ordre de TclMeaningMatch. */
-const char *const TclPatternSigns[] = {"~", "glob", "eq", "==", NULL};
+const char *const TclPatternSigns[] = {"~", "glob", "eq", "==", "%", NULL};
 
 #define MEANING_KEY "tclAnnotMeanings"
 
@@ -6707,7 +6795,7 @@ TclMeaningMatch(
 	    return TCL_ERROR;
 	}
 	*matchPtr = r;
-    } else if (strcmp(sign, "glob") == 0) {
+    } else if (strcmp(sign, "glob") == 0 || strcmp(sign, "%") == 0) {
 	*matchPtr = Tcl_StringCaseMatch(Tcl_GetString(strObj),
 		Tcl_GetString(patObj), noCase);
     } else if (strcmp(sign, "eq") == 0) {
@@ -7544,7 +7632,8 @@ MarkObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 static void
 AnnotWordInit(Tcl_Interp *interp)
 {
-    static const char *const lsearchPreps[] = {"~", "glob", "eq", "==", NULL};
+    static const char *const lsearchPreps[] = {"~", "glob", "eq", "==", "%",
+	    NULL};
     static const char *const uplevelPreps[] = {"^", NULL};	/* 14 déc. */
     static const char *const putsAdvs[] = {"-nonewline", NULL};
     static const char *const putsSources[] = {"<", "<@", "<<", ">", ">>",

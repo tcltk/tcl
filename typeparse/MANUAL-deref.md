@@ -273,5 +273,14 @@ dotted syntax as an index: `next.1` is element 1 of field `next`;
 * **Cost.** `type deref` visits every cell of the argument once, so its cost
   is linear in the size of the structure.
 
+* **A link keeps its variable.** The canonical name of a link to a namespace
+  (or global) scalar keeps the resolved variable in its internal
+  representation, held like `upvar` holds it. Following the link again is a
+  direct read (traces still fire); the name is read again only when the
+  variable was deleted with its namespace, or in another interpreter. The
+  string is still the name. Following a link costs about 135 instructions
+  instead of about 2 150 (`TCL_TYPE_NOVARPTR=1` turns this off, to compare).
+  Local variables (`frame:N:x`) and array elements are read by name.
+
 * **Not supported.** A recursive collection that has neither a product nor a
   sum in its cycle (`type def L list.L` containing links).

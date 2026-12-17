@@ -410,6 +410,18 @@ int
 TclTypeVariantAccepts(const TclTypeField *f, Tcl_Obj *v, const ValGuard *up)
 {
     if (f->type == NULL) {
+	if (v->bytes == NULL && TclHasInternalRep(v, &tclListType)) {
+	    /* 17 décembre : une liste sans texte : sa longueur d'abord, pour
+	     * ne pas écrire le texte d'une longue valeur (la queue d'une liste
+	     * chaînée) qu'on comparerait à "fin" */
+	    Tcl_Size nv, nl;
+
+	    if (Tcl_ListObjLength(NULL, v, &nv) == TCL_OK
+		    && Tcl_ListObjLength(NULL, f->literal, &nl) == TCL_OK
+		    && nv != nl) {
+		return 0;
+	    }
+	}
 	return strcmp(Tcl_GetString(f->literal), Tcl_GetString(v)) == 0;
     }
     return TclTypeValidateG(NULL, f->type, v, -1, NULL, up) == TCL_OK;

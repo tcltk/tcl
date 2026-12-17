@@ -2116,6 +2116,71 @@ TclSetAnnotatedCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 	forced = avar;			/* set {Val.s}x 7 */
     }
     /*
+     * 17 décembre : set {S}x {/v/f}a {/v/g}b : chaque étiquette nomme la
+     * variante v (un produit) puis son champ, comme {/some/celsius} nomme
+     * une variante de la charge. Même chose que set {S/v}x {/f}a {/g}b. Sans
+     * cela, les étiquettes restaient dans les champs.
+     */
+    if (forced < 0 && ctorPath == NULL && baseObj == NULL
+	    && status != TCLA_EMPTY && tp->kind == TCLT_SUM && nargs >= 1) {
+	int pv = -1, ok = 1, deep = 0;
+
+	for (i = 0; i < nargs; i++) {
+	    Tcl_Obj *lab = TclAnnotLabelOf(objv[2 + i]);
+	    const char *lt, *sl;
+	    Tcl_Size ll;
+	    int vi;
+	    const TclType *vt;
+
+	    if (lab == NULL) {
+		ok = 0;
+		continue;
+	    }
+	    lt = Tcl_GetStringFromObj(lab, &ll);
+	    sl = (ll > 1) ? (const char *) memchr(lt + 1, '/', ll - 1) : NULL;
+	    vi = TclAnnotLabelIndex(tp, lt);
+	    vt = (vi >= 0) ? tp->fields[vi].type : NULL;
+	    if (sl != NULL && vt != NULL && vt->kind == TCLT_PRODUCT) {
+		deep = 1;		/* {/v/f} : un champ d'une variante */
+	    }
+	    if (sl == NULL || memchr(sl + 1, '/', ll - (sl + 1 - lt)) != NULL
+		    || vt == NULL || vt->kind != TCLT_PRODUCT
+		    || (pv >= 0 && vi != pv)
+		    || TclTypeFieldIndex(vt, sl + 1) < 0) {
+		ok = 0;
+	    }
+	    if (pv < 0) {
+		pv = vi;
+	    }
+	    Tcl_DecrRefCount(lab);
+	}
+	if (!ok && deep) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("field labels {/variant/"
+		    "field} in a %s constructor must all name fields of the "
+		    "same variant", tp->name));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "LABEL", (char *) NULL);
+	    return TCL_ERROR;		/* rien n'est encore alloué */
+	}
+	if (ok) {
+	    tagVals = (Tcl_Obj **) Tcl_Alloc(nargs * sizeof(Tcl_Obj *));
+	    tagNames = (Tcl_Obj **) Tcl_Alloc(nargs * sizeof(Tcl_Obj *));
+	    for (i = 0; i < nargs; i++) {
+		Tcl_Obj *t2 = NULL, *lab = TclAnnotLabelOf(objv[2 + i]);
+		const char *lt = Tcl_GetString(lab);
+
+		tagNames[i] = Tcl_NewStringObj(strchr(lt + 1, '/') + 1, -1);
+		Tcl_IncrRefCount(tagNames[i]);
+		Tcl_DecrRefCount(lab);
+		tagVals[i] = TclAnnotPopTop(objv[2 + i], &t2);
+		Tcl_IncrRefCount(tagVals[i]);
+	    }
+	    fieldTags = 1;
+	    sumTp = tp;
+	    sumVar = pv;
+	    tp = tp->fields[pv].type;
+	}
+    }
+    /*
      * v16o : set {segment.lien}s {cible:}$u {contenu:}$c, ou positionnel
      * set {segment.lien}s $u $c : la variante choisie par le nom du type,
      * ses arguments construisent le produit de son type (étiquettes,
@@ -2290,7 +2355,7 @@ TclSetAnnotatedCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
      * positionnelle. Un mélange est une erreur.
      */
     if (ctorPath == NULL && status != TCLA_EMPTY && tp->kind == TCLT_PRODUCT
-	    && nargs >= 1) {
+	    && nargs >= 1 && !fieldTags) {
 	Tcl_Size ntag = 0;
 
 	tagVals = (Tcl_Obj **) Tcl_Alloc(nargs * sizeof(Tcl_Obj *));

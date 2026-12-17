@@ -1,0 +1,7 @@
+3000 cellules, typées une à une          cellule/cell
+la tête                                  k 2999
+la deuxième                              k 2998
+parcours                                 3000
+la variante imposée reste vérifiée       ERREUR value "{k 2999} {{k 2998} {{k 2997} {{k 2996} {{k 299… cellule/cell, not cellule/fin
+une queue fausse est refusée             ERREUR value "{a 1} {{b 2} 42}" matches no variant of cellule
+la même valeur, un autre type            ERREUR type mismatch: expected autre but got cellule (use an explicit cast)
