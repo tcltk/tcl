@@ -3309,3 +3309,26 @@ même appel, comme un texte ordinaire ; sinon `TclTypedEvalObj` (en ligne, `tclT
 valeur s'évalue et comment. `TclArgumentGet` cherche la position d'une valeur typée sur sa
 source (le littéral de l'appelant) : `uplevel 1 $corps` donne la position TIP 280 sans seconde
 recherche.
+
+Le préfixe `{|<}` (14 décembre, TIP 1) : `deplacer.patch` (après `eval-un-test`). `tcl.h` : le
+jeton `TCL_TOKEN_MOVE`. `tclParse.c` : `ParsePrefixKind` reconnaît `{|<}` (`PREFIX_MOVE`), le mot
+doit être une substitution de variable seule (erreur d'analyse sinon) ; `TclSubstTokens`
+l'évalue par `TclMoveVar` (fichiers des types). `tclCompile.c` : `TclCompileTokens` le compile en
+`::tcl::move NOM ?INDICE?`. `tclTest.c` : `testparser` nomme le jeton `move`.
+
+Les significations enregistrées (14 décembre, TIP 1) : `significations.patch` (après `deplacer`).
+`tclCmdIL.c` : `lsearch` admet `{glob}`. `tclCmdMZ.c` : dans `switch`, un motif annoté (`{~}`,
+`{glob}`, `{eq}`, `{==}`) choisit sa sorte pour sa branche. `tclProc.c` : `uplevel {^}$n` (un
+niveau, sans deviner) et `uplevel {--}$script` (le script).
+
+`puts` et les sources (14 décembre, TIP 1) : `puts-sources.patch` (après `significations`).
+`tclIOCmd.c` : `puts {<}$f` copie le fichier (`{<(enc=E)}` : son encodage), `puts {<@}$c` le
+reste du canal, `puts {<<}$t` le texte ; copie par blocs.
+
+Les destinations de `puts` (14 décembre, TIP 1) : `puts-destinations.patch` (après
+`puts-sources`). `tclIOCmd.c` : `PutsAnnotated` : une destination annotée (`{>}`, `{>>}`, `{>@}`)
+n'importe où, plusieurs données (sources ou chaînes) écrites bout à bout ; sans tête, le chemin
+habituel.
+
+Le message de `puts` (14 décembre) : `puts-message.patch` (après `puts-destinations`). Un premier
+mot pris pour le canal par sa place, qui n'en est pas un : le message indique `{<<}` ou `{>@}`.

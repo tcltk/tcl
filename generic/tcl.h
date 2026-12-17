@@ -1922,6 +1922,9 @@ typedef struct Tcl_Token {
 				 * the braces; the rest of the word follows.
 				 * 2048, not 512: 512 is TCL_TOKEN_CMD_IN_EXPR
 				 * in the TIP 759 series for Tcl 9.1 */
+#define TCL_TOKEN_MOVE		4096	/* parser prefix {|<}$var (TIP 1): the
+				 * variable token that follows is read and
+				 * the variable drops its reference */
 
 /*
  * Parsing error types. On any parsing error, one of these values will be

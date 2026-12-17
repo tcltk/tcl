@@ -82,6 +82,291 @@ FinalizeIOCmdTSD(
 }
 
 /*
+ * TIP 1 (14 December): puts {<}$file, puts {<@}$chan. The word names a
+ * source (a registered meaning) whose content is copied to the channel, in
+ * blocks: the content never becomes one Tcl value. {<(enc=E)}$file reads
+ * the file in encoding E (binary: raw bytes). A channel is read to its end
+ * and left open.
+ */
+
+static int
+PutsFromSource(
+    Tcl_Interp *interp,
+    Tcl_Channel chan,		/* Where to write. */
+    Tcl_Obj *word,		/* The annotated word. */
+    int fromChannel)		/* 0: {<} a path, 1: {<@} a channel. */
+{
+    Tcl_Channel in;
+    Tcl_Obj *buf, *params = NULL, *enc = NULL;
+    int code = TCL_OK, mode;
+    Tcl_Size n;
+
+    if (TclGetAnnotationParams(interp, word, &params) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(params);
+    {
+	Tcl_DictSearch search;
+	Tcl_Obj *key, *value;
+	int done;
+
+	Tcl_DictObjFirst(NULL, params, &search, &key, &value, &done);
+	for (; !done; Tcl_DictObjNext(&search, &key, &value, &done)) {
+	    if (!fromChannel && strcmp(TclGetString(key), "enc") == 0) {
+		enc = value;
+		continue;
+	    }
+	    Tcl_DictObjDone(&search);
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "unknown parameter \"%s\" on {%s}: %s", TclGetString(key),
+		    fromChannel ? "<@" : "<",
+		    fromChannel ? "it accepts none" : "must be enc"));
+	    Tcl_DecrRefCount(params);
+	    return TCL_ERROR;
+	}
+    }
+    if (fromChannel) {
+	if (TclGetChannelFromObj(interp, TCL_WORD_CONTENT(word), &in, &mode,
+		0) != TCL_OK) {
+	    Tcl_DecrRefCount(params);
+	    return TCL_ERROR;
+	}
+	if (!(mode & TCL_READABLE)) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "channel \"%s\" wasn't opened for reading",
+		    TclGetString(TCL_WORD_CONTENT(word))));
+	    Tcl_DecrRefCount(params);
+	    return TCL_ERROR;
+	}
+    } else {
+	in = Tcl_FSOpenFileChannel(interp, TCL_WORD_CONTENT(word), "r", 0);
+	if (in == NULL) {
+	    Tcl_DecrRefCount(params);
+	    return TCL_ERROR;
+	}
+	if (enc != NULL && ((strcmp(TclGetString(enc), "binary") == 0)
+		? Tcl_SetChannelOption(interp, in, "-translation", "binary")
+		: Tcl_SetChannelOption(interp, in, "-encoding",
+			TclGetString(enc))) != TCL_OK) {
+	    Tcl_CloseEx(NULL, in, 0);
+	    Tcl_DecrRefCount(params);
+	    return TCL_ERROR;
+	}
+    }
+    TclNewObj(buf);
+    Tcl_IncrRefCount(buf);
+    while (code == TCL_OK) {
+	n = Tcl_ReadChars(in, buf, 65536, 0);
+	if (n == TCL_INDEX_NONE) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("error reading \"%s\": %s",
+		    TclGetString(TCL_WORD_CONTENT(word)),
+		    Tcl_PosixError(interp)));
+	    code = TCL_ERROR;
+	    break;
+	}
+	if (n == 0 && Tcl_Eof(in)) {
+	    break;
+	}
+	if (Tcl_WriteObj(chan, buf) == TCL_INDEX_NONE) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("error writing: %s",
+		    Tcl_PosixError(interp)));
+	    code = TCL_ERROR;
+	}
+    }
+    Tcl_DecrRefCount(buf);
+    Tcl_DecrRefCount(params);
+    if (!fromChannel) {
+	Tcl_CloseEx(NULL, in, 0);
+    }
+    return code;
+}
+
+/*
+ * TIP 1 (14 December): puts with annotated words. Each word says what it
+ * is: a destination ({>}path overwritten, {>>}path appended, {>@}channel),
+ * a source ({<}path, {<@}channel, {<<}data) or plain data; the destination
+ * may stand anywhere. Without a destination, the classic rule applies: of
+ * two or more words, a first plain word is the channel. The data are
+ * written one after the other, then the newline (puts' rule). Returns -1
+ * when no word carries a destination or source head (the classic path).
+ */
+
+static const char *const putsDests[] = {">", ">>", ">@", NULL};
+static const char *const putsSrcs[] = {"<", "<@", "<<", NULL};
+
+static int
+PutsHeadIn(Tcl_Obj *w, const char *const *table)
+{
+    int i;
+
+    for (i = 0; table[i] != NULL; i++) {
+	if (TclWordHeadIs(w, table[i])) {
+	    return i;
+	}
+    }
+    return -1;
+}
+
+static int
+PutsAnnotated(
+    Tcl_Interp *interp,
+    Tcl_Size objc,
+    Tcl_Obj *const objv[],
+    int newline)
+{
+    Tcl_Size i, start = 1, destIdx = -1, firstData;
+    int any = 0, mode, code = TCL_OK, d = -1;
+    Tcl_Channel chan = NULL;
+    Tcl_Obj *chanName = NULL, *params = NULL;
+    int opened = 0, classic = 0;
+
+    for (i = 1; i < objc; i++) {
+	if (PutsHeadIn(objv[i], putsDests) >= 0
+		|| PutsHeadIn(objv[i], putsSrcs) >= 0) {
+	    any = 1;
+	}
+    }
+    if (!any) {
+	return -1;
+    }
+    if (objc > 1 && !TCL_WORD_P(objv[1])
+	    && strcmp(TclGetString(objv[1]), "-nonewline") == 0) {
+	newline = 0;
+	start = 2;
+    }
+    for (i = start; i < objc; i++) {
+	if (PutsHeadIn(objv[i], putsDests) >= 0) {
+	    if (destIdx >= 0) {
+		Tcl_SetObjResult(interp, Tcl_NewStringObj(
+			"puts: more than one destination", -1));
+		Tcl_SetErrorCode(interp, "TCL", "ARGUMENT", "ANNOTATION",
+			(char *)NULL);
+		return TCL_ERROR;
+	    }
+	    destIdx = i;
+	}
+    }
+    firstData = start;
+    if (destIdx < 0 && objc - start >= 2 && !TCL_WORD_P(objv[start])) {
+	chanName = objv[start];		/* the classic channel argument */
+	firstData = start + 1;
+	classic = 1;
+    }
+    if (objc - firstData - (destIdx >= 0) < 1) {
+	Tcl_WrongNumArgs(interp, 1, objv, "?-nonewline? ?channel? string");
+	return TCL_ERROR;
+    }
+
+    /* the destination */
+    if (destIdx >= 0) {
+	Tcl_Obj *w = objv[destIdx];
+
+	d = PutsHeadIn(w, putsDests);
+	if (d == 2) {
+	    chanName = TCL_WORD_CONTENT(w);
+	} else {
+	    Tcl_Obj *enc = NULL;
+	    Tcl_DictSearch search;
+	    Tcl_Obj *key, *value;
+	    int done;
+
+	    if (TclGetAnnotationParams(interp, w, &params) != TCL_OK) {
+		return TCL_ERROR;
+	    }
+	    Tcl_IncrRefCount(params);
+	    Tcl_DictObjFirst(NULL, params, &search, &key, &value, &done);
+	    for (; !done; Tcl_DictObjNext(&search, &key, &value, &done)) {
+		if (strcmp(TclGetString(key), "enc") == 0) {
+		    enc = value;
+		    continue;
+		}
+		Tcl_DictObjDone(&search);
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"unknown parameter \"%s\" on {%s}: must be enc",
+			TclGetString(key), putsDests[d]));
+		Tcl_DecrRefCount(params);
+		return TCL_ERROR;
+	    }
+	    chan = Tcl_FSOpenFileChannel(interp, TCL_WORD_CONTENT(w),
+		    d == 0 ? "w" : "a", 0666);
+	    if (chan == NULL) {
+		Tcl_DecrRefCount(params);
+		return TCL_ERROR;
+	    }
+	    opened = 1;
+	    if (enc != NULL && ((strcmp(TclGetString(enc), "binary") == 0)
+		    ? Tcl_SetChannelOption(interp, chan, "-translation",
+			    "binary")
+		    : Tcl_SetChannelOption(interp, chan, "-encoding",
+			    TclGetString(enc))) != TCL_OK) {
+		Tcl_CloseEx(NULL, chan, 0);
+		Tcl_DecrRefCount(params);
+		return TCL_ERROR;
+	    }
+	    Tcl_DecrRefCount(params);
+	}
+    } else if (chanName == NULL) {
+	chanName = Tcl_NewStringObj("stdout", -1);
+    }
+    if (chan == NULL) {
+	Tcl_IncrRefCount(chanName);
+	code = TclGetChannelFromObj(interp, chanName, &chan, &mode, 0);
+	if (code != TCL_OK && classic) {
+	    /*
+	     * The first word was taken as the channel by its position only;
+	     * nothing is guessed, but the message says how to write data.
+	     */
+
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "can not find channel named \"%s\": for data, write "
+		    "{<<}\"%s\" (or give the destination: {>@}stdout)",
+		    TclGetString(chanName), TclGetString(chanName)));
+	}
+	if (code == TCL_OK && !(mode & TCL_WRITABLE)) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "channel \"%s\" wasn't opened for writing",
+		    TclGetString(chanName)));
+	    code = TCL_ERROR;
+	}
+	Tcl_DecrRefCount(chanName);
+	if (code != TCL_OK) {
+	    return TCL_ERROR;
+	}
+    }
+
+    /* the data, one after the other */
+    TclChannelPreserve(chan);
+    for (i = firstData; i < objc && code == TCL_OK; i++) {
+	int s;
+
+	if (i == destIdx) {
+	    continue;
+	}
+	s = PutsHeadIn(objv[i], putsSrcs);
+	if (s == 0 || s == 1) {
+	    code = PutsFromSource(interp, chan, objv[i], s);
+	} else if (Tcl_WriteObj(chan, TCL_WORD_P(objv[i])
+		? TCL_WORD_CONTENT(objv[i]) : objv[i]) == TCL_INDEX_NONE) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("error writing: %s",
+		    Tcl_PosixError(interp)));
+	    code = TCL_ERROR;
+	}
+    }
+    if (code == TCL_OK && newline
+	    && Tcl_WriteChars(chan, "\n", 1) == TCL_INDEX_NONE) {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("error writing: %s",
+		Tcl_PosixError(interp)));
+	code = TCL_ERROR;
+    }
+    TclChannelRelease(chan);
+    if (opened && Tcl_CloseEx(code == TCL_OK ? interp : NULL, chan, 0)
+	    != TCL_OK) {
+	code = TCL_ERROR;
+    }
+    return code;
+}
+
+/*
  *----------------------------------------------------------------------
  *
  * Tcl_PutsObjCmd --
@@ -118,6 +403,15 @@ Tcl_PutsObjCmd(
     if (TclGetAnnotationFromObj(interp, objv[0], putsAdverbs, "adverb", 0,
 	    &adverb) != TCL_OK) {
 	return TCL_ERROR;
+    }
+    {
+	/* TIP 1 : des mots annotés (destinations, sources) : chaque mot dit
+	 * ce qu'il est, l'arité s'ouvre */
+	int r = PutsAnnotated(interp, objc, objv, adverb != 0);
+
+	if (r >= 0) {
+	    return r;
+	}
     }
     if (adverb == 0) {
 	newline = 0;

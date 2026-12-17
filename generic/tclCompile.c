@@ -2578,6 +2578,27 @@ TclCompileTokens(
      * and the value of the rest of the word (no new instruction needed).
      */
 
+    if (TclIsMovePrefix(tokenPtr)) {
+	/*
+	 * {|<}$var (TIP 1): ::tcl::move NAME ?INDEX? reads the variable and
+	 * drops its reference; the value reaches the command unshared.
+	 */
+
+	Tcl_Token *varTok = tokenPtr + 1;
+	int words = 2;
+
+	TclEmitPush(TclRegisterLiteral(envPtr, "::tcl::move", 11, 0), envPtr);
+	TclEmitPush(TclRegisterLiteral(envPtr, varTok[1].start,
+		varTok[1].size, 0), envPtr);
+	if (varTok->numComponents > 1) {
+	    TclCompileTokens(interp, varTok + 2, varTok->numComponents - 1,
+		    envPtr);
+	    words = 3;
+	}
+	TclEmitInvoke(envPtr, INST_INVOKE_STK1, words);
+	TclCheckStackDepth(depth+1, envPtr);
+	return;
+    }
     if (tokenPtr->type == TCL_TOKEN_ANNOT) {
 	Tcl_Size hk = tokenPtr->numComponents;	/* "X"word : TIP 1 § 3.7 */
 

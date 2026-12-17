@@ -3608,7 +3608,7 @@ Tcl_LsearchObjCmd(
      * (TIP 1 § 3) ; le motif est le contenu du mot */
     patArg = objv[objc - 1];
     {
-	static const char *const kinds[] = {"~", "eq", "==", NULL};
+	static const char *const kinds[] = {"~", "eq", "==", "glob", NULL};
 	int kind;
 
 	if (TclGetAnnotationFromObj(interp, patArg, kinds, "annotation", 0,
@@ -3625,7 +3625,7 @@ Tcl_LsearchObjCmd(
 		result = TCL_ERROR;
 		goto done;
 	    }
-	    mode = (kind == 0) ? REGEXP : EXACT;
+	    mode = (kind == 0) ? REGEXP : (kind == 3) ? GLOB : EXACT;
 	    if (kind == 2) {
 		dataType = REAL;
 	    }

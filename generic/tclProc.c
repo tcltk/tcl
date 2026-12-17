@@ -1089,6 +1089,43 @@ TclNRUplevelObjCmd(
     }
 
     /*
+     * TIP 1 (14 December): the level need not be guessed. {^}$n is a level
+     * (an error if it is not one); {--}$script is the command, the level
+     * being 1.
+     */
+
+    if (TclWordHeadIs(objv[1], "--")) {
+	result = TclGetFrame(interp, "1", &framePtr);
+	if (result == -1) {
+	    return TCL_ERROR;
+	}
+	objc -= 1;
+	objv += 1;
+	goto havelevel;
+    }
+    if (TclWordHeadIs(objv[1], "^")) {
+	Tcl_Obj *lv = TCL_WORD_CONTENT(objv[1]);
+
+	result = TclObjGetFrame(interp, lv, &framePtr);
+	if (result == -1) {
+	    return TCL_ERROR;
+	}
+	if (result == 0) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "bad level \"%s\"", TclGetString(lv)));
+	    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "LEVEL",
+		    TclGetString(lv), (char *)NULL);
+	    return TCL_ERROR;
+	}
+	objc -= 2;
+	if (objc == 0) {
+	    goto uplevelSyntax;
+	}
+	objv += 2;
+	goto havelevel;
+    }
+
+    /*
      * Find the level to use for executing the command.
      */
 
@@ -1120,8 +1157,11 @@ TclNRUplevelObjCmd(
 	 * TIP #280. Make actual argument location available to eval'd script
 	 */
 
-	TclArgumentGet(interp, objv[0], &invoker, &word);
 	objPtr = objv[0];
+	if (TCL_WORD_P(objPtr)) {
+	    objPtr = TCL_WORD_CONTENT(objPtr);	/* {--}$script (TIP 1) */
+	}
+	TclArgumentGet(interp, objPtr, &invoker, &word);
 
     } else {
 	/*

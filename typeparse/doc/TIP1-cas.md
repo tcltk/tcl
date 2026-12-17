@@ -415,7 +415,7 @@ l'application. Un `PATH` par appel (`{|(env.PATH=…)}`) ou un chemin complet le
 |---|---|---|---|---|
 | `{*}` | générique | développement d'une liste en mots | Tcl 8.5 | existant |
 | `{#}` | générique | mot-commentaire, effacé (scripts et listes) | TIP 401 (L. Hellström) | renvoyé |
-| <code>{&#124;&lt;}</code> | générique | « déplacer » : lire la variable et la vider d'un geste (le K) ; la valeur arrive non partagée | lot 764 | proposé |
+| <code>{&#124;&lt;}</code> | générique | « déplacer » : lire la variable et lui retirer sa référence d'un geste (le K) ; la valeur arrive non partagée (§ 2 bis) | lot 764 | prototype |
 | `{&}` | générique | référence à une variable (un lien `var`) | lot 764 (`tclVarRef.c`) | proposé |
 | `{:}` | générique | étiquette de structure (boucle, branche de `switch`) | à part | réservé (§ 6) |
 | `{?}` | générique | à trancher : mot facultatif (disparaît si la variable n'existe pas), ou conjonction « si » (§ 5 bis) | — | réservé |
@@ -425,7 +425,9 @@ l'application. Un `PATH` par appel (`{|(env.PATH=…)}`) ou un chemin complet le
 | `{/nom}` | local | nomme une partie du receveur : champ, variante, paramètre | lot 764 | existant |
 | `{@nom}` | local | note d'instrument (`type debug`) | lot 764 | existant |
 | `{-v}` | local | option locale (caractère refusé par la grammaire des types) | lot 764 | existant |
-| `{~}` `{eq}` `{==}` | local | sorte de motif : regexp, chaîne exacte, numérique (§ 3) | lot 764 | prototype |
+| `{~}` `{glob}` `{eq}` `{==}` | enregistré | sorte de motif : regexp, glob, chaîne exacte, numérique (§ 2 bis, § 3) | lot 764 | prototype (`lsearch`, `switch`, procédures) |
+| `{<}` `{<@}` `{<<}` | enregistré | source : chemin, canal, donnée (§ 2 bis, § 4) | — | proposé |
+| `{^}` | enregistré | niveau (`levelReference`) : argument d'`uplevel`, premier mot (§ 2 bis, § 5 bis) | — | prototype (`uplevel`) |
 | `{-nonewline}puts` | local, premier mot | adverbe : modifie le verbe (§ 3.8) | — | proposé |
 | `{&}exec` | local, premier mot | adverbe : en arrière-plan (§ 4.2) | — | prototype |
 | <code>{&#124;}</code> `{<}` `{>}` `{>>}` `{2>}` `{<<}` `{>@}`… | local, `exec` | étape de tube, redirections (§ 4) | lot 764 | prototype |
@@ -438,6 +440,138 @@ note).
 **Notes** : `{{T}(notes)}`, `{(notes)}`, `{{X}()}` (un type explicite). La tête, unique, est
 la préposition (ou l'adverbe sur le premier mot) ; les parenthèses portent la forêt des notes
 (§ 3.6, § 3.8).
+
+## 2 bis. Signification globale, traitement local : le registre (14 décembre)
+
+**Trois sortes de têtes.** Le niveau (§ 1) ne suffit pas : la plupart des têtes « globales »
+sont traitées localement, par la commande qui reçoit le mot, mais on veut qu'elles aient
+partout le même sens.
+
+| | qui donne le sens | qui traite le mot | exemples |
+|---|---|---|---|
+| préfixe du parseur | le cœur | le parseur, avant l'appel | `{*}`, `{|<}` (proposé) |
+| signification enregistrée | l'interpréteur (un registre) | la commande, si elle l'admet | `{~}`, `{glob}`, `{eq}`, `{==}`, `{<}`, `{<@}`, `{<<}`, `{^}` |
+| tête propre | la commande seule | la commande | `{T}`, `{/x}`, `{-nonewline}puts`, les préfixes du premier mot |
+
+Les préfixes du premier mot restent des têtes propres : c'est le verbe qui les lit.
+
+**Une signification est un type d'objet.** Une annotation d'appel choisit, pour cet appel,
+la lecture du mot, c'est-à-dire le `Tcl_ObjType` vers lequel la valeur est convertie ; puis
+elle est jetée, et ce qui reste est la représentation interne, un cache. La chaîne ne change
+pas (EIAS) : `lsearch $L {~}^a(b|c)` compile le motif (`tclRegexpType`), et le littéral
+reste compilé pour l'appel suivant. On dit souvent qu'on ne peut pas compter sur le type
+interne, à cause du *shimmering* : ici on ne compte pas sur lui, on le **choisit**, mot par
+mot, avec le même signe d'une commande à l'autre (les options `-regexp`, `-integer`,
+`-exact` le font aujourd'hui pour tous les arguments à la fois, et chacune à sa façon).
+
+Une entrée du registre (par interpréteur) : un signe, un type d'objet, une conversion, une
+opération, un texte pour les messages et l'introspection. Une commande y **adhère** par sa
+rection (« `lsearch` admet `~ glob eq ==` ») : la règle stricte ne change pas, une tête non
+admise reste une erreur. Une commande C reçoit le mot déjà converti ; une procédure qui
+déclare la même adhésion a les opérations (`annot match $motif $chaine`). Le registre d'un
+interpréteur sûr est réglé par son maître (retirer une signification la refuse partout).
+
+**Première vague : les motifs et les sources** (choisie par l'utilisateur).
+
+| signe | type d'objet | lecture | aujourd'hui |
+|---|---|---|---|
+| `{~}` | `regexp` | motif compilé ; drapeaux en paramètres (`{~(nocase)}`, § 3.9) | `-regexp` |
+| `{glob}` | aucun (la chaîne) | motif glob, là où ce n'est pas le défaut (`switch`) | `-glob` |
+| `{eq}` | `string` | chaîne exacte | `-exact` |
+| `{==}` | `int`, `bignum`, `double` | comparaison numérique | `-integer`, `-real` |
+| `{<}` | `path` | un chemin de fichier, lu pour l'appel (le texte écrit est gardé, la résolution ne vaut que pour l'appel : rendre absolu changerait la valeur) | `-file`, `< f` |
+| `{<@}` | `channel` | un canal | `<@ chan` |
+| `{<<}` | aucun (la chaîne) | la donnée elle-même | `-data`, `<< texte` |
+
+Les sources lèvent partout l'ambiguïté « donnée, fichier ou canal » (`exec`, § 4 ;
+`image create -file`/`-data` ; toute commande qui lit « ce qu'on lui donne »), et pas
+seulement dans `exec`. L'encodage s'y écrit en paramètre (`{<<(enc=utf-16)}`, § 3.9).
+
+**Le niveau : `{^}`** (type `levelReference`). `uplevel` devine si son premier argument est
+un niveau : `uplevel $script` échoue quand le script ressemble à un niveau (« wrong # args »
+pour `q 1`, vérifié), d'où le conseil d'écrire toujours `uplevel 1 $script`. Annoté, le mot
+est un niveau et rien n'est deviné : `uplevel {^}$n $script`. La même signification sert aux
+procédures qui prennent un niveau (`proc monincr {nom {niveau 1}}`) et, sur le premier mot,
+au préfixe `{^}set x 1` (≡ `uplevel 1 [list set x 1]`, § 5 bis), `{^(#0)}set x 1` en forme
+paramétrée. (`upvar` tranche déjà par la parité de ses arguments : `upvar $nom v` avec
+`nom` valant `2` lit bien la variable `2`, vérifié.)
+
+**Recensement des types d'objets du cœur** (9.0, hors types et annotations).
+
+* *Lectures de valeur* (la conversion ne dépend que de la chaîne, consommée pendant
+  l'appel) : `regexp`, `int`, `bignum`, `double`, `boolean`, `string`, `bytearray`
+  (`{bytes}` : `puts $ch {bytes}$data` sans encodage pour cet appel, au lieu de
+  `-translation binary` sur tout le canal ; hors première vague), `list`, `dict`
+  (`arithseries` est une liste ; `{list}`, `{dict}` sont déjà des options des
+  consommateurs).
+* *Lectures de nom* (la résolution dépend d'un contexte : espace de noms, cadre, répertoire) :
+  `cmdName`, `nsName`, `localVarName`, `parsedVarName`, `levelReference`, `path`, `channel`,
+  `encoding`, `index`, `ensembleCommand`, `methodName` (ces trois derniers : ce que lisent les
+  adverbes et les options).
+* *Lectures de code* : `bytecode`, `exprcode`, `substcode`, `lambdaExpr`, `procbody`,
+  `assemble` (TIP 7 ; à l'appel : une commande qui accepte un script, une expression ou un
+  gabarit saurait lequel elle reçoit).
+* *Internes* : `dictIterator`, `instName`, `invalidReal`, `properByteArray`, `ClockFmt`,
+  `StrIdxTree`, et les types de test.
+
+**La frontière avec les types (TIP 2).** Tant que la commande consomme le mot pendant
+l'appel, l'annotation suffit. Si elle le **range** pour plus tard (`after`, `trace`,
+`-command`), le cache ne survit pas : il tombe au premier *shimmering* et ne porte pas le
+contexte de sa résolution. Il faut alors une valeur qui porte elle-même sa lecture : un type
+(TIP 2), un `verb` (TIP 7). Une phrase pour le découpage : *une annotation choisit une
+lecture pour un appel ; un type est une lecture qui dure.*
+
+**Prototype (14 décembre).** Le registre : une table des significations (signe, famille,
+type d'objet, texte) et, par interpréteur, les signes désactivés. `annot meaning` (liste,
+description), `annot meaning disable|enable SIGNE ?ENFANT?` (refusé depuis un interpréteur
+sûr : son maître le règle). La rection nomme une signification non admise (« annotation {~}
+(regular expression) is not accepted by "puts" ») et refuse partout un signe désactivé.
+`TclMeaningMatch` compare selon `~`, `glob`, `eq`, `==` ; adhérents : `lsearch` (`{glob}`
+ajouté), `switch` (chaque branche choisit sa sorte : `{~}^a {…} {glob}b* {…}`, `{eq}default`
+est la chaîne ; `-matchvar` avec `{~}`), les procédures (`annot admit P {~ glob eq ==}`,
+`annot match ?-nocase? VAR CHAINE`), `uplevel` (`{^}$n` est un niveau, « bad level »
+sinon ; `{--}$script` est le script : le cas que le cœur note « requires a TIP since
+currently a single argument is interpreted as a level »). Les sources `<`, `<@`, `<<` sont
+enregistrées ; `exec` les régit déjà. Patch `significations` (`tclCmdIL.c`, `tclCmdMZ.c`,
+`tclProc.c`). Deuxième adhérent des sources (idée de l'utilisateur) : `puts {<}$f` (le contenu
+du fichier), `puts {<@}$canal` (le reste du canal, laissé ouvert), `puts {<<}$t` (le texte) ;
+copie par blocs de 64 Ki caractères, sans valeur intermédiaire ; `{<(enc=E)}` (`binary` :
+octets bruts) ; le saut de ligne final suit la règle de `puts`. Patch `puts-sources`
+(`tclIOCmd.c`). C'est la levée de l'ambiguïté « donnée, fichier ou canal » hors d'`exec`.
+Puis (idée de l'utilisateur : `puts {>}dest {<}file1 {<}file2`) : les destinations `{>}`,
+`{>>}`, `{>@}` (famille « destination » du registre, le vocabulaire d'`exec`), **n'importe
+où** dans les mots ; tous les autres sont des données, écrites bout à bout, puis le saut de
+ligne (règle de `puts` gardée, même si elle est un peu fâcheuse pour une copie ; un adverbe
+abrégé `{-no}` est à voir). Sans destination annotée, la règle habituelle (un premier mot
+ordinaire de deux ou plus est le canal). Plusieurs données seulement si une tête le dit :
+`puts a b c` garde son erreur. C'est le cas d'école du § 1 bis : la position ne disait ce
+qu'est chaque mot qu'avec une arité fixe ; les têtes le disent mot par mot, et l'arité
+s'ouvre sans ambiguïté. Patch `puts-destinations` (`tclIOCmd.c`).
+*Lire un sens dans la représentation interne : non.* (question de l'utilisateur : « bonjour »,
+sans représentation `channel`, est-il nécessairement une donnée ?) L'annotation **choisit**
+la représentation ; on ne **lit** pas un sens dans la représentation. Un vrai canal n'a pas
+forcément le type `channel` (`open` rend une chaîne ; le cache tombe au premier
+*shimmering*), et `puts $ch x` ne vaudrait plus `puts [string trim $ch] x` (EIAS). Chercher
+par le nom (« est-ce un canal ouvert ? ») respecterait EIAS mais ferait décider la donnée
+(`puts "stdout" {<}$f`), le défaut reproché aux redirections d'`exec`. La règle reste
+positionnelle, l'échec est sûr, et le message indique la correction : « can not find channel
+named "bonjour ": for data, write {<<}"bonjour " (or give the destination: {>@}stdout) ».
+Patch `puts-message` (`tclIOCmd.c`).
+
+**`{|<}` : mettre à 0 la référence de la variable.** Un préfixe du parseur (`PREFIX_MOVE`,
+jeton public `TCL_TOKEN_MOVE`) : devant une substitution de variable seule, sinon erreur
+d'analyse (« {|<} must be followed by a variable substitution »). Compilé en
+`::tcl::move NOM ?INDICE?`, évalué directement par `TclSubstTokens` : `TclMoveVar` lit la
+valeur et met la variable à la valeur vide (elle existe toujours ; une trace d'écriture se
+déclenche comme pour `set x {}`). La valeur n'a plus que la référence de l'appel :
+`lreplace` sur un million d'éléments, 1,8 ms → 2,4 µs ; le compte de références lu par
+`tcl::unsupported::representation` baisse de un. Le « K » (`$L[set L {}]`) marchait par
+accident (la concaténation avec une chaîne vide rend l'objet) ; `{|<}` l'écrit. Rapport avec
+`Tcl_BounceRefCount` (9.0) : même sujet, sens inverse — `Bounce` libère en C un temporaire
+que personne n'a retenu (nettoyage) ; `{|<}` retire la référence d'une variable à une valeur
+retenue, pour qu'elle arrive non partagée (partage), et donne au script un contrôle que seul
+le C avait. Patch `deplacer` (`tcl.h`, `tclParse.c`, `tclCompile.c`, `tclTest.c`). Limite :
+`{|<}` n'existe pas dans la grammaire d'`expr`.
 
 ## 3. Cas 1 — les motifs : l'annotation-option
 

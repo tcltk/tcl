@@ -826,6 +826,71 @@ Retirées, avec un message qui donne la nouvelle écriture : les sections `{T{ }
 `lmap`, `lassign`, `dict for`, `dict map`) : elles lisent un produit comme une liste ou un
 dictionnaire. Ailleurs : `type cast list $p`.
 
+## Les significations enregistrées et le préfixe `{|<}` (14 décembre)
+
+**Une même tête, le même sens partout.** Certaines têtes ont un sens global, mais c'est la
+commande qui les traite : l'interpréteur enregistre ce qu'elles veulent dire, et une commande
+y adhère par sa rection. Une signification choisit, pour l'appel, la lecture du mot (le type
+d'objet vers lequel il est converti) ; la chaîne ne change pas, et ce qui reste après l'appel
+est un cache (un motif `{~}` reste compilé).
+
+| signe | sens | adhérents |
+|---|---|---|
+| `{~}` | expression régulière | `lsearch`, `switch`, procédures |
+| `{glob}` | motif glob | `lsearch`, `switch`, procédures |
+| `{eq}` | chaîne exacte | `lsearch`, `switch`, procédures |
+| `{==}` | nombre | `lsearch`, `switch`, procédures |
+| `{<}` `{<@}` `{<<}` | source : chemin, canal, donnée | `exec`, `puts` |
+| `{>}` `{>>}` `{>@}` | destination : fichier écrasé, fichier en ajout, canal | `exec`, `puts` |
+| `{^}` | niveau de pile | `uplevel` |
+
+    switch $x {~}^[0-9]+$ {…} {glob}a* {…} {eq}default {…} default {…}
+    lsearch $L {glob}a?
+    uplevel {^}$n $script        ;# $n est un niveau (« bad level » sinon)
+    uplevel {--}$script          ;# $script est le script, jamais un niveau
+
+Dans `switch`, chaque branche choisit sa sorte de motif, quel que soit le mode de la commande
+(`{eq}default` est la chaîne « default »). Une tête non admise se nomme : « annotation {~}
+(regular expression) is not accepted by "puts" ». Une procédure adhère par
+`annot admit NOM {~ glob eq ==}` et compare par `annot match ?-nocase? VARIABLE CHAINE` (selon
+la tête du mot rangé, glob sans tête). `annot meaning` liste les signes, `annot meaning SIGNE`
+les décrit ; `annot meaning disable SIGNE ?ENFANT?` retire une signification (refusée partout)
+de l'interpréteur ou d'un enfant ; un interpréteur sûr ne peut pas changer les siennes : c'est
+son maître qui les règle.
+
+**`puts` et les sources.** `puts {<}$fichier` écrit le contenu du fichier, `puts {<@}$canal`
+ce qui reste à lire du canal (laissé ouvert), `puts {<<}$texte` le texte (comme sans tête).
+La copie se fait par blocs : le contenu ne devient jamais une seule valeur Tcl. Le saut de
+ligne final suit la règle de `puts` (`{-nonewline}puts {<}$f` pour une copie exacte).
+`{<(enc=E)}$f` lit le fichier dans l'encodage E (`binary` : les octets bruts).
+
+    puts $sortie {<}$journal             ;# cat $journal >> sortie
+
+**Chaque mot dit ce qu'il est : l'arité s'ouvre.** Une destination annotée (`{>}$f` écrasé,
+`{>>}$f` en ajout, `{>@}$canal`) peut se trouver n'importe où ; tous les autres mots sont des
+données, écrites bout à bout, sans séparateur, puis le saut de ligne (règle de `puts`). Sans
+destination annotée, la règle habituelle : de deux mots ou plus, un premier mot ordinaire est
+le canal. Plusieurs données ne sont permises que si une tête (destination ou source) le dit :
+`puts a b c` reste une erreur. `{>(enc=E)}$f` écrit dans l'encodage E ; un fichier ouvert par
+`puts` est fermé à la fin de l'appel. Un premier mot pris pour le canal par sa seule place n'est
+jamais deviné comme donnée (ni par sa représentation interne, ni par son nom) : s'il n'est
+pas un canal, l'erreur dit comment écrire la donnée (`{<<}"bonjour "`) ou la destination
+(`{>@}stdout`).
+
+    {-nonewline}puts {>}$dest {<}$f1 {<}$f2     ;# cat f1 f2 > dest
+    puts {>>}$journal "[clock seconds] " {<}$entree
+    puts {<}$f1 {<}$f2                          ;# vers stdout
+
+**`{|<}$var` : lire la variable et lui retirer sa référence.** Un préfixe du parseur, pas
+une tête pour la commande : la variable reçoit la valeur vide (elle existe toujours ; une
+trace d'écriture se déclenche), et la valeur arrive à la commande non partagée, qui peut la
+modifier sur place au lieu de la copier :
+
+    set L [lreplace {|<}$L 0 0 x]     ;# 1 000 000 d'éléments : 2,4 µs au lieu de 1,8 ms
+
+Il s'écrit seulement devant une substitution de variable (`$nom`, `${nom}`, `$nom(i)`) ;
+ailleurs, c'est une erreur d'analyse. C'est le « K » (`$L[set L {}]`), écrit.
+
 ## Notes et types ensemble ; le texte canonique (v18k)
 
 **Les notes suivent la valeur, à toute profondeur.** Écrite par un chemin (`set L(0) $n`,
@@ -1407,8 +1472,9 @@ du chemin : `"$v"` y donne la valeur de `v` ; écrire une valeur entre guillemet
 
 **Le type réservé `expr` (13 décembre).** Une expression rangée en arbre que les chemins, les
 sauts et les prédicats parcourent. `set {expr}E {a = 4; b = 5; $a*$b}` lit le texte (par
-l'analyseur d'`expr`) ; la chaîne de la valeur est son texte source, écrit avec les seules
-parenthèses nécessaires (`a = 4; b = 5; $a * $b`), et `expr $E` l'évalue. Chaque nœud est une
+l'analyseur d'`expr`) ; la chaîne de la valeur est le texte écrit (`a = 4; b = 5; $a*$b`),
+et `expr $E` l'évalue. Un arbre construit ou modifié a un texte recomposé, avec les seules
+parenthèses nécessaires (`$a * $b`). Chaque nœud est une
 variante dont le premier membre, `kind`, dit la sorte :
 
 | variante | écrit | membres |

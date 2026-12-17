@@ -189,8 +189,10 @@ enum {
     PREFIX_NONE,		/* not a prefix: an ordinary brace word */
     PREFIX_EXPAND,		/* {*} : TCL_TOKEN_EXPAND_WORD */
     PREFIX_ANNOT,		/* {X} : TCL_TOKEN_ANNOT (TIP 1) */
-    PREFIX_ANNOT_SUBST		/* "X" : TCL_TOKEN_ANNOT with components, the
+    PREFIX_ANNOT_SUBST,		/* "X" : TCL_TOKEN_ANNOT with components, the
 				 * annotation substituted (TIP 1 § 3.7) */
+    PREFIX_MOVE			/* {|<} : TCL_TOKEN_MOVE, a variable follows
+				 * (TIP 1, a parser prefix) */
 };
 
 /*
@@ -231,6 +233,10 @@ ParsePrefixKind(
     }
     if ((1 == expPtr->size) && (expPtr->start[0] == '*')) {
 	return PREFIX_EXPAND;
+    }
+    if ((2 == expPtr->size) && (expPtr->start[0] == '|')
+	    && (expPtr->start[1] == '<')) {
+	return PREFIX_MOVE;
     }
     if ((expPtr->type == TCL_TOKEN_TEXT)
 	    && (strchr("]})=<>!&|?,;~%", *termPtr) == NULL)) {
@@ -637,6 +643,7 @@ Tcl_ParseCommand(
     while (1) {
 	int expandWord = 0;
 	int annotWord = 0;	/* {type}word : see TCL_TOKEN_ANNOT */
+	int moveWord = 0;	/* {|<}$var : see TCL_TOKEN_MOVE */
 
 	/* Are we at command termination? */
 
@@ -701,7 +708,8 @@ Tcl_ParseCommand(
 	    src = termPtr;
 	    numBytes = parsePtr->end - src;
 	    if (QuotedPrefix(parsePtr, quote, firstTok, termPtr, numBytes,
-		    expandWord || annotWord, &type) == PREFIX_ANNOT_SUBST) {
+		    expandWord || annotWord || moveWord, &type)
+		    == PREFIX_ANNOT_SUBST) {
 		annotWord = 1;		/* "X"word : TIP 1 § 3.7 */
 		goto parseWord;
 	    }
@@ -722,7 +730,7 @@ Tcl_ParseCommand(
 	     */
 
 	    switch (ParsePrefixKind(parsePtr, expIdx, termPtr, numBytes,
-		    expandWord || annotWord, &type)) {
+		    expandWord || annotWord || moveWord, &type)) {
 	    case PREFIX_EXPAND:
 		expandWord = 1;
 		parsePtr->numTokens--;
@@ -730,6 +738,11 @@ Tcl_ParseCommand(
 	    case PREFIX_ANNOT:
 		annotWord = 1;
 		parsePtr->tokenPtr[expIdx].type = TCL_TOKEN_ANNOT;
+		goto parseWord;
+	    case PREFIX_MOVE:
+		moveWord = 1;
+		parsePtr->tokenPtr[expIdx].type = TCL_TOKEN_MOVE;
+		parsePtr->tokenPtr[expIdx].numComponents = 0;
 		goto parseWord;
 	    default:
 		break;
@@ -774,6 +787,27 @@ Tcl_ParseCommand(
 	tokenPtr = &parsePtr->tokenPtr[wordIndex];
 	tokenPtr->size = src - tokenPtr->start;
 	tokenPtr->numComponents = parsePtr->numTokens - (wordIndex + 1);
+
+	/*
+	 * {|<}$var (TIP 1): a parser prefix, not an annotation for the
+	 * receiver. It moves the value out of the variable, so the word must
+	 * be a variable substitution alone.
+	 */
+
+	if (moveWord
+		&& (tokenPtr->numComponents < 2
+		|| tokenPtr[2].type != TCL_TOKEN_VARIABLE
+		|| tokenPtr[2].numComponents + 2
+			!= tokenPtr->numComponents)) {
+	    if (interp != NULL) {
+		Tcl_SetObjResult(interp, Tcl_NewStringObj(
+			"{|<} must be followed by a variable substitution"
+			" ($name or $name(index))", -1));
+	    }
+	    parsePtr->errorType = TCL_PARSE_SYNTAX;
+	    parsePtr->term = tokenPtr->start;
+	    goto error;
+	}
 	if (expandWord) {
 	    ExpandWord(parsePtr, wordIndex);
 	} else if ((tokenPtr->numComponents == 1)
@@ -2685,6 +2719,41 @@ TclSubstTokens(
      * annotate its value (tclAnnotObj.c).
      */
 
+    if (TclIsMovePrefix(tokenPtr)) {
+	/*
+	 * {|<}$var (TIP 1): read the variable and drop its reference. The
+	 * parser checked that a variable token alone follows.
+	 */
+
+	Tcl_Token *varTok = tokenPtr + 1;
+	Tcl_Obj *part1, *part2 = NULL, *v;
+
+	part1 = Tcl_NewStringObj(varTok[1].start, varTok[1].size);
+	Tcl_IncrRefCount(part1);
+	if (varTok->numComponents > 1) {
+	    code = TclSubstTokens(interp, varTok + 2, varTok->numComponents - 1,
+		    NULL, line, NULL, NULL);
+	    if (code != TCL_OK) {
+		Tcl_DecrRefCount(part1);
+		return code;
+	    }
+	    part2 = Tcl_GetObjResult(interp);
+	    Tcl_IncrRefCount(part2);
+	}
+	code = TclMoveVar(interp, part1, part2, &v);
+	Tcl_DecrRefCount(part1);
+	if (part2 != NULL) {
+	    Tcl_DecrRefCount(part2);
+	}
+	if (code == TCL_OK) {
+	    Tcl_SetObjResult(interp, v);
+	    Tcl_DecrRefCount(v);
+	}
+	if (tokensLeftPtr != NULL) {
+	    *tokensLeftPtr = 0;
+	}
+	return code;
+    }
     if (tokenPtr->type == TCL_TOKEN_ANNOT) {
 	Tcl_Size hk = tokenPtr->numComponents;	/* "X"word : substituée */
 	Tcl_Obj *typeText;

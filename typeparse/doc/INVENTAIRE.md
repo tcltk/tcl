@@ -37,18 +37,22 @@ points marqués ❓ sont à trancher ensemble.**
 
 ## 1. Le lot
 
+Numérotation du 14 décembre (décidée avec l'utilisateur ; avant : 3 Représentations, 4 Procédures typées, O Optimisations, C, code, débogage). La TIP 764 actuelle se scinde en 1 et 2 ; sa partie débogage va en 4, sa vectorisation en 6.
+
 | | TIP | contenu | dépend de |
 |---|---|---|---|
 | **1** | **Annotations** (préfixe entre accolades généralisé) | la syntaxe `{…}mot`, le jeton, l'expiration avec la commande (piste B) ; l'objet annoté (invisible pour les chaînes, lu sans perte par les conversions du noyau) ; les annotations locales (posées sur la valeur, sans type) ; les **notes** (texte, arbre, `note`, `annotate`, `annotated`, propagation à toute profondeur) ; le détecteur de pertes ; l'**API de la forêt** et l'enveloppe d'annotation (§ 7) | — |
-| **2** | **Types** (le cas des variables) | le langage des types (produits, sommes, collections, prédicats, paramétrés, familles, conversions, cast, étiquettes, membres `/m`) ; `type def/alias/convert/get/match/include/canonic/parse/deref/forget/repeat/debug/map` ; variables typées et contrats ; `set` typé, déclarations compilées ; **chemins** et sauts `<…>` ; `is` ; collections typées (éléments qui sortent typés) ; lecture de champs dans `expr` (sémantique) ; liens `type var` | 1 |
-| **3** | **Représentations** | cases compactes (`{-compact}`, listes de taille fixe, vues, fenêtres, formes) ; types binaires (dispositions, boutisme, alignement, tailles dynamiques, liens `*(origine,repr).T`, référentiels, `-linkdepth`, `-dedupe`, `chan binary`) ; `bitarray`, `popcount`, `bitlen` ; codec C, `type c export`, `abi` | 2 |
-| **4** | **Procédures typées** (arguments produits) | signatures `{T}a; {T}b`, retour typé, options et drapeaux, variadiques, liens et défauts calculés, dépliage ; `apply` typé, lambdas ; méthodes et créateurs TclOO typés ; l'appel réifié `type call` | 2 |
-| O | **Optimisations** (`doc/tip-vectorisation.md`, à étendre) | boucles vectorisées, ligne droite, développement des procédures, graphe de forme, graphe des corps de `lmap`, plis de `foreach`, boucles imbriquées, moteur de `type map`, instructions spécialisées, profils | 2, 4, lot 759 ; 3 pour les cases |
+| **2** | **Types et chemins** | le langage des types (produits, sommes, collections, prédicats, paramétrés, familles, conversions, cast, étiquettes, membres `/m`) ; `type def/alias/convert/get/match/include/canonic/parse/deref/forget/repeat/debug/map` ; variables typées et contrats ; `set` typé, déclarations compilées ; **chemins** et sauts `<…>` ; `is` ; collections typées (éléments qui sortent typés) ; lecture de champs dans `expr` (sémantique) ; liens `type var` | 1 |
+| **3** | **Procédures typées** (arguments produits) | signatures `{T}a; {T}b`, retour typé, options et drapeaux, variadiques, liens et défauts calculés, dépliage ; `apply` typé, lambdas ; méthodes et créateurs TclOO typés ; l'appel réifié `type call` | 2 |
+| **4** | **Débogage par notes d'instrument** (+ proto-types ; à écrire) | les notes `{@nom}` et leurs arbres, `type debug` (trace, pas à pas, `when`, `next`, console Tk, `hook`), les proto-types (`type debug notes`, `type debug report` : des notes aux types). Sort de la 764 (« Debugging with notes ») quand le brouillon existera ; ne dépend que des notes. L'exemple `bulletin` y montre les étapes « observer, nommer » ; la TIP C les étapes « typer, descendre en C » | 1 (2 pour les proto-types) |
+| **5** | **Représentations** (compactes et binaires) | cases compactes (`{-compact}`, listes de taille fixe, vues, fenêtres, formes) ; types binaires (dispositions, boutisme, alignement, tailles dynamiques, liens `*(origine,repr).T`, référentiels, `-linkdepth`, `-dedupe`, `chan binary`) ; `bitarray`, `popcount`, `bitlen` ; codec C (`type c export` et `abi` passent en 8) | 2 |
+| **6** | **Vectorisation** (+ ligne droite ; `doc/tip-vectorisation.md`, à étendre) | boucles vectorisées, ligne droite, développement des procédures, graphe de forme, graphe des corps de `lmap`, plis de `foreach`, boucles imbriquées, moteur de `type map`, instructions spécialisées, profils | 2, 3, 5 pour les cases, lot 759 |
+| **7** | **Le code comme valeur typée** (brouillon `doc/TIP-code.md`) | types réservés `command` (`/l`, `/s`, `/words`, `/e`), `script`, `expr` (arbre, prédicats de chemin, type constant), `words`, famille `verb(signature, retour)` ; `call`, `::tcl::verb::call` ; évaluation par la source gardée (nœud Source, TIP 280, NR) ; patchs `tete-liste`, `expr-eval`, `eval-un-test`. Points ouverts dans le brouillon | 2, 3 |
+| **8** | **C : cproc, ffi, export des verbes** (à écrire) | `type {c!}export` d'un `verb(signature, retour)` : pas un pointeur de fonction (un verbe n'est pas une adresse de code) mais une structure `{Tcl_Interp *, Tcl_Obj *préfixe}` et une fonction d'appel typée (`comparateur_call(f, a, b, &res)` : complète le préfixe, `Tcl_EvalObjv`, lit le retour dans son type ; le contrat de l'appel écrit côté C ; comme `critcl::callback`) ; le sens inverse, une fonction C enregistrée comme commande aux arguments typés (comme `critcl::cproc`), qu'un verbe vise et vérifie à l'entrée comme une procédure typée ; une FFI. À trancher : un `int` sans taille dans une signature exportée (refus, comme au § 14.2, ou `Tcl_WideInt`)  ; `type c export`, `abi` (venus de 5) | 3, 5, 7 |
 | — | **Expressions canoniques** (lot 759, patch 9) | l'arbre canonique (bloc à plat, forme en listes) | lot 759 |
-| C | **C : cproc, ffi** (à écrire ; noté le 13 décembre) | `type {c!}export` d'un `verb(signature, retour)` : pas un pointeur de fonction (un verbe n'est pas une adresse de code) mais une structure `{Tcl_Interp *, Tcl_Obj *préfixe}` et une fonction d'appel typée (`comparateur_call(f, a, b, &res)` : complète le préfixe, `Tcl_EvalObjv`, lit le retour dans son type ; le contrat de l'appel écrit côté C ; comme `critcl::callback`) ; le sens inverse, une fonction C enregistrée comme commande aux arguments typés (comme `critcl::cproc`), qu'un verbe vise et vérifie à l'entrée comme une procédure typée ; une FFI. À trancher : un `int` sans taille dans une signature exportée (refus, comme au § 14.2, ou `Tcl_WideInt`) | 3, 4, verbe (TIP 1 § 0 ter) |
 
 Cas limites tranchés : déclarations compilées (`X is T = v`) → 2 ; opérations
-spécialisées et `$a(x)` lu comme nombre dans `expr` → 2 pour la sémantique, O pour les
+spécialisées et `$a(x)` lu comme nombre dans `expr` → 2 pour la sémantique, 6 pour les
 instructions rapides ; annotations locales → 1 ; éléments typés qui sortent d'une
 collection → 2 (en 1, le mécanisme général : une annotation suit la valeur).
 
@@ -76,7 +80,7 @@ collection → 2 (en 1, le mécanisme général : une annotation suit la valeur)
 | `tclTypeCompile.c` | `is`, `declare`, déclarations compilées (23 484–24 729) ; ce que le compilateur et `expr` lisent des types |
 | `tclTypedVar.c`, `tclTypePath.c`, `tclTypeParse.c`, `tclVarRef.c` | tels quels (sans le pas sur les bits) |
 
-### TIP 3 — Représentations
+### TIP 5 — Représentations
 
 | futur fichier | vient de |
 |---|---|
@@ -87,13 +91,13 @@ Piste (12 décembre, note TIP 1 § 3.9) : les dispositions d'une liste de produi
 décoration du type, `list(soa)`, `list($n,aosoa(512)).point` (`aos` aujourd'hui) ; égales
 au type nu pour `type eq`, noms réservés, recopie d'une disposition à l'autre.
 
-### TIP 4 — Procédures typées
+### TIP 3 — Procédures typées
 
 | futur fichier | vient de |
 |---|---|
 | `tclTypeProc.c` | `tclTypes.c` 25 062–28 550 (signatures, options, dépliage, retours, champs, `TclTypedProcBind`), et la fin du fichier (34 415–34 953 : `ResetReturn`, `SigRecord`, exclusions) |
 
-### Optimisations et expressions canoniques
+### TIP 6 — Vectorisation, et expressions canoniques
 
 | futur fichier | vient de |
 |---|---|
@@ -125,7 +129,7 @@ tclAnnotObj.c : 484), sans ligne orpheline.
 
 | sort | patches |
 |---|---|
-| **à scinder** entre 1, 2 et 4 | `integration-noyau-tip759` (jeton `TCL_TOKEN_ANNOT` et analyseur → 1 ; variables typées dans `tclVar.c`, `tclNamesp.c` → 2 ; compilation, `tclExecute.c` → selon le hunk ; `Makefile.in` → construction) |
+| **à scinder** entre 1, 2 et 3 | `integration-noyau-tip759` (jeton `TCL_TOKEN_ANNOT` et analyseur → 1 ; variables typées dans `tclVar.c`, `tclNamesp.c` → 2 ; compilation, `tclExecute.c` → selon le hunk ; `Makefile.in` → construction) |
 | **1** | `conversions-annotees` (`TclAnnotUnwrap` dans les conversions), `listes-abstraites`, `lindex-abstrait`, `foreach-abstrait` (l'objet annoté vu comme liste abstraite) |
 | **2** | `variables-boucle` |
 | **3** | `bitarray` (sa part `tclCompExpr.c`) |
@@ -169,10 +173,11 @@ patch.
 | aujourd'hui | devient |
 |---|---|
 | `doc/764.md` | se scinde en quatre TIP (1 à 4) ; mise à jour v16 → v18n |
-| `doc/tip-vectorisation.md` | la TIP O (à étendre : ligne droite, graphes, plis) |
+| `doc/tip-vectorisation.md` | la TIP 6 (à étendre : ligne droite, graphes, plis) |
+| `doc/TIP-code.md` | la TIP 7 (brouillon du 14 décembre) |
 | `MANUEL.md` (1 930 lignes) | découpé : annotations et notes (1), types et chemins (2), représentations (3), procédures (4), performances (O) |
 | `MANUAL.*.md`, `doc/ANNOTATIONS.*`, `TUTORI*` | `ANNOTATIONS.*` → 1, le reste → 2 ; traductions à régénérer après le découpage |
-| `doc/CONCEPTION-*`, `PISTES-*`, `DIAGNOSTIC-*`, `CARTOGRAPHIE-EIAS` | notes de travail, rattachées à leur TIP (`PISTES-annotations-locales`, `CARTOGRAPHIE-EIAS` → 1) |
+| `doc/CONCEPTION-*`, `PISTES-*`, `DIAGNOSTIC-*`, `CARTOGRAPHIE-EIAS` | notes de travail, rattachées à leur TIP (`PISTES-annotations-locales`, `CARTOGRAPHIE-EIAS` → 1 ; `PISTES-composition` → 6, à reprendre au moment des optimisations) |
 | `REPRISE.md` | reste le journal ; une section par TIP |
 
 ## 7. L'interface de la TIP 1 (5 décembre, midi)
@@ -286,7 +291,7 @@ Les chemins C sont des listes de clés (comme `Tcl_DictObjGetKeyList`). Écrire 
 nue la rend annotée sur place sans changer sa chaîne. Les commandes Tcl (`note set/add/
 delete/has/get/dict/merge`, `annotate`, `annotated`) restent fonctionnelles et s'écrivent
 sur cette API. `tclAnnotatedApi.h` (aujourd'hui centré sur le type) se scinde : cette API en
-TIP 1, `Tcl_AnnotatedGetType`/`Create`/`Cells` en TIP 2 et 3.
+TIP 1, `Tcl_AnnotatedGetType`/`Create`/`Cells` en TIP 2 et 5.
 
 ### Les annotations sur les valeurs reçues (6 décembre, matin)
 
@@ -318,7 +323,7 @@ constructeur. Décidé :
 - **Retirés** : `{T@notes}`, `{P/f}` sur les valeurs, `{f:}`.
 - **Genres de métadonnées (plus tard, TIP 1).** Un genre diffère des notes par qui le lit,
   sa durée de vie, son effet, sa grammaire ou ce qu'il devient quand la valeur est
-  modifiée. Pistes : `repr` (TIP 3), `opt` (options de mot), `trace` (la note
+  modifiée. Pistes : `repr` (TIP 5), `opt` (options de mot), `trace` (la note
   d'instrument `{@nom}`), genres d'extension (`geo`, `tk`…). Rangement : la forêt, les
   genres en racines. Registre `Tcl_RegisterAnnotationKind` ; unifier avec la sorte
   option/note de l'API.
@@ -393,14 +398,14 @@ coût fixe au démarrage, ~25 000 instructions).
 1. Valider cet inventaire (§ 7 validé le 5 décembre à midi).
 2. TIP 1 : `tclAnnotNotes.c`, puis `tclAnnotObj.c` réduit : `tclTypeCompact.c`,
    `tclTypeCollections.c`, `tclTypeRegisterOps.c` (faits).
-3. TIP 3 : `tclTypeBinary.c`, `tclTypeCompact.c` (faits). Le pas sur les bits reste dans
+3. TIP 5 : `tclTypeBinary.c`, `tclTypeCompact.c` (faits). Le pas sur les bits reste dans
    `tclTypePath.c` (décidé le 5 décembre au soir) : quatre petites fonctions (≈ 70 lignes :
    `BitsPos`, `BitsSlice`, `BitsSliceType`, `BitsStride`) et deux cas dans la marche des
    chemins, liés aux statiques du langage des chemins (`ListIndex`, `RangeSpec`,
    `PathErr`, `IndexStep`) ; le travail sur les bits lui-même est déjà dans
    `tclTypeBinary.c` (`TclBitsGet`, `TclBitsGather`). Les sortir exporterait le langage
    des chemins pour 70 lignes.
-4. TIP 4 : `tclTypeProc.c` (fait).
+4. TIP 3 : `tclTypeProc.c` (fait).
 5. Optimisations : `tclTypeMap.c`, `tclTypeVectorize.c`, `tclTypeStraight.c` (faits) ;
    `tclTypeExprTree.c` (fait, en attente du patch 9).
 6. TIP 2 (fait) : le reste de `tclTypes.c` par notion : `tclTypeCmd.c`, `tclTypeFamily.c`,

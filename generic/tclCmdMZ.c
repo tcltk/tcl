@@ -3676,6 +3676,50 @@ TclNRSwitchObjCmd(
 	 * See if the pattern matches the string.
 	 */
 
+	/*
+	 * TIP 1 (14 décembre) : un motif annoté par une signification
+	 * enregistrée ({~}, {glob}, {eq}, {==}) choisit sa sorte pour cette
+	 * branche, quel que soit le mode de la commande ; {eq}default est la
+	 * chaîne « default ».
+	 */
+
+	if (TCL_WORD_P(objv[i])) {
+	    int k = -1, matched;
+
+	    pattern = TclGetStringFromObj(objv[i], &patternLength);
+
+	    if (TclGetAnnotationFromObj(interp, objv[i], TclPatternSigns,
+		    "annotation", 0, &k) != TCL_OK) {
+		return TCL_ERROR;
+	    }
+	    if (k == 0) {
+		regExpr = Tcl_GetRegExpFromObj(interp,
+			TCL_WORD_CONTENT(objv[i]),
+			TCL_REG_ADVANCED | (noCase ? TCL_REG_NOCASE : 0));
+		if (regExpr == NULL) {
+		    return TCL_ERROR;
+		}
+		matched = Tcl_RegExpExecObj(interp, regExpr, stringObj, 0,
+			numMatchesSaved, 0);
+		if (matched < 0) {
+		    return TCL_ERROR;
+		} else if (matched) {
+		    goto matchFoundRegexp;
+		}
+		continue;
+	    }
+	    if (k > 0) {
+		if (TclMeaningMatch(interp, TclPatternSigns[k], noCase,
+			objv[i], stringObj, &matched) != TCL_OK) {
+		    return TCL_ERROR;
+		}
+		if (matched) {
+		    goto matchFound;
+		}
+		continue;
+	    }
+	}
+
 	pattern = TclGetStringFromObj(objv[i], &patternLength);
 
 	if ((i == objc - 2) && (*pattern == 'd')

@@ -32,6 +32,6 @@ adverbe inconnu                          ERREUR unknown adverb "%": must be &
 sortie deux fois                         1 {standard output redirected twice} 0
 {|&} en premier                          ERREUR illegal use of {|&}: no program before it
 sans programme                           ERREUR no program to run in command
-tête inconnue                            ERREUR unknown annotation "~": must be |, |&, <, <<, <@, >, >>, >@, >&, >>&, >&@, 2>, 2>>, 2>@, ", % or -raw
+tête inconnue                            ERREUR annotation {~} (regular expression) is not accepted by "exec": must be |, |&, <, <<, <@, >, >>, >@, >&, >>&, >&@, 2>, 2>>, 2>@, ", % or -raw
 {<@}result                               ERREUR {<@}result: the result is not an input
 canal inconnu                            ERREUR can not find channel named "canal99"

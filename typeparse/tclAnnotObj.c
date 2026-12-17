@@ -5609,6 +5609,17 @@ IsLateDefiner(Tcl_Interp *interp, Command *cmdPtr)
     return found;
 }
 
+/* 14 décembre : le registre des significations (défini plus bas) */
+typedef struct {
+    const char *sign;
+    const char *family;		/* pattern, source, level */
+    const char *objType;	/* le Tcl_ObjType de la lecture, ou "" */
+    const char *doc;
+} MeaningDef;
+static const MeaningDef *MeaningFind(const char *core, Tcl_Size cl);
+static int MeaningDisabled(Tcl_Interp *interp, const MeaningDef *m);
+static Tcl_Obj *MeaningLabel(const char *core, Tcl_Size cl);
+
 /*
  * Avant l'appel (EvalObjvCore) : chaque enveloppe de mot d'objv doit être
  * régie par le verbe — un adverbe sur objv[0], une préposition ailleurs.
@@ -5653,6 +5664,19 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 		}
 	    }
 	}
+	{
+	    /* 14 déc. : une signification désactivée est refusée partout */
+	    const MeaningDef *md = MeaningFind(core, cl);
+
+	    if (md != NULL && MeaningDisabled(interp, md)) {
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"annotation {%s} (%s) is disabled in this interpreter",
+			md->sign, md->doc));
+		Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION",
+			md->sign, (char *) NULL);
+		return TCL_ERROR;
+	    }
+	}
 	if (r != NULL && (r->any
 		|| InListN(i == 0 ? r->advs : r->preps, core, cl))) {
 	    continue;
@@ -5671,6 +5695,25 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 	    if (list != NULL) {
 		Tcl_ListObjLength(NULL, list, &nl);
 	    }
+	    {
+		/* 14 déc. : une signification enregistrée se nomme */
+		Tcl_Obj *lab = (i > 0) ? MeaningLabel(core, cl) : NULL;
+
+		if (lab != NULL) {
+		    Tcl_IncrRefCount(lab);
+		    m = Tcl_ObjPrintf("annotation %s is not accepted by \"%s\"",
+			    Tcl_GetString(lab), Tcl_GetString(verb));
+		    Tcl_DecrRefCount(lab);
+		    if (nl > 0) {
+			Tcl_AppendToObj(m, ": must be ", -1);
+			AppendChoices(m, NULL, list);
+		    }
+		    Tcl_SetObjResult(interp, m);
+		    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION", h,
+			    (char *) NULL);
+		    return TCL_ERROR;
+		}
+	    }
 	    m = Tcl_ObjPrintf("unknown %s \"%s\": ",
 		    i == 0 ? "adverb" : "annotation", h);
 	    if (nl == 0) {
@@ -5687,6 +5730,297 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 	}
     }
     return TCL_OK;
+}
+
+/* --------------------------------------------------------------------
+ * 14 décembre : le registre des significations (TIP 1 § 2 bis). Une tête
+ * « globale » (même sens dans toutes les commandes) est traitée par la
+ * commande qui reçoit le mot ; l'interpréteur enregistre ce qu'elle veut
+ * dire : un signe, une famille, le type d'objet vers lequel le mot est lu,
+ * un texte pour les messages. Une commande y adhère par sa rection ; un
+ * signe désactivé (annot meaning disable) est refusé partout.
+ * -------------------------------------------------------------------- */
+
+
+static const MeaningDef builtinMeanings[] = {
+    {"~",    "pattern", "regexp",         "regular expression"},
+    {"glob", "pattern", "",               "glob pattern"},
+    {"eq",   "pattern", "string",         "exact string"},
+    {"==",   "pattern", "int, double",    "number"},
+    {"<",    "source",  "path",           "file name"},
+    {"<@",   "source",  "channel",        "channel"},
+    {"<<",   "source",  "",               "data"},
+    {">",    "destination", "path",       "file name, overwritten"},
+    {">>",   "destination", "path",       "file name, appended"},
+    {">@",   "destination", "channel",    "channel"},
+    {"^",    "level",   "levelReference", "stack level"},
+    {NULL, NULL, NULL, NULL}
+};
+
+/* Les signes de la famille des motifs, dans l'ordre de TclMeaningMatch. */
+const char *const TclPatternSigns[] = {"~", "glob", "eq", "==", NULL};
+
+#define MEANING_KEY "tclAnnotMeanings"
+
+static void
+MeaningsDelete(void *cd, TCL_UNUSED(Tcl_Interp *))
+{
+    Tcl_HashTable *t = (Tcl_HashTable *) cd;
+
+    Tcl_DeleteHashTable(t);
+    Tcl_Free(t);
+}
+
+/* La table des signes désactivés de l'interpréteur (créée au besoin). */
+static Tcl_HashTable *
+MeaningsDisabled(Tcl_Interp *interp, int create)
+{
+    Tcl_HashTable *t = (Tcl_HashTable *) Tcl_GetAssocData(interp,
+	    MEANING_KEY, NULL);
+
+    if (t == NULL && create) {
+	t = (Tcl_HashTable *) Tcl_Alloc(sizeof(Tcl_HashTable));
+	Tcl_InitHashTable(t, TCL_STRING_KEYS);
+	Tcl_SetAssocData(interp, MEANING_KEY, MeaningsDelete, t);
+    }
+    return t;
+}
+
+static const MeaningDef *
+MeaningFind(const char *core, Tcl_Size cl)
+{
+    const MeaningDef *m;
+
+    for (m = builtinMeanings; m->sign != NULL; m++) {
+	if ((Tcl_Size) strlen(m->sign) == cl && memcmp(m->sign, core, cl) == 0) {
+	    return m;
+	}
+    }
+    return NULL;
+}
+
+static int
+MeaningDisabled(Tcl_Interp *interp, const MeaningDef *m)
+{
+    Tcl_HashTable *t = MeaningsDisabled(interp, 0);
+
+    return t != NULL && Tcl_FindHashEntry(t, m->sign) != NULL;
+}
+
+/*
+ * Le texte d'une signification enregistrée pour les messages, ou NULL :
+ * « {~} (regular expression) ».
+ */
+static Tcl_Obj *
+MeaningLabel(const char *core, Tcl_Size cl)
+{
+    const MeaningDef *m = MeaningFind(core, cl);
+
+    return m ? Tcl_ObjPrintf("{%s} (%s)", m->sign, m->doc) : NULL;
+}
+
+/*
+ * Comparer une chaîne à un motif selon une signification de la famille des
+ * motifs (sign : un élément de TclPatternSigns). *matchPtr : 1 ou 0.
+ */
+int
+TclMeaningMatch(
+    Tcl_Interp *interp,
+    const char *sign,
+    int noCase,
+    Tcl_Obj *patObj,
+    Tcl_Obj *strObj,
+    int *matchPtr)
+{
+    if (TCL_WORD_P(patObj)) {
+	patObj = TCL_WORD_CONTENT(patObj);
+    }
+    if (strcmp(sign, "~") == 0) {
+	Tcl_RegExp re = Tcl_GetRegExpFromObj(interp, patObj,
+		TCL_REG_ADVANCED | (noCase ? TCL_REG_NOCASE : 0));
+	int r;
+
+	if (re == NULL) {
+	    return TCL_ERROR;
+	}
+	r = Tcl_RegExpExecObj(interp, re, strObj, 0, 0, 0);
+	if (r < 0) {
+	    return TCL_ERROR;
+	}
+	*matchPtr = r;
+    } else if (strcmp(sign, "glob") == 0) {
+	*matchPtr = Tcl_StringCaseMatch(Tcl_GetString(strObj),
+		Tcl_GetString(patObj), noCase);
+    } else if (strcmp(sign, "eq") == 0) {
+	Tcl_Size la, lb;
+	const char *a = Tcl_GetStringFromObj(strObj, &la);
+	const char *b = Tcl_GetStringFromObj(patObj, &lb);
+
+	*matchPtr = noCase ? (Tcl_UtfNcasecmp(a, b, Tcl_NumUtfChars(a, la))
+		== 0 && Tcl_NumUtfChars(a, la) == Tcl_NumUtfChars(b, lb))
+		: (la == lb && memcmp(a, b, la) == 0);
+    } else if (strcmp(sign, "==") == 0) {
+	double x, y;
+
+	if (Tcl_GetDoubleFromObj(interp, patObj, &y) != TCL_OK) {
+	    return TCL_ERROR;		/* le motif doit être un nombre */
+	}
+	*matchPtr = (Tcl_GetDoubleFromObj(NULL, strObj, &x) == TCL_OK
+		&& x == y);
+    } else {
+	if (interp != NULL) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "\"%s\" is not a pattern meaning", sign));
+	}
+	return TCL_ERROR;
+    }
+    return TCL_OK;
+}
+
+/*
+ * annot meaning		les signes enregistrés
+ * annot meaning SIGNE		sa description : family, objtype, doc, enabled
+ * annot meaning disable|enable SIGNE ?ENFANT?
+ *				le retirer de l'interpréteur, ou d'un enfant
+ *				(refusé partout), ou le rendre ; pas depuis un
+ *				interpréteur sûr : c'est son maître qui règle
+ * annot match ?-nocase? NOM CHAINE
+ *				pour une procédure : compare CHAINE au motif
+ *				rangé dans NOM, selon sa tête (~, glob, eq, ==),
+ *				glob s'il n'en a pas
+ */
+static int
+AnnotMeaningCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const MeaningDef *m;
+
+    if (objc == 2) {
+	Tcl_Obj *l = Tcl_NewListObj(0, NULL);
+
+	for (m = builtinMeanings; m->sign != NULL; m++) {
+	    Tcl_ListObjAppendElement(NULL, l, Tcl_NewStringObj(m->sign, -1));
+	}
+	Tcl_SetObjResult(interp, l);
+	return TCL_OK;
+    }
+    if (objc == 3) {
+	Tcl_Obj *d;
+	const char *sg = Tcl_GetString(objv[2]);
+
+	m = MeaningFind(sg, (Tcl_Size) strlen(sg));
+	if (m == NULL) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "no meaning registered for {%s}", sg));
+	    return TCL_ERROR;
+	}
+	d = Tcl_NewDictObj();
+	Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("family", -1),
+		Tcl_NewStringObj(m->family, -1));
+	Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("objtype", -1),
+		Tcl_NewStringObj(m->objType, -1));
+	Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("doc", -1),
+		Tcl_NewStringObj(m->doc, -1));
+	Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("enabled", -1),
+		Tcl_NewBooleanObj(!MeaningDisabled(interp, m)));
+	Tcl_SetObjResult(interp, d);
+	return TCL_OK;
+    }
+    if (objc == 4 || objc == 5) {
+	const char *op = Tcl_GetString(objv[2]), *sg = Tcl_GetString(objv[3]);
+	int dis = (strcmp(op, "disable") == 0);
+	Tcl_HashTable *t;
+	Tcl_Interp *target = interp;
+	int isNew;
+
+	if (!dis && strcmp(op, "enable") != 0) {
+	    goto usage;
+	}
+	m = MeaningFind(sg, (Tcl_Size) strlen(sg));
+	if (m == NULL) {
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "no meaning registered for {%s}", sg));
+	    return TCL_ERROR;
+	}
+	if (Tcl_IsSafe(interp)) {
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		    "a safe interpreter cannot change its meanings", -1));
+	    return TCL_ERROR;
+	}
+	if (objc == 5) {
+	    /* le maître règle un interpréteur enfant (sûr ou non) */
+	    target = Tcl_GetChild(interp, Tcl_GetString(objv[4]));
+	    if (target == NULL) {
+		return TCL_ERROR;
+	    }
+	}
+	t = MeaningsDisabled(target, 1);
+	if (dis) {
+	    Tcl_CreateHashEntry(t, m->sign, &isNew);
+	} else {
+	    Tcl_HashEntry *e = Tcl_FindHashEntry(t, m->sign);
+
+	    if (e != NULL) {
+		Tcl_DeleteHashEntry(e);
+	    }
+	}
+	return TCL_OK;
+    }
+  usage:
+    Tcl_WrongNumArgs(interp, 2, objv,
+	    "?sign? | disable|enable sign ?childInterp?");
+    return TCL_ERROR;
+}
+
+static int
+AnnotMatchCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    int noCase = 0, match, i;
+    Tcl_Obj *v, *h;
+    const char *sign = "glob";
+    Tcl_Size a = 2;
+
+    if (objc == 5 && strcmp(Tcl_GetString(objv[2]), "-nocase") == 0) {
+	noCase = 1;
+	a = 3;
+    } else if (objc != 4) {
+	Tcl_WrongNumArgs(interp, 2, objv, "?-nocase? patternVar string");
+	return TCL_ERROR;
+    }
+    v = Tcl_ObjGetVar2(interp, objv[a], NULL, TCL_LEAVE_ERR_MSG);
+    if (v == NULL) {
+	return TCL_ERROR;
+    }
+    h = TclGetLocalAnnotation(v);
+    if (h != NULL && !HeadCoreIs(h, "--")) {
+	for (i = 0; TclPatternSigns[i] != NULL; i++) {
+	    if (HeadCoreIs(h, TclPatternSigns[i])) {
+		break;
+	    }
+	}
+	if (TclPatternSigns[i] == NULL) {
+	    Tcl_Obj *msg = Tcl_ObjPrintf("annotation \"%s\" on %s is not a "
+		    "pattern meaning: must be ", Tcl_GetString(h),
+		    Tcl_GetString(objv[a]));
+
+	    AppendChoices(msg, TclPatternSigns, NULL);
+	    Tcl_SetObjResult(interp, msg);
+	    return TCL_ERROR;
+	}
+	sign = TclPatternSigns[i];
+    }
+    if (TclMeaningMatch(interp, sign, noCase, v, objv[a + 1], &match)
+	    != TCL_OK) {
+	return TCL_ERROR;
+    }
+    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(match));
+    return TCL_OK;
+}
+
+/* Le noyau de la tête d'une enveloppe de mot est-il core ? (tclProc.c) */
+int
+TclWordHeadIs(Tcl_Obj *w, const char *core)
+{
+    return TCL_WORD_P(w) && HeadCoreIs(TCL_WORD_HEAD(w), core);
 }
 
 /*
@@ -5720,6 +6054,12 @@ AnnotObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	h = TclGetLocalAnnotation(f->objv[0]);
 	Tcl_SetObjResult(interp, h ? h : Tcl_NewObj());
 	return TCL_OK;
+    }
+    if (objc >= 2 && strcmp(Tcl_GetString(objv[1]), "meaning") == 0) {
+	return AnnotMeaningCmd(interp, objc, objv);	/* 14 déc. */
+    }
+    if (objc >= 4 && strcmp(Tcl_GetString(objv[1]), "match") == 0) {
+	return AnnotMatchCmd(interp, objc, objv);	/* 14 déc. */
     }
     if (objc == 3 && strcmp(Tcl_GetString(objv[2]), "-params") == 0) {
 	/* annot NOM -params : les paramètres de sa tête qualifiée, un dict
@@ -6259,8 +6599,11 @@ TclListCmdTyped(Tcl_Interp *interp, int objc, Tcl_Obj *const objv[],
 static void
 AnnotWordInit(Tcl_Interp *interp)
 {
-    static const char *const lsearchPreps[] = {"~", "eq", "==", NULL};
+    static const char *const lsearchPreps[] = {"~", "glob", "eq", "==", NULL};
+    static const char *const uplevelPreps[] = {"^", NULL};	/* 14 déc. */
     static const char *const putsAdvs[] = {"-nonewline", NULL};
+    static const char *const putsSources[] = {"<", "<@", "<<", ">", ">>",
+	    ">@", NULL};
     static const char *const execAdvs[] = {"&", NULL};	/* {&}exec */
     static const char *const holders[] = {
 	"set", "list", "lappend", "linsert", "lreplace", "lset", "type",
@@ -6280,13 +6623,70 @@ AnnotWordInit(Tcl_Interp *interp)
 	AdmitByName(interp, *n, NULL, NULL, 1);
     }
     AdmitByName(interp, "lsearch", lsearchPreps, NULL, 0);
-    AdmitByName(interp, "puts", NULL, putsAdvs, 0);
+    AdmitByName(interp, "switch", TclPatternSigns, NULL, 0);	/* 14 déc. */
+    AdmitByName(interp, "uplevel", uplevelPreps, NULL, 0);	/* 14 déc. */
+    AdmitByName(interp, "puts", putsSources, putsAdvs, 0);
     AdmitByName(interp, "exec", TclPipeHeads, execAdvs, 0);	/* TIP 1 § 4 */
+}
+
+/*
+ * 14 décembre : le préfixe du parseur {|<} (TIP 1) : lire la variable et lui
+ * retirer sa référence d'un même geste. La variable reçoit la valeur vide
+ * (elle existe toujours ; une trace d'écriture se déclenche comme pour
+ * set x {}) ; la valeur rendue n'a plus que la référence de l'appelant :
+ * la commande qui la reçoit peut la modifier sur place.
+ * *valuePtr reçoit une référence (à rendre par l'appelant).
+ */
+int
+TclMoveVar(
+    Tcl_Interp *interp,
+    Tcl_Obj *part1,
+    Tcl_Obj *part2,		/* l'indice d'un élément de tableau, ou NULL */
+    Tcl_Obj **valuePtr)
+{
+    Tcl_Obj *v = Tcl_ObjGetVar2(interp, part1, part2, TCL_LEAVE_ERR_MSG);
+    Tcl_Obj *e;
+
+    if (v == NULL) {
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(v);
+    TclNewObj(e);
+    if (Tcl_ObjSetVar2(interp, part1, part2, e, TCL_LEAVE_ERR_MSG) == NULL) {
+	Tcl_DecrRefCount(v);
+	return TCL_ERROR;
+    }
+    *valuePtr = v;
+    return TCL_OK;
+}
+
+/* ::tcl::move NOM ?INDICE? : la forme compilée de {|<}$nom, {|<}$nom(i) */
+static int
+MoveObjCmd(
+    TCL_UNUSED(void *),
+    Tcl_Interp *interp,
+    Tcl_Size objc,
+    Tcl_Obj *const objv[])
+{
+    Tcl_Obj *v;
+
+    if (objc != 2 && objc != 3) {
+	Tcl_WrongNumArgs(interp, 1, objv, "varName ?index?");
+	return TCL_ERROR;
+    }
+    if (TclMoveVar(interp, objv[1], objc == 3 ? objv[2] : NULL, &v)
+	    != TCL_OK) {
+	return TCL_ERROR;
+    }
+    Tcl_SetObjResult(interp, v);	/* la seule référence : le résultat */
+    Tcl_DecrRefCount(v);
+    return TCL_OK;
 }
 
 void
 TclAnnotInit(Tcl_Interp *interp)
 {
+    Tcl_CreateObjCommand2(interp, "::tcl::move", MoveObjCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "note", TclNoteObjCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "annotate", TclAnnotatePublicObjCmd, NULL,
 	    NULL);					/* v18h */

@@ -107,3 +107,8 @@ donnee-appel.patch
 tete-liste.patch
 expr-eval.patch
 eval-un-test.patch
+deplacer.patch
+significations.patch
+puts-sources.patch
+puts-destinations.patch
+puts-message.patch

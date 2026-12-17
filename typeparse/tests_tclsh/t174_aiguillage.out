@@ -26,5 +26,5 @@
   journal {km}1 {m}5                           têtes {km m} résultat 1005.0
 
 6. Sans rection déclarée, la procédure refuse toute préposition
-  brute {~}a                                   ERREUR : unknown annotation "~": "brute" accepts none
+  brute {~}a                                   ERREUR : annotation {~} (regular expression) is not accepted by "brute"
   brute {(note)}a  (une note passe)            a

@@ -18,7 +18,7 @@ list : l'erreur à l'évaluation       ERREUR unknown annotation "zz": "concat" 
 call                                 command/l 1
 sa chaîne garde les têtes            lsearch {a b} {~}^b
 la rection à la construction         ERREUR unknown annotation "zz": "concat" accepts none
-une tête que le verbe ne régit pas   ERREUR unknown annotation "zz": must be ~, eq or ==
+une tête que le verbe ne régit pas   ERREUR unknown annotation "zz": must be ~, glob, eq or ==
 verbe pas encore défini              command/l
 défini ensuite : à l'évaluation      ~
 uplevel                              0
@@ -32,20 +32,20 @@ linsert sur une liste                1
 linsert sur un call                  1
 expansion                            0
 lappend sur un call                  1
-lappend : la rection du verbe        ERREUR unknown annotation "zz": must be ~, eq or ==
+lappend : la rection du verbe        ERREUR unknown annotation "zz": must be ~, glob, eq or ==
 lreplace sur un call                 1
 lset sur un call                     1
-lset : la rection du verbe           ERREUR unknown annotation "zz": must be ~, eq or ==
+lset : la rection du verbe           ERREUR unknown annotation "zz": must be ~, glob, eq or ==
 -- la tête de type sur l'argument liste
 lappend sous contrat command         command/l 1
-lappend sous contrat : la rection    ERREUR unknown annotation "zz": must be ~, eq or ==
+lappend sous contrat : la rection    ERREUR unknown annotation "zz": must be ~, glob, eq or ==
 lappend sous contrat : /s en mots    lsearch {a b} b {~}x
-linsert en fin : la rection          ERREUR unknown annotation "zz": must be ~, eq or ==
+linsert en fin : la rection          ERREUR unknown annotation "zz": must be ~, glob, eq or ==
 linsert {command} : liste            command/l 1
 linsert {command} : un call          command/l 0
 linsert {command/l}                  command/l
 lreplace {command}                   command/l 1
-{command} : la rection               ERREUR unknown annotation "zz": must be ~, eq or ==
+{command} : la rection               ERREUR unknown annotation "zz": must be ~, glob, eq or ==
 {command} sur /s : ses mots          lsearch {a b} b x
 {command/s} écrit : des mots         lsearch {a b} x
 lappend {command} : pose le contrat  command/l 1
