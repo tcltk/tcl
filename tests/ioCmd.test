@@ -4204,5 +4204,6 @@ foreach file [list test1 test2 test3 test4] {
 # delay long enough for background processes to finish
 after 500
 removeFile test5
+array unset path
 cleanupTests
 return
