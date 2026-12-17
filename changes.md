@@ -11,11 +11,14 @@ with focus on changes important to programmers using the Tcl library and
 writing Tcl scripts.
 
 # Incompatibilities
+ - regexp: [parentheses nested in a lookahead constraint no longer count as capturing](https://core.tcl-lang.org/tcl/tktview/5ea71f),
+   so the following subexpressions are renumbered, and REs with a backref inside a lookahead constraint no longer compile.
 
 # New commands and options
 
 # New public C API
 
 # Bug fixes
+ - [restrictions of lookahead constraints were not applied nested](https://core.tcl-lang.org/tcl/tktview/5ea71f)
 
 # Updated bundled packages, libraries, standards, data
