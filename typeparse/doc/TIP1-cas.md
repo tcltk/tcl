@@ -566,6 +566,12 @@ et `next`. Une lambda ou une méthode sans déclaration refuse les marques, comm
 l'arbre `<<.(~,eq,%)` (seul le premier signe compte) ; `mark get` d'un paramètre typé d'un
 constructeur (le nom compte trois mots).
 
+**Le `dict` variadique (17 décembre, étape 4).** `{dict.T}args` : des paires (`sig->restDict`,
+nombre impair refusé), liées en `dict<T>`. Dans la déclaration, `keys.(…)` et `values.(…)`
+(l'arbre des marques, un niveau) : `nom#keys`, `nom#values`, vérifiées par parité dans
+`CheckPerPos` (« … by argument "args" (key) of "sw" ») ; `dict for {k v} $args` garde la marque
+de la clé (`mark get k`). Reste : une méthode ou une lambda vérifie l'union, pas la parité.
+
 **Prototype (14 décembre).** Le registre : une table des significations (signe, famille,
 type d'objet, texte) et, par interpréteur, les signes désactivés. `annot meaning` (liste,
 description), `annot meaning disable|enable SIGNE ?ENFANT?` (refusé depuis un interpréteur

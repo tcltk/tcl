@@ -335,6 +335,7 @@ typedef struct TclTypedSig {
     Tcl_Size n;			/* -1 : liste d'arguments classique */
     TypedArg *a;
     int rest;			/* le dernier champ est {list...}args */
+    int restDict;		/* 17 déc. : ... ou {dict...}args (des paires) */
     Tcl_Size npos;		/* champs positionnels (sans le reste) */
     Tcl_Size *pos;		/* leurs indices */
     Tcl_Size nopts;		/* mots d'option */

@@ -899,6 +899,16 @@ Pour relayer une étiquette, une lambda la déclare : `apply {{{(/cote,/nom)}v} 
 Une signature à options vérifie l'union des marques, pas chaque position. `mark admit` reste
 disponible pour une commande définie ailleurs.
 
+**Le `dict` variadique.** `{dict.T}args` prend des paires clé valeur (un nombre impair de mots
+est une erreur : « args takes key value pairs ») ; `keys.(…)` et `values.(…)` disent les marques
+des clés et des valeurs :
+
+    proc mon-switch {{string}x; {{dict.string}(keys.(~,glob,eq,==), values.(<<))}args} {
+        dict for {k v} $args { … [mark get k] … }
+    }
+    mon-switch $s {~}^a corps1 {eq}b corps2
+    ;# {<<}a en clé : annotation {<<} (data) is not accepted by argument "args" (key) of …
+
 **`puts` et les sources.** `puts {<}$fichier` écrit le contenu du fichier, `puts {<@}$canal`
 ce qui reste à lire du canal (laissé ouvert), `puts {<<}$texte` le texte (comme sans tête).
 La copie se fait par blocs : le contenu ne devient jamais une seule valeur Tcl. Le saut de

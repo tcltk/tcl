@@ -2388,3 +2388,7 @@ Mesures (`/tmp/crible/b.tcl`, tclsh typeparse v17k), N = 100 000 :
 * **Trou de l'étape 3 comblé (17 décembre)** : `INST_LIST`, `INST_LIST_CONCAT`, `INST_LREPLACE4`
   vérifient les marques (`TclAnyWordEnvelope`, `TclDataMarkCheck`) ; patch `liste-donnees` ;
   t190 complété.
+
+* **Étape 4 (17 décembre)** : `{dict.T}args` (paires, `restDict`) ; `keys.(…)`, `values.(…)`
+  (`MarksSplitSub`, `restKeys`, `restValues`, parité dans `CheckPerPos`) ; t191. Pas de patch du
+  cœur.

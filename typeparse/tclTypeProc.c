@@ -2473,6 +2473,15 @@ TypedProcSig(Tcl_Interp *interp, Tcl_Obj *nameObj, Tcl_Obj *argsObj,
 		Tcl_AppendToObj(u, "?arg ...?", -1);
 		continue;
 	    }
+	    if (i == prod->nfields - 1 && strcmp(nm, "args") == 0
+		    && sig->vpos < 0 && f->type->kind == TCLT_DICT
+		    && !a->defval && !a->defcmd) {
+		/* 17 déc. : {dict.T}args, des paires clé valeur */
+		sig->rest = 1;
+		sig->restDict = 1;
+		Tcl_AppendToObj(u, "?key value ...?", -1);
+		continue;
+	    }
 	    sig->pos[sig->npos++] = i;
 	    if (a->defval || a->defcmd || a->allDefault) {
 		Tcl_AppendStringsToObj(u, "?", nm, "?", (char *) NULL);
@@ -3463,6 +3472,19 @@ TypedProcBindInner(Tcl_Interp *interp, void *sigv, Tcl_Size skip)
 	}
 	if (DeclareField(interp, a, v) != TCL_OK) {
 	    TypedArgError(interp, a);
+	    goto done;
+	}
+    }
+    if (restList != NULL && sig->restDict) {
+	Tcl_Size rn;
+
+	Tcl_ListObjLength(NULL, restList, &rn);
+	if (rn % 2) {
+	    /* 17 déc. : {dict.T}args prend des paires */
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf("wrong # args: should be"
+		    " \"%s %s\" (args takes key value pairs)",
+		    Tcl_GetString(objv[-1]), Tcl_GetString(sig->usage)));
+	    Tcl_SetErrorCode(interp, "TCL", "WRONGARGS", (char *) NULL);
 	    goto done;
 	}
     }

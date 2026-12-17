@@ -5473,6 +5473,9 @@ typedef struct {
     Tcl_Obj *perPos;
     Tcl_Obj *perNames;
     Tcl_Size restPos;
+    Tcl_Obj *restKeys;		/* 17 déc. : {dict…}args, les marques des
+				 * clés et des valeurs, ou NULL */
+    Tcl_Obj *restValues;
 } Rection;
 
 static void
@@ -5495,6 +5498,12 @@ RectionDelete(void *cd, Tcl_Interp *interp)
 	if (r->perPos) {
 	    Tcl_DecrRefCount(r->perPos);
 	    Tcl_DecrRefCount(r->perNames);
+	}
+	if (r->restKeys) {
+	    Tcl_DecrRefCount(r->restKeys);
+	}
+	if (r->restValues) {
+	    Tcl_DecrRefCount(r->restValues);
 	}
 	Tcl_Free(r);
     }
@@ -5553,6 +5562,12 @@ SetRection(Tcl_Interp *interp, Command *cmdPtr, Tcl_Obj *preps,
 	    Tcl_DecrRefCount(r->perPos);
 	    Tcl_DecrRefCount(r->perNames);
 	}
+	if (r->restKeys) {
+	    Tcl_DecrRefCount(r->restKeys);
+	}
+	if (r->restValues) {
+	    Tcl_DecrRefCount(r->restValues);
+	}
     } else {
 	r = (Rection *) Tcl_Alloc(sizeof(Rection));
 	Tcl_SetHashValue(e, r);
@@ -5564,6 +5579,8 @@ SetRection(Tcl_Interp *interp, Command *cmdPtr, Tcl_Obj *preps,
     r->perPos = NULL;
     r->perNames = NULL;
     r->restPos = -1;
+    r->restKeys = NULL;
+    r->restValues = NULL;
 }
 
 int
@@ -5658,7 +5675,25 @@ CheckPerPos(Tcl_Interp *interp, Rection *r, Command *cmdPtr,
     Tcl_Size np, pos = i - 1;
     Tcl_Obj *list, *name, *verb, *m, *lab;
 
+    Tcl_Obj *pairName = NULL;
+
     Tcl_ListObjLength(NULL, r->perPos, &np);
+    if (r->restPos >= 0 && pos >= r->restPos
+	    && (r->restKeys != NULL || r->restValues != NULL)) {
+	/* 17 déc. : {dict…}args : une clé, puis une valeur */
+	int isKey = ((pos - r->restPos) % 2) == 0;
+
+	list = isKey ? r->restKeys : r->restValues;
+	Tcl_ListObjIndex(NULL, r->perNames, r->restPos, &name);
+	pairName = Tcl_ObjPrintf("%s\" (%s) of \"", Tcl_GetString(name),
+		isKey ? "key" : "value");
+	Tcl_IncrRefCount(pairName);
+	if (InListN(list, core, cl)) {
+	    Tcl_DecrRefCount(pairName);
+	    return TCL_OK;
+	}
+	goto refuse;
+    }
     if (r->restPos >= 0 && pos > r->restPos) {
 	pos = r->restPos;
     }
@@ -5674,17 +5709,26 @@ CheckPerPos(Tcl_Interp *interp, Rection *r, Command *cmdPtr,
 	    && MeaningFind(core, cl) == NULL) {
 	return TCL_OK;			/* un type, une étiquette : la signature */
     }
+  refuse:
     verb = TCL_WORD_P(objv[0]) ? TCL_WORD_CONTENT(objv[0]) : objv[0];
     lab = MeaningLabel(core, cl);
-    if (lab != NULL) {
-	Tcl_IncrRefCount(lab);
-	m = Tcl_ObjPrintf("annotation %s is not accepted by argument \"%s\""
-		" of \"%s\"", Tcl_GetString(lab), Tcl_GetString(name),
-		Tcl_GetString(verb));
-	Tcl_DecrRefCount(lab);
-    } else {
-	m = Tcl_ObjPrintf("unknown annotation \"%s\" on argument \"%s\" of"
-		" \"%s\"", h, Tcl_GetString(name), Tcl_GetString(verb));
+    {
+	const char *an = pairName ? Tcl_GetString(pairName)
+		: Tcl_GetString(name);
+	const char *close = pairName ? "" : "\" of \"";
+
+	if (lab != NULL) {
+	    Tcl_IncrRefCount(lab);
+	    m = Tcl_ObjPrintf("annotation %s is not accepted by argument \"%s%s"
+		    "%s\"", Tcl_GetString(lab), an, close, Tcl_GetString(verb));
+	    Tcl_DecrRefCount(lab);
+	} else {
+	    m = Tcl_ObjPrintf("unknown annotation \"%s\" on argument \"%s%s"
+		    "%s\"", h, an, close, Tcl_GetString(verb));
+	}
+    }
+    if (pairName != NULL) {
+	Tcl_DecrRefCount(pairName);
     }
     {
 	Tcl_Size nl;
@@ -5852,8 +5896,11 @@ MarksPendingSet(Tcl_Interp *interp, Tcl_Obj *spec)
 
 /* "~, eq ,<<.(~,%)" : les signes de premier niveau ; *okPtr à 0 si la
  * liste est mal formée (parenthèses). */
+
+/* subs (un dict, ou NULL) reçoit, pour chaque item « signe.(…) », la
+ * liste de ses sous-marques (un niveau). */
 static Tcl_Obj *
-MarksSplit(const char *t, Tcl_Size len, int *okPtr)
+MarksSplitSub(const char *t, Tcl_Size len, int *okPtr, Tcl_Obj *subs)
 {
     Tcl_Obj *l = Tcl_NewListObj(0, NULL);
     Tcl_Size i = 0, start = 0;
@@ -5884,6 +5931,17 @@ MarksSplit(const char *t, Tcl_Size len, int *okPtr)
 	    if (k > a) {
 		Tcl_ListObjAppendElement(NULL, l,
 			Tcl_NewStringObj(t + a, k - a));
+		if (subs != NULL && k < b && t[b - 1] == ')') {
+		    int ok2;
+		    Tcl_Obj *sub = MarksSplitSub(t + k + 2, b - k - 3, &ok2,
+			    NULL);
+
+		    if (!ok2) {
+			*okPtr = 0;
+		    }
+		    Tcl_DictObjPut(NULL, subs, Tcl_NewStringObj(t + a, k - a),
+			    sub);
+		}
 	    } else if (b > a) {
 		*okPtr = 0;
 	    }
@@ -5987,12 +6045,17 @@ TclMarksStrip(
 		    && t[n0] != ';' && t[n0] != '{' && t[n0] != '}'; n0++) {
 	    }
 	    {
-		Tcl_Obj *marks = MarksSplit(t + pa + 1, pb - pa - 1, &ok);
+		Tcl_Obj *subs = Tcl_NewDictObj();
+		Tcl_Obj *marks, *kv;
 		Tcl_Size nl = n0 - endHead;
 		const char *nm = t + endHead;
 
+		Tcl_IncrRefCount(subs);
+		marks = MarksSplitSub(t + pa + 1, pb - pa - 1, &ok, subs);
+
 		if (!ok || nl == 0) {
 		    Tcl_DecrRefCount(marks);
+		    Tcl_DecrRefCount(subs);
 		    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
 			    "bad mark declaration \"%.*s\"", (int)(n0 - i),
 			    t + i));
@@ -6007,6 +6070,38 @@ TclMarksStrip(
 		if (nl > 3 && strncmp(nm + nl - 3, "...", 3) == 0) {
 		    nl -= 3;
 		}
+		/* 17 déc. : keys.(…), values.(…) : les marques des clés et
+		 * des valeurs d'un {dict…}args (nom#keys, nom#values) ; la
+		 * liste du paramètre est leur union avec les autres */
+		{
+		    Tcl_Obj *flat = Tcl_NewListObj(0, NULL), **mv;
+		    Tcl_Size mn, j;
+		    int split = 0;
+
+		    Tcl_ListObjGetElements(NULL, marks, &mn, &mv);
+		    for (j = 0; j < mn; j++) {
+			const char *mk = Tcl_GetString(mv[j]);
+
+			kv = NULL;
+			Tcl_DictObjGet(NULL, subs, mv[j], &kv);
+			if (kv != NULL && (strcmp(mk, "keys") == 0
+				|| strcmp(mk, "values") == 0)) {
+			    Tcl_DictObjPut(NULL, params, Tcl_ObjPrintf(
+				    "%.*s#%s", (int) nl, nm, mk), kv);
+			    Tcl_ListObjAppendList(NULL, flat, kv);
+			    split = 1;
+			} else {
+			    Tcl_ListObjAppendElement(NULL, flat, mv[j]);
+			}
+		    }
+		    if (split) {
+			Tcl_DecrRefCount(marks);
+			marks = flat;
+		    } else {
+			Tcl_DecrRefCount(flat);
+		    }
+		}
+		Tcl_DecrRefCount(subs);
 		Tcl_DictObjPut(NULL, params, Tcl_NewStringObj(nm, nl), marks);
 		any = 1;
 	    }
@@ -6321,6 +6416,24 @@ TclMarksApply(Tcl_Interp *interp, Tcl_Command cmd)
 	r->perPos = perPos;
 	r->perNames = perNames;
 	r->restPos = restPos;
+	if (restPos >= 0) {
+	    Tcl_Obj *kk = NULL, *vv = NULL, *key;
+
+	    key = Tcl_NewStringObj("args#keys", -1);
+	    Tcl_IncrRefCount(key);
+	    Tcl_DictObjGet(NULL, params, key, &kk);
+	    Tcl_DecrRefCount(key);
+	    key = Tcl_NewStringObj("args#values", -1);
+	    Tcl_IncrRefCount(key);
+	    Tcl_DictObjGet(NULL, params, key, &vv);
+	    Tcl_DecrRefCount(key);
+	    if (kk != NULL || vv != NULL) {
+		r->restKeys = kk ? kk : Tcl_NewObj();
+		r->restValues = vv ? vv : Tcl_NewObj();
+		Tcl_IncrRefCount(r->restKeys);
+		Tcl_IncrRefCount(r->restValues);
+	    }
+	}
     } else {
 	Tcl_DecrRefCount(perPos);
 	Tcl_DecrRefCount(perNames);

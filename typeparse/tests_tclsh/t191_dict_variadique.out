@@ -1,0 +1,11 @@
+dict       {a b} dict<int>
+vide       {} dict<int>
+impair     ERREUR wrong # args: should be "p1 ?key value ...?" (args takes key value pairs)
+typeval    ERREUR argument "args": expected integer but got "x"
+avant      X v
+info       x args
+marques    {^a ~ corps1} {b eq corps2}
+clerefus   ERREUR annotation {<<} (data) is not accepted by argument "args" (key) of "sw": must be ~, glob, eq or ==
+valrefus   ERREUR annotation {~} (regular expression) is not accepted by argument "args" (value) of "sw": must be <<
+valok      {a {} corps}
+info2      x args
