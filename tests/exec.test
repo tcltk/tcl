@@ -978,7 +978,7 @@ test exec-23.47 {qualified heads: the retired form {{X}p}} -constraints {exec} -
     exec [interpreter] $path(cat) {{<<}enc=utf-8}x
 } -returnCodes error -result {head {{<<}enc=utf-8} is now written {<<(enc=utf-8)}}
 # TIP 1 § 4.4: the Windows command line. {"}word (enclosed in quotes, as
-# is), {%}NAME (%NAME%, expanded by cmd.exe, batch files only), {-raw}text
+# is), {%%}NAME (%NAME%, expanded by cmd.exe, batch files only), {-raw}text
 # (inserted as is); a word without a head is data, escaped for the program.
 test exec-23.37 {{"}: a word with a quote} -constraints {exec} -body {
     exec [interpreter] $path(echo) {"}a"b
@@ -989,9 +989,9 @@ test exec-23.38 {{"}: a word ending with a backslash} -constraints {exec} -body 
 test exec-23.39 {{"}: the program receives the word} {exec stdio} {
     exec [interpreter] $path(echo) {"}"a b" {"}Test
 } {a b Test}
-test exec-23.40 {{%}: no command line on Unix} -constraints {exec unix} -body {
-    exec [interpreter] $path(echo) {%}PATH
-} -returnCodes error -result {{%}: only for a batch file (.bat, .cmd)}
+test exec-23.40 {{%%}: no command line on Unix} -constraints {exec unix} -body {
+    exec [interpreter] $path(echo) {%%}PATH
+} -returnCodes error -result {{%%}: only for a batch file (.bat, .cmd)}
 test exec-23.41 {{-raw}: no command line on Unix} -constraints {exec unix} -body {
     exec [interpreter] $path(echo) {-raw}x
 } -returnCodes error -result {{-raw}: only on Windows (a command line)}
@@ -1017,21 +1017,42 @@ test exec-23.46 {strict: a quote given to a batch file injects nothing} -constra
     removeFile gorp.bat
     removeFile gorpargs.tcl
 } -result 1
-test exec-23.43 {strict: {%}NAME expanded by cmd.exe} -constraints {exec win} -setup {
+test exec-23.43 {strict: {%%}NAME expanded by cmd.exe} -constraints {exec win} -setup {
     set args [makeFile {puts -nonewline [list {*}$argv]} gorpargs.tcl]
     set bat [makeFile "@\"[file nativename [interpreter]]\" \"[file nativename $args]\" \"%~1\"" gorp.bat]
 } -body {
-    expr {[lindex [exec $bat {%}COMSPEC] 0] eq $env(COMSPEC)}
+    expr {[lindex [exec $bat {%%}COMSPEC] 0] eq $env(COMSPEC)}
 } -cleanup {
     removeFile gorp.bat
     removeFile gorpargs.tcl
 } -result 1
-test exec-23.44 {strict: {%} only for a batch file} -constraints {exec win} -body {
-    exec [interpreter] $path(echo) {%}PATH
-} -returnCodes error -result {{%}PATH: only for a batch file (.bat, .cmd)}
+test exec-23.44 {strict: {%%} only for a batch file} -constraints {exec win} -body {
+    exec [interpreter] $path(echo) {%%}PATH
+} -returnCodes error -result {{%%}PATH: only for a batch file (.bat, .cmd)}
 test exec-23.45 {strict: {-raw} inserted as is} -constraints {exec win} -body {
     exec [interpreter] $path(echo) {-raw}{"a b"c}
 } -result {a bc}
+test exec-23.46 {{%}pattern: the file names} -constraints {exec} -setup {
+    set d [makeDirectory execglob]
+    foreach n {a.c b.c c.h} { close [open [file join $d $n] w] }
+    set old [pwd]
+    cd $d
+} -body {
+    lsort [exec [interpreter] $path(echo) deb {%}*.c]
+} -cleanup {
+    cd $old
+    removeDirectory execglob
+} -result {a.c b.c deb}
+test exec-23.47 {{%}pattern: no file is an error} -constraints {exec} -setup {
+    set d [makeDirectory execglob]
+    set old [pwd]
+    cd $d
+} -body {
+    exec [interpreter] $path(echo) {%}*.zz
+} -cleanup {
+    cd $old
+    removeDirectory execglob
+} -returnCodes error -result {no files matched glob pattern "*.zz"}
 
 foreach cmdBuiltin {
     assoc call cd cls color copy date del dir echo

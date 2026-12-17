@@ -64,7 +64,7 @@ after                                fait
 trace                                write
 -- la rection passe par le contrat
 sous contrat : la tête passe         1
-la rection de la cible               ERREUR unknown annotation "zz": must be ~, glob, eq or ==
+la rection de la cible               ERREUR unknown annotation "zz": must be ~, glob, eq, == or %
 call : vérifiée à la construction    ^b
 une cible sans rection               ERREUR annotation {~} (regular expression) is not accepted by "::mp"
 -- les facilités des signatures typées

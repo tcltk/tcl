@@ -102,6 +102,15 @@ exists. A link to a *local* variable (`frame:N:x`) is valid only while that
 procedure call is running. After it returns, reading the link, or applying
 `type deref` to it, is an error (see section 5).
 
+### 2.7 The link itself: `{&}`
+
+`$P(f)` follows a link. `{&}P(f)` gives the link stored in `f`, not followed;
+`{&}x` gives the link to `x`; `{&}$n` the link to the variable named by `n`.
+Storing a link into a link field rebinds the field (`set P(f) {&}X`); any
+other value is written through, as before. A bare string shaped like a link
+(`::X`) is refused there, so a link that lost its type never rebinds or
+writes silently.
+
 ## 3. The `type deref` command
 
 ```

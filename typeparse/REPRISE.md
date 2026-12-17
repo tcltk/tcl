@@ -2423,3 +2423,26 @@ Mesures (`/tmp/crible/b.tcl`, tclsh typeparse v17k), N = 100 000 :
   pas. Le reste : la lecture par chemin (`PathRead`, ~46 %) et `$v ne "Fin"` qui écrit le texte
   de la cellule (~22 %). `TCL_TYPE_NOVARPTR=1` pour comparer. t195 (identique avec et sans).
   Locales et éléments de tableau : par le nom. `tclVarRef.c`, `tclTypePath.c` (`DerefSlot`).
+
+* **Le lien {&} (17 décembre)** : préfixe du parseur, « l'adresse de ce que $MOT lirait » ;
+  `::tcl::link`, `TclLinkWord` ; rattacher en rangeant un lien dans un champ lien (`SetIn`) ;
+  chaîne nue de la forme d'un lien refusée. Patch `lien` (`tcl.h`, `tclParse.c`,
+  `tclCompile.c`, `tclTest.c`, `parse.test`). t196 ; t182 : `call "&"exec`.
+  `exemples/linklist/pointeurs.tcl` (arène, insertAfter/removeAfter). Suite possible :
+  `{|<}` gagnerait la même règle du mot de commande ; le test de fin `$v ne "Fin"` coûteux.
+
+* **Comparaisons (17 décembre)** : `exemples/linklist/comparaison.tcl N` (liste Tcl, classique
+  à tableaux, cellules-variables non typées, pointeurs typés, valeur typée). Trouvé : `$c ne
+  "fin"` sur une liste chaînée EN VALEUR écrit le texte de toute la queue à chaque pas
+  (quadratique) : `linklist.tcl` teste `c is linkCell/fin`. `x is T` : le nom canonique calculé
+  une fois (trois fois avant), `snprintf` au lieu d'`AppendPrintf` dans `TclVarRefCanon`
+  (1,9 → 0,7 µs). Piste : compiler `is` ; un `eq`/`ne` du cœur qui ne génère pas le texte d'une
+  liste de 2+ éléments comparée à un mot sans blanc.
+
+* **type unfold (17 décembre, TIP 6)** : `type unfold VALEUR CHEMIN ?PROJECTION?` dans
+  `tclTypeCmd.c` ; voie rapide (`champ`, `variante.champ` : case lue directement, lien par
+  `TclVarRefGetObj`, variante sans revalider) ; sinon `TclTypePathRead`. Cycle : Brent sur les
+  contenus atteints par un lien (retenus) ; voie lente bornée à 2^24 pas. Projection : le
+  contenu nu. 10 000 cellules : pointeurs 10 ms → 0,68 ms ; valeur 15 ms → 0,57 ms. Trouvé :
+  `upvar 0 $lien L` effaçait le type du lien (l'objet nom recevait l'analyse de la recherche) :
+  patch `nom-annote` (`tclVar.c`) ; t147 : la « limite » du nom de variable est levée. t197.

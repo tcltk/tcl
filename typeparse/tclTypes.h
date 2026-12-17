@@ -925,6 +925,8 @@ Tcl_Obj	*TclWordsOfText(Tcl_Interp *interp, const char *s, Tcl_Size len);
 Tcl_Obj	*TclScriptOfText(Tcl_Interp *interp, const char *s, Tcl_Size len);
 /* {|<} (TIP 1) : le préfixe du parseur qui vide la variable lue */
 #define TclIsMovePrefix(t) ((t)->type == TCL_TOKEN_MOVE)
+#define TclIsLinkPrefix(t) ((t)->type == TCL_TOKEN_LINK)
+int	TclLinkWord(Tcl_Interp *interp, Tcl_Obj *word, Tcl_Obj **linkPtr);
 MODULE_SCOPE const char *const TclPatternSigns[];
 int	TclMeaningMatch(Tcl_Interp *interp, const char *sign, int noCase,
 	    Tcl_Obj *patObj, Tcl_Obj *strObj, int *matchPtr);

@@ -1797,10 +1797,10 @@ StrictCommandLine(
 	case TCL_ARG_RAW:			/* {-raw} : as is */
 	    Tcl_DStringAppend(&ds, arg, TCL_INDEX_NONE);
 	    break;
-	case TCL_ARG_ENV:			/* {%}NAME : "%NAME%", for cmd.exe */
+	case TCL_ARG_ENV:			/* {%%}NAME : "%NAME%", for cmd.exe */
 	    if (!batch) {
 		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
-			"{%%}%s: only for a batch file (.bat, .cmd)", arg));
+			"{%%%%}%s: only for a batch file (.bat, .cmd)", arg));
 		Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
 			"PIPESYNTAX", (char *)NULL);
 		Tcl_DStringFree(&ds);

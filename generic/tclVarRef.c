@@ -277,7 +277,11 @@ TclVarRefCanon(Tcl_Interp *interp, Tcl_Obj *nameObj, Tcl_Obj **canonPtr)
 	/* variable locale d'un appel : on le numérote */
 	Tcl_WideInt uid = FrameUid(interp, iPtr->varFramePtr);
 
-	Tcl_AppendPrintfToObj(out, "frame:%" TCL_LL_MODIFIER "d:", uid);
+	char buf[48];		/* 17 déc. : snprintf, pas AppendPrintf (×6) */
+	int bl = snprintf(buf, sizeof(buf), "frame:%" TCL_LL_MODIFIER "d:",
+		(long long) uid);
+
+	Tcl_AppendToObj(out, buf, bl);
 	Tcl_AppendToObj(out, name, baseLen);
     } else {
 	/* absente, hors procédure : variable de l'espace de noms courant */

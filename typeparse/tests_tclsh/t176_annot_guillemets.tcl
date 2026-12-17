@@ -14,7 +14,7 @@ t {lsearch "$k"^a}                     {lsearch -all $L "$k"^a}
 t {lsearch "[string index ~x 0]"^a}    {lsearch -all $L "[string index ~x 0]"^a}
 t {lsearch "eq"a1 (littérale)}         {lsearch $L "eq"a1}
 t {même résultat que {~}^a}            {expr {[lsearch -all $L "$k"^a] eq [lsearch -all $L {~}^a]}}
-t {la tête est vérifiée (rection)}     {set j %; lsearch $L "$j"x}
+t {la tête est vérifiée (rection)}     {set j zz; lsearch $L "$j"x}
 t {erreur dans la tête}                {lsearch $L "[error boum]"x}
 
 puts "-- le relais d'une préposition"

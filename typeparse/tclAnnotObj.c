@@ -7724,10 +7724,32 @@ MoveObjCmd(
     return TCL_OK;
 }
 
+/* ::tcl::link MOT : la forme compilée de {&}MOT (TclLinkWord) */
+static int
+LinkObjCmd(
+    TCL_UNUSED(void *),
+    Tcl_Interp *interp,
+    Tcl_Size objc,
+    Tcl_Obj *const objv[])
+{
+    Tcl_Obj *l;
+
+    if (objc != 2) {
+	Tcl_WrongNumArgs(interp, 1, objv, "name");
+	return TCL_ERROR;
+    }
+    if (TclLinkWord(interp, objv[1], &l) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    Tcl_SetObjResult(interp, l);
+    return TCL_OK;
+}
+
 void
 TclAnnotInit(Tcl_Interp *interp)
 {
     Tcl_CreateObjCommand2(interp, "::tcl::move", MoveObjCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tcl::link", LinkObjCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "note", TclNoteObjCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "annotate", TclAnnotatePublicObjCmd, NULL,
 	    NULL);					/* v18h */

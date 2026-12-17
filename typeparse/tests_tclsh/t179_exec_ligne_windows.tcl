@@ -2,7 +2,7 @@
 # Sous Windows un programme reçoit une seule ligne ; exec la reconstruit :
 # les mots sont des données, échappés pour le programme (un .bat passe par
 # cmd.exe /d /e:ON /v:OFF : % et ! ne sont plus développés), {"}mot est
-# entouré de guillemets tel quel (find), {%}NOM donne %NOM% développé par
+# entouré de guillemets tel quel (find), {%%}NOM donne %NOM% développé par
 # cmd (fichier batch seulement), {-raw}texte est inséré tel quel.
 # Chaque ligne dit « ok » si le comportement est celui attendu sur cette
 # plateforme : la sortie est la même sous Unix et sous Windows.
@@ -37,10 +37,10 @@ t {{"} : le programme reçoit le mot}     {{a b} Test} {exec $sh $args {"}"a b" 
 
 puts "-- Unix : pas de ligne de commande"
 if {!$win} {
-    t {{%} refusé}                         erreur {exec $sh $args {%}PATH}
+    t {{%%} refusé}                         erreur {exec $sh $args {%%}PATH}
     t {{-raw} refusé}                      erreur {exec $sh $args {-raw}x}
 } else {
-    puts [format "%-44s ok" {{%} refusé}]
+    puts [format "%-44s ok" {{%%} refusé}]
     puts [format "%-44s ok" {{-raw} refusé}]
 }
 
@@ -63,9 +63,9 @@ if {$win} {
     # les bibliothèques C diffèrent (msvcrt.dll, UCRT) ; ce qui compte : rien n'est
     # exécuté, une seule ligne revient (pas de « pris » d'un echo injecté)
     t {.bat : un guillemet n'injecte rien}    1 {llength [split [string trim [exec {|}$bat {"&echo pris} a"b]] \n]}
-    t {.bat : {%}COMSPEC développé}          [list $env(COMSPEC)] {set r [exec $bat {%}COMSPEC]; lrange $r 0 0}
+    t {.bat : {%%}COMSPEC développé}          [list $env(COMSPEC)] {set r [exec $bat {%%}COMSPEC]; lrange $r 0 0}
     t {.bat : un saut de ligne refusé}       erreur {exec {|}$bat "a\nb"}
-    t {.exe : {%} refusé}                    erreur {exec $sh $args {%}PATH}
+    t {.exe : {%%} refusé}                    erreur {exec $sh $args {%%}PATH}
     t {.exe : {-raw} inséré tel quel}        {{a bc}} {exec $sh $args {-raw}{"a b"c}}
     # un .exe : la règle de la bibliothèque C, guillemets compris (\" pour les deux)
     set dursx [concat $durs [list {a"b} {"&echo pris} {a\\"b} {fin\\}]]
@@ -75,8 +75,8 @@ if {$win} {
     t {find : {"}Test trouve la ligne}       1 {regexp {: 1$} [exec find /c {"}Test [file nativename $ft]]}
     t {find : sans {"}, la syntaxe de find}  erreur {exec find /c Test [file nativename $ft] {|}$sh $args}
 } else {
-    foreach l {{.bat : % & ! ^ | < > arrivent intacts} {.bat : un guillemet n'injecte rien} {.bat : {%}COMSPEC développé}
-	    {.bat : un saut de ligne refusé} {.exe : {%} refusé}
+    foreach l {{.bat : % & ! ^ | < > arrivent intacts} {.bat : un guillemet n'injecte rien} {.bat : {%%}COMSPEC développé}
+	    {.bat : un saut de ligne refusé} {.exe : {%%} refusé}
 	    {.exe : {-raw} inséré tel quel} {.exe : les données reviennent}
 	    {find : {"}Test trouve la ligne} {find : sans {"}, la syntaxe de find}} {
 	puts [format "%-44s ok" $l]

@@ -2578,6 +2578,18 @@ TclCompileTokens(
      * and the value of the rest of the word (no new instruction needed).
      */
 
+    if (TclIsLinkPrefix(tokenPtr)) {
+	/*
+	 * {&}name (TIP 1): ::tcl::link WORD, the rest of the word as one
+	 * value; the result is the link to what $WORD would read.
+	 */
+
+	TclEmitPush(TclRegisterLiteral(envPtr, "::tcl::link", 11, 0), envPtr);
+	TclCompileTokens(interp, tokenPtr + 1, count - 1, envPtr);
+	TclEmitInvoke(envPtr, INST_INVOKE_STK1, 2);
+	TclCheckStackDepth(depth+1, envPtr);
+	return;
+    }
     if (TclIsMovePrefix(tokenPtr)) {
 	/*
 	 * {|<}$var (TIP 1): ::tcl::move NAME ?INDEX? reads the variable and

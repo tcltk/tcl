@@ -3,7 +3,7 @@ lsearch "$k"^a                           0 1 3
 lsearch "[string index ~x 0]"^a          0 1 3
 lsearch "eq"a1 (littérale)               1
 même résultat que {~}^a                  1
-la tête est vérifiée (rection)           ERREUR unknown annotation "%": must be ~, glob, eq or ==
+la tête est vérifiée (rection)           ERREUR unknown annotation "zz": must be ~, glob, eq, == or %
 erreur dans la tête                      ERREUR boum
 -- le relais d'une préposition
 trouve {~}^a                             0 1 3

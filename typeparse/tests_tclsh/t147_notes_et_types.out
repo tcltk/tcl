@@ -27,9 +27,9 @@ global                               23 commandes, rien de perdu
 dans un proc                         23 commandes, rien de perdu
 motifs, scripts, noms                15 commandes, rien de perdu
 noms, dans un proc                   15 commandes, rien de perdu
-limite : nom de variable (proc)      {} 1
+nom de variable (proc) : gardé       string 0
 repli : copie nue                    string ok 0
-string cat ne copie pas              {} 1
+string cat : gardé aussi             string 0
 == ce qui sort d'une collection typée garde son type (v18k)
 lrange                               list<mm> {}
 lsort                                list<mm> {}

@@ -115,3 +115,6 @@ puts-message.patch
 marques-proc.patch
 marques-methodes.patch
 liste-donnees.patch
+motif-glob.patch
+lien.patch
+nom-annote.patch

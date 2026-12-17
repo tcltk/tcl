@@ -818,8 +818,25 @@ TclObjLookupVarEx(
 	annot = Tcl_DuplicateObj(part1Ptr);
 	Tcl_IncrRefCount(annot);
     }
-    varPtr = LookupVarExInner(interp, part1Ptr, part2Ptr, flags, msg,
-	    createPart1, createPart2, arrayPtrPtr);
+    if (TclIsAnnotated(part1Ptr)) {
+	/*
+	 * TIP 1 (17 décembre) : un nom qui est une valeur typée (un lien
+	 * {&}x passé à upvar, set $l) se cherche par une copie de son texte :
+	 * la recherche range son analyse dans l'objet, et la valeur perdait
+	 * son type (le lien redevenait une chaîne nue).
+	 */
+	Tcl_Size nl;
+	const char *ns = Tcl_GetStringFromObj(part1Ptr, &nl);
+	Tcl_Obj *plain = Tcl_NewStringObj(ns, nl);
+
+	Tcl_IncrRefCount(plain);
+	varPtr = LookupVarExInner(interp, plain, part2Ptr, flags, msg,
+		createPart1, createPart2, arrayPtrPtr);
+	Tcl_DecrRefCount(plain);
+    } else {
+	varPtr = LookupVarExInner(interp, part1Ptr, part2Ptr, flags, msg,
+		createPart1, createPart2, arrayPtrPtr);
+    }
     if (annot != NULL) {
 	if (varPtr != NULL && *arrayPtrPtr == NULL
 		&& TclTypedVarRedeclare(interp, varPtr, annot) != TCL_OK) {

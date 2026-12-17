@@ -1590,3 +1590,165 @@ TclTypeScalarProductQuick(Tcl_Interp *interp, TclType *tp, Tcl_Obj *valueObj)
     copy = (plain == valueObj) ? Tcl_DuplicateObj(valueObj) : plain;
     return TclNewAnnotatedOwn(copy, TclTypeRefFor(interp, tp, -1));
 }
+
+/*
+ * 17 décembre : {&}NOM, {&}NOM(chemin), {&}$n (TIP 1, préfixe du parseur,
+ * compilé en ::tcl::link MOT). Le mot donne l'adresse de ce que $MOT
+ * lirait :
+ *
+ *   {&}x		le lien vers x (var.T si x est typée, var sinon) ;
+ *   {&}A(k)		le lien vers l'élément k d'un tableau ;
+ *   {&}P(c.next)	le lien rangé dans le champ next, sans le suivre (les
+ *			liens du début du chemin sont suivis, comme $P(c)) ;
+ *   {&}P(c.data)	une erreur : aucune variable ne tient cette valeur.
+ *
+ * Le résultat est une valeur typée var.T : rangée dans un champ lien
+ * (set P(c.next) {&}x), elle rattache le champ au lieu d'écrire à travers.
+ */
+int
+TclLinkWord(Tcl_Interp *interp, Tcl_Obj *word, Tcl_Obj **linkPtr)
+{
+    TypeData *d = TclTypeGetData(interp);
+    Tcl_Size len, i, last = -1, depth = 0;
+    const char *s = Tcl_GetStringFromObj(word, &len);
+    const char *open = (len > 2 && s[len - 1] == ')')
+	    ? (const char *) memchr(s, '(', len) : NULL;
+    Tcl_Obj *nameObj, *canon, *idxObj, *prefixObj = NULL, *stepObj;
+    Tcl_Obj *container, *content, *elem = NULL;
+    TclType *vt, *tp, *slotType = NULL;
+    int variant = -1;
+
+    if (len == 0) {
+	Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		"{&} must be followed by a variable name", -1));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "LINK", (char *) NULL);
+	return TCL_ERROR;
+    }
+    if (open == NULL || open == s) {
+	/* {&}x : la variable elle-même */
+	if (TclVarRefCanon(interp, word, &canon) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	Tcl_IncrRefCount(canon);
+	vt = TclVarRefType(interp, Tcl_GetString(canon));
+	*linkPtr = TclNewAnnotated(interp,
+		vt != NULL ? TclTypesMakeVar(d, vt, 0) : d->tVar, -1, canon);
+	Tcl_DecrRefCount(canon);
+	return TCL_OK;
+    }
+    nameObj = Tcl_NewStringObj(s, open - s);
+    Tcl_IncrRefCount(nameObj);
+    if (TclVarRefCanon(interp, nameObj, &canon) != TCL_OK) {
+	Tcl_DecrRefCount(nameObj);
+	return TCL_ERROR;
+    }
+    Tcl_IncrRefCount(canon);
+    vt = TclVarRefType(interp, Tcl_GetString(canon));
+    Tcl_DecrRefCount(canon);
+    if (vt == NULL) {
+	/* {&}A(k) : un élément de tableau (ou une variable non typée) */
+	Tcl_DecrRefCount(nameObj);
+	if (TclVarRefCanon(interp, word, &canon) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	*linkPtr = TclNewAnnotated(interp, d->tVar, -1, canon);
+	return TCL_OK;
+    }
+
+    /* {&}P(chemin) : le dernier pas, dans le conteneur lu par le début */
+    idxObj = Tcl_NewStringObj(open + 1, len - (open - s) - 2);
+    Tcl_IncrRefCount(idxObj);
+    {
+	Tcl_Size il;
+	const char *is = Tcl_GetStringFromObj(idxObj, &il);
+
+	for (i = 0; i < il; i++) {
+	    if (is[i] == '(' || is[i] == '[' || is[i] == '<') {
+		depth++;
+	    } else if (is[i] == ')' || is[i] == ']' || is[i] == '>') {
+		depth--;
+	    } else if (is[i] == '.' && depth == 0) {
+		last = i;
+	    }
+	}
+	stepObj = Tcl_NewStringObj(is + last + 1, il - last - 1);
+	if (last > 0) {
+	    prefixObj = Tcl_NewStringObj(is, last);
+	}
+    }
+    Tcl_IncrRefCount(stepObj);
+    if (strpbrk(Tcl_GetString(stepObj), "()[]<>,:*") != NULL
+	    || Tcl_GetString(stepObj)[0] == '\0') {
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("{&}%s: the last step must be "
+		"a field name, an index or a key", s));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "LINK", (char *) NULL);
+	goto error;
+    }
+    container = Tcl_ObjGetVar2(interp, nameObj, prefixObj, TCL_LEAVE_ERR_MSG);
+    if (container == NULL) {
+	goto error;
+    }
+    if (TclAnnotInfo(container, &content, &tp, &variant, NULL) != 1) {
+	goto notLink;
+    }
+    if (tp->kind == TCLT_SUM) {
+	Tcl_Obj *pl = NULL;
+
+	if (TclSumTagged(tp)) {
+	    variant = TclSumDecode(tp, content, &pl);
+	    if (pl != NULL) {
+		content = pl;
+	    }
+	}
+	if (variant < 0 || variant >= (int) tp->nfields
+		|| tp->fields[variant].type == NULL) {
+	    goto notLink;
+	}
+	tp = tp->fields[variant].type;
+    }
+    if (tp->kind == TCLT_PRODUCT) {
+	Tcl_Size fi = TclTypeFieldIndex(tp, Tcl_GetString(stepObj));
+
+	if (fi >= 0 && Tcl_ListObjIndex(NULL, content, fi, &elem) == TCL_OK) {
+	    slotType = tp->fields[fi].type;
+	}
+    } else if (tp->kind == TCLT_LIST) {
+	Tcl_Size n, k;
+
+	if (Tcl_ListObjLength(NULL, content, &n) == TCL_OK
+		&& Tcl_GetIntForIndex(NULL, stepObj, n - 1, &k) == TCL_OK
+		&& k >= 0 && k < n) {
+	    Tcl_ListObjIndex(NULL, content, k, &elem);
+	    slotType = tp->elem;
+	}
+    } else if (tp->kind == TCLT_DICT) {
+	if (Tcl_DictObjGet(NULL, content, stepObj, &elem) == TCL_OK
+		&& elem != NULL) {
+	    slotType = tp->elem;
+	}
+    }
+    if (elem == NULL || slotType == NULL || slotType->kind != TCLT_VAR) {
+      notLink:
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("{&}%s: \"%s\" is not a link: "
+		"no variable holds this value", s, Tcl_GetString(stepObj)));
+	Tcl_SetErrorCode(interp, "TCL", "TYPE", "LINK", (char *) NULL);
+	goto error;
+    }
+    *linkPtr = TclNewAnnotated(interp, slotType, -1, elem);
+    Tcl_DecrRefCount(nameObj);
+    Tcl_DecrRefCount(idxObj);
+    Tcl_DecrRefCount(stepObj);
+    if (prefixObj != NULL) {
+	Tcl_DecrRefCount(prefixObj);
+    }
+    return TCL_OK;
+
+  error:
+    Tcl_DecrRefCount(nameObj);
+    Tcl_DecrRefCount(idxObj);
+    Tcl_DecrRefCount(stepObj);
+    if (prefixObj != NULL) {
+	Tcl_DecrRefCount(prefixObj);
+    }
+    return TCL_ERROR;
+}

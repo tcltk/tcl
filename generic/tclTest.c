@@ -4240,6 +4240,9 @@ PrintParse(
 	case TCL_TOKEN_MOVE:		/* TIP 1 : {|<}$var */
 	    typeString = "move";
 	    break;
+	case TCL_TOKEN_LINK:		/* TIP 1 : {&}name */
+	    typeString = "link";
+	    break;
 	case TCL_TOKEN_WORD:
 	    typeString = "word";
 	    break;

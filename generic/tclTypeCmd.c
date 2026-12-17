@@ -207,6 +207,274 @@ TypeDerefCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
+/*
+ * 17 décembre (TIP 6, vectorisation) : type unfold VALEUR CHEMIN ?PROJECTION?
+ *
+ * Suit CHEMIN de valeur en valeur, en C, jusqu'à une valeur qui n'a pas ce
+ * chemin parce qu'elle est dans une autre variante (la fin : "fin", "Fin") ;
+ * rend la liste Tcl des valeurs rencontrées, ou de VALEUR(PROJECTION) pour
+ * chacune. Les liens sont suivis (une liste à pointeurs se déplie comme une
+ * liste en valeur) ; VALEUR peut être un lien (la tête). Un cycle de liens
+ * est une erreur (Brent, sur les contenus).
+ */
+static int
+UnfoldAtEnd(Tcl_Obj *v)
+{
+    TclType *tp = NULL;
+    int variant = -1;
+
+    return TclAnnotInfo(v, NULL, &tp, &variant, NULL) == 1 && tp != NULL
+	    && tp->kind == TCLT_SUM && variant >= 0
+	    && variant < (int) tp->nfields
+	    && tp->fields[variant].type == NULL;	/* variante littérale */
+}
+
+/* La variante d'une case d'une valeur certifiée, sans revalider : un seul
+ * littéral égal, ou un seul produit du bon nombre de champs ; sinon -1. */
+static int
+UnfoldVariant(const TclType *tp, Tcl_Obj *content)
+{
+    Tcl_Size j, n = -1, nl;
+    int found = -1, listOk = -1, match;
+
+    for (j = 0; j < tp->nfields; j++) {
+	const TclType *ft = tp->fields[j].type;
+
+	if (ft == NULL) {
+	    Tcl_Obj *lit = tp->fields[j].literal;
+
+	    if (lit == NULL) {
+		return -1;
+	    }
+	    if (content->bytes == NULL && TclHasInternalRep(content,
+		    &tclListType) && Tcl_ListObjLength(NULL, lit, &nl) == TCL_OK
+		    && Tcl_ListObjLength(NULL, content, &n) == TCL_OK
+		    && n != nl) {
+		match = 0;
+	    } else {
+		match = strcmp(Tcl_GetString(lit), Tcl_GetString(content)) == 0;
+	    }
+	} else if (ft->kind == TCLT_PRODUCT) {
+	    if (listOk < 0) {
+		listOk = Tcl_ListObjLength(NULL, content, &n) == TCL_OK;
+	    }
+	    match = listOk && n == ft->nfields;
+	} else {
+	    return -1;
+	}
+	if (match) {
+	    if (found >= 0) {
+		return -1;
+	    }
+	    found = (int) j;
+	}
+    }
+    return found;
+}
+
+/*
+ * Un pas rapide : v est une somme dont la variante courante est un produit
+ * (ou un produit) ; « seg0.seg1 » (variante.champ) ou « seg0 » (champ).
+ * Rend la case (objet de la valeur, non retenu) et son type, ou 0 si la
+ * forme n'est pas reconnue (on passe alors par PathRead).
+ */
+static int
+UnfoldField(Tcl_Obj *v, const char *seg0, const char *seg1, Tcl_Obj **elemPtr,
+	TclType **ftPtr)
+{
+    Tcl_Obj *content = NULL;
+    TclType *tp = NULL;
+    int variant = -1;
+    const char *field = seg0;
+    Tcl_Size fi;
+
+    if (TclAnnotInfo(v, &content, &tp, &variant, NULL) != 1 || tp == NULL) {
+	return 0;
+    }
+    if (tp->kind == TCLT_SUM) {
+	if (variant < 0 || variant >= (int) tp->nfields
+		|| tp->fields[variant].type == NULL) {
+	    return 0;
+	}
+	if (seg1 != NULL) {
+	    if (tp->fields[variant].name == NULL || strcmp(seg0,
+		    Tcl_GetString(tp->fields[variant].name)) != 0) {
+		return 0;
+	    }
+	    field = seg1;
+	}
+	tp = tp->fields[variant].type;
+    } else if (seg1 != NULL) {
+	return 0;
+    }
+    if (tp->kind != TCLT_PRODUCT
+	    || (fi = TclTypeFieldIndex(tp, field)) < 0
+	    || Tcl_ListObjIndex(NULL, content, fi, elemPtr) != TCL_OK
+	    || *elemPtr == NULL) {
+	return 0;
+    }
+    *ftPtr = tp->fields[fi].type;
+    return 1;
+}
+
+/* « a.b » -> a, b ; « a » -> a, NULL ; plus de deux pas : 0. */
+static int
+UnfoldSplit(const char *path, char *buf, size_t bufLen, const char **s0,
+	const char **s1)
+{
+    char *dot;
+
+    if (strlen(path) >= bufLen || strpbrk(path, "()[]<>,:*") != NULL) {
+	return 0;
+    }
+    strcpy(buf, path);
+    dot = strchr(buf, '.');
+    *s0 = buf;
+    *s1 = NULL;
+    if (dot != NULL) {
+	*dot = '\0';
+	*s1 = dot + 1;
+	if (strchr(*s1, '.') != NULL || **s1 == '\0' || *s0[0] == '\0') {
+	    return 0;
+	}
+    }
+    return 1;
+}
+
+static int
+TypeUnfoldCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const char *path, *proj = NULL, *p0 = NULL, *p1 = NULL, *q0 = NULL,
+	    *q1 = NULL;
+    char pbuf[256], qbuf[256];
+    int fastPath, fastProj = 0;
+    Tcl_Obj *v, *next, *out, *item, *saved = NULL, *content, *elem;
+    TclType *tp = NULL, *ft;
+    Tcl_Size power = 1, lam = 0, slowSteps = 0;
+
+    if (objc != 4 && objc != 5) {
+	Tcl_WrongNumArgs(interp, 2, objv, "value path ?projection?");
+	return TCL_ERROR;
+    }
+    path = Tcl_GetString(objv[3]);
+    fastPath = UnfoldSplit(path, pbuf, sizeof(pbuf), &p0, &p1);
+    if (objc == 5) {
+	proj = Tcl_GetString(objv[4]);
+	fastProj = UnfoldSplit(proj, qbuf, sizeof(qbuf), &q0, &q1);
+    }
+    v = objv[2];
+    Tcl_IncrRefCount(v);
+    if (TclAnnotInfo(v, &content, &tp, NULL, NULL) == 1 && tp != NULL
+	    && tp->kind == TCLT_VAR) {
+	/* la tête est un lien : on part de sa cible */
+	if (TclVarRefGetObj(interp, content, &next) != TCL_OK) {
+	    Tcl_DecrRefCount(v);
+	    return TCL_ERROR;
+	}
+	Tcl_IncrRefCount(next);
+	Tcl_DecrRefCount(v);
+	v = next;
+    }
+    out = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(out);
+    while (!UnfoldAtEnd(v)) {
+	int viaLink = 0;
+
+	/* la projection */
+	if (proj != NULL) {
+	    if (fastProj && UnfoldField(v, q0, q1, &elem, &ft)
+		    && ft != NULL && ft->kind != TCLT_VAR) {
+		Tcl_ListObjAppendElement(NULL, out, TCL_ANNOT_CONTENT(elem));
+	    } else {
+		if (TclTypePathRead(interp, v, proj, &item) != TCL_OK) {
+		    goto error;
+		}
+		Tcl_ListObjAppendElement(NULL, out, TCL_ANNOT_CONTENT(item));
+		Tcl_DecrRefCount(item);
+	    }
+	} else {
+	    Tcl_ListObjAppendElement(NULL, out, v);
+	}
+
+	/* le pas */
+	if (fastPath && UnfoldField(v, p0, p1, &elem, &ft) && ft != NULL) {
+	    if (ft->kind == TCLT_VAR) {
+		if (TclVarRefGetObj(interp, TCL_ANNOT_CONTENT(elem), &next)
+			!= TCL_OK) {
+		    goto error;
+		}
+		viaLink = 1;
+	    } else if (TclIsAnnotated(elem)) {
+		next = elem;
+	    } else {
+		int vi = ft->kind == TCLT_SUM ? UnfoldVariant(ft, elem) : -1;
+
+		if (ft->kind == TCLT_SUM && vi < 0 && TclTypeValidate(interp,
+			ft, elem, -1, &vi) != TCL_OK) {
+		    goto error;
+		}
+		next = TclNewAnnotated(interp, ft, vi, elem);
+	    }
+	    Tcl_IncrRefCount(next);
+	} else {
+	    if (TclTypePathRead(interp, v, path, &next) != TCL_OK) {
+		goto error;
+	    }
+	    /* le chemin lent rend des copies : un cycle ne s'y voit pas aux
+	     * objets ; une borne le coupe */
+	    if (++slowSteps > (1 << 24)) {
+		Tcl_DecrRefCount(next);
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf("type unfold: more than "
+			"%d steps along \"%s\" (a cycle of links?)", 1 << 24,
+			path));
+		Tcl_SetErrorCode(interp, "TCL", "TYPE", "UNFOLD", "CYCLE",
+			(char *) NULL);
+		goto error;
+	    }
+	}
+	Tcl_DecrRefCount(v);
+	v = next;
+
+	/* Brent, sur les valeurs atteintes par un lien (un cycle ne passe
+	 * que par des liens) ; l'objet gardé est retenu */
+	if (viaLink) {
+	    Tcl_Obj *vc = TCL_ANNOT_CONTENT(v);
+
+	    if (vc == saved) {
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf("type unfold: the path "
+			"\"%s\" loops (a cycle of links)", path));
+		Tcl_SetErrorCode(interp, "TCL", "TYPE", "UNFOLD", "CYCLE",
+			(char *) NULL);
+		goto error;
+	    }
+	    if (++lam == power) {
+		Tcl_IncrRefCount(vc);
+		if (saved != NULL) {
+		    Tcl_DecrRefCount(saved);
+		}
+		saved = vc;
+		power *= 2;
+		lam = 0;
+	    }
+	}
+    }
+    Tcl_DecrRefCount(v);
+    if (saved != NULL) {
+	Tcl_DecrRefCount(saved);
+    }
+    Tcl_SetObjResult(interp, out);
+    Tcl_DecrRefCount(out);
+    return TCL_OK;
+
+  error:
+    Tcl_DecrRefCount(v);
+    if (saved != NULL) {
+	Tcl_DecrRefCount(saved);
+    }
+    Tcl_DecrRefCount(out);
+    return TCL_ERROR;
+}
+
 /* --------------------------------------------------------------------
  * La commande "type" : def, alias, convert
  * -------------------------------------------------------------------- */
@@ -2013,6 +2281,9 @@ TclTypeObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
     if (strcmp(sub, "deref") == 0) {
 	return TypeDerefCmd(interp, objc, objv);
     }
+    if (strcmp(sub, "unfold") == 0) {
+	return TypeUnfoldCmd(interp, objc, objv);	/* 17 déc. */
+    }
     if (strcmp(sub, "meta") == 0) {
 	return TclTypeMetaCmd(interp, objc, objv);	/* v17e */
     }
@@ -2310,7 +2581,7 @@ TclTypeObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	return TCL_OK;
     }
     ERR(interp, "SUBCMD", "bad subcommand \"%s\": must be def, alias, "
-	    "call, canonic, cast, convert, debug, deref, eq, export, forget, get, include, is, literal, map, match, meta, ops, parse, proc, repeat, var, variant "
+	    "call, canonic, cast, convert, debug, deref, eq, export, forget, get, include, is, literal, map, match, meta, ops, parse, proc, repeat, unfold, var, variant "
 	    "or binary", sub);
     return TCL_ERROR;
 }

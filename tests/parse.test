@@ -1160,6 +1160,21 @@ test parse-21.1 {TCL_EVAL_DIRECT coverage} testevent {
     set ::done
 } 2
 
+
+# TIP 1: {&}name is the link prefix (TCL_TOKEN_LINK), except on the command
+# word, where {&} stays the command's annotation ({&}exec)
+test parse-30.1 {{&}: the link prefix} testparser {
+    testparser {set x {&}y(a.b)} 0
+} {- {set x {&}y(a.b)} 3 simple set 1 text set 0 simple x 1 text x 0 word {{&}y(a.b)} 2 link & 0 text y(a.b) 0 {}}
+test parse-30.2 {{&}: an annotation on the command word} testparser {
+    testparser {{&}exec x} 0
+} {- {{&}exec x} 2 word {{&}exec} 2 annot & 0 text exec 0 simple x 1 text x 0 {}}
+test parse-30.3 {{&}: the link to a variable} -setup {
+    set y 1
+} -body {
+    expr {[set l {&}y] eq [namespace which -variable y]}
+} -result 1
+
 cleanupTests
 }
 

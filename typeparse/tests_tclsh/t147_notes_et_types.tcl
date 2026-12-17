@@ -78,9 +78,9 @@ t "global"                          {balaye $cmds}
 t "dans un proc"                    {apply {{c} {balaye $c}} $cmds}
 t "motifs, scripts, noms"           {balaye $cmds2}
 t "noms, dans un proc"              {apply {{c} {balaye $c}} $cmds2}
-t "limite : nom de variable (proc)" {apply {{} {set {string}vn [note set ok [type cast string zz]]; set zz 1; set $vn; list [type get $vn] [llength [::tcl::unsupported::annotlost get]]}}}
+t "nom de variable (proc) : gardé"   {apply {{} {set {string}vn [note set ok [type cast string zz]]; set zz 1; set $vn; list [type get $vn] [llength [::tcl::unsupported::annotlost get]]}}}
 t "repli : copie nue"               {apply {{} {set {string}vn [note set ok [type cast string zz]]; set zz 1; set [type canonic -value $vn]; list [type get $vn] [note get $vn] [llength [::tcl::unsupported::annotlost get]]}}}
-t "string cat ne copie pas"         {apply {{} {set {string}vn [note set ok [type cast string zz]]; set zz 1; set [string cat $vn]; list [type get $vn] [llength [::tcl::unsupported::annotlost get]]}}}
+t "string cat : gardé aussi"         {apply {{} {set {string}vn [note set ok [type cast string zz]]; set zz 1; set [string cat $vn]; list [type get $vn] [llength [::tcl::unsupported::annotlost get]]}}}
 ::tcl::unsupported::annotlost off
 
 puts "== ce qui sort d'une collection typée garde son type (v18k)"

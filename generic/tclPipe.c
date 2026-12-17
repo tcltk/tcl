@@ -406,20 +406,23 @@ typedef struct {
 
 const char *const TclPipeHeads[] = {
     "|", "|&", "<", "<<", "<@", ">", ">>", ">@", ">&", ">>&", ">&@",
-    "2>", "2>>", "2>@", "\"", "%", "-raw", NULL
+    "2>", "2>>", "2>@", "\"", "%", "%%", "-raw", NULL
 };
 enum PipeHeads {
     PH_BAR, PH_BARERR, PH_IN, PH_INLIT, PH_INCHAN, PH_OUT, PH_APPEND,
     PH_OUTCHAN, PH_OUTERR, PH_APPENDERR, PH_OUTERRCHAN, PH_ERR, PH_ERRAPPEND,
     PH_ERRCHAN,
-    PH_QUOTE, PH_ENV, PH_RAW		/* arguments, for the Windows command
-					 * line (TIP 1 § 4.4) */
+    PH_QUOTE,			/* {"}word, for the Windows command line */
+    PH_GLOB,			/* {%}pattern: the file names, expanded by
+				 * exec before the pipeline is read */
+    PH_ENV, PH_RAW		/* {%%}NAME, {-raw}text: for the Windows
+				 * command line (TIP 1 § 4.4) */
 };
 
 /*
- * The arguments with a head ({"}word, {%}NAME, {-raw}text) : checked before
+ * The arguments with a head ({"}word, {%%}NAME, {-raw}text) : checked before
  * anything is opened. On Unix a program receives an array : {"} is plain
- * data, {%} and {-raw} have no meaning.
+ * data, {%%} and {-raw} have no meaning.
  */
 
 static int
@@ -440,10 +443,10 @@ ArgumentHead(
 	break;
     case PH_ENV:
 #ifndef _WIN32
-	msg = "{%}: only for a batch file (.bat, .cmd)";
+	msg = "{%%}: only for a batch file (.bat, .cmd)";
 #else
 	if (*text == '\0' || strpbrk(text, "%\"&|<>^ \t\r\n") != NULL) {
-	    msg = "{%}: a variable name, without % \" & | < > ^ or blanks";
+	    msg = "{%%}: a variable name, without % \" & | < > ^ or blanks";
 	}
 #endif
 	break;
@@ -1026,6 +1029,12 @@ StrictRedirections(
 	case -1:
 	    program = 1;
 	    break;
+	case PH_GLOB:
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		    "{%}: a glob pattern, expanded by exec only", -1));
+	    Tcl_SetErrorCode(interp, "TCL", "OPERATION", "EXEC",
+		    "PIPESYNTAX", (char *)NULL);
+	    return TCL_ERROR;
 	case PH_QUOTE:
 	case PH_ENV:
 	case PH_RAW:

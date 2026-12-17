@@ -41,7 +41,7 @@ annot admit plustard {~}
 t {défini ensuite : à l'évaluation}  {eval $c}
 t {uplevel}                          {uplevel #0 [call lsearch {a b} {~}^a]}
 t {after}                            {after 0 [call set ::fini {(n)}1]; update; set ::fini}
-t {un adverbe}                       {call {&}exec true}
+t {un adverbe ("&" : {&} est le lien)} {call "&"exec true}
 t {dans un script}                   {set {script}s [call set y 1] [call lsearch {a b} {~}^b]; eval $s}
 t {sans argument}                    {call}
 t {command /s, /e}                   {set a 4; set {command}e {/e}{$a * 2}; set {command}s {/s}{lsearch {a b} b}; list [eval $e] [eval $s]}

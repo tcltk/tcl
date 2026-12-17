@@ -191,8 +191,11 @@ enum {
     PREFIX_ANNOT,		/* {X} : TCL_TOKEN_ANNOT (TIP 1) */
     PREFIX_ANNOT_SUBST,		/* "X" : TCL_TOKEN_ANNOT with components, the
 				 * annotation substituted (TIP 1 § 3.7) */
-    PREFIX_MOVE			/* {|<} : TCL_TOKEN_MOVE, a variable follows
+    PREFIX_MOVE,		/* {|<} : TCL_TOKEN_MOVE, a variable follows
 				 * (TIP 1, a parser prefix) */
+    PREFIX_LINK			/* {&} : TCL_TOKEN_LINK, a name follows (TIP 1,
+				 * a parser prefix, never on the command word:
+				 * {&}exec stays the command's adverb) */
 };
 
 /*
@@ -237,6 +240,10 @@ ParsePrefixKind(
     if ((2 == expPtr->size) && (expPtr->start[0] == '|')
 	    && (expPtr->start[1] == '<')) {
 	return PREFIX_MOVE;
+    }
+    if ((1 == expPtr->size) && (expPtr->start[0] == '&')
+	    && (parsePtr->numWords > 1)) {
+	return PREFIX_LINK;
     }
     if ((expPtr->type == TCL_TOKEN_TEXT)
 	    && (strchr("]})=<>!&|?,;~%", *termPtr) == NULL)) {
@@ -644,6 +651,7 @@ Tcl_ParseCommand(
 	int expandWord = 0;
 	int annotWord = 0;	/* {type}word : see TCL_TOKEN_ANNOT */
 	int moveWord = 0;	/* {|<}$var : see TCL_TOKEN_MOVE */
+	int linkWord = 0;	/* {&}name : see TCL_TOKEN_LINK */
 
 	/* Are we at command termination? */
 
@@ -708,7 +716,7 @@ Tcl_ParseCommand(
 	    src = termPtr;
 	    numBytes = parsePtr->end - src;
 	    if (QuotedPrefix(parsePtr, quote, firstTok, termPtr, numBytes,
-		    expandWord || annotWord || moveWord, &type)
+		    expandWord || annotWord || moveWord || linkWord, &type)
 		    == PREFIX_ANNOT_SUBST) {
 		annotWord = 1;		/* "X"word : TIP 1 § 3.7 */
 		goto parseWord;
@@ -730,7 +738,7 @@ Tcl_ParseCommand(
 	     */
 
 	    switch (ParsePrefixKind(parsePtr, expIdx, termPtr, numBytes,
-		    expandWord || annotWord || moveWord, &type)) {
+		    expandWord || annotWord || moveWord || linkWord, &type)) {
 	    case PREFIX_EXPAND:
 		expandWord = 1;
 		parsePtr->numTokens--;
@@ -742,6 +750,11 @@ Tcl_ParseCommand(
 	    case PREFIX_MOVE:
 		moveWord = 1;
 		parsePtr->tokenPtr[expIdx].type = TCL_TOKEN_MOVE;
+		parsePtr->tokenPtr[expIdx].numComponents = 0;
+		goto parseWord;
+	    case PREFIX_LINK:
+		linkWord = 1;
+		parsePtr->tokenPtr[expIdx].type = TCL_TOKEN_LINK;
 		parsePtr->tokenPtr[expIdx].numComponents = 0;
 		goto parseWord;
 	    default:
@@ -803,6 +816,15 @@ Tcl_ParseCommand(
 		Tcl_SetObjResult(interp, Tcl_NewStringObj(
 			"{|<} must be followed by a variable substitution"
 			" ($name or $name(index))", -1));
+	    }
+	    parsePtr->errorType = TCL_PARSE_SYNTAX;
+	    parsePtr->term = tokenPtr->start;
+	    goto error;
+	}
+	if (linkWord && tokenPtr->numComponents < 2) {
+	    if (interp != NULL) {
+		Tcl_SetObjResult(interp, Tcl_NewStringObj(
+			"{&} must be followed by a variable name", -1));
 	    }
 	    parsePtr->errorType = TCL_PARSE_SYNTAX;
 	    parsePtr->term = tokenPtr->start;
@@ -2748,6 +2770,30 @@ TclSubstTokens(
 	if (code == TCL_OK) {
 	    Tcl_SetObjResult(interp, v);
 	    Tcl_DecrRefCount(v);
+	}
+	if (tokensLeftPtr != NULL) {
+	    *tokensLeftPtr = 0;
+	}
+	return code;
+    }
+    if (TclIsLinkPrefix(tokenPtr)) {
+	/*
+	 * {&}name (TIP 1): the rest of the word, substituted, names a
+	 * variable or a path in one; the word becomes the link (TclLinkWord).
+	 */
+
+	Tcl_Obj *w, *l;
+
+	code = TclSubstTokens(interp, tokenPtr + 1, count - 1, NULL, line,
+		NULL, NULL);
+	if (code == TCL_OK) {
+	    w = Tcl_GetObjResult(interp);
+	    Tcl_IncrRefCount(w);
+	    code = TclLinkWord(interp, w, &l);
+	    Tcl_DecrRefCount(w);
+	    if (code == TCL_OK) {
+		Tcl_SetObjResult(interp, l);
+	    }
 	}
 	if (tokensLeftPtr != NULL) {
 	    *tokensLeftPtr = 0;

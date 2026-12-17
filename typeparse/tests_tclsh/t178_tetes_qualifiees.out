@@ -7,7 +7,7 @@ sans paramètre                           << << {}
 sans tête                                {} {} {}
 forme substituée                         <<(enc=latin1) << {enc latin1}
 compilé                                  ~(x=1) ~ {x 1}
-la rection lit le noyau                  ERREUR unknown annotation "%(a=1)": must be << or ~
+la rection lit le noyau                  ERREUR annotation {%} (glob pattern) is not accepted by "p": must be << or ~
 paramètres mal écrits                    ERREUR bad notes "=x": name expected at 0
 -- un paramètre que la commande ne lit pas : une erreur
 lsearch {~(nocase)}                      ERREUR unknown parameter "nocase" on {~}: it accepts none
@@ -21,7 +21,7 @@ une famille de types                     int(u,8)
 un type préfixe                          list(3)<int>
 une famille déclarée                     elf(2)
 une famille mal écrite                   ERREUR bad value "zz" for parameter "n" of elf: expected int
-un texte de type passé à exec            ERREUR unknown annotation "int(u,8)": must be |, |&, <, <<, <@, >, >>, >@, >&, >>&, >&@, 2>, 2>>, 2>@, ", % or -raw
+un texte de type passé à exec            ERREUR unknown annotation "int(u,8)": must be |, |&, <, <<, <@, >, >>, >@, >&, >>&, >&@, 2>, 2>>, 2>@, ", %, %% or -raw
 -- exec : l'encodage de << et du résultat
 binaire aller-retour                     1
 {<<(enc=utf-16le)}                       6100e900

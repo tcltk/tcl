@@ -16,7 +16,7 @@ t "{eq}"                     {lsearch $L {eq}a1}
 t "{==}"                     {lsearch {1 2.0 3 4} {==}3.0}
 t "glob, sans préposition"   {lsearch -all $L a*}
 t "deux sortes"              {lsearch -exact $L {~}x}
-t "hors table"               {lsearch $L {%}x}
+t "hors table"               {lsearch $L {zz}x}
 t "{--} admis partout"       {lsearch $L {--}-x}
 
 puts "-- la rection : refus avant l'appel"

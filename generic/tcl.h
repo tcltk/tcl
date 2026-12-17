@@ -1925,6 +1925,10 @@ typedef struct Tcl_Token {
 #define TCL_TOKEN_MOVE		4096	/* parser prefix {|<}$var (TIP 1): the
 				 * variable token that follows is read and
 				 * the variable drops its reference */
+#define TCL_TOKEN_LINK		8192	/* parser prefix {&}name (TIP 1): the
+				 * rest of the word names a variable, or a
+				 * path in one; the word is the link to what
+				 * $name would read, not followed */
 
 /*
  * Parsing error types. On any parsing error, one of these values will be

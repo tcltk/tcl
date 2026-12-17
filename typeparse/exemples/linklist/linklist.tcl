@@ -40,7 +40,7 @@ proc ::linklist::Fold {{list.dict}datas; {linkCell}tail} {
 proc ::linklist::Split {{linkCell}c; {int}pos} {
     set prefix {}
     for {set i 0} {$i < $pos} {incr i} {
-        if {$c eq "fin"} { return -code error "position $pos hors de la liste" }
+        if {c is linkCell/fin} { return -code error "position $pos hors de la liste" }
         lappend prefix $c(cell.data)
         set c $c(cell.next)
     }
@@ -64,13 +64,13 @@ proc ::linklist::Append {{var.linkHead}head; {list.dict}args} {
 
 proc ::linklist::Index {{linkHead}head; {int}pos} {
     set c [lindex [Split $head(first) $pos] 1]
-    if {$c eq "fin"} { return -code error "position $pos hors de la liste" }
+    if {c is linkCell/fin} { return -code error "position $pos hors de la liste" }
     return $c(cell.data)
 }
 
 proc ::linklist::Set {{var.linkHead}head; {int}pos; {dict}data} {
     lassign [Split $head(first) $pos] prefix rest
-    if {$rest eq "fin"} { return -code error "position $pos hors de la liste" }
+    if {rest is linkCell/fin} { return -code error "position $pos hors de la liste" }
     set rest(cell.data) $data
     set head(first) [Fold $prefix $rest]
 }
@@ -79,7 +79,7 @@ proc ::linklist::Set {{var.linkHead}head; {int}pos; {dict}data} {
 proc ::linklist::Walk {{linkHead}head; {string}var; {string}body} {
     upvar 1 $var d
     set c $head(first)
-    while {$c ne "fin"} {
+    while {!(c is linkCell/fin)} {
         set d $c(cell.data)
         uplevel 1 $body
         set c $c(cell.next)

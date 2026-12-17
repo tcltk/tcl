@@ -1212,12 +1212,84 @@ ChanIsBinaryCmd(
  *----------------------------------------------------------------------
  */
 
+static int		ExecObjCmdInner(Tcl_Interp *interp, int objc,
+			    Tcl_Obj *const objv[], int forceStrict);
+
 int
 Tcl_ExecObjCmd(
     TCL_UNUSED(void *),
     Tcl_Interp *interp,		/* Current interpreter. */
     int objc,			/* Number of arguments. */
     Tcl_Obj *const objv[])	/* Argument objects. */
+{
+    int i, code, any = 0;
+    Tcl_Obj *words;
+    Tcl_Size n;
+    Tcl_Obj **nv;
+
+    /*
+     * TIP 1: {%}pattern is a glob pattern (the registered meaning "%"):
+     * exec replaces it by the matching file names, before anything else;
+     * no match is an error, as with [glob]. The command stays in the
+     * strict syntax: a file name is a literal argument, never a
+     * redirection.
+     */
+
+    for (i = 1; i < objc && !any; i++) {
+	any = TclWordHeadIs(objv[i], "%");
+    }
+    if (!any) {
+	return ExecObjCmdInner(interp, objc, objv, 0);
+    }
+    words = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(words);
+    for (i = 0; i < objc; i++) {
+	if (i > 0 && TclWordHeadIs(objv[i], "%")) {
+	    Tcl_Obj *g[3];
+
+	    g[0] = Tcl_NewStringObj("glob", -1);
+	    g[1] = Tcl_NewStringObj("--", -1);
+	    g[2] = TCL_WORD_CONTENT(objv[i]);
+	    Tcl_IncrRefCount(g[0]);
+	    Tcl_IncrRefCount(g[1]);
+	    Tcl_ResetResult(interp);	/* glob appends to the result */
+	    code = Tcl_GlobObjCmd(NULL, interp, 3, g);
+	    Tcl_DecrRefCount(g[0]);
+	    Tcl_DecrRefCount(g[1]);
+	    if (code != TCL_OK) {
+		Tcl_DecrRefCount(words);
+		return TCL_ERROR;
+	    }
+	    Tcl_ListObjLength(NULL, Tcl_GetObjResult(interp), &n);
+	    if (n == 0) {
+		/* no file: an error, never a word less (rm {%}*.tmp) */
+		Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			"no files matched glob pattern \"%s\"",
+			TclGetString(TCL_WORD_CONTENT(objv[i]))));
+		Tcl_SetErrorCode(interp, "TCL", "OPERATION", "GLOB", "NOMATCH",
+			(char *)NULL);
+		Tcl_DecrRefCount(words);
+		return TCL_ERROR;
+	    }
+	    Tcl_ListObjAppendList(NULL, words, Tcl_GetObjResult(interp));
+	    Tcl_ResetResult(interp);
+	} else {
+	    Tcl_ListObjAppendElement(NULL, words, objv[i]);
+	}
+    }
+    Tcl_ListObjGetElements(NULL, words, &n, &nv);
+    code = ExecObjCmdInner(interp, (int) n, nv, 1);
+    Tcl_DecrRefCount(words);
+    return code;
+}
+
+static int
+ExecObjCmdInner(
+    Tcl_Interp *interp,		/* Current interpreter. */
+    int objc,			/* Number of arguments. */
+    Tcl_Obj *const objv[],	/* Argument objects. */
+    int forceStrict)		/* 1: the strict syntax, even without a head
+				 * left (after {%} was expanded). */
 {
     Tcl_Obj *resultPtr;
     const char **argv;		/* An array for the string arguments. Stored
@@ -1295,7 +1367,7 @@ Tcl_ExecObjCmd(
      * argument, a final "&" too.
      */
 
-    strict = 0;
+    strict = forceStrict;
     for (i = skip; i < objc && !strict; i++) {
 	strict = TCL_WORD_P(objv[i]);
     }

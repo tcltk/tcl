@@ -3221,8 +3221,8 @@ Rien à faire pour MSVC (pas de fichier nouveau). Côté types : `tclAnnotObj.c`
 
 La ligne de commande Windows (11 décembre, TIP 1 § 4.3 bis) : `exec-windows.patch` (dans
 `ORDRE.txt`, après `exec-encodage`).
-* `tclPipe.c` : les têtes d'argument `{"}`, `{%}`, `{-raw}` dans `TclPipeHeads`
-  (`ArgumentHead` les vérifie ; `{%}` et `{-raw}` refusés hors Windows) ; un tableau
+* `tclPipe.c` : les têtes d'argument `{"}`, `{%%}`, `{-raw}` dans `TclPipeHeads`
+  (`ArgumentHead` les vérifie ; `{%%}` et `{-raw}` refusés hors Windows) ; un tableau
   `kinds` (`TCL_ARG_*`) parallèle à `argv`, passé par `PipeRun` à `TclpCreateProcessEx`.
 * `tclInt.h` : `TCL_ARG_DATA/QUOTE/ENV/RAW`, `TclpCreateProcessEx`.
 * `unix/tclUnixPipe.c` : `TclpCreateProcessEx` appelle `TclpCreateProcess`.
@@ -3346,3 +3346,20 @@ marques à la liaison quand le nom compte plus d'un mot (`TclMarksCheckBinding`)
 Une liste fait des données, aussi compilée (17 décembre, TIP 1) : `liste-donnees.patch` (après
 `marques-methodes`). `tclExecute.c` : `INST_LIST`, `INST_LIST_CONCAT` et `INST_LREPLACE4`
 refusent une marque d'appel (`TclDataMarkCheck`) quand un élément est une enveloppe de mot.
+
+`%`, le motif glob, et `exec {%}motif` (17 décembre, TIP 1) : `motif-glob.patch` (après
+`liste-donnees`). `tclCmdIL.c` : `lsearch {%}` (glob). `tclIOCmd.c` : `Tcl_ExecObjCmd` remplace
+chaque `{%}motif` par les noms des fichiers (`Tcl_GlobObjCmd` ; aucun : erreur), puis appelle
+`ExecObjCmdInner` en lecture stricte. `tclPipe.c` : la variable de `cmd.exe` s'écrit `{%%}NOM`
+(`PH_ENV`) ; `PH_GLOB` refusé s'il atteint le pipeline. `win/tclWinPipe.c` : le message
+`{%%}NOM`. `tests/exec.test` : exec-23.40, 23.43, 23.44 en `{%%}`, exec-23.46 et 23.47.
+
+Le lien `{&}` (17 décembre, TIP 1) : `lien.patch` (après `motif-glob`). `tcl.h` :
+`TCL_TOKEN_LINK` (8192). `tclParse.c` : `PREFIX_LINK`, sauf sur le mot de commande (`{&}exec`
+reste l'annotation) ; `TclSubstTokens` appelle `TclLinkWord`. `tclCompile.c` : `::tcl::link MOT`.
+`tclTest.c` : le jeton `link`. `tests/parse.test` : parse-30.1 à 30.3.
+
+Un nom typé garde son type (17 décembre) : `nom-annote.patch` (après `lien`). `tclVar.c` :
+`TclObjLookupVarEx` cherche une variable dont le nom est une valeur annotée par une copie de son
+texte (la recherche rangeait son analyse dans l'objet : `upvar 0 $lien L` ou `set $vn`
+effaçait le type du lien).

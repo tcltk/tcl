@@ -4598,6 +4598,66 @@ SetIn(Tcl_Interp *interp, Tcl_Obj *a, const IndexPath *chain, Tcl_Size i,
 	} else if (idx < n) {
 	    old = elems[idx];
 	}
+	{
+	    /*
+	     * 17 décembre : un lien rangé dans un champ lien (set P(c.next)
+	     * {&}x) rattache le champ : la case reçoit le nom, rien n'est
+	     * écrit à travers. Le lien doit viser une variable du type de la
+	     * case (ou qui n'existe pas encore).
+	     */
+	    TclType *lt = NULL;
+	    Tcl_Obj *lc = NULL;
+
+	    if (TclAnnotInfo(val, &lc, &lt, NULL, NULL) == 1 && lt != NULL
+		    && lt->kind == TCLT_VAR) {
+		Tcl_Obj *canon, *cur = NULL;
+		TclType *ct;
+
+		if (TclVarRefCanon(interp, lc, &canon) != TCL_OK) {
+		    return NULL;
+		}
+		Tcl_IncrRefCount(canon);
+		ct = TclVarRefType(interp, Tcl_GetString(canon));
+		if (ct != NULL ? !TclTypeIncludes(ct, slotType->elem)
+			: (TclVarRefGet(interp, Tcl_GetString(canon), &cur)
+				== TCL_OK && TclTypeValidate(NULL,
+				slotType->elem, TCL_ANNOT_CONTENT(cur), -1,
+				NULL) != TCL_OK)) {
+		    Tcl_SetObjResult(interp, Tcl_ObjPrintf("can't link \"%s\" "
+			    "to \"%s\": it does not hold a %s", name,
+			    Tcl_GetString(canon), slotType->elem->name));
+		    Tcl_SetErrorCode(interp, "TCL", "TYPE", "PATH",
+			    (char *) NULL);
+		    Tcl_DecrRefCount(canon);
+		    return NULL;
+		}
+		if (slotType->varTyped && ct == NULL) {
+		    Tcl_SetObjResult(interp, Tcl_ObjPrintf("can't link \"%s\" "
+			    "to \"%s\": it is not a typed variable", name,
+			    Tcl_GetString(canon)));
+		    Tcl_SetErrorCode(interp, "TCL", "TYPE", "PATH",
+			    (char *) NULL);
+		    Tcl_DecrRefCount(canon);
+		    return NULL;
+		}
+		Tcl_ResetResult(interp);
+		childContent = Tcl_DuplicateObj(canon);
+		Tcl_DecrRefCount(canon);
+		goto linked;
+	    }
+	    if (lt == NULL && !TclIsAnnotated(val)) {
+		/* une chaîne nue de la forme d'un lien : ambiguë */
+		const char *vs = Tcl_GetString(val);
+
+		if ((strncmp(vs, "::", 2) == 0 || strncmp(vs, "frame:", 6) == 0)
+			&& strpbrk(vs, " \t\n\r{}\"") == NULL) {
+		    PathErr(interp, "value \"%s\" looks like a link: write "
+			    "{&}… to rebind \"%s\", or type cast it to store "
+			    "it in the target", vs, name);
+		    return NULL;
+		}
+	    }
+	}
 	if (old == NULL) {
 	    PathErr(interp, "no variable is linked at \"%s\"%s", name, "");
 	    return NULL;
@@ -4609,6 +4669,8 @@ SetIn(Tcl_Interp *interp, Tcl_Obj *a, const IndexPath *chain, Tcl_Size i,
 	QueueWrite(pw, old, c);
 	TclDiscard(c);
 	childContent = Tcl_DuplicateObj(old);
+      linked:
+	;
     } else if (last) {
 	if (tp->kind == TCLT_PRODUCT && idx < n
 		&& TclTypeTagCheck(interp, tp, idx, val, elems, n) != TCL_OK) {

@@ -308,18 +308,24 @@ main() {
         fo="$(mktemp)"; fe="$(mktemp)"
         for t in typeparse/tests_tclsh/t*.tcl; do
             o="${t%.tcl}.out"; [ -f "$o" ] || o="$t.out"; [ -f "$o" ] || continue
-            ( cd typeparse/tests_tclsh && "$TCLABS" "$(basename "$t")" 2>&1 ) | tr -d '\r' > "$fo"
+            local rc
+            ( cd typeparse/tests_tclsh && "$TCLABS" "$(basename "$t")" > "$fo.brut" 2>&1 )
+            rc=$?
+            tr -d '\r' < "$fo.brut" > "$fo"
             tr -d '\r' < "$o" > "$fe"
             if same "$fo" "$fe"; then
                 n=$((n+1))
             else
-                echo "   ECHEC $(basename "$t")"; fails=$((fails+1))
+                echo "   ECHEC $(basename "$t")  (code de sortie $rc)"; fails=$((fails+1))
                 if command -v diff >/dev/null 2>&1; then
                     diff "$fe" "$fo" | head -6 | sed 's/^/        /'
                 fi
+                # la fin de la sortie obtenue : un message d'erreur ou de plantage
+                echo "        -- fin de la sortie obtenue :"
+                tail -3 "$fo" | sed 's/^/        | /'
             fi
         done
-        rm -f "$fo" "$fe"
+        rm -f "$fo" "$fe" "$fo.brut"
         echo "   $n test(s) OK, $fails échec(s)  (version $(tclversion))"
     fi
 

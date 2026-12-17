@@ -416,7 +416,7 @@ l'application. Un `PATH` par appel (`{|(env.PATH=…)}`) ou un chemin complet le
 | `{*}` | générique | développement d'une liste en mots | Tcl 8.5 | existant |
 | `{#}` | générique | mot-commentaire, effacé (scripts et listes) | TIP 401 (L. Hellström) | renvoyé |
 | <code>{&#124;&lt;}</code> | générique | « déplacer » : lire la variable et lui retirer sa référence d'un geste (le K) ; la valeur arrive non partagée (§ 2 bis) | lot 764 | prototype |
-| `{&}` | générique | référence à une variable (un lien `var`) | lot 764 (`tclVarRef.c`) | proposé |
+| `{&}` | générique | le lien : l'adresse de ce que `$mot` lirait (§ 2 ter) ; jamais sur le mot de commande (`{&}exec` reste l'adverbe) | lot 764 (`tclVarRef.c`) | prototype |
 | `{:}` | générique | étiquette de structure (boucle, branche de `switch`) | à part | réservé (§ 6) |
 | `{?}` | générique | à trancher : mot facultatif (disparaît si la variable n'existe pas), ou conjonction « si » (§ 5 bis) | — | réservé |
 | `{&&}` <code>{&#124;&#124;}</code> | générique | conjonctions entre propositions : « alors », « sinon » (§ 5 bis) | — | piste |
@@ -425,7 +425,7 @@ l'application. Un `PATH` par appel (`{|(env.PATH=…)}`) ou un chemin complet le
 | `{/nom}` | local | nomme une partie du receveur : champ, variante, paramètre | lot 764 | existant |
 | `{@nom}` | local | note d'instrument (`type debug`) | lot 764 | existant |
 | `{-v}` | local | option locale (caractère refusé par la grammaire des types) | lot 764 | existant |
-| `{~}` `{glob}` `{eq}` `{==}` | enregistré | sorte de motif : regexp, glob, chaîne exacte, numérique (§ 2 bis, § 3) | lot 764 | prototype (`lsearch`, `switch`, procédures) |
+| `{~}` `{glob}` `{%}` `{eq}` `{==}` | enregistré | sorte de motif : regexp, glob (`glob` et `%` sont synonymes), chaîne exacte, numérique (§ 2 bis, § 3) | lot 764 | prototype (`lsearch`, `switch`, procédures) |
 | `{<}` `{<@}` `{<<}` | enregistré | source : chemin, canal, donnée (§ 2 bis, § 4) | — | proposé |
 | `{^}` | enregistré | niveau (`levelReference`) : argument d'`uplevel`, premier mot (§ 2 bis, § 5 bis) | — | prototype (`uplevel`) |
 | `{-nonewline}puts` | local, premier mot | adverbe : modifie le verbe (§ 3.8) | — | proposé |
@@ -450,7 +450,7 @@ partout le même sens.
 | | qui donne le sens | qui traite le mot | exemples |
 |---|---|---|---|
 | préfixe du parseur | le cœur | le parseur, avant l'appel | `{*}`, `{|<}` (proposé) |
-| signification enregistrée | l'interpréteur (un registre) | la commande, si elle l'admet | `{~}`, `{glob}`, `{eq}`, `{==}`, `{<}`, `{<@}`, `{<<}`, `{^}` |
+| signification enregistrée | l'interpréteur (un registre) | la commande, si elle l'admet | `{~}`, `{glob}`, `{%}`, `{eq}`, `{==}`, `{<}`, `{<@}`, `{<<}`, `{^}` |
 | tête propre | la commande seule | la commande | `{T}`, `{/x}`, `{-nonewline}puts`, les préfixes du premier mot |
 
 Les préfixes du premier mot restent des têtes propres : c'est le verbe qui les lit.
@@ -476,7 +476,7 @@ interpréteur sûr est réglé par son maître (retirer une signification la ref
 | signe | type d'objet | lecture | aujourd'hui |
 |---|---|---|---|
 | `{~}` | `regexp` | motif compilé ; drapeaux en paramètres (`{~(nocase)}`, § 3.9) | `-regexp` |
-| `{glob}` | aucun (la chaîne) | motif glob, là où ce n'est pas le défaut (`switch`) | `-glob` |
+| `{glob}`, `{%}` | aucun (la chaîne) | motif glob, là où ce n'est pas le défaut (`switch`) ; `%`, le signe court, partout où un motif glob est admis, et dans `exec` (§ 4.4) | `-glob` |
 | `{eq}` | `string` | chaîne exacte | `-exact` |
 | `{==}` | `int`, `bignum`, `double` | comparaison numérique | `-integer`, `-real` |
 | `{<}` | `path` | un chemin de fichier, lu pour l'appel (le texte écrit est gardé, la résolution ne vaut que pour l'appel : rendre absolu changerait la valeur) | `-file`, `< f` |
@@ -563,8 +563,17 @@ la vérification avant l'appel laisse passer l'objet (`TclOOPublicObjectCmd`, `T
 et `next`. Une lambda ou une méthode sans déclaration refuse les marques, comme une procédure
 (t143 : les lambdas qui relaient une étiquette la déclarent, `{(/cote,/nom)}v`). Patch
 `marques-methodes` (`tclInt.h`, `tclProc.c`). Reste : signature à options (union seulement) ;
-l'arbre `<<.(~,eq,%)` (seul le premier signe compte) ; `mark get` d'un paramètre typé d'un
-constructeur (le nom compte trois mots).
+`mark get` d'un paramètre typé d'un constructeur (le nom compte trois mots).
+
+**L'arbre des marques (17 décembre, étape 5).** Une marque peut porter des paramètres ; la
+déclaration dit lesquels, sous la marque : `{{string}(<<.(~,eq,%), <)}f` admet `{<<}`,
+`{<<(~)}`, `{<<(eq)}`, `{<<(%)}` et `{<}` (paramètres libres : c'est la commande qui les lit,
+`{<(enc=utf-8)}`). À l'appel, l'arbre s'écrit comme une marque qualifiée (§ 3.9) :
+`P {<<(%)}file*` ; `mark get f` rend `<<(%)`. Un paramètre non déclaré est refusé : « annotation
+{<<(glob)} is not accepted by argument "f" of "P": {<<} admits ~, eq or % ». La forme
+`{{<<}%}` (une tête dans la tête) reste refusée par le message qui donne la forme qualifiée.
+Le sous-arbre est gardé dans la déclaration (`nom#sub#<<`) et vérifié dans `CheckPerPos`
+(`CheckSubMarks`), pour une procédure, une méthode ou une lambda.
 
 **Le `dict` variadique (17 décembre, étape 4).** `{dict.T}args` : des paires (`sig->restDict`,
 nombre impair refusé), liées en `dict<T>`. Dans la déclaration, `keys.(…)` et `values.(…)`
@@ -623,6 +632,38 @@ que personne n'a retenu (nettoyage) ; `{|<}` retire la référence d'une variabl
 retenue, pour qu'elle arrive non partagée (partage), et donne au script un contrôle que seul
 le C avait. Patch `deplacer` (`tcl.h`, `tclParse.c`, `tclCompile.c`, `tclTest.c`). Limite :
 `{|<}` n'existe pas dans la grammaire d'`expr`.
+
+## 2 ter. Le lien : `{&}` (17 décembre)
+
+**Le besoin.** Un lien `var` est transparent : `$P(cell.next)` lit la cellule visée, et
+`set P(cell.next) v` écrit dans la cellule visée. Il manquait la lecture et la réécriture du lien
+lui-même (le pointeur), sans lesquelles une liste à pointeurs passe par `lindex`/`lset` et des
+positions.
+
+**La règle.** `{&}MOT` est l'adresse de ce que `$MOT` lirait : `{&}x` le lien vers x (`var.T`
+si x est typée, `var` sinon ; `frame:N:x` pour une locale), `{&}A(k)` vers un élément de
+tableau, `{&}P(c.next)` le lien rangé dans `next` sans le suivre (les liens du début du chemin
+sont suivis, comme par `$P(c)`), `{&}$n` vers la variable dont le nom est dans n (`$$n`).
+`{&}P(c.data)` est une erreur : aucune variable ne tient cette valeur. Un préfixe du parseur,
+comme `{|<}` : une substitution d'un autre genre, compilée en `::tcl::link MOT`. Jamais sur le
+mot de commande : là, `{&}` reste l'annotation de la commande (`{&}exec`) ; dans `call`, qui
+reçoit le mot de commande en argument, l'adverbe s'écrit `"&"exec`.
+
+**Écrire.** Un lien rangé dans un champ lien le rattache (`set P(c.next) {&}X`, ou un `$q` qui
+a gardé son type) : la case reçoit le nom, rien n'est écrit à travers ; la cible doit tenir une
+valeur du type de la case (ou ne pas exister encore). Toute autre valeur s'écrit à travers,
+comme avant. Une chaîne nue de la forme d'un lien (`::B`, `frame:2:x`) est refusée : « value
+"::B" looks like a link: write {&}… to rebind "next", or type cast it to store it in the
+target » ; le cas d'un lien qui a perdu son type ne passe donc jamais en silence.
+
+**Par référence.** `incr2 {&}compteur` pour `proc incr2 {{var.int}x} {incr x 2}` : la même
+règle donne le passage par référence sans `upvar` (point 6 du § 0).
+
+Réalisation : patch `lien` (`tcl.h` : `TCL_TOKEN_LINK` ; `tclParse.c` : `PREFIX_LINK` ;
+`tclCompile.c`, `TclSubstTokens` ; `tclTest.c` ; `parse.test` 30.1 à 30.3) ; `TclLinkWord`
+(`tclTypeAlgebraic.c`) ; le rattachement dans `SetIn` (`tclTypePath.c`). Tests t196 ; exemple
+`exemples/linklist/pointeurs.tcl` (arène par liste, `insertAfter` et `removeAfter` en temps
+constant).
 
 ## 3. Cas 1 — les motifs : l'annotation-option
 
@@ -1030,7 +1071,7 @@ ne peut pas trancher des contradictions insolubles. En lecture stricte (§ 4.3 b
 liste d'arguments Tcl reste une liste : `exec` choisit la règle selon le programme (celle
 de la bibliothèque C de Microsoft pour un `.exe`, celle de `cmd.exe` pour un `.bat` ou un
 `.cmd`), et le développeur dit, argument par argument, ce que Tcl ne peut pas deviner
-(`{%}NOM`, `{"}mot`, `{-raw}texte`).
+(`{%%}NOM`, `{"}mot`, `{-raw}texte`).
 
 (Anciennes demandes du même ordre : une option `-noquote`, proposée sur le wiki.)
 
@@ -1173,11 +1214,24 @@ Trois têtes, pour dire ce que Tcl ne peut pas deviner :
 
 | Tête | Sens | Sous Unix |
 |---|---|---|
-| `{%}NOM` | `"%NOM%"`, développé par `cmd` : un batch seulement ; pour une variable ordinaire `$::env(NOM)` suffit, `{%}` sert aux variables de `cmd` (`%CD%`, `%DATE%`, `%RANDOM%`, `%PATH:~0,10%`) | erreur |
+| `{%%}NOM` | `"%NOM%"`, développé par `cmd` : un batch seulement ; pour une variable ordinaire `$::env(NOM)` suffit, `{%%}` sert aux variables de `cmd` (`%CD%`, `%DATE%`, `%RANDOM%`, `%PATH:~0,10%`) | erreur |
 | `{"}mot` | `"mot"` tel quel, sans échappement : les programmes dont les guillemets sont de la syntaxe (`find /c {"}Test f`) ; un `"` dedans ou un `\` final est une erreur | sans effet (le mot est une donnée) |
 | `{-raw}texte` | inséré tel quel dans la ligne : l'auteur écrit la syntaxe de la cible (`explorer {-raw}/select,"$chemin"`, `msiexec {-raw}PROP="a b"`) | erreur |
 
 La lecture classique (sans tête) ne change pas : `BuildCommandLine` et ses heuristiques.
+
+**Le motif de fichiers : `{%}motif`.** `%` est la signification « motif glob » (§ 2 bis) ;
+dans `exec`, le motif est remplacé par les noms des fichiers qu'il désigne, avant toute
+lecture du pipeline : `exec wc -l {%}*.c`, sans `{*}[glob *.c]`. Aucun fichier est une erreur
+(« no files matched glob pattern "*.zz" »), comme `glob` : jamais un mot de moins, ce qui
+changerait la commande (`rm {%}*.tmp`). La commande reste en lecture stricte (§ 4.3 bis) : un
+nom de fichier est un argument, jamais une redirection, même s'il commence par `>`. Le motif
+est lu par Tcl, pas par un shell : mêmes règles sous Unix et Windows. `{%%}` (la variable de
+`cmd`, ci-dessus) porte le signe doublé, comme `%%` dans un batch. Hors d'`exec`, un `{%}`
+qui atteindrait la lecture du pipeline (`open "|…"` ne voit que des chaînes) est refusé.
+Réalisation : patch `motif-glob` (`tclIOCmd.c` : `Tcl_ExecObjCmd` développe, puis
+`ExecObjCmdInner` ; `tclPipe.c` : `{%%}` pour `PH_ENV`, `PH_GLOB` ; `tclCmdIL.c` : `lsearch
+{%}`) ; tests exec-23.46, 23.47, t192.
 
 **Extension possible : la règle de l'étape.** Le choix par l'extension ne voit pas un
 `.exe` qui passe sa ligne à `cmd` : `exec {|}cmd.exe /c commande $arg` cite selon la
@@ -1199,7 +1253,7 @@ bibliothèque C (`msvcrt.dll` referme les guillemets après `""`, UCRT non). L'a
 exact vaut pour tout le reste (`%`, `&`, `!`, `^`, `|`, `<`, `>`, l'antislash final).
 
 *Réalisation* (patch `exec-windows`) : `tclPipe.c` lit les trois têtes (vérifiées avant
-toute ouverture ; `{%}` et `{-raw}` refusés hors Windows) et donne à chaque argument sa
+toute ouverture ; `{%%}` et `{-raw}` refusés hors Windows) et donne à chaque argument sa
 nature (`TCL_ARG_DATA`, `QUOTE`, `ENV`, `RAW`) ; `TclpCreateProcessEx` la transmet ;
 `win/tclWinPipe.c` reconstruit la ligne (`StrictCommandLine`, `ArgvQuote`, `BatQuote`).
 Tests : `exec.test` (exec-23.37 à 23.45, dont 4 sous Windows), t179 (qui se vérifie

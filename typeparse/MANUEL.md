@@ -203,6 +203,39 @@ descend d'autant de pas ; un chemin calculé dans une variable reste une clé (`
 découpe pas `$p`). Pour la cellule de rang *n*, on marche : `set c $c(cell.next)`, *n* fois.
 Voir `exemples/linklist/`.
 
+## Le lien : `{&}` et les listes à pointeurs
+
+`{&}MOT` donne l'adresse de ce que `$MOT` lirait, sans suivre le lien :
+
+    {&}x                 ;# le lien vers x            (&x)
+    {&}P(cell.next)      ;# le pointeur rangé dans next (p->next)
+    {&}$n                ;# le lien vers la variable nommée par n
+    set P(cell.next) {&}X     ;# rattache next à X      (p->next = &x)
+    set P(cell.next) $v       ;# écrit dans la cellule visée (*p->next = v)
+    set P(cell.next) ::X      ;# refusé : une chaîne nue de la forme d'un lien
+
+Un lien gardé dans une variable garde son type : `set q {&}P(cell.next); set R(cell.next) $q`
+rattache. Passage par référence : `incr2 {&}compteur` pour un paramètre `{var.int}x`. Sur le mot
+de commande, `{&}` reste l'annotation de la commande (`{&}exec`, en arrière-plan) ; dans `call`,
+écrire `"&"exec`. Exemple complet : `exemples/linklist/pointeurs.tcl`.
+
+## Déplier une structure récursive : `type unfold`
+
+    type unfold VALEUR CHEMIN ?PROJECTION?
+
+suit `CHEMIN` en C, de valeur en valeur, jusqu'à la variante de fin (`"fin"`, `"Fin"`), et rend
+une liste Tcl ordinaire : les valeurs rencontrées, ou leur `PROJECTION` (le contenu, sans
+type : une liste prête pour `lsearch`, `lmap`, `lsort`). Les liens sont suivis ; `VALEUR` peut
+être un lien (la tête d'une liste à pointeurs). Un cycle de liens est une erreur.
+
+    type unfold [plist first $L] cell.next cell.data    ;# les données d'une liste à pointeurs
+    type unfold $H(first) cell.next cell.data            ;# celles d'une liste en valeur
+
+Sur 10 000 cellules : environ 0,07 µs par pas, contre 1 à 1,5 µs pour une boucle Tcl qui
+suit `$v(cell.next)`. Un chemin de un ou deux pas (`champ`, `variante.champ`) prend la voie
+rapide ; un chemin plus long passe par la lecture de chemin générale (un cycle n'y est
+reconnu qu'au-delà de 2²⁴ pas).
+
 ## Types restreints par un prédicat : `T((expression))`
 
 Un prédicat restreint un type aux valeurs pour lesquelles une expression est
@@ -1048,10 +1081,11 @@ valeur garde son type et ses notes (noyau/annot-conversions.patch). Le détecteu
 `::tcl::unsupported::annotlost on|off|get|clear` (ou `TCL_TYPE_TRACE=lost`, sur stderr) relève
 chaque perte restante : la commande, le type, les notes, la valeur.
 
-Limites connues, où la chaîne reste juste mais l'annotation part :
+Une valeur typée prise comme nom de variable (`set $vn`, `upvar 0 $lien L`) garde son type : la
+recherche de la variable travaille sur une copie de son texte (noyau/nom-annote.patch).
 
-* une valeur typée prise comme nom de variable dans un proc (`set $vn`, accès compilé ; au
-  niveau global, l'annotation reste) ;
+Limite connue, où la chaîne reste juste mais l'annotation part :
+
 * le type d'une extension (Tk, une bibliothèque en C) qui range sa propre représentation dans
   l'objet (`Tcl_ConvertToType`) : l'extension lit ensuite l'objet lui-même, on ne peut pas lui
   faire lire le contenu.
@@ -1061,7 +1095,6 @@ perd son type et ses notes. **Le repli** : garder les valeurs typées et notées
 passer à l'extension qu'une copie nue :
 
     .b configure -background [type canonic -value $fond]
-    set [type canonic -value $vn]
 
 `type canonic -value` fabrique toujours un objet neuf qui ne porte que la chaîne ; l'original
 garde son annotation. Il faut une vraie copie : `string cat $v` d'un seul argument rend le même

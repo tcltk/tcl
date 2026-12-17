@@ -5,14 +5,14 @@
 un mot sans tête reste une donnée            ok
 {"} : le programme reçoit le mot             ok
 -- Unix : pas de ligne de commande
-{%} refusé                                   ok
+{%%} refusé                                  ok
 {-raw} refusé                                ok
 -- Windows : la ligne reconstruite
 .bat : % & ! ^ | < > arrivent intacts        ok
 .bat : un guillemet n'injecte rien           ok
-.bat : {%}COMSPEC développé                  ok
+.bat : {%%}COMSPEC développé                 ok
 .bat : un saut de ligne refusé               ok
-.exe : {%} refusé                            ok
+.exe : {%%} refusé                           ok
 .exe : {-raw} inséré tel quel                ok
 .exe : les données reviennent                ok
 find : {"}Test trouve la ligne               ok

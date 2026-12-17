@@ -169,7 +169,11 @@ TclTypeIsOpObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	    Tcl_IncrRefCount(cn);
 	    exists = TclVarRefType(interp, Tcl_GetString(cn)) != NULL
 		    || TclVarRefGet(interp, Tcl_GetString(cn), &val) == TCL_OK;
-	    Tcl_DecrRefCount(cn);
+	    if (exists) {
+		canon = cn;		/* 17 déc. : gardé, pas recalculé */
+	    } else {
+		Tcl_DecrRefCount(cn);
+	    }
 	}
 	Tcl_ResetResult(interp);
 	if (!exists && nl > 0) {
@@ -191,8 +195,11 @@ TclTypeIsOpObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	TclType *root = want->variantOf;
 	int vi = (int) want->variantIdx, dv = -1;
 
-	if (TclVarRefCanon(interp, objv[1], &canon) == TCL_OK) {
+	if (canon == NULL
+		&& TclVarRefCanon(interp, objv[1], &canon) == TCL_OK) {
 	    Tcl_IncrRefCount(canon);
+	}
+	if (canon != NULL) {
 	    if (TclVarRefGet(interp, Tcl_GetString(canon), &value)
 		    == TCL_OK) {
 		TclType *vt = NULL;
@@ -221,12 +228,14 @@ TclTypeIsOpObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	Tcl_SetObjResult(interp, Tcl_NewBooleanObj(result));
 	return TCL_OK;
     }
-    if (TclVarRefCanon(interp, objv[1], &canon) != TCL_OK) {
-	Tcl_ResetResult(interp);
-	Tcl_SetObjResult(interp, Tcl_NewBooleanObj(0));
-	return TCL_OK;
+    if (canon == NULL) {
+	if (TclVarRefCanon(interp, objv[1], &canon) != TCL_OK) {
+	    Tcl_ResetResult(interp);
+	    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(0));
+	    return TCL_OK;
+	}
+	Tcl_IncrRefCount(canon);
     }
-    Tcl_IncrRefCount(canon);
     have = TclVarRefType(interp, Tcl_GetString(canon));
     if (have != NULL) {
 	/* v18k : la même inclusion que type is : un mm n'est pas un kg,
