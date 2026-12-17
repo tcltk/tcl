@@ -1,0 +1,16 @@
+-- le graphe (arène : un objet)
+six nœuds                                6
+voisins de a                             B
+balayage : d, x et y                     3
+restent a, b, c                          A B C
+balayage : le cycle b, c                 2
+un lien vers un nœud balayé : erreur     1
+rien à balayer                           0
+destroy libère l'arène                   0
+-- type sweep seul
+racine par son nom, relatif              1
+q, p restent ; le compteur aussi         ::A199::compteur ::A199::p ::A199::q
+un lien hors de l'arène : pas suivi      1
+racine par un lien                       1
+l'espace global est refusé               ERREUR type sweep: the arena can not be the global namespace
+un espace inconnu                        ERREUR unknown namespace "::nulle199"

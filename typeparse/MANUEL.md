@@ -252,6 +252,28 @@ Avec `-into NS`, chaque cellule est une variable typée neuve `NS::c<k>` (`k` pr
 paquets de `exemples/linklist/` s'en servent : `plist prepend $L a b c`, `plist insertAfter $L $c
 x y`, et `linklist` pour refaire le début d'une liste en valeur.
 
+## Les arènes et le balayage : `type sweep`
+
+Une structure à liens multiples (un graphe, un arbre avec liens vers le parent) range ses
+nœuds dans une **arène** : un espace de noms qui les contient tous et meurt avec eux. Le plus
+naturel est l'espace d'un objet TclOO : `destroy` libère tout (`exemples/graphe/graphe.tcl`).
+Quand des nœuds deviennent inaccessibles au fil du temps, on balaie :
+
+    type sweep ARÈNE RACINES
+
+marque les variables de l'arène atteintes depuis `RACINES` (des liens `{&}…` ou des noms
+relatifs à l'arène) en suivant tous les liens `var`, à toute profondeur dans les valeurs
+(produits, sommes, listes, dicts), puis supprime les variables **typées** de l'arène non
+atteintes ; une variable non typée (un compteur) reste. Les cycles inaccessibles partent
+aussi, ce qu'un compte de références ne ferait pas. Les liens qui sortent de l'arène ne sont
+pas suivis. Rend le nombre de variables supprimées ; un lien vers un nœud balayé échoue à la
+lecture (« no such variable »).
+
+    g edge $a $b; g edge $b $c; g edge $c $a     ;# un cycle
+    g root $a
+    g unedge $a $b                               ;# b et c ne sont plus atteints
+    g sweep                                      ;# → 2
+
 ## Types restreints par un prédicat : `T((expression))`
 
 Un prédicat restreint un type aux valeurs pour lesquelles une expression est

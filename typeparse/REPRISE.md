@@ -2460,3 +2460,11 @@ Mesures (`/tmp/crible/b.tcl`, tclsh typeparse v17k), N = 100 000 :
   `{|<}` et `{&}`, interface C ; compatibilité, implantation (liste des patchs), alternatives
   écartées, questions ouvertes. Exemples vérifiés sur l'arbre. Corrigé au passage dans la note
   de conception (§ 4 bis) : `puts {>@}stderr …` (`{>}` est un fichier, comme pour `exec`).
+
+* **Arènes (17 décembre)** : `type sweep ARÈNE RACINES` (`tclTypeCmd.c` : marquage en suivant
+  les liens à toute profondeur, `SweepVisit` ; balayage des variables typées non atteintes de
+  l'arène ; liens hors arène non suivis ; l'espace global refusé). `exemples/graphe/` : une
+  classe `Graph` dont l'arène est l'espace de l'objet (`destroy` libère tout ; `sweep` depuis
+  les racines, cycles compris). t199. Remarque : `lappend A(edges) 42` dans une liste de liens
+  range `::42` (un nom, comme `var`) ; la règle « rattacher exige un lien typé » ne vaut que
+  pour une case lien simple : à trancher.

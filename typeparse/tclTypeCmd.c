@@ -683,6 +683,257 @@ TypeFoldCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_ERROR;
 }
 
+/*
+ * 17 décembre (arènes) : type sweep ARÈNE RACINES
+ *
+ * Marque les variables de l'espace ARÈNE atteintes depuis RACINES en
+ * suivant tous les liens var (à toute profondeur dans les valeurs :
+ * produits, sommes, listes, dicts), puis supprime les variables TYPÉES de
+ * l'arène qui ne sont pas atteintes. Les variables non typées (un compteur)
+ * restent. Une racine est un lien ({&}…) ou un nom (relatif à l'arène).
+ * Les liens qui sortent de l'arène ne sont pas suivis. Rend le nombre de
+ * variables supprimées. Un cycle ne pose pas de problème : un nom n'est
+ * visité qu'une fois.
+ */
+typedef struct {
+    Tcl_HashTable seen;		/* noms canoniques marqués */
+    Tcl_Obj *work;		/* noms à visiter */
+    const char *prefix;		/* "::arène::" */
+    Tcl_Size plen;
+} SweepState;
+
+static void
+SweepPush(SweepState *st, Tcl_Obj *name)
+{
+    const char *n = Tcl_GetString(name);
+    int isNew;
+
+    if (strncmp(n, st->prefix, st->plen) != 0
+	    || strchr(n + st->plen, ':') != NULL) {
+	return;				/* hors de l'arène */
+    }
+    Tcl_CreateHashEntry(&st->seen, n, &isNew);
+    if (isNew) {
+	Tcl_ListObjAppendElement(NULL, st->work, name);
+    }
+}
+
+static void
+SweepVisit(Tcl_Interp *interp, SweepState *st, TclType *tp, int variant,
+	Tcl_Obj *content, int depth)
+{
+    Tcl_Size i, n;
+    Tcl_Obj **ev;
+
+    if (tp == NULL || content == NULL || depth > 200) {
+	return;
+    }
+    switch (tp->kind) {
+    case TCLT_VAR:
+	SweepPush(st, TCL_ANNOT_CONTENT(content));
+	return;
+    case TCLT_PRODUCT:
+	if (Tcl_ListObjGetElements(NULL, content, &n, &ev) != TCL_OK) {
+	    return;
+	}
+	for (i = 0; i < n && i < tp->nfields; i++) {
+	    TclType *ft = tp->fields[i].type, *et = NULL;
+	    Tcl_Obj *ec = ev[i];
+	    int ev2 = -1;
+
+	    if (TclAnnotInfo(ev[i], &ec, &et, &ev2, NULL) != 1) {
+		ec = ev[i];
+		ev2 = -1;
+	    }
+	    SweepVisit(interp, st, ft, ev2, ec, depth + 1);
+	}
+	return;
+    case TCLT_SUM:
+	if (variant < 0 && TclTypeValidate(NULL, tp, content, -1, &variant)
+		!= TCL_OK) {
+	    return;
+	}
+	if (variant >= 0 && variant < (int) tp->nfields
+		&& tp->fields[variant].type != NULL) {
+	    SweepVisit(interp, st, tp->fields[variant].type, -1, content,
+		    depth + 1);
+	}
+	return;
+    case TCLT_LIST:
+	if (Tcl_ListObjGetElements(NULL, content, &n, &ev) != TCL_OK) {
+	    return;
+	}
+	for (i = 0; i < n; i++) {
+	    Tcl_Obj *ec = ev[i];
+	    TclType *et = NULL;
+	    int ev2 = -1;
+
+	    if (TclAnnotInfo(ev[i], &ec, &et, &ev2, NULL) != 1) {
+		ec = ev[i];
+		ev2 = -1;
+	    }
+	    SweepVisit(interp, st, tp->elem, ev2, ec, depth + 1);
+	}
+	return;
+    case TCLT_DICT: {
+	Tcl_DictSearch search;
+	Tcl_Obj *k, *v;
+	int done;
+
+	if (Tcl_DictObjFirst(NULL, content, &search, &k, &v, &done)
+		!= TCL_OK) {
+	    return;
+	}
+	for (; !done; Tcl_DictObjNext(&search, &k, &v, &done)) {
+	    SweepVisit(interp, st, tp->elem, -1, TCL_ANNOT_CONTENT(v),
+		    depth + 1);
+	}
+	Tcl_DictObjDone(&search);
+	return;
+    }
+    default:
+	return;
+    }
+}
+
+static int
+TypeSweepCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    SweepState st;
+    Tcl_Obj *arena, **rv, *cmd[2], *vars, **vv, *canon;
+    Tcl_Size nr, nv, i, removed = 0;
+    int rc = TCL_ERROR;
+    const char *an;
+
+    if (objc != 4) {
+	Tcl_WrongNumArgs(interp, 2, objv, "arena roots");
+	return TCL_ERROR;
+    }
+    an = Tcl_GetString(objv[2]);
+    if (Tcl_FindNamespace(interp, an, NULL, TCL_LEAVE_ERR_MSG) == NULL) {
+	return TCL_ERROR;
+    }
+    {
+	Tcl_Namespace *ns = Tcl_FindNamespace(interp, an, NULL, 0);
+
+	arena = Tcl_ObjPrintf("%s::", ns->fullName);
+	if (strcmp(ns->fullName, "::") == 0) {
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj("type sweep: the arena "
+		    "can not be the global namespace", -1));
+	    Tcl_SetErrorCode(interp, "TCL", "TYPE", "SWEEP", (char *) NULL);
+	    Tcl_DecrRefCount(arena);
+	    return TCL_ERROR;
+	}
+    }
+    Tcl_IncrRefCount(arena);
+    if (Tcl_ListObjGetElements(interp, objv[3], &nr, &rv) != TCL_OK) {
+	Tcl_DecrRefCount(arena);
+	return TCL_ERROR;
+    }
+    Tcl_InitHashTable(&st.seen, TCL_STRING_KEYS);
+    st.work = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(st.work);
+    st.prefix = Tcl_GetStringFromObj(arena, &st.plen);
+
+    /* les racines */
+    for (i = 0; i < nr; i++) {
+	Tcl_Obj *lc = NULL, *nm;
+	TclType *lt = NULL;
+
+	if (TclAnnotInfo(rv[i], &lc, &lt, NULL, NULL) == 1 && lt != NULL
+		&& lt->kind == TCLT_VAR) {
+	    nm = lc;
+	} else if (strncmp(Tcl_GetString(rv[i]), "::", 2) == 0) {
+	    nm = rv[i];
+	} else {
+	    nm = Tcl_ObjPrintf("%s%s", st.prefix, Tcl_GetString(rv[i]));
+	}
+	Tcl_IncrRefCount(nm);
+	if (TclVarRefCanon(interp, nm, &canon) != TCL_OK) {
+	    Tcl_DecrRefCount(nm);
+	    goto done;
+	}
+	Tcl_DecrRefCount(nm);
+	Tcl_IncrRefCount(canon);
+	SweepPush(&st, canon);
+	Tcl_DecrRefCount(canon);
+    }
+
+    /* marquer : chaque nom une fois */
+    for (i = 0; ; i++) {
+	Tcl_Obj *name, *val, *content = NULL;
+	TclType *tp = NULL;
+	int variant = -1;
+	Tcl_Size nw;
+
+	Tcl_ListObjLength(NULL, st.work, &nw);
+	if (i >= nw) {
+	    break;
+	}
+	Tcl_ListObjIndex(NULL, st.work, i, &name);
+	if (TclVarRefGet(interp, Tcl_GetString(name), &val) != TCL_OK) {
+	    Tcl_ResetResult(interp);	/* un lien vers une variable absente */
+	    continue;
+	}
+	Tcl_IncrRefCount(val);
+	if (TclAnnotInfo(val, &content, &tp, &variant, NULL) != 1) {
+	    tp = TclVarRefType(interp, Tcl_GetString(name));
+	    content = val;
+	    variant = -1;
+	}
+	SweepVisit(interp, &st, tp, variant, content, 0);
+	Tcl_DecrRefCount(val);
+    }
+
+    /* balayer : les variables typées de l'arène non atteintes */
+    cmd[0] = Tcl_NewStringObj("info", -1);
+    cmd[1] = Tcl_ObjPrintf("%s*", st.prefix);
+    Tcl_IncrRefCount(cmd[0]);
+    Tcl_IncrRefCount(cmd[1]);
+    {
+	Tcl_Obj *full[3];
+
+	full[0] = cmd[0];
+	full[1] = Tcl_NewStringObj("vars", -1);
+	full[2] = cmd[1];
+	Tcl_IncrRefCount(full[1]);
+	rc = Tcl_EvalObjv(interp, 3, full, TCL_EVAL_GLOBAL);
+	Tcl_DecrRefCount(full[1]);
+    }
+    Tcl_DecrRefCount(cmd[0]);
+    Tcl_DecrRefCount(cmd[1]);
+    if (rc != TCL_OK) {
+	goto done;
+    }
+    vars = Tcl_GetObjResult(interp);
+    Tcl_IncrRefCount(vars);
+    Tcl_ListObjGetElements(NULL, vars, &nv, &vv);
+    rc = TCL_OK;
+    for (i = 0; i < nv; i++) {
+	const char *vn = Tcl_GetString(vv[i]);
+
+	if (Tcl_FindHashEntry(&st.seen, vn) != NULL
+		|| TclVarRefType(interp, vn) == NULL) {
+	    continue;
+	}
+	if (Tcl_UnsetVar2(interp, vn, NULL, TCL_LEAVE_ERR_MSG) != TCL_OK) {
+	    rc = TCL_ERROR;
+	    break;
+	}
+	removed++;
+    }
+    Tcl_DecrRefCount(vars);
+    if (rc == TCL_OK) {
+	Tcl_SetObjResult(interp, Tcl_NewWideIntObj(removed));
+    }
+
+  done:
+    Tcl_DeleteHashTable(&st.seen);
+    Tcl_DecrRefCount(st.work);
+    Tcl_DecrRefCount(arena);
+    return rc;
+}
+
 /* --------------------------------------------------------------------
  * La commande "type" : def, alias, convert
  * -------------------------------------------------------------------- */
@@ -2495,6 +2746,9 @@ TclTypeObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
     if (strcmp(sub, "fold") == 0) {
 	return TypeFoldCmd(interp, objc, objv);		/* 17 déc. */
     }
+    if (strcmp(sub, "sweep") == 0) {
+	return TypeSweepCmd(interp, objc, objv);	/* 17 déc. */
+    }
     if (strcmp(sub, "meta") == 0) {
 	return TclTypeMetaCmd(interp, objc, objv);	/* v17e */
     }
@@ -2792,7 +3046,7 @@ TclTypeObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	return TCL_OK;
     }
     ERR(interp, "SUBCMD", "bad subcommand \"%s\": must be def, alias, "
-	    "call, canonic, cast, convert, debug, deref, eq, export, fold, forget, get, include, is, literal, map, match, meta, ops, parse, proc, repeat, unfold, var, variant "
+	    "call, canonic, cast, convert, debug, deref, eq, export, fold, forget, get, include, is, literal, map, match, meta, ops, parse, proc, repeat, sweep, unfold, var, variant "
 	    "or binary", sub);
     return TCL_ERROR;
 }
