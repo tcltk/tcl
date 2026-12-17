@@ -1187,6 +1187,14 @@ TclAnnotNotesText(Tcl_Obj *v)
     return out;
 }
 
+/* 17 déc. : les feuilles des notes d'une valeur ({chemin a valeur}), pour
+ * les fichiers des types (TclMarksStrip lit les adverbes d'un nom). */
+Tcl_Obj *
+TclNoteLeaves(Tcl_Obj *v)
+{
+    return LeavesOf(v);
+}
+
 /* note get VALUE ?PATH? */
 static int
 NoteGetCmd(Tcl_Interp *interp, Tcl_Obj *v, Tcl_Obj *pathText)

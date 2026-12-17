@@ -228,6 +228,7 @@ Tcl_ProcObjCmd(
      */
 
     procPtr->cmdPtr = (Command *) cmd;
+    TclMarksApply(interp, cmd);		/* TIP 1: the declared marks */
 
     /*
      * TIP #280: Remember the line the procedure body is starting on. In a
@@ -488,6 +489,18 @@ TclCreateTypedProc(
     a = (argsObj->refCount == 0) ? Tcl_DuplicateObj(argsObj) : argsObj;
     Tcl_IncrRefCount(n);
     Tcl_IncrRefCount(a);
+
+    /*
+     * TIP 1: the marks a parameter governs ({{T}(marks)}name, {(marks)}name)
+     * and the adverbs of the name ({(-adv)}name) are taken out of the
+     * declaration and kept for the command's rection (TclMarksApply).
+     */
+
+    if (TclMarksStrip(interp, n, &a) != TCL_OK) {
+	Tcl_DecrRefCount(n);
+	Tcl_DecrRefCount(a);
+	return TCL_ERROR;
+    }
     code = TclTypedProcSigNs(interp, nsPtr, n, a, &sig, &typedArgs);
     Tcl_DecrRefCount(n);
     if (code != TCL_OK) {

@@ -870,6 +870,24 @@ contenu, jamais la marque : on lit une marque par le nom de la variable qui a re
 `mark params NOM` (les paramètres d'une marque qualifiée, un dict) ; `mark match`, `mark meaning`,
 `mark admit`. `annot` reste un temps comme ancien nom.
 
+**Une procédure déclare ses marques.** Entre parenthèses, après le type du paramètre (ou seules,
+pour un paramètre non typé), les marques que le paramètre régit ; sur le nom de la procédure,
+ses adverbes. La rection est posée à la définition : chaque mot est vérifié contre son
+paramètre, une marque non déclarée est refusée avant l'appel.
+
+    proc trouve {L {(~,glob,eq,==)}motif} { … [mark match motif $e] … }
+    proc {int}compte {{list}L; {{string}(~,eq)}motif} { … }
+    proc relais {{(<,<<,<@,>,>>,>@)}args} { foreach a $args { switch [mark get a] { … } } }
+    proc {(-vite,-lent)}allure {x} { … [mark] … }      ;# {-vite}allure 1
+
+    trouve {a} {<}f   ;# annotation {<} (file name) is not accepted by argument "motif"
+                      ;# of "trouve": must be ~, glob, eq or ==
+
+`mark get NOM` lit la marque même d'un paramètre typé (qui reçoit la valeur convertie). Limites
+actuelles : les méthodes TclOO et les lambdas d'`apply` acceptent la déclaration mais ne posent
+pas encore la rection ; une signature à options vérifie l'union des marques, pas chaque position.
+`mark admit` reste disponible pour une commande définie ailleurs.
+
 **`puts` et les sources.** `puts {<}$fichier` écrit le contenu du fichier, `puts {<@}$canal`
 ce qui reste à lire du canal (laissé ouvert), `puts {<<}$texte` le texte (comme sans tête).
 La copie se fait par blocs : le contenu ne devient jamais une seule valeur Tcl. Le saut de

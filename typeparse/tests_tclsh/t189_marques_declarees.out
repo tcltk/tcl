@@ -1,0 +1,20 @@
+nontype      abc a*
+nontype2     a*
+refus1       ERREUR annotation {~} (regular expression) is not accepted by argument "L" of "trouve": it accepts none
+refus2       ERREUR annotation {<} (file name) is not accepted by argument "motif" of "trouve": must be ~, glob, eq or ==
+info         L motif
+type         1
+typerefus    ERREUR annotation {==} (number) is not accepted by argument "motif" of "compte": must be ~ or eq
+typeint      ERREUR argument "motif": contradictory annotations string and int
+args         < << {} >@
+argsrefus    ERREUR annotation {~} (regular expression) is not accepted by argument "args" of "relais": must be <, <<, <@, >, >> or >@
+adverbe      -vite 1
+adverbe2     {} 2
+advrefus     ERREUR unknown adverb "-rapide": must be -vite or -lent
+advtype      3 6
+mauvais      ERREUR invalid character "("
+in type "{(~,}x"
+sansmarque   1 2
+sansrefus    ERREUR annotation {~} (regular expression) is not accepted by "ps"
+redefinir    ERREUR annotation {~} (regular expression) is not accepted by "trouve"
+methode      ERREUR annotation {~} (regular expression) is not accepted by "obj"

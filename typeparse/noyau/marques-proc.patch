@@ -1,0 +1,30 @@
+diff -ruN a/generic/tclProc.c b/generic/tclProc.c
+--- a/generic/tclProc.c	2026-12-17 09:27:51.440387192 +0100
++++ b/generic/tclProc.c	2026-12-17 09:27:51.442026886 +0100
+@@ -228,6 +228,7 @@
+      */
+ 
+     procPtr->cmdPtr = (Command *) cmd;
++    TclMarksApply(interp, cmd);		/* TIP 1: the declared marks */
+ 
+     /*
+      * TIP #280: Remember the line the procedure body is starting on. In a
+@@ -488,6 +489,18 @@
+     a = (argsObj->refCount == 0) ? Tcl_DuplicateObj(argsObj) : argsObj;
+     Tcl_IncrRefCount(n);
+     Tcl_IncrRefCount(a);
++
++    /*
++     * TIP 1: the marks a parameter governs ({{T}(marks)}name, {(marks)}name)
++     * and the adverbs of the name ({(-adv)}name) are taken out of the
++     * declaration and kept for the command's rection (TclMarksApply).
++     */
++
++    if (TclMarksStrip(interp, n, &a) != TCL_OK) {
++	Tcl_DecrRefCount(n);
++	Tcl_DecrRefCount(a);
++	return TCL_ERROR;
++    }
+     code = TclTypedProcSigNs(interp, nsPtr, n, a, &sig, &typedArgs);
+     Tcl_DecrRefCount(n);
+     if (code != TCL_OK) {

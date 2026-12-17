@@ -3332,3 +3332,8 @@ habituel.
 
 Le message de `puts` (14 décembre) : `puts-message.patch` (après `puts-destinations`). Un premier
 mot pris pour le canal par sa place, qui n'en est pas un : le message indique `{<<}` ou `{>@}`.
+
+Les marques déclarées par une procédure (17 décembre, TIP 1) : `marques-proc.patch` (après
+`puts-message`). `tclProc.c` : `TclCreateTypedProc` appelle `TclMarksStrip` (les parenthèses des
+déclarations retirées, les marques gardées), `Tcl_ProcObjCmd` appelle `TclMarksApply` une fois la
+commande créée (la rection posée).

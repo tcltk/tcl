@@ -2369,3 +2369,8 @@ Mesures (`/tmp/crible/b.tcl`, tclsh typeparse v17k), N = 100 000 :
 * `set {list.T}v` prend les éléments en arguments (`{*}[lrepeat …]`), et
   l'annotation d'un `set` n'est lue que littérale (`set "{bitarray($W)}b"` ne
   type pas).
+
+* **Étape 2 (17 décembre)** : les marques déclarées. `{{T}(marques)}nom`, `{(marques)}nom`, adverbes
+  sur le nom ; `TclMarksStrip`, `TclMarksApply`, `CheckPerPos`, `ParamMarkFromFrame`,
+  `TclNoteLeaves` ; patch `marques-proc` ; t189. Limites : méthodes, lambdas, signatures à options,
+  arbre des marques.

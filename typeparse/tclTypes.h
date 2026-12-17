@@ -927,6 +927,10 @@ MODULE_SCOPE const char *const TclPatternSigns[];
 int	TclMeaningMatch(Tcl_Interp *interp, const char *sign, int noCase,
 	    Tcl_Obj *patObj, Tcl_Obj *strObj, int *matchPtr);
 int	TclWordHeadIs(Tcl_Obj *w, const char *core);
+Tcl_Obj	*TclNoteLeaves(Tcl_Obj *v);
+int	TclMarksStrip(Tcl_Interp *interp, Tcl_Obj *nameObj,
+	    Tcl_Obj **argsObjPtr);
+void	TclMarksApply(Tcl_Interp *interp, Tcl_Command cmd);
 int	TclMoveVar(Tcl_Interp *interp, Tcl_Obj *part1, Tcl_Obj *part2,
 	    Tcl_Obj **valuePtr);
 Tcl_Obj	*TclTypedSourceOf(Tcl_Obj *a, int isExpr);

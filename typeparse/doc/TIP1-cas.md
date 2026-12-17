@@ -529,6 +529,20 @@ reste un temps comme ancien nom. On lit une marque **par le nom** de la variable
 mot (`mark get arg`, pas `mark get $arg`) : une substitution livre le contenu, c'est ce qui rend
 la marque jetable (`set y $x` ne la copie pas).
 
+**Les marques déclarées (17 décembre, étape 2).** La forme « tête, puis ce qui l'accompagne
+entre parenthèses » sert à la déclaration : `{{T}(marques)}nom` (typé), `{(marques)}nom` (non
+typé), les adverbes sur le nom (`proc {(-vite)}p`, `proc {{int}(-vite)}p`). `TclMarksStrip`
+(dans `TclCreateTypedProc`) retire les parenthèses et garde les marques en attente ;
+`TclMarksApply` (dans `proc`, la commande créée) pose la rection : l'union avant l'appel, puis
+chaque mot contre son paramètre (`CheckPerPos`, quand chaque position est un paramètre simple :
+pas d'option, `args` en dernier). Message : « annotation {<} (file name) is not accepted by
+argument "motif" of "trouve": must be ~, glob, eq or == ». `mark get NOM` lit la marque d'un
+paramètre typé dans le mot d'origine (`ParamMarkFromFrame`). Écarté : `{@}{…}` pour la
+procédure (peu lisible) ; l'arité (`proc nom args têtes corps`, ambiguë pour `method` et
+`apply`). Reste : méthodes TclOO et lambdas (déclaration acceptée, rection pas encore posée) ;
+signature à options (union seulement) ; l'arbre `<<.(~,eq,%)` (seul le premier signe compte).
+Patch `marques-proc` (`tclProc.c`).
+
 **Prototype (14 décembre).** Le registre : une table des significations (signe, famille,
 type d'objet, texte) et, par interpréteur, les signes désactivés. `annot meaning` (liste,
 description), `annot meaning disable|enable SIGNE ?ENFANT?` (refusé depuis un interpréteur

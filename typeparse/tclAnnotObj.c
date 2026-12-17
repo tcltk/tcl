@@ -5466,6 +5466,13 @@ typedef struct {
     int any;			/* tout admis (le verbe lit lui-même) */
     Tcl_Obj *preps;		/* liste, ou NULL : aucune */
     Tcl_Obj *advs;
+    /* 17 déc. : la rection par paramètre d'une procédure qui déclare ses
+     * marques ({{T}(marques)}nom) : la liste des marques de chaque position
+     * (perPos), le nom de chaque position (perNames), la position de args
+     * (restPos, -1 : aucune). NULL : la rection est globale. */
+    Tcl_Obj *perPos;
+    Tcl_Obj *perNames;
+    Tcl_Size restPos;
 } Rection;
 
 static void
@@ -5484,6 +5491,10 @@ RectionDelete(void *cd, Tcl_Interp *interp)
 	}
 	if (r->advs) {
 	    Tcl_DecrRefCount(r->advs);
+	}
+	if (r->perPos) {
+	    Tcl_DecrRefCount(r->perPos);
+	    Tcl_DecrRefCount(r->perNames);
 	}
 	Tcl_Free(r);
     }
@@ -5538,6 +5549,10 @@ SetRection(Tcl_Interp *interp, Command *cmdPtr, Tcl_Obj *preps,
 	if (r->advs) {
 	    Tcl_DecrRefCount(r->advs);
 	}
+	if (r->perPos) {
+	    Tcl_DecrRefCount(r->perPos);
+	    Tcl_DecrRefCount(r->perNames);
+	}
     } else {
 	r = (Rection *) Tcl_Alloc(sizeof(Rection));
 	Tcl_SetHashValue(e, r);
@@ -5546,6 +5561,9 @@ SetRection(Tcl_Interp *interp, Command *cmdPtr, Tcl_Obj *preps,
     r->any = any;
     r->preps = preps;
     r->advs = advs;
+    r->perPos = NULL;
+    r->perNames = NULL;
+    r->restPos = -1;
 }
 
 int
@@ -5625,6 +5643,447 @@ static Tcl_Obj *MeaningLabel(const char *core, Tcl_Size cl);
  * régie par le verbe — un adverbe sur objv[0], une préposition ailleurs.
  * {--} est admis partout (un mot sans options n'en est trivialement pas une).
  */
+/*
+ * 17 décembre : la rection par paramètre. Le mot i va à la position i-1 ;
+ * au-delà de args, à args. Une procédure typée lit elle-même ses autres
+ * têtes (types, étiquettes) : seules les significations enregistrées y sont
+ * vérifiées contre le paramètre.
+ */
+static int
+CheckPerPos(Tcl_Interp *interp, Rection *r, Command *cmdPtr,
+	Tcl_Obj *const objv[], Tcl_Size i, const char *core, Tcl_Size cl,
+	const char *h)
+{
+    Tcl_Size np, pos = i - 1;
+    Tcl_Obj *list, *name, *verb, *m, *lab;
+
+    Tcl_ListObjLength(NULL, r->perPos, &np);
+    if (r->restPos >= 0 && pos > r->restPos) {
+	pos = r->restPos;
+    }
+    if (pos >= np) {
+	return TCL_OK;			/* trop d'arguments : la liaison le dira */
+    }
+    Tcl_ListObjIndex(NULL, r->perPos, pos, &list);
+    Tcl_ListObjIndex(NULL, r->perNames, pos, &name);
+    if (InListN(list, core, cl)) {
+	return TCL_OK;
+    }
+    if (TclIsProc(cmdPtr) != NULL && TclIsProc(cmdPtr)->typedSig != NULL
+	    && MeaningFind(core, cl) == NULL) {
+	return TCL_OK;			/* un type, une étiquette : la signature */
+    }
+    verb = TCL_WORD_P(objv[0]) ? TCL_WORD_CONTENT(objv[0]) : objv[0];
+    lab = MeaningLabel(core, cl);
+    if (lab != NULL) {
+	Tcl_IncrRefCount(lab);
+	m = Tcl_ObjPrintf("annotation %s is not accepted by argument \"%s\""
+		" of \"%s\"", Tcl_GetString(lab), Tcl_GetString(name),
+		Tcl_GetString(verb));
+	Tcl_DecrRefCount(lab);
+    } else {
+	m = Tcl_ObjPrintf("unknown annotation \"%s\" on argument \"%s\" of"
+		" \"%s\"", h, Tcl_GetString(name), Tcl_GetString(verb));
+    }
+    {
+	Tcl_Size nl;
+
+	Tcl_ListObjLength(NULL, list, &nl);
+	if (nl == 0) {
+	    Tcl_AppendToObj(m, ": it accepts none", -1);
+	} else {
+	    Tcl_AppendToObj(m, ": must be ", -1);
+	    AppendChoices(m, NULL, list);
+	}
+    }
+    Tcl_SetObjResult(interp, m);
+    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION", h, (char *) NULL);
+    return TCL_ERROR;
+}
+
+/*
+ * 17 décembre : la marque du mot qu'a reçu le paramètre NOM de la procédure
+ * courante, lue dans les mots de l'appel. Un paramètre typé reçoit la
+ * valeur convertie (sans sa marque) : sa marque est dans le mot d'origine.
+ * NULL : aucune (ou pas un paramètre à position fixe).
+ */
+static Tcl_Obj *
+ParamMarkFromFrame(Tcl_Interp *interp, Tcl_Obj *nameObj)
+{
+    CallFrame *f = ((Interp *) interp)->varFramePtr;
+    Tcl_HashTable *t = RectionTable(interp, 0);
+    Tcl_HashEntry *e;
+    Rection *r;
+    Command *cmdPtr;
+    Tcl_Size n, k;
+    Tcl_Obj **nv;
+
+    if (f == NULL || !(f->isProcCallFrame & FRAME_IS_PROC)
+	    || f->procPtr == NULL || t == NULL) {
+	return NULL;
+    }
+    cmdPtr = f->procPtr->cmdPtr;
+    e = cmdPtr ? Tcl_FindHashEntry(t, (char *) cmdPtr) : NULL;
+    if (e == NULL) {
+	return NULL;
+    }
+    r = (Rection *) Tcl_GetHashValue(e);
+    if (r->epoch != cmdPtr->cmdEpoch || r->perNames == NULL) {
+	return NULL;
+    }
+    Tcl_ListObjGetElements(NULL, r->perNames, &n, &nv);
+    for (k = 0; k < n; k++) {
+	if (strcmp(Tcl_GetString(nv[k]), Tcl_GetString(nameObj)) == 0) {
+	    break;
+	}
+    }
+    if (k == n || k == r->restPos || k + 1 >= f->objc
+	    || !TCL_WORD_P(f->objv[k + 1])) {
+	return NULL;
+    }
+    return TCL_WORD_HEAD(f->objv[k + 1]);
+}
+
+/*
+ * 17 décembre : les marques déclarées par une procédure (TIP 1).
+ *
+ *   proc p {{{string}(~,eq,==)}motif; {list}args} {…}	(typée)
+ *   proc p {{(~,eq,==)}motif args} {…}			(non typée)
+ *   proc {(-vite)}p … ; proc {{int}(-vite)}p …		(les adverbes)
+ *
+ * TclMarksStrip (TclCreateTypedProc, avant la signature) retire les
+ * parenthèses des déclarations ({{T}(m)}nom → {T}nom, {(m)}nom → nom) et
+ * garde, en attente, les marques de chaque paramètre et les adverbes du nom
+ * (ses notes qui commencent par -). TclMarksApply (proc, une fois la
+ * commande créée) en fait la rection : l'union avant l'appel, puis chaque
+ * mot contre son paramètre. Une marque peut être un arbre (<<.(~,eq,%)) :
+ * pour l'instant, seul son premier signe compte.
+ */
+
+#define MARKS_PENDING "tclMarksPending"
+
+static void
+MarksPendingDelete(void *cd, TCL_UNUSED(Tcl_Interp *))
+{
+    Tcl_DecrRefCount((Tcl_Obj *) cd);
+}
+
+static void
+MarksPendingSet(Tcl_Interp *interp, Tcl_Obj *spec)
+{
+    if (spec == NULL) {
+	Tcl_DeleteAssocData(interp, MARKS_PENDING);
+	return;
+    }
+    Tcl_IncrRefCount(spec);
+    Tcl_SetAssocData(interp, MARKS_PENDING, MarksPendingDelete, spec);
+}
+
+/* "~, eq ,<<.(~,%)" : les signes de premier niveau ; *okPtr à 0 si la
+ * liste est mal formée (parenthèses). */
+static Tcl_Obj *
+MarksSplit(const char *t, Tcl_Size len, int *okPtr)
+{
+    Tcl_Obj *l = Tcl_NewListObj(0, NULL);
+    Tcl_Size i = 0, start = 0;
+    int depth = 0;
+
+    *okPtr = 1;
+    for (i = 0; i <= len; i++) {
+	char c = (i < len) ? t[i] : ',';
+
+	if (c == '(') {
+	    depth++;
+	} else if (c == ')') {
+	    if (--depth < 0) {
+		*okPtr = 0;
+	    }
+	} else if (c == ',' && depth == 0) {
+	    Tcl_Size a = start, b = i, k;
+
+	    while (a < b && isspace(UCHAR(t[a]))) {
+		a++;
+	    }
+	    while (b > a && isspace(UCHAR(t[b - 1]))) {
+		b--;
+	    }
+	    for (k = a; k < b && !(t[k] == '.' && k + 1 < b
+		    && t[k + 1] == '('); k++) {
+	    }
+	    if (k > a) {
+		Tcl_ListObjAppendElement(NULL, l,
+			Tcl_NewStringObj(t + a, k - a));
+	    } else if (b > a) {
+		*okPtr = 0;
+	    }
+	    start = i + 1;
+	}
+    }
+    if (depth != 0) {
+	*okPtr = 0;
+    }
+    return l;
+}
+
+/* L'indice de la parenthèse ou accolade qui ferme celle de t[i], ou -1. */
+static Tcl_Size
+MarksClose(const char *t, Tcl_Size len, Tcl_Size i)
+{
+    char o = t[i], c = (o == '(') ? ')' : '}';
+    int depth = 0;
+
+    for (; i < len; i++) {
+	if (t[i] == o) {
+	    depth++;
+	} else if (t[i] == c && --depth == 0) {
+	    return i;
+	}
+    }
+    return -1;
+}
+
+int
+TclMarksStrip(
+    Tcl_Interp *interp,
+    Tcl_Obj *nameObj,		/* le nom écrit, ou NULL */
+    Tcl_Obj **argsObjPtr)	/* les arguments : remplacés s'ils changent
+				 * (la nouvelle valeur a une référence, l'ancienne
+				 * en perd une) */
+{
+    Tcl_Obj *args = *argsObjPtr, *clean, *params, *advs, *spec;
+    Tcl_Size len, i;
+    const char *t = Tcl_GetStringFromObj(args, &len);
+    int any = 0, atStart = 1, depth = 0;
+
+    MarksPendingSet(interp, NULL);
+    params = Tcl_NewDictObj();
+    advs = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(params);
+    Tcl_IncrRefCount(advs);
+
+    /* les adverbes : les notes du nom qui commencent par - */
+    if (nameObj != NULL && TclIsAnnotated(nameObj)) {
+	Tcl_Obj *leaves = TclNoteLeaves(nameObj), **lv;
+	Tcl_Size n, k;
+
+	Tcl_IncrRefCount(leaves);
+	Tcl_ListObjGetElements(NULL, leaves, &n, &lv);
+	for (k = 0; k < n; k++) {
+	    Tcl_Obj *path, *key;
+	    Tcl_Size pn;
+
+	    Tcl_ListObjIndex(NULL, lv[k], 0, &path);
+	    if (path == NULL || Tcl_ListObjLength(NULL, path, &pn) != TCL_OK
+		    || pn != 1) {
+		continue;
+	    }
+	    Tcl_ListObjIndex(NULL, path, 0, &key);
+	    if (Tcl_GetString(key)[0] == '-') {
+		Tcl_ListObjAppendElement(NULL, advs, key);
+		any = 1;
+	    }
+	}
+	Tcl_DecrRefCount(leaves);
+    }
+
+    /* les paramètres : {{T}(m)}nom, {(m)}nom, au premier niveau */
+    clean = Tcl_NewObj();
+    Tcl_IncrRefCount(clean);
+    for (i = 0; i < len; ) {
+	char c = t[i];
+
+	if (depth == 0 && atStart && c == '{' && i + 1 < len
+		&& (t[i + 1] == '(' || t[i + 1] == '{')) {
+	    Tcl_Size typeA = -1, typeB = -1, pa, pb, endHead, n0;
+	    int ok;
+
+	    if (t[i + 1] == '{') {
+		typeA = i + 1;
+		typeB = MarksClose(t, len, typeA);
+		if (typeB < 0 || typeB + 1 >= len || t[typeB + 1] != '(') {
+		    goto plain;
+		}
+		pa = typeB + 1;
+	    } else {
+		pa = i + 1;
+	    }
+	    pb = MarksClose(t, len, pa);
+	    if (pb < 0 || pb + 1 >= len || t[pb + 1] != '}') {
+		goto plain;
+	    }
+	    endHead = pb + 2;
+	    for (n0 = endHead; n0 < len && !isspace(UCHAR(t[n0]))
+		    && t[n0] != ';' && t[n0] != '{' && t[n0] != '}'; n0++) {
+	    }
+	    {
+		Tcl_Obj *marks = MarksSplit(t + pa + 1, pb - pa - 1, &ok);
+		Tcl_Size nl = n0 - endHead;
+		const char *nm = t + endHead;
+
+		if (!ok || nl == 0) {
+		    Tcl_DecrRefCount(marks);
+		    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+			    "bad mark declaration \"%.*s\"", (int)(n0 - i),
+			    t + i));
+		    Tcl_SetErrorCode(interp, "TCL", "VALUE", "MARKS",
+			    (char *) NULL);
+		    Tcl_DecrRefCount(clean);
+		    Tcl_DecrRefCount(params);
+		    Tcl_DecrRefCount(advs);
+		    return TCL_ERROR;
+		}
+		/* le nom du paramètre, sans le suffixe variadique */
+		if (nl > 3 && strncmp(nm + nl - 3, "...", 3) == 0) {
+		    nl -= 3;
+		}
+		Tcl_DictObjPut(NULL, params, Tcl_NewStringObj(nm, nl), marks);
+		any = 1;
+	    }
+	    if (typeA >= 0) {
+		Tcl_AppendToObj(clean, t + typeA, typeB - typeA + 1);
+	    }
+	    i = endHead;
+	    atStart = 0;
+	    continue;
+	}
+      plain:
+	if (c == '{') {
+	    depth++;
+	} else if (c == '}') {
+	    depth--;
+	}
+	atStart = (depth == 0 && (isspace(UCHAR(c)) || c == ';'));
+	Tcl_AppendToObj(clean, t + i, 1);
+	i++;
+    }
+    if (!any) {
+	Tcl_DecrRefCount(clean);
+	Tcl_DecrRefCount(params);
+	Tcl_DecrRefCount(advs);
+	return TCL_OK;
+    }
+    spec = Tcl_NewListObj(0, NULL);
+    Tcl_ListObjAppendElement(NULL, spec, params);
+    Tcl_ListObjAppendElement(NULL, spec, advs);
+    Tcl_DecrRefCount(params);
+    Tcl_DecrRefCount(advs);
+    MarksPendingSet(interp, spec);
+    Tcl_DecrRefCount(args);
+    *argsObjPtr = clean;		/* sa référence passe à l'appelant */
+    return TCL_OK;
+}
+
+void
+TclMarksApply(Tcl_Interp *interp, Tcl_Command cmd)
+{
+    Tcl_Obj *spec = (Tcl_Obj *) Tcl_GetAssocData(interp, MARKS_PENDING, NULL);
+    Tcl_Obj *params, *advs, *names = NULL, *perPos, *perNames, *preps;
+    Proc *procPtr;
+    Tcl_Size n, k, restPos = -1;
+    int simple = 1;
+    Command *cmdPtr = (Command *) cmd;
+
+    if (spec == NULL || cmd == NULL) {
+	return;
+    }
+    Tcl_IncrRefCount(spec);
+    MarksPendingSet(interp, NULL);
+    Tcl_ListObjIndex(NULL, spec, 0, &params);
+    Tcl_ListObjIndex(NULL, spec, 1, &advs);
+    procPtr = TclIsProc(cmdPtr);
+
+    /* les noms des positions */
+    if (procPtr != NULL && procPtr->typedSig != NULL) {
+	names = TclTypedSigArgNames(procPtr->typedSig);
+    } else if (procPtr != NULL) {
+	CompiledLocal *lp = procPtr->firstLocalPtr;
+
+	names = Tcl_NewListObj(0, NULL);
+	for (k = 0; lp != NULL && k < procPtr->numArgs; k++, lp = lp->nextPtr) {
+	    Tcl_ListObjAppendElement(NULL, names,
+		    Tcl_NewStringObj(lp->name, -1));
+	}
+    }
+    if (names != NULL) {
+	Tcl_IncrRefCount(names);
+    }
+
+    /* l'union, pour la vérification avant l'appel */
+    preps = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(preps);
+    {
+	Tcl_DictSearch search;
+	Tcl_Obj *key, *value;
+	int done;
+
+	Tcl_DictObjFirst(NULL, params, &search, &key, &value, &done);
+	for (; !done; Tcl_DictObjNext(&search, &key, &value, &done)) {
+	    Tcl_Obj **mv;
+	    Tcl_Size mn, j;
+
+	    Tcl_ListObjGetElements(NULL, value, &mn, &mv);
+	    for (j = 0; j < mn; j++) {
+		if (!InListN(preps, Tcl_GetString(mv[j]),
+			(Tcl_Size) strlen(Tcl_GetString(mv[j])))) {
+		    Tcl_ListObjAppendElement(NULL, preps, mv[j]);
+		}
+	    }
+	}
+	Tcl_DictObjDone(&search);
+    }
+    Tcl_IncrRefCount(advs);
+    SetRection(interp, cmdPtr, preps, advs, 0);
+
+    /* par position, si chaque position est un paramètre simple */
+    perPos = Tcl_NewListObj(0, NULL);
+    perNames = Tcl_NewListObj(0, NULL);
+    Tcl_IncrRefCount(perPos);
+    Tcl_IncrRefCount(perNames);
+    if (names == NULL) {
+	simple = 0;
+    } else {
+	Tcl_Obj **nv;
+
+	Tcl_ListObjGetElements(NULL, names, &n, &nv);
+	for (k = 0; k < n && simple; k++) {
+	    const char *nm = Tcl_GetString(nv[k]);
+	    Tcl_Obj *marks = NULL;
+
+	    if (nm[0] == '-') {
+		simple = 0;		/* une option : pas de position fixe */
+		break;
+	    }
+	    if (strcmp(nm, "args") == 0) {
+		if (k != n - 1) {
+		    simple = 0;
+		    break;
+		}
+		restPos = k;
+	    }
+	    Tcl_DictObjGet(NULL, params, nv[k], &marks);
+	    Tcl_ListObjAppendElement(NULL, perPos,
+		    marks ? marks : Tcl_NewListObj(0, NULL));
+	    Tcl_ListObjAppendElement(NULL, perNames, nv[k]);
+	}
+    }
+    if (simple) {
+	Tcl_HashEntry *e = Tcl_FindHashEntry(RectionTable(interp, 1),
+		(char *) cmdPtr);
+	Rection *r = (Rection *) Tcl_GetHashValue(e);
+
+	r->perPos = perPos;
+	r->perNames = perNames;
+	r->restPos = restPos;
+    } else {
+	Tcl_DecrRefCount(perPos);
+	Tcl_DecrRefCount(perNames);
+    }
+    if (names != NULL) {
+	Tcl_DecrRefCount(names);
+    }
+    Tcl_DecrRefCount(spec);
+}
+
 int
 TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 	Tcl_Obj *const objv[])
@@ -5676,6 +6135,15 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 			md->sign, (char *) NULL);
 		return TCL_ERROR;
 	    }
+	}
+	if (r != NULL && r->perPos != NULL && i > 0) {
+	    /* 17 déc. : chaque mot contre son paramètre */
+	    int rc = CheckPerPos(interp, r, cmdPtr, objv, i, core, cl, h);
+
+	    if (rc == TCL_OK) {
+		continue;
+	    }
+	    return TCL_ERROR;
 	}
 	if (r != NULL && (r->any
 		|| InListN(i == 0 ? r->advs : r->preps, core, cl))) {
@@ -5991,6 +6459,9 @@ AnnotMatchCmd(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 	return TCL_ERROR;
     }
     h = TclGetLocalAnnotation(v);
+    if (h == NULL) {
+	h = ParamMarkFromFrame(interp, objv[a]);	/* 17 déc. */
+    }
     if (h != NULL && !HeadCoreIs(h, "--")) {
 	for (i = 0; TclPatternSigns[i] != NULL; i++) {
 	    if (HeadCoreIs(h, TclPatternSigns[i])) {
@@ -6079,6 +6550,9 @@ AnnotObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	    return TCL_ERROR;
 	}
 	h = TclGetLocalAnnotation(v);
+	if (h == NULL) {
+	    h = ParamMarkFromFrame(interp, objv[1]);	/* 17 déc. */
+	}
 	if (h != NULL && HeadCoreIs(h, "--")) {
 	    h = NULL;			/* {--} : « pas une option », rien à lire */
 	}
