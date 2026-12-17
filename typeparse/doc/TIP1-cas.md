@@ -539,9 +539,16 @@ pas d'option, `args` en dernier). Message : « annotation {<} (file name) is not
 argument "motif" of "trouve": must be ~, glob, eq or == ». `mark get NOM` lit la marque d'un
 paramètre typé dans le mot d'origine (`ParamMarkFromFrame`). Écarté : `{@}{…}` pour la
 procédure (peu lisible) ; l'arité (`proc nom args têtes corps`, ambiguë pour `method` et
-`apply`). Reste : méthodes TclOO et lambdas (déclaration acceptée, rection pas encore posée) ;
-signature à options (union seulement) ; l'arbre `<<.(~,eq,%)` (seul le premier signe compte).
-Patch `marques-proc` (`tclProc.c`).
+`apply`). Patch `marques-proc` (`tclProc.c`). Puis les méthodes, constructeurs et lambdas : les marques
+déclarées vivent dans la `Proc` (`markSpec`, comme `typedSig`), prises à sa création, gardées par
+ses copies, rendues à sa destruction ; elles sont vérifiées à la liaison (`InitArgsAndLocals`,
+`TclMarksCheckBinding`, quand le nom compte plus d'un mot : méthode, `my`, lambda, ensemble) ;
+la vérification avant l'appel laisse passer l'objet (`TclOOPublicObjectCmd`, `TclOOPrivateObjectCmd`)
+et `next`. Une lambda ou une méthode sans déclaration refuse les marques, comme une procédure
+(t143 : les lambdas qui relaient une étiquette la déclarent, `{(/cote,/nom)}v`). Patch
+`marques-methodes` (`tclInt.h`, `tclProc.c`). Reste : signature à options (union seulement) ;
+l'arbre `<<.(~,eq,%)` (seul le premier signe compte) ; `mark get` d'un paramètre typé d'un
+constructeur (le nom compte trois mots).
 
 **Prototype (14 décembre).** Le registre : une table des significations (signe, famille,
 type d'objet, texte) et, par interpréteur, les signes désactivés. `annot meaning` (liste,

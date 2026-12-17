@@ -931,6 +931,11 @@ Tcl_Obj	*TclNoteLeaves(Tcl_Obj *v);
 int	TclMarksStrip(Tcl_Interp *interp, Tcl_Obj *nameObj,
 	    Tcl_Obj **argsObjPtr);
 void	TclMarksApply(Tcl_Interp *interp, Tcl_Command cmd);
+void	*TclMarksTake(Tcl_Interp *interp);
+void	*TclMarksRetain(void *spec);
+void	TclMarksRelease(void *spec);
+int	TclMarksCheckBinding(Tcl_Interp *interp, void *procPtr, Tcl_Size objc,
+	    Tcl_Obj *const objv[], Tcl_Size skip);
 int	TclMoveVar(Tcl_Interp *interp, Tcl_Obj *part1, Tcl_Obj *part2,
 	    Tcl_Obj **valuePtr);
 Tcl_Obj	*TclTypedSourceOf(Tcl_Obj *a, int isExpr);

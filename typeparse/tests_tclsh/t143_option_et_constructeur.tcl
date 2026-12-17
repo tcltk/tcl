@@ -46,10 +46,11 @@ proc lit {v} {tn $v}
 t "un type connu"                  {lit {mm}5}
 t "un nom inconnu"                 {lit {zz}5}
 t "une étiquette"                  {lit {/cote}2.0}
-t "rangée dans une variable locale" {apply {{v} {set x $v; note get $x}} {/cote}2.0}
-t "relais : annotated"             {apply {{v} {set {forme}S [annotated $v]; type variant $S}} {/cote}2.0}
-t "relais : annotate"              {apply {{v} {set {forme}S [annotate [note get $v] $v]; type variant $S}} {/nom}2.0}
-t "sans relais : ambigu"           {apply {{v} {set {forme}S $v}} {/cote}2.0}
+# 17 déc. : une lambda déclare les marques (ici les étiquettes) qu'elle relaie
+t "rangée dans une variable locale" {apply {{{(/cote,/nom)}v} {set x $v; note get $x}} {/cote}2.0}
+t "relais : annotated"             {apply {{{(/cote,/nom)}v} {set {forme}S [annotated $v]; type variant $S}} {/cote}2.0}
+t "relais : annotate"              {apply {{{(/cote,/nom)}v} {set {forme}S [annotate [note get $v] $v]; type variant $S}} {/nom}2.0}
+t "sans relais : ambigu"           {apply {{{(/cote,/nom)}v} {set {forme}S $v}} {/cote}2.0}
 t "paramètre typé : constructeur"  {apply {{{forme}v} {type variant $v}} {/cote}2.0}
 
 puts "== annotate, annotated"

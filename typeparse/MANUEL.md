@@ -883,10 +883,13 @@ paramètre, une marque non déclarée est refusée avant l'appel.
     trouve {a} {<}f   ;# annotation {<} (file name) is not accepted by argument "motif"
                       ;# of "trouve": must be ~, glob, eq or ==
 
-`mark get NOM` lit la marque même d'un paramètre typé (qui reçoit la valeur convertie). Limites
-actuelles : les méthodes TclOO et les lambdas d'`apply` acceptent la déclaration mais ne posent
-pas encore la rection ; une signature à options vérifie l'union des marques, pas chaque position.
-`mark admit` reste disponible pour une commande définie ailleurs.
+`mark get NOM` lit la marque même d'un paramètre typé (qui reçoit la valeur convertie). Les
+méthodes TclOO, les constructeurs et les lambdas d'`apply` déclarent leurs marques de la même
+façon ; elles sont vérifiées à la liaison (« … is not accepted by argument "motif" of the
+lambda »), et une méthode ou une lambda sans déclaration les refuse, comme une procédure.
+Pour relayer une étiquette, une lambda la déclare : `apply {{{(/cote,/nom)}v} {…}} {/cote}2.0`.
+Une signature à options vérifie l'union des marques, pas chaque position. `mark admit` reste
+disponible pour une commande définie ailleurs.
 
 **`puts` et les sources.** `puts {<}$fichier` écrit le contenu du fichier, `puts {<@}$canal`
 ce qui reste à lire du canal (laissé ouvert), `puts {<<}$texte` le texte (comme sans tête).

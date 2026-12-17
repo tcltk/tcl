@@ -3337,3 +3337,8 @@ Les marques déclarées par une procédure (17 décembre, TIP 1) : `marques-proc
 `puts-message`). `tclProc.c` : `TclCreateTypedProc` appelle `TclMarksStrip` (les parenthèses des
 déclarations retirées, les marques gardées), `Tcl_ProcObjCmd` appelle `TclMarksApply` une fois la
 commande créée (la rection posée).
+
+Les marques des méthodes et des lambdas (17 décembre, TIP 1) : `marques-methodes.patch` (après
+`marques-proc`). `tclInt.h` : le champ `markSpec` de `Proc`. `tclProc.c` : pris à la création
+(`TclMarksTake`), gardé par les copies, rendu à la destruction ; `InitArgsAndLocals` vérifie les
+marques à la liaison quand le nom compte plus d'un mot (`TclMarksCheckBinding`).

@@ -5609,6 +5609,7 @@ IsLateDefiner(Tcl_Interp *interp, Command *cmdPtr)
 	"::oo::define::method", "::oo::objdefine::method",
 	"::oo::define::constructor", "::oo::define::forward",
 	"::oo::objdefine::forward",
+	"::oo::Helpers::next", "::oo::Helpers::nextto",	/* 17 déc. */
 	"::testannotation",	/* la commande de test de l'API C (tclTest.c),
 				 * qui lit ses options par
 				 * Tcl_GetAnnotationFromObj */
@@ -5707,41 +5708,38 @@ CheckPerPos(Tcl_Interp *interp, Rection *r, Command *cmdPtr,
  * valeur convertie (sans sa marque) : sa marque est dans le mot d'origine.
  * NULL : aucune (ou pas un paramètre à position fixe).
  */
+static Tcl_Obj *ProcParamNames(Proc *procPtr);
+
 static Tcl_Obj *
 ParamMarkFromFrame(Tcl_Interp *interp, Tcl_Obj *nameObj)
 {
     CallFrame *f = ((Interp *) interp)->varFramePtr;
-    Tcl_HashTable *t = RectionTable(interp, 0);
-    Tcl_HashEntry *e;
-    Rection *r;
-    Command *cmdPtr;
-    Tcl_Size n, k;
-    Tcl_Obj **nv;
+    Proc *procPtr;
+    Tcl_Obj *names, **nv, *h = NULL;
+    Tcl_Size n, k, skip;
 
     if (f == NULL || !(f->isProcCallFrame & FRAME_IS_PROC)
-	    || f->procPtr == NULL || t == NULL) {
+	    || (procPtr = f->procPtr) == NULL || procPtr->markSpec == NULL) {
 	return NULL;
     }
-    cmdPtr = f->procPtr->cmdPtr;
-    e = cmdPtr ? Tcl_FindHashEntry(t, (char *) cmdPtr) : NULL;
-    if (e == NULL) {
+    /* les mots du nom : proc 1 ; méthode (obj m, my m), lambda (apply L) 2 */
+    skip = (f->isProcCallFrame & (FRAME_IS_METHOD | FRAME_IS_LAMBDA)) ? 2 : 1;
+    names = ProcParamNames(procPtr);
+    if (names == NULL) {
 	return NULL;
     }
-    r = (Rection *) Tcl_GetHashValue(e);
-    if (r->epoch != cmdPtr->cmdEpoch || r->perNames == NULL) {
-	return NULL;
-    }
-    Tcl_ListObjGetElements(NULL, r->perNames, &n, &nv);
+    Tcl_ListObjGetElements(NULL, names, &n, &nv);
     for (k = 0; k < n; k++) {
 	if (strcmp(Tcl_GetString(nv[k]), Tcl_GetString(nameObj)) == 0) {
 	    break;
 	}
     }
-    if (k == n || k == r->restPos || k + 1 >= f->objc
-	    || !TCL_WORD_P(f->objv[k + 1])) {
-	return NULL;
+    if (k < n && strcmp(Tcl_GetString(nv[k]), "args") != 0
+	    && k + skip < f->objc && TCL_WORD_P(f->objv[k + skip])) {
+	h = TCL_WORD_HEAD(f->objv[k + skip]);
     }
-    return TCL_WORD_HEAD(f->objv[k + 1]);
+    Tcl_DecrRefCount(names);
+    return h;
 }
 
 /*
@@ -5973,10 +5971,198 @@ TclMarksStrip(
     return TCL_OK;
 }
 
+void *
+TclMarksTake(Tcl_Interp *interp)
+{
+    Tcl_Obj *spec = (Tcl_Obj *) Tcl_GetAssocData(interp, MARKS_PENDING, NULL);
+
+    if (spec != NULL) {
+	Tcl_IncrRefCount(spec);
+	MarksPendingSet(interp, NULL);
+    }
+    return spec;
+}
+
+void *
+TclMarksRetain(void *spec)
+{
+    if (spec != NULL) {
+	Tcl_IncrRefCount((Tcl_Obj *) spec);
+    }
+    return spec;
+}
+
+void
+TclMarksRelease(void *spec)
+{
+    if (spec != NULL) {
+	Tcl_DecrRefCount((Tcl_Obj *) spec);
+    }
+}
+
+/* Les noms des paramètres d'une procédure, dans l'ordre (compté). */
+static Tcl_Obj *
+ProcParamNames(Proc *procPtr)
+{
+    Tcl_Obj *names;
+
+    if (procPtr->typedSig != NULL) {
+	names = TclTypedSigArgNames(procPtr->typedSig);
+    } else {
+	CompiledLocal *lp = procPtr->firstLocalPtr;
+	Tcl_Size k;
+
+	names = Tcl_NewListObj(0, NULL);
+	for (k = 0; lp != NULL && k < procPtr->numArgs; k++, lp = lp->nextPtr) {
+	    Tcl_ListObjAppendElement(NULL, names,
+		    Tcl_NewStringObj(lp->name, -1));
+	}
+    }
+    if (names != NULL) {
+	Tcl_IncrRefCount(names);
+    }
+    return names;
+}
+
+/*
+ * À la liaison d'une procédure atteinte par une méthode, une lambda ou un
+ * ensemble (la vérification avant l'appel portait sur l'objet ou sur apply) :
+ * chaque mot marqué contre son paramètre ; sans déclaration, une marque est
+ * refusée (une procédure typée lit elle-même ses têtes).
+ */
+int
+TclMarksCheckBinding(Tcl_Interp *interp, void *pv, Tcl_Size objc,
+	Tcl_Obj *const objv[], Tcl_Size skip)
+{
+    Proc *procPtr = (Proc *) pv;
+    Tcl_Obj *spec = (Tcl_Obj *) procPtr->markSpec, *params = NULL;
+    Tcl_Obj *names = NULL, *who;
+    Tcl_Size i, n = 0, restPos = -1;
+    int rc = TCL_OK, simple = 1;
+
+    for (i = skip; i < objc; i++) {
+	if (TCL_WORD_P(objv[i]) && !HeadCoreIs(TCL_WORD_HEAD(objv[i]), "--")) {
+	    break;
+	}
+    }
+    if (i == objc) {
+	return TCL_OK;			/* aucun mot marqué */
+    }
+    if (spec == NULL && procPtr->typedSig != NULL) {
+	return TCL_OK;			/* la signature typée lit ses têtes */
+    }
+    who = objv[skip - 1];
+    if (TCL_WORD_P(who)) {
+	who = TCL_WORD_CONTENT(who);
+    }
+    if (((Interp *) interp)->varFramePtr != NULL
+	    && (((Interp *) interp)->varFramePtr->isProcCallFrame
+	    & FRAME_IS_LAMBDA)) {
+	who = NULL;			/* une lambda : « the lambda » */
+    }
+    if (spec != NULL) {
+	Tcl_Obj **nv;
+
+	Tcl_ListObjIndex(NULL, spec, 0, &params);
+	names = ProcParamNames(procPtr);
+	if (names == NULL) {
+	    return TCL_OK;
+	}
+	Tcl_ListObjGetElements(NULL, names, &n, &nv);
+	for (i = 0; i < n; i++) {
+	    if (Tcl_GetString(nv[i])[0] == '-') {
+		simple = 0;
+	    }
+	    if (strcmp(Tcl_GetString(nv[i]), "args") == 0) {
+		restPos = i;
+	    }
+	}
+    }
+    for (i = skip; i < objc && rc == TCL_OK; i++) {
+	Tcl_Obj *o = objv[i], *marks = NULL, *name = NULL;
+	const char *core, *h;
+	Tcl_Size cl, pos = i - skip;
+
+	if (!TCL_WORD_P(o) || HeadCoreIs(TCL_WORD_HEAD(o), "--")) {
+	    continue;
+	}
+	h = Tcl_GetString(TCL_WORD_HEAD(o));
+	core = TclWordHeadCore(TCL_WORD_HEAD(o), &cl);
+	if (spec != NULL && simple) {
+	    if (restPos >= 0 && pos > restPos) {
+		pos = restPos;
+	    }
+	    if (pos < n) {
+		Tcl_ListObjIndex(NULL, names, pos, &name);
+		Tcl_DictObjGet(NULL, params, name, &marks);
+	    }
+	} else if (spec != NULL) {
+	    /* une signature à options : l'union */
+	    Tcl_DictSearch search;
+	    Tcl_Obj *key, *value;
+	    int done;
+
+	    marks = Tcl_NewListObj(0, NULL);
+	    Tcl_IncrRefCount(marks);
+	    Tcl_DictObjFirst(NULL, params, &search, &key, &value, &done);
+	    for (; !done; Tcl_DictObjNext(&search, &key, &value, &done)) {
+		Tcl_ListObjAppendList(NULL, marks, value);
+	    }
+	    Tcl_DictObjDone(&search);
+	}
+	if ((marks != NULL && InListN(marks, core, cl))
+		|| (procPtr->typedSig != NULL && MeaningFind(core, cl) == NULL)) {
+	    /* admise ; ou un type, une étiquette : la signature les lit */
+	} else {
+	    Tcl_Obj *lab = MeaningLabel(core, cl), *m;
+	    Tcl_Size nl = 0;
+
+	    if (lab != NULL) {
+		Tcl_IncrRefCount(lab);
+		m = Tcl_ObjPrintf("annotation %s is not accepted by ",
+			Tcl_GetString(lab));
+		Tcl_DecrRefCount(lab);
+	    } else {
+		m = Tcl_ObjPrintf("unknown annotation \"%s\" on ", h);
+	    }
+	    if (name != NULL) {
+		Tcl_AppendPrintfToObj(m, "argument \"%s\" of ",
+			Tcl_GetString(name));
+	    }
+	    if (who != NULL) {
+		Tcl_AppendPrintfToObj(m, "\"%s\"", Tcl_GetString(who));
+	    } else {
+		Tcl_AppendToObj(m, "the lambda", -1);
+	    }
+	    if (marks != NULL) {
+		Tcl_ListObjLength(NULL, marks, &nl);
+	    }
+	    if (nl == 0) {
+		Tcl_AppendToObj(m, ": it accepts none", -1);
+	    } else {
+		Tcl_AppendToObj(m, ": must be ", -1);
+		AppendChoices(m, NULL, marks);
+	    }
+	    Tcl_SetObjResult(interp, m);
+	    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION", h,
+		    (char *) NULL);
+	    rc = TCL_ERROR;
+	}
+	if (marks != NULL && !(spec != NULL && simple)) {
+	    Tcl_DecrRefCount(marks);
+	}
+    }
+    if (names != NULL) {
+	Tcl_DecrRefCount(names);
+    }
+    return rc;
+}
+
 void
 TclMarksApply(Tcl_Interp *interp, Tcl_Command cmd)
 {
-    Tcl_Obj *spec = (Tcl_Obj *) Tcl_GetAssocData(interp, MARKS_PENDING, NULL);
+    Proc *procPtr0 = TclIsProc((Command *) cmd);
+    Tcl_Obj *spec = procPtr0 ? (Tcl_Obj *) procPtr0->markSpec : NULL;
     Tcl_Obj *params, *advs, *names = NULL, *perPos, *perNames, *preps;
     Proc *procPtr;
     Tcl_Size n, k, restPos = -1;
@@ -5987,25 +6173,13 @@ TclMarksApply(Tcl_Interp *interp, Tcl_Command cmd)
 	return;
     }
     Tcl_IncrRefCount(spec);
-    MarksPendingSet(interp, NULL);
     Tcl_ListObjIndex(NULL, spec, 0, &params);
     Tcl_ListObjIndex(NULL, spec, 1, &advs);
     procPtr = TclIsProc(cmdPtr);
 
     /* les noms des positions */
-    if (procPtr != NULL && procPtr->typedSig != NULL) {
-	names = TclTypedSigArgNames(procPtr->typedSig);
-    } else if (procPtr != NULL) {
-	CompiledLocal *lp = procPtr->firstLocalPtr;
-
-	names = Tcl_NewListObj(0, NULL);
-	for (k = 0; lp != NULL && k < procPtr->numArgs; k++, lp = lp->nextPtr) {
-	    Tcl_ListObjAppendElement(NULL, names,
-		    Tcl_NewStringObj(lp->name, -1));
-	}
-    }
-    if (names != NULL) {
-	Tcl_IncrRefCount(names);
+    if (procPtr != NULL) {
+	names = ProcParamNames(procPtr);
     }
 
     /* l'union, pour la vérification avant l'appel */
@@ -6153,6 +6327,11 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 	    continue;			/* procédure typée : sa signature lit */
 	} else if (r == NULL && i > 0 && IsLateDefiner(interp, cmdPtr)) {
 	    continue;
+	} else if (r == NULL && i > 0
+		&& (cmdPtr->objProc == TclOOPublicObjectCmd
+		|| cmdPtr->objProc == TclOOPrivateObjectCmd)) {
+	    continue;			/* 17 déc. : la méthode vérifie à la
+					 * liaison (TclMarksCheckBinding) */
 	} else {
 	    Tcl_Obj *verb = TCL_WORD_P(objv[0]) ? TCL_WORD_CONTENT(objv[0])
 		    : objv[0];

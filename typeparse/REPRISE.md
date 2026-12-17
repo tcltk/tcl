@@ -2374,3 +2374,8 @@ Mesures (`/tmp/crible/b.tcl`, tclsh typeparse v17k), N = 100 000 :
   sur le nom ; `TclMarksStrip`, `TclMarksApply`, `CheckPerPos`, `ParamMarkFromFrame`,
   `TclNoteLeaves` ; patch `marques-proc` ; t189. Limites : méthodes, lambdas, signatures à options,
   arbre des marques.
+
+* **Méthodes et lambdas (17 décembre)** : `markSpec` dans `Proc` ; `TclMarksCheckBinding` à la
+  liaison ; l'objet et `next` passent la vérification avant l'appel ; `ParamMarkFromFrame` lit la
+  `Proc` (2 mots pour une méthode ou une lambda) ; t189 complété ; t143 : les lambdas déclarent
+  les étiquettes qu'elles relaient ; patch `marques-methodes`.

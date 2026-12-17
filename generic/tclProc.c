@@ -521,6 +521,8 @@ TclCreateTypedProc(
     }
     TclTypedSigRelease((*procPtrPtr)->typedSig);
     (*procPtrPtr)->typedSig = sig;
+    TclMarksRelease((*procPtrPtr)->markSpec);
+    (*procPtrPtr)->markSpec = TclMarksTake(interp);	/* TIP 1 */
     return TCL_OK;
 }
 
@@ -635,6 +637,7 @@ TclCreateProc(
 	procPtr->firstLocalPtr = NULL;
 	procPtr->lastLocalPtr = NULL;
 	procPtr->typedSig = NULL;
+	procPtr->markSpec = NULL;
     }
 
     /*
@@ -1688,6 +1691,16 @@ InitArgsAndLocals(
 	}
     }
 
+    /*
+     * TIP 1: a procedure reached through a method, a lambda or an ensemble
+     * (skip > 1) checks the marks of its words against what its parameters
+     * declare; a plain call was checked before it was made.
+     */
+
+    if (skip > 1 && TclMarksCheckBinding(interp, procPtr, framePtr->objc,
+	    framePtr->objv, skip) != TCL_OK) {
+	return TCL_ERROR;
+    }
     if (procPtr->typedSig != NULL) {
 	/* v16p : les champs de la signature typée */
 	return TclTypedProcBind(interp, procPtr->typedSig, skip);
@@ -2419,6 +2432,8 @@ TclProcCleanupProc(
 
     TclTypedSigRelease(procPtr->typedSig);	/* v16p */
     procPtr->typedSig = NULL;
+    TclMarksRelease(procPtr->markSpec);	/* TIP 1 */
+    procPtr->markSpec = NULL;
 
     if (bodyPtr != NULL) {
 	/* procPtr is stored in body's ByteCode, so ensure to reset it. */
@@ -3229,6 +3244,7 @@ DuplicateProc(
     newProc->lastLocalPtr = NULL;
     newProc->typedSig = origProc->typedSig;	/* v16p */
     TclTypedSigRetain(newProc->typedSig);
+    newProc->markSpec = TclMarksRetain(origProc->markSpec);	/* TIP 1 */
 
     /* Work through the original arguments, duplicating them. */
     origLocal = origProc->firstLocalPtr;

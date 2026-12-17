@@ -1077,6 +1077,8 @@ typedef struct Proc {
 				 * index (numCompiledLocals-1). */
     void *typedSig;		/* v16p : signature typée (tclTypes.c), ou
 				 * NULL pour une procédure classique. */
+    void *markSpec;		/* TIP 1 : the marks its parameters govern
+				 * ({{T}(marks)}name), or NULL. */
 } Proc;
 
 /*

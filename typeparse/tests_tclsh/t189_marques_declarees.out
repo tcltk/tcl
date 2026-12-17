@@ -17,4 +17,15 @@ in type "{(~,}x"
 sansmarque   1 2
 sansrefus    ERREUR annotation {~} (regular expression) is not accepted by "ps"
 redefinir    ERREUR annotation {~} (regular expression) is not accepted by "trouve"
-methode      ERREUR annotation {~} (regular expression) is not accepted by "obj"
+methode      bcd
+methrefus    ERREUR annotation {<} (file name) is not accepted by argument "motif" of "m": must be ~ or eq
+sans         ERREUR annotation {~} (regular expression) is not accepted by "sans": it accepts none
+typee        ~
+my           bcd
+lambda       bcd
+lambdarefus  ERREUR annotation {eq} (exact string) is not accepted by argument "motif" of the lambda: must be ~
+lambdasans   ERREUR annotation {~} (regular expression) is not accepted by the lambda: it accepts none
+lambdatype   ~
+constr       ~
+constrref    ERREUR annotation {eq} (exact string) is not accepted by argument "x" of "d2": must be ~
+sansmarque   a

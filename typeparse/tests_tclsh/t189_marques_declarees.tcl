@@ -23,6 +23,25 @@ t mauvais    {proc pm {{(~,}x} {}}
 t sansmarque {proc ps {a b} {list $a $b}; ps 1 2}
 t sansrefus  {ps {~}1 2}
 t redefinir  {proc trouve {L motif} {return redef}; trouve {a} {~}a}
-oo::class create C { method m {{(~)}x} { return $x } }
-C create obj
-t methode    {obj m {~}a}
+
+# --- les méthodes, les lambdas, les constructeurs : vérifiés à la liaison
+oo::class create C {
+    method m {L {(~,eq)}motif} { set r {}; foreach e $L { if {[mark match motif $e]} { lappend r $e } }; set r }
+    method sans {x} { return $x }
+    method {string}typ {{{string}(~)}p} { mark get p }
+    method appelle {} { my m {abc bcd} {~}^b }
+}
+C create o
+t methode    {o m {abc bcd} {~}^b}
+t methrefus  {o m {abc} {<}f}
+t sans       {o sans {~}a}
+t typee      {o typ {~}x}
+t my         {o appelle}
+t lambda     {apply {{L {(~,eq)}motif} { set r {}; foreach e $L { if {[mark match motif $e]} { lappend r $e } }; set r }} {abc bcd} {~}^b}
+t lambdarefus {apply {{L {(~)}motif} { set motif }} {a} {eq}x}
+t lambdasans {apply {{x} { set x }} {~}a}
+t lambdatype {apply {{{{string}(~)}x} { mark get x }} {~}a}
+oo::class create D { constructor {{(~)}x} { set ::cx [mark get x] } }
+t constr     {D create d {~}k; set ::cx}
+t constrref  {D create d2 {eq}k}
+t sansmarque {o sans a}
