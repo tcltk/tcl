@@ -1,0 +1,16 @@
+rotation de F-ABCD                 AF100 CDG-NCE 07:00-08:30 | AF101 NCE-CDG 09:15-10:45 | AF102 CDG-BOD 12:00-13:10
+rotation de F-EFGH                 AF200 LYS-CDG 06:30-07:35 | AF201 CDG-LYS 08:40-09:45 | AF202 LYS-NCE 10:30-11:30
+Lyon → Bordeaux                    {AF200 LYS CDG 06:30 07:35} {AF102 CDG BOD 12:00 13:10}
+Lyon → Nice                        {AF202 LYS NCE 10:30 11:30}
+escale incohérente                 ERREUR AF101 leaves NCE, AF110 lands at LYS
+mauvais avion                      ERREUR AF120: not the same aircraft as AF200
+trop court après AF101             ERREUR AF105 leaves 11:00, less than 30 min after AF101 lands
+insertion après AF102              AF100 CDG-NCE 07:00-08:30 | AF101 NCE-CDG 09:15-10:45 | AF102 CDG-BOD 12:00-13:10 | AF103 BOD-CDG 14:00-15:10
+Bordeaux → Paris                   {AF103 BOD CDG 14:00 15:10}
+vols dans l'arène                  16
+balayage : 3 vols jamais placés    3
+annuler AF202                      AF200 LYS-CDG 06:30-07:35 | AF201 CDG-LYS 08:40-09:45
+Lyon → Nice, sans AF202            no connection
+balayage : AF202                   1
+un lien vers un vol balayé         1
+destroy libère tout                0

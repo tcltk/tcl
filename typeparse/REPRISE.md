@@ -2468,3 +2468,11 @@ Mesures (`/tmp/crible/b.tcl`, tclsh typeparse v17k), N = 100 000 :
   les racines, cycles compris). t199. Remarque : `lappend A(edges) 42` dans une liste de liens
   range `::42` (un nom, comme `var`) ; la règle « rattacher exige un lien typé » ne vaut que
   pour une case lien simple : à trancher.
+
+* **Exemple des vols (17 décembre)** : `exemples/vols/` (classe `Network`, arène = l'objet ;
+  `airport`, `aircraft`, `flight` liés par `var` ; rotation par `{list.var.flight}next`, 0 ou 1
+  lien, faute de somme optionnelle disjointe ; `insertAfter` vérifié (même avion, escale,
+  30 min) ; `cancel` puis `sweep` ; itinéraire au plus tôt sur la forme aplatie, en dicts).
+  t200. Remarques : une somme `"none" | {var.T}to` est refusée (non disjointe : `none` peut
+  être un nom de variable) ; `opt(T)` n'est pas défini par défaut ; types mutuellement
+  récursifs (aéroport ↔ vol) impossibles sans déclaration en avant.
