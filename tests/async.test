@@ -19,7 +19,6 @@ if {"::tcltest" ni [namespace children]} {
 ::tcltest::loadTestedCommands
 catch [list package require -exact tcl::test [info patchlevel]]
 
-testConstraint thread [expr {0 == [catch {package require Thread 2.7-}]}]
 testConstraint testasync [llength [info commands testasync]]
 testConstraint knownMsvcBug [expr {![tcl::build-info msvc]}]
 
@@ -150,7 +149,7 @@ test async-3.1 {deleting handlers} testasync {
 } {3 del2 {0 0 0 del1 del2}}
 
 test async-4.1 {async interrupting bytecode sequence} -constraints {
-    testasync thread
+    testasync
 } -setup {
     set hm [testasync create async3]
     proc nothing {} {
@@ -179,7 +178,7 @@ test async-4.1 {async interrupting bytecode sequence} -constraints {
     testasync delete $hm
 }
 test async-4.2 {async interrupting straight bytecode sequence} -constraints {
-    testasync thread
+    testasync
 } -setup {
     set hm [testasync create async3]
 } -body {
@@ -204,7 +203,7 @@ test async-4.2 {async interrupting straight bytecode sequence} -constraints {
     testasync delete $hm
 }
 test async-4.3 {async interrupting loop-less bytecode sequence} -constraints {
-    testasync thread knownMsvcBug
+    testasync knownMsvcBug
 } -setup {
     set hm [testasync create async3]
 } -body {
@@ -224,7 +223,7 @@ test async-4.3 {async interrupting loop-less bytecode sequence} -constraints {
 }
 
 test async-5.1 {async handler invoked from the event loop, without interp} -constraints {
-    testasync thread
+    testasync
 } -setup {
     set hm [testasync create async1]
 } -body {
