@@ -3342,3 +3342,7 @@ Les marques des méthodes et des lambdas (17 décembre, TIP 1) : `marques-method
 `marques-proc`). `tclInt.h` : le champ `markSpec` de `Proc`. `tclProc.c` : pris à la création
 (`TclMarksTake`), gardé par les copies, rendu à la destruction ; `InitArgsAndLocals` vérifie les
 marques à la liaison quand le nom compte plus d'un mot (`TclMarksCheckBinding`).
+
+Une liste fait des données, aussi compilée (17 décembre, TIP 1) : `liste-donnees.patch` (après
+`marques-methodes`). `tclExecute.c` : `INST_LIST`, `INST_LIST_CONCAT` et `INST_LREPLACE4`
+refusent une marque d'appel (`TclDataMarkCheck`) quand un élément est une enveloppe de mot.

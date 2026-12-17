@@ -928,6 +928,21 @@ int	TclMeaningMatch(Tcl_Interp *interp, const char *sign, int noCase,
 	    Tcl_Obj *patObj, Tcl_Obj *strObj, int *matchPtr);
 int	TclWordHeadIs(Tcl_Obj *w, const char *core);
 Tcl_Obj	*TclNoteLeaves(Tcl_Obj *v);
+int	TclDataMarkCheck(Tcl_Interp *interp, const char *verb, Tcl_Size n,
+	    Tcl_Obj *const v[], Tcl_Obj *target);
+/* le test rapide du bytecode : un élément est-il une enveloppe de mot ? */
+static inline int
+TclAnyWordEnvelope(Tcl_Size n, Tcl_Obj *const v[])
+{
+    Tcl_Size i;
+
+    for (i = 0; i < n; i++) {
+	if (TCL_WORD_P(v[i])) {
+	    return 1;
+	}
+    }
+    return 0;
+}
 int	TclMarksStrip(Tcl_Interp *interp, Tcl_Obj *nameObj,
 	    Tcl_Obj **argsObjPtr);
 void	TclMarksApply(Tcl_Interp *interp, Tcl_Command cmd);

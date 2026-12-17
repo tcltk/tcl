@@ -1,0 +1,57 @@
+diff -ruN a/generic/tclExecute.c b/generic/tclExecute.c
+--- a/generic/tclExecute.c	2026-12-17 11:46:08.102870573 +0100
++++ b/generic/tclExecute.c	2026-12-17 11:46:08.105472452 +0100
+@@ -5055,6 +5055,18 @@
+ 	 */
+ 
+ 	opnd = TclGetUInt4AtPtr(pc + 1);
++
++	/*
++	 * TIP 1: a list holds data, never a call mark ({~}, {eq}...): the
++	 * check that [list] gets before it is called, for the compiled form.
++	 */
++
++	if (TclAnyWordEnvelope(opnd, &OBJ_AT_DEPTH(opnd-1))
++		&& TclDataMarkCheck(interp, "list", opnd,
++			&OBJ_AT_DEPTH(opnd-1), NULL) != TCL_OK) {
++	    TRACE_ERROR(interp);
++	    goto gotError;
++	}
+ 	objResultPtr = Tcl_NewListObj(opnd, &OBJ_AT_DEPTH(opnd-1));
+ 	TRACE_WITH_OBJ(("%u => ", opnd), objResultPtr);
+ 	NEXT_INST_V(5, opnd, 1);
+@@ -5506,6 +5518,19 @@
+ 	value2Ptr = OBJ_AT_TOS;
+ 	valuePtr = OBJ_UNDER_TOS;
+ 	TRACE(("\"%.30s\" \"%.30s\" => ", O2S(valuePtr), O2S(value2Ptr)));
++	{
++	    /* TIP 1: the same for list ... {*}$args */
++	    Tcl_Size nElems;
++	    Tcl_Obj **elems;
++
++	    if (TclListObjGetElements(NULL, value2Ptr, &nElems, &elems) == TCL_OK
++		    && TclAnyWordEnvelope(nElems, elems)
++		    && TclDataMarkCheck(interp, "list", nElems, elems,
++			    valuePtr) != TCL_OK) {
++		TRACE_ERROR(interp);
++		goto gotError;
++	    }
++	}
+ 	if (Tcl_IsShared(valuePtr)) {
+ 	    objResultPtr = Tcl_DuplicateObj(valuePtr);
+ 	    if (Tcl_ListObjAppendList(interp, objResultPtr,
+@@ -5544,6 +5569,14 @@
+ 	end_indicator = (flags & TCL_LREPLACE4_END_IS_LAST) != 0;
+ 	fromIdxObj = OBJ_AT_DEPTH(opnd - 2);
+ 	toIdxObj = haveSecondIndex ? OBJ_AT_DEPTH(opnd - 3) : NULL;
++	if (numNewElems > 0
++		&& TclAnyWordEnvelope(numNewElems, &OBJ_AT_DEPTH(numNewElems-1))
++		&& TclDataMarkCheck(interp, haveSecondIndex ? "lreplace"
++			: "linsert", numNewElems, &OBJ_AT_DEPTH(numNewElems-1),
++			valuePtr) != TCL_OK) {
++	    TRACE_ERROR(interp);		/* TIP 1: data, not call marks */
++	    goto gotError;
++	}
+ 	if (Tcl_ListObjLength(interp, valuePtr, &length) != TCL_OK) {
+ 	    TRACE_ERROR(interp);
+ 	    goto gotError;

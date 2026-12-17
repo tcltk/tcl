@@ -12,5 +12,13 @@ lset           ERREUR annotation {~} (regular expression) is not accepted by "ls
 call           {lsearch {a b} {~}^b} 1
 relais         1
 relais-call    {lsearch {abc bcd} {~}^b} 1
-relais-list    lsearch {abc bcd} ^b
+relais-list    ERREUR annotation {~} (regular expression) is not accepted by "list": a list holds data; to build a call, use call
 tirets         a
+list-expand    ERREUR annotation {~} (regular expression) is not accepted by "list": a list holds data; to build a call, use call
+list-var       x
+lappend-var    x
+linsert-exp    ERREUR annotation {~} (regular expression) is not accepted by "linsert": a list holds data; to build a call, use call
+linsert-call   1
+relais         1
+lset-var       x
+dict           ERREUR annotation {~} (regular expression) is not accepted by "dict"

@@ -5738,6 +5738,44 @@ DataHolderAdmits(Tcl_Interp *interp, int kind, Tcl_Obj *const objv[],
 }
 
 /*
+ * 17 décembre (étape 3) : la même règle pour les commandes de liste compilées
+ * en ligne (tclExecute.c : INST_LIST, INST_LIST_CONCAT, INST_LREPLACE4),
+ * que la vérification avant l'appel ne voit pas (list … {*}$args). Le
+ * bytecode n'appelle ceci que si un élément est une enveloppe de mot.
+ */
+int
+TclDataMarkCheck(Tcl_Interp *interp, const char *verb, Tcl_Size n,
+	Tcl_Obj *const v[], Tcl_Obj *target)
+{
+    Tcl_Size i;
+
+    for (i = 0; i < n; i++) {
+	const char *core;
+	Tcl_Size cl;
+	const MeaningDef *md;
+
+	if (!TCL_WORD_P(v[i])) {
+	    continue;
+	}
+	core = TclWordHeadCore(TCL_WORD_HEAD(v[i]), &cl);
+	md = MeaningFind(core, cl);
+	if (md == NULL) {
+	    continue;
+	}
+	if (target != NULL && TclTypedIsCommand(target)) {
+	    return TCL_OK;		/* la cible est un appel */
+	}
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("annotation {%s} (%s) is not"
+		" accepted by \"%s\": a list holds data; to build a call, use"
+		" call", md->sign, md->doc, verb));
+	Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION", md->sign,
+		(char *) NULL);
+	return TCL_ERROR;
+    }
+    return TCL_OK;
+}
+
+/*
  * 17 décembre : la marque du mot qu'a reçu le paramètre NOM de la procédure
  * courante, lue dans les mots de l'appel. Un paramètre typé reçoit la
  * valeur convertie (sans sa marque) : sa marque est dans le mot d'origine.

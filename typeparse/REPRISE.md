@@ -2384,3 +2384,7 @@ Mesures (`/tmp/crible/b.tcl`, tclsh typeparse v17k), N = 100 000 :
   `linsert`/`lreplace` (3), `lappend`/`lset` (4) refusent une signification enregistrée sauf sur un
   appel ; `DataHolderAdmits`. t190 ; t173, t174 passent par `call` ; t182 montre les refus. Trou
   connu : `list … {*}$args` compilé en ligne (à combler dans le bytecode si l'utilisateur le veut).
+
+* **Trou de l'étape 3 comblé (17 décembre)** : `INST_LIST`, `INST_LIST_CONCAT`, `INST_LREPLACE4`
+  vérifient les marques (`TclAnyWordEnvelope`, `TclDataMarkCheck`) ; patch `liste-donnees` ;
+  t190 complété.

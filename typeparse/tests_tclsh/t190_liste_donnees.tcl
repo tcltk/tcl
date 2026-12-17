@@ -19,3 +19,21 @@ t relais-call  {set c [relais2 {abc bcd} {~}^b]; list $c [eval $c]}
 proc relais3 {{(~,eq)}args} { list lsearch {*}$args }
 t relais-list  {relais3 {abc bcd} {~}^b}
 t tirets       {list {--}a}
+
+# --- les formes compilées en ligne (le bytecode) : la même règle
+proc r1 {{(~,eq)}args} { list lsearch {*}$args }
+t list-expand {r1 {abc} {~}^b}
+proc r2 {{(~,eq)}args} { set r {}; foreach a $args { lappend r [list $a] }; set r }
+t list-var   {r2 {~}x}
+proc r3 {{(~,eq)}args} { set r {}; foreach a $args { lappend r $a }; set r }
+t lappend-var {r3 {~}x}
+proc r4 {{(~,eq)}args} { linsert {a b} 0 {*}$args }
+t linsert-exp {r4 {~}x}
+proc r5 {{(~,eq)}args} { set c [call lsearch {abc bcd}]; set c [linsert $c end {*}$args]; eval $c }
+t linsert-call {r5 {~}^b}
+proc r6 {{(~,eq)}args} { lsearch {*}$args }
+t relais      {r6 {abc bcd} {~}^b}
+proc r8 {{(~)}args} { foreach a $args { set l [list x]; lset l 0 $a }; set l }
+t lset-var    {r8 {~}x}
+proc r9 {{(~)}args} { dict create k {*}$args }
+t dict        {r9 {~}x}
