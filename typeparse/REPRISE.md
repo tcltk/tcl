@@ -2476,3 +2476,12 @@ Mesures (`/tmp/crible/b.tcl`, tclsh typeparse v17k), N = 100 000 :
   t200. Remarques : une somme `"none" | {var.T}to` est refusée (non disjointe : `none` peut
   être un nom de variable) ; `opt(T)` n'est pas défini par défaut ; types mutuellement
   récursifs (aéroport ↔ vol) impossibles sans déclaration en avant.
+
+* **Feuille de calcul en arène (17 décembre)** : `exemples/feuille/` (classe `Sheet` : cases
+  `sheetcell` typées dont `uses` sont les liens vers les cases lues, tirés des `$noms` des
+  expressions ; valeurs dans l'espace `v` ; recalcul par tri topologique (Kahn), cycle refusé et
+  la case remise ; `unused`, `prune` par `type sweep`, `dot`). `poutre.tcl` : prédim, section
+  retenue (b arrondi au pas), classification (âme fléchie, console), Mc,Rd selon la classe,
+  Vpl,Rd, interaction ρ, flèche ; valeurs fictives (S275, 7,5 m). Vérifié en local sur
+  l'exercice de l'utilisateur (non livré) : b = 280, Wpl = 1 703 200 mm³, Mc,Rd = 400 kN·m.
+  t201. Le cours et le classeur de l'utilisateur ne vont jamais dans l'archive.

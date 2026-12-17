@@ -1,0 +1,26 @@
+-- la section retenue et les vérifications
+h                     380 mm     hauteur
+tf                     26 mm     épaisseur des semelles
+tw                     11 mm     épaisseur de l'âme
+b                     180 mm     largeur retenue
+masse               101.8 kg/m   masse linéique
+classe                  1        classe de la section
+taux_M             0.5554        M_Ed / Mc,Rd
+taux_V             0.2911        V_Ed / Vpl,Rd
+taux_MV            0.5554        M_Ed / Mv,Rd
+taux_w             0.5989        w / w_lim
+-- portée 7,5 m → 9 m : la chaîne se recalcule
+changées : q_els h tf tw hw Av Wel_ame ct_ame Vpl_Rd S_req taux_V b_req b A Iy Wpl ct_sem masse Wel w Mv_Rd taux_w W_res Mc_Rd taux_M taux_MV
+h                     450 mm     hauteur
+b                     130 mm     largeur retenue
+masse               97.97 kg/m   masse linéique
+taux_M             0.5178        M_Ed / Mc,Rd
+taux_w             0.5803        w / w_lim
+-- cases que rien ne lit (hors résultats) : portee_bis
+-- un cycle est refusé
+1:cycle between cells: h, tf, tw, hw, Wel_ame, S_req, b_req, b, A, Iy, Wel, Wpl, masse, ct_ame, cl_ame, ct_sem, cl_sem, classe, W_res, Mc_Rd, taux_M, Av, Vpl_Rd, taux_V, rho, Mv_Rd, taux_MV, w, taux_w
+h n'a pas changé : 450.0
+-- une case inconnue
+1:formula x: unknown cell "zz"
+-- ne garder que ce qui contribue aux résultats : 1 case(s) retirée(s)
+-- le graphe (Graphviz) : 143 lignes
