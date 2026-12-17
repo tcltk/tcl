@@ -54,7 +54,9 @@ annot admit trouve {~ eq ==}
 montre {trouve {~}^a $L}             {trouve {~}^a $L}
 # une préposition ne se range pas : set range une donnée (13 décembre)
 montre {set m {~}^a}                          {set m {~}^a}
-# un appel se construit par list, qui garde la tête : eval la rend au verbe
+# un appel se construit par call, qui garde la tête : eval la rend au verbe
+# (17 déc. : list fait des données, elle refuse la marque)
+montre {eval [call cherche {~}^a $L]}         {eval [call cherche {~}^a $L]}
 montre {eval [list cherche {~}^a $L]}         {eval [list cherche {~}^a $L]}
 
 puts "\n3. Une préposition par argument : des unités"

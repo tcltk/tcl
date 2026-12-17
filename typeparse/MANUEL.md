@@ -660,18 +660,26 @@ range un `m` ; `set {m}y 1500` donne à `y` un contrat. `type var y` dit le type
 `list [type {mm}1500]`. Une tête écrite sur un élément (`list {mm}1500`) n'est pas une note :
 `list` ne la régit pas, et la commande qui relit l'élément la refuse si elle est ambiguë.
 
-**Une donnée ou un appel (13 décembre).** Une liste sert à deux choses : une donnée, et un
-appel (le tableau de mots que reçoit une commande). `list` et `lappend` sans type restent
-ambivalents : ils gardent les têtes des mots, que la commande construite vérifiera quand on
-l'évaluera (`eval [list lsearch $L {~}^a]`). Une valeur rangée est une donnée : `set x {~}5`,
-`set {list}L {~}5`, `lappend`, `lset`, `linsert`, `lreplace` sur une liste typée refusent une
-préposition (« annotation {~} is not a type ») et un nom inconnu ; les types, les étiquettes
-`{/v}`, les notes d'instrument et les notes `{(…)}` passent.
+**Une donnée ou un appel (13 décembre ; 17 décembre).** Une liste fait des **données**
+(EDIAS : *every data is a string*, relue par l'analyseur de listes) ; un appel se construit par
+`call` (ECIAL : *every call is a list*, de mots marqués, dont la chaîne est une commande). `list`,
+`lappend`, `linsert`, `lreplace` et `lset` refusent donc une marque d'appel (une signification
+enregistrée : `~`, `eq`, `<`, `^`…) :
+
+    list lsearch $L {~}^a
+    ;# annotation {~} (regular expression) is not accepted by "list": a list holds data;
+    ;# to build a call, use call
+
+sauf sur une cible qui est déjà un appel (une valeur `call`, ou une tête de type : `linsert
+{command}$L end {~}^b`). Les types, les étiquettes `{/v}` (qui construisent un élément), les
+notes et les options locales restent des données et passent. La raison : une liste qui
+gardait une marque ne la gardait pas dans sa chaîne (`eval $l` et `eval "$l "` donnaient deux
+résultats différents).
 
 Un appel se construit par **`call`** : `call VERBE ?ARG …?` rend une valeur de type
 `command/l` qui garde les têtes de ses mots. Si le verbe existe, sa rection est vérifiée **dès
-la construction** : `call concat {zz}5` échoue là où on l'écrit, et non à l'évaluation comme
-`[list concat {zz}5]`. `eval`, `uplevel`, `after` l'évaluent sans passer par sa chaîne, qui
+la construction** : `call concat {zz}5` échoue là où on l'écrit. Une procédure qui relaie ses
+marques les passe directement (`lsearch {*}$args`) ou en fait un appel (`call lsearch {*}$args`). `eval`, `uplevel`, `after` l'évaluent sans passer par sa chaîne, qui
 garde les têtes (`lsearch {a b} {~}^b`). Un verbe pas encore défini est vérifié à l'évaluation.
 Compléter un appel reste possible comme avant : `linsert`, `lappend`, `lreplace` et `lset` sur
 une valeur construite par `call` gardent les têtes des mots ajoutés et vérifient la rection du

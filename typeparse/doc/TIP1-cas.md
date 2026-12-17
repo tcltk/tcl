@@ -529,6 +529,20 @@ reste un temps comme ancien nom. On lit une marque **par le nom** de la variable
 mot (`mark get arg`, pas `mark get $arg`) : une substitution livre le contenu, c'est ce qui rend
 la marque jetable (`set y $x` ne la copie pas).
 
+**Une liste fait des données (17 décembre, étape 3).** EDIAS (*every data is a string*) et
+ECIAL (*every call is a list*) : `list`, `lappend`, `linsert`, `lreplace`, `lset` refusent une
+marque d'appel (une signification enregistrée), sauf sur une cible qui est déjà un appel (valeur
+`command`, tête de type) ; types, étiquettes, notes, options locales restent des données. La
+preuve qui motive la règle : `set l [list lsearch {abc bcd} {~}^b]` ; `eval $l` vaut 1,
+`eval "$l "` vaut -1 (même chaîne, autre comportement). Un appel se construit par `call`, dont la
+chaîne (une commande) se relit par l'analyseur de commandes ; lue comme liste, `{~}^b` serait
+une erreur (ELIAS, but NESIAL). Rection `any` 2 (`list`), 3 (cible en `objv[1]` : `linsert`,
+`lreplace`), 4 (cible nommée : `lappend`, `lset`) ; `DataHolderAdmits`. **Trou connu** : la
+vérification se fait avant l'appel ; une commande de liste compilée en ligne (`list … {*}$args`
+dans une procédure qui relaie des marques) ne la voit pas, et la liste garde alors les mots
+marqués. Le combler demande un test dans les instructions de liste du bytecode (`INST_LIST`,
+`INST_LAPPEND*`).
+
 **Les marques déclarées (17 décembre, étape 2).** La forme « tête, puis ce qui l'accompagne
 entre parenthèses » sert à la déclaration : `{{T}(marques)}nom` (typé), `{(marques)}nom` (non
 typé), les adverbes sur le nom (`proc {(-vite)}p`, `proc {{int}(-vite)}p`). `TclMarksStrip`

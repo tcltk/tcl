@@ -5703,6 +5703,41 @@ CheckPerPos(Tcl_Interp *interp, Rection *r, Command *cmdPtr,
 }
 
 /*
+ * 17 décembre (étape 3) : une liste fait des données. Une marque d'appel
+ * (une signification enregistrée : ~, eq, <, ^…) est refusée par list ; linsert, lreplace (any 3 : la liste en objv[1]) et
+ * lappend, lset (any 4 : le nom de la variable) l'acceptent quand la cible
+ * est un appel (une valeur command, une tête de type sur la cible). Les
+ * autres têtes (types, notes) restent des données.
+ */
+static int
+DataHolderAdmits(Tcl_Interp *interp, int kind, Tcl_Obj *const objv[],
+	const char *core, Tcl_Size cl)
+{
+    Tcl_Obj *target;
+
+    if (MeaningFind(core, cl) == NULL) {
+	return 1;			/* un type, une étiquette (un constructeur
+					 * d'élément), une note, une option locale :
+					 * des données */
+    }
+    if (kind == 2) {
+	return 0;			/* list */
+    }
+    if (TCL_WORD_P(objv[1])) {
+	return 1;			/* linsert {command}$L … : le type décide */
+    }
+    if (kind == 3) {
+	target = objv[1];
+    } else {
+	target = Tcl_ObjGetVar2(interp, objv[1], NULL, 0);
+	if (target == NULL) {
+	    return 0;
+	}
+    }
+    return TclTypedIsCommand(target);
+}
+
+/*
  * 17 décembre : la marque du mot qu'a reçu le paramètre NOM de la procédure
  * courante, lue dans les mots de l'appel. Un paramètre typé reçoit la
  * valeur convertie (sans sa marque) : sa marque est dans le mot d'origine.
@@ -6318,6 +6353,32 @@ TclAnnotCheckRection(Tcl_Interp *interp, void *cmd, Tcl_Size objc,
 		continue;
 	    }
 	    return TCL_ERROR;
+	}
+	if (r != NULL && r->any >= 2 && i > 0) {
+	    /* 17 déc. (étape 3) : les commandes de liste font des données */
+	    if (DataHolderAdmits(interp, r->any, objv, core, cl)) {
+		continue;
+	    }
+	    {
+		Tcl_Obj *verb = TCL_WORD_P(objv[0]) ? TCL_WORD_CONTENT(objv[0])
+			: objv[0], *lab = MeaningLabel(core, cl), *m;
+
+		if (lab != NULL) {
+		    Tcl_IncrRefCount(lab);
+		    m = Tcl_ObjPrintf("annotation %s is not accepted by \"%s\"",
+			    Tcl_GetString(lab), Tcl_GetString(verb));
+		    Tcl_DecrRefCount(lab);
+		} else {
+		    m = Tcl_ObjPrintf("annotation \"%s\" is not accepted by"
+			    " \"%s\"", h, Tcl_GetString(verb));
+		}
+		Tcl_AppendToObj(m, ": a list holds data; to build a call, use"
+			" call", -1);
+		Tcl_SetObjResult(interp, m);
+		Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "ANNOTATION", h,
+			(char *) NULL);
+		return TCL_ERROR;
+	    }
 	}
 	if (r != NULL && (r->any
 		|| InListN(i == 0 ? r->advs : r->preps, core, cl))) {
@@ -7339,7 +7400,7 @@ AnnotWordInit(Tcl_Interp *interp)
 	    ">@", NULL};
     static const char *const execAdvs[] = {"&", NULL};	/* {&}exec */
     static const char *const holders[] = {
-	"set", "list", "lappend", "linsert", "lreplace", "lset", "type",
+	"set", "type",
 	"call",
 	"::tcl::verb::call",	/* 13 déc. : transparent, la cible régit */
 	"annot", "mark", "annotate", "annotated", "note",
@@ -7356,6 +7417,12 @@ AnnotWordInit(Tcl_Interp *interp)
     for (n = holders; *n != NULL; n++) {
 	AdmitByName(interp, *n, NULL, NULL, 1);
     }
+    /* 17 déc. (étape 3) : les commandes de liste font des données */
+    AdmitByName(interp, "list", NULL, NULL, 2);
+    AdmitByName(interp, "linsert", NULL, NULL, 3);
+    AdmitByName(interp, "lreplace", NULL, NULL, 3);
+    AdmitByName(interp, "lappend", NULL, NULL, 4);
+    AdmitByName(interp, "lset", NULL, NULL, 4);
     AdmitByName(interp, "lsearch", lsearchPreps, NULL, 0);
     AdmitByName(interp, "switch", TclPatternSigns, NULL, 0);	/* 14 déc. */
     AdmitByName(interp, "uplevel", uplevelPreps, NULL, 0);	/* 14 déc. */

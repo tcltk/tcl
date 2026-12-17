@@ -1,0 +1,16 @@
+list           ERREUR annotation {~} (regular expression) is not accepted by "list": a list holds data; to build a call, use call
+list-type      {5 3} u=kg
+list-adv       a b
+list-label     a b
+lappend        ERREUR annotation {~} (regular expression) is not accepted by "lappend": a list holds data; to build a call, use call
+lappend-call   1
+linsert        ERREUR annotation {~} (regular expression) is not accepted by "linsert": a list holds data; to build a call, use call
+linsert-call   1
+linsert-type   1
+lreplace       ERREUR annotation {eq} (exact string) is not accepted by "lreplace": a list holds data; to build a call, use call
+lset           ERREUR annotation {~} (regular expression) is not accepted by "lset": a list holds data; to build a call, use call
+call           {lsearch {a b} {~}^b} 1
+relais         1
+relais-call    {lsearch {abc bcd} {~}^b} 1
+relais-list    lsearch {abc bcd} ^b
+tirets         a

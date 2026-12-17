@@ -2379,3 +2379,8 @@ Mesures (`/tmp/crible/b.tcl`, tclsh typeparse v17k), N = 100 000 :
   liaison ; l'objet et `next` passent la vérification avant l'appel ; `ParamMarkFromFrame` lit la
   `Proc` (2 mots pour une méthode ou une lambda) ; t189 complété ; t143 : les lambdas déclarent
   les étiquettes qu'elles relaient ; patch `marques-methodes`.
+
+* **Étape 3 (17 décembre)** : une liste fait des données (EDIAS / ECIAL). `list` (any 2),
+  `linsert`/`lreplace` (3), `lappend`/`lset` (4) refusent une signification enregistrée sauf sur un
+  appel ; `DataHolderAdmits`. t190 ; t173, t174 passent par `call` ; t182 montre les refus. Trou
+  connu : `list … {*}$args` compilé en ligne (à combler dans le bytecode si l'utilisateur le veut).

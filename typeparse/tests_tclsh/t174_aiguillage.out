@@ -10,7 +10,8 @@
 2. Le pronom ne porte pas la préposition ; le relais est écrit
   trouve {~}^a $L                              sans-relais {} relais {0 1 3}
   set m {~}^a                                  ERREUR : annotation {~} is not a type: a stored value takes a type, a label {/v} or notes {(…)}
-  eval [list cherche {~}^a $L]                 0 1 3
+  eval [call cherche {~}^a $L]                 0 1 3
+  eval [list cherche {~}^a $L]                 ERREUR : annotation {~} (regular expression) is not accepted by "list": a list holds data; to build a call, use call
 
 3. Une préposition par argument : des unités
   distance {km}1.2 {m}300 {mi}1                3109.3

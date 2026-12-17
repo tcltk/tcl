@@ -53,10 +53,12 @@ puts "-- la citation livre"
 proc R args { lsearch -all {*}$args }
 annot admit R *
 t "{*}\$args"                {R $L {~}^a}
-t "eval d'une liste de mots" {set c [list lsearch -all $L {~}^a]; eval $c}
-t "lindex : un pronom"       {set w [list x {~}^b]; lsearch -all $L [lindex $w 1]}
+# 17 déc. (étape 3) : une liste fait des données ; un appel se construit par call
+t "list refuse une marque"   {set c [list lsearch -all $L {~}^a]; eval $c}
+t "eval d'un appel"          {set c [call lsearch -all $L {~}^a]; eval $c}
+t "lindex : un pronom"       {set w [call x {~}^b]; lsearch -all $L [lindex $w 1]}
 proc {script}script {{script}args} { set args }
-t "script structuré /l"      {eval [script {/l}[list lsearch -all $L {~}^a]]}
+t "script structuré /l"      {eval [script [call lsearch -all $L {~}^a]]}
 
 puts "-- les options de type restent lues"
 t "type def {-compact}"      {type def {-compact}oct list.int(u,8); type canonic [type cast oct {1 2}]}

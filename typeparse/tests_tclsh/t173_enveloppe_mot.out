@@ -27,7 +27,8 @@ l'adverbe d'une procédure            -vite
 annot hors procédure                 ERREUR annot: not called from a procedure
 -- la citation livre
 {*}$args                             0 1 3
-eval d'une liste de mots             0 1 3
+list refuse une marque               ERREUR annotation {~} (regular expression) is not accepted by "list": a list holds data; to build a call, use call
+eval d'un appel                      0 1 3
 lindex : un pronom                   
 script structuré /l                  0 1 3
 -- les options de type restent lues
