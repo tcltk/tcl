@@ -177,7 +177,7 @@ patch.
 | `doc/TIP-code.md` | la TIP 7 (brouillon du 14 décembre) |
 | `MANUEL.md` (1 930 lignes) | découpé : annotations et notes (1), types et chemins (2), représentations (3), procédures (4), performances (O) |
 | `MANUAL.*.md`, `doc/ANNOTATIONS.*`, `TUTORI*` | `ANNOTATIONS.*` → 1, le reste → 2 ; traductions à régénérer après le découpage |
-| `doc/CONCEPTION-*`, `PISTES-*`, `DIAGNOSTIC-*`, `CARTOGRAPHIE-EIAS` | notes de travail, rattachées à leur TIP (`PISTES-annotations-locales`, `CARTOGRAPHIE-EIAS` → 1 ; `PISTES-composition` → 6, à reprendre au moment des optimisations) |
+| `doc/CONCEPTION-*`, `PISTES-*`, `DIAGNOSTIC-*`, `CARTOGRAPHIE-EIAS` | notes de travail, rattachées à leur TIP (`PISTES-annotations-locales`, `CARTOGRAPHIE-EIAS` → 1 ; `PISTES-composition` → 6, à reprendre au moment des optimisations ; `PISTES-constructeur` → 2) |
 | `REPRISE.md` | reste le journal ; une section par TIP |
 
 ## 7. L'interface de la TIP 1 (5 décembre, midi)

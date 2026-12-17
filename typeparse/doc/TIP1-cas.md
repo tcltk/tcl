@@ -521,6 +521,14 @@ contexte de sa résolution. Il faut alors une valeur qui porte elle-même sa lec
 (TIP 2), un `verb` (TIP 7). Une phrase pour le découpage : *une annotation choisit une
 lecture pour un appel ; un type est une lecture qui dure.*
 
+**Trois commandes, trois durées (17 décembre, décidé avec l'utilisateur).** `type` (les types,
+une lecture qui dure), `note` (les notes au long cours, elles voyagent avec la valeur), `mark`
+(les marques d'appel, jetées après l'appel). `annot` devient `mark` : `mark` (l'adverbe),
+`mark get NOM ?TABLE?`, `mark params NOM`, `mark match`, `mark meaning`, `mark admit` ; `annot`
+reste un temps comme ancien nom. On lit une marque **par le nom** de la variable qui a reçu le
+mot (`mark get arg`, pas `mark get $arg`) : une substitution livre le contenu, c'est ce qui rend
+la marque jetable (`set y $x` ne la copie pas).
+
 **Prototype (14 décembre).** Le registre : une table des significations (signe, famille,
 type d'objet, texte) et, par interpréteur, les signes désactivés. `annot meaning` (liste,
 description), `annot meaning disable|enable SIGNE ?ENFANT?` (refusé depuis un interpréteur

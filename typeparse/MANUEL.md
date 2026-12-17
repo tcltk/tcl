@@ -852,11 +852,23 @@ est un cache (un motif `{~}` reste compilé).
 Dans `switch`, chaque branche choisit sa sorte de motif, quel que soit le mode de la commande
 (`{eq}default` est la chaîne « default »). Une tête non admise se nomme : « annotation {~}
 (regular expression) is not accepted by "puts" ». Une procédure adhère par
-`annot admit NOM {~ glob eq ==}` et compare par `annot match ?-nocase? VARIABLE CHAINE` (selon
-la tête du mot rangé, glob sans tête). `annot meaning` liste les signes, `annot meaning SIGNE`
-les décrit ; `annot meaning disable SIGNE ?ENFANT?` retire une signification (refusée partout)
+`mark admit NOM {~ glob eq ==}` et compare par `mark match ?-nocase? VARIABLE CHAINE` (selon
+la tête du mot rangé, glob sans tête). `mark meaning` liste les signes, `mark meaning SIGNE`
+les décrit ; `mark meaning disable SIGNE ?ENFANT?` retire une signification (refusée partout)
 de l'interpréteur ou d'un enfant ; un interpréteur sûr ne peut pas changer les siennes : c'est
 son maître qui les règle.
+
+**`type`, `note`, `mark`.** Trois commandes, trois durées : `type` pour les types (une lecture
+qui dure), `note` pour les notes au long cours (elles voyagent avec la valeur), `mark` pour les
+marques d'appel (prépositions, adverbes), jetées après l'appel. Une substitution livre le
+contenu, jamais la marque : on lit une marque par le nom de la variable qui a reçu le mot.
+
+    proc trouve {L motif} { … [mark get motif] … }   ;# pas [mark get $motif]
+    proc relais {args} { foreach a $args { switch [mark get a] { … } } }
+
+`mark` (sans argument) : l'adverbe de l'appel ; `mark get NOM ?TABLE?` (vérifiée contre TABLE) ;
+`mark params NOM` (les paramètres d'une marque qualifiée, un dict) ; `mark match`, `mark meaning`,
+`mark admit`. `annot` reste un temps comme ancien nom.
 
 **`puts` et les sources.** `puts {<}$fichier` écrit le contenu du fichier, `puts {<@}$canal`
 ce qui reste à lire du canal (laissé ouvert), `puts {<<}$texte` le texte (comme sans tête).

@@ -6047,8 +6047,8 @@ AnnotObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
 	    f = f->callerVarPtr;
 	}
 	if (f == NULL || f->objc < 1) {
-	    Tcl_SetObjResult(interp, Tcl_NewStringObj(
-		    "annot: not called from a procedure", -1));
+	    Tcl_SetObjResult(interp, Tcl_ObjPrintf(
+		    "%s: not called from a procedure", Tcl_GetString(objv[0])));
 	    return TCL_ERROR;
 	}
 	h = TclGetLocalAnnotation(f->objv[0]);
@@ -6596,6 +6596,86 @@ TclListCmdTyped(Tcl_Interp *interp, int objc, Tcl_Obj *const objv[],
     return rc;
 }
 
+/*
+ * 17 décembre : mark, le nom des marques d'appel (TIP 1 : type, note,
+ * mark). Une marque est jetée après l'appel : une substitution livre le
+ * contenu, jamais la marque ; on la lit donc par le nom de la variable qui
+ * a reçu le mot (un paramètre, un élément de args parcouru par foreach).
+ *
+ * mark			l'adverbe de l'appel de la procédure courante
+ * mark get NOM ?TABLE?	la marque du mot rangé dans NOM, vérifiée contre TABLE
+ * mark params NOM	les paramètres de sa marque qualifiée (un dict)
+ * mark match ?-nocase? NOM CHAINE
+ * mark meaning ?…?	le registre des significations
+ * mark admit CMD PREPOSITIONS ?ADVERBES?
+ *
+ * annot reste un temps comme ancien nom (annot NOM, annot NOM -params…).
+ */
+static int
+MarkObjCmd(void *clientData, Tcl_Interp *interp, Tcl_Size objc,
+	Tcl_Obj *const objv[])
+{
+    static const char *const subs[] = {
+	"admit", "get", "match", "meaning", "params", NULL
+    };
+    enum { M_ADMIT, M_GET, M_MATCH, M_MEANING, M_PARAMS };
+    Tcl_Obj *w[6];
+    int idx;
+
+    if (objc == 1) {
+	return AnnotObjCmd(clientData, interp, objc, objv);
+    }
+    if (Tcl_GetIndexFromObj(interp, objv[1], subs, "subcommand", 0, &idx)
+	    != TCL_OK) {
+	return TCL_ERROR;
+    }
+    switch (idx) {
+    case M_GET:
+	if (objc != 3 && objc != 4) {
+	    Tcl_WrongNumArgs(interp, 2, objv, "varName ?marks?");
+	    return TCL_ERROR;
+	}
+	w[0] = objv[0];
+	w[1] = objv[2];
+	if (objc == 4) {
+	    w[2] = objv[3];
+	}
+	return AnnotObjCmd(clientData, interp, objc - 1, w);
+    case M_PARAMS:
+	if (objc != 3) {
+	    Tcl_WrongNumArgs(interp, 2, objv, "varName");
+	    return TCL_ERROR;
+	}
+	w[0] = objv[0];
+	w[1] = objv[2];
+	w[2] = Tcl_NewStringObj("-params", -1);
+	{
+	    int code;
+
+	    Tcl_IncrRefCount(w[2]);
+	    code = AnnotObjCmd(clientData, interp, 3, w);
+	    Tcl_DecrRefCount(w[2]);
+	    return code;
+	}
+    case M_MATCH:
+	if (objc != 4 && objc != 5) {
+	    Tcl_WrongNumArgs(interp, 2, objv, "?-nocase? varName string");
+	    return TCL_ERROR;
+	}
+	return AnnotMatchCmd(interp, objc, objv);
+    case M_MEANING:
+	return AnnotMeaningCmd(interp, objc, objv);
+    case M_ADMIT:
+	if (objc != 4 && objc != 5) {
+	    Tcl_WrongNumArgs(interp, 2, objv,
+		    "command prepositions ?adverbs?");
+	    return TCL_ERROR;
+	}
+	return AnnotObjCmd(clientData, interp, objc, objv);
+    }
+    return TCL_ERROR;
+}
+
 static void
 AnnotWordInit(Tcl_Interp *interp)
 {
@@ -6609,7 +6689,7 @@ AnnotWordInit(Tcl_Interp *interp)
 	"set", "list", "lappend", "linsert", "lreplace", "lset", "type",
 	"call",
 	"::tcl::verb::call",	/* 13 déc. : transparent, la cible régit */
-	"annot", "annotate", "annotated", "note",
+	"annot", "mark", "annotate", "annotated", "note",
 	/* les définisseurs lisent les types écrits sur les noms */
 	"proc", "apply", "foreach", "lmap", "return", "::oo::define::method",
 	"::oo::objdefine::method",
@@ -6618,6 +6698,7 @@ AnnotWordInit(Tcl_Interp *interp)
     const char *const *n;
 
     Tcl_CreateObjCommand2(interp, "annot", AnnotObjCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "mark", MarkObjCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "call", CallObjCmd, NULL, NULL);
     for (n = holders; *n != NULL; n++) {
 	AdmitByName(interp, *n, NULL, NULL, 1);
