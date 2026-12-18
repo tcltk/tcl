@@ -506,9 +506,6 @@
 /* Define as a signed integer type capable of holding a process identifier. */
 #undef pid_t
 
-/* Define as 'unsigned int' if <stddef.h> doesn't define. */
-#undef size_t
-
 /* Define as int if socklen_t is not available */
 #undef socklen_t
 
