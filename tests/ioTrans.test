@@ -2212,6 +2212,7 @@ test iortrans-13.1 {writing must not discard input on a non-seekable channel, bu
     catch {close $f}
     rename trans {}
     removeFile iortrans-6141c15186
+    unset -nocomplain path
 } -result {a b c d}
 
 
