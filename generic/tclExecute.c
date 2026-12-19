@@ -7867,6 +7867,120 @@ TEBCresume(
 	NEXT_INST_F(2, 0, 1);
     }
 
+    /*
+     * Start of grapheme-related instructions
+     *
+     */
+    case INST_GRAPHEME: {
+	Tcl_UniChar *uniPtr, *grPtr;
+	Tcl_Size ulen, grIndex;
+	int code;
+	unsigned int graphemeOp = TclGetUInt1AtPtr(pc + 1);
+	valuePtr = OBJ_AT_TOS;
+	TRACE("%s \"%.30s\"", TclGraphemeOpName(graphemeOp), O2S(valuePtr));
+	/*
+	 * Note: to avoid shimmering crashes, do NOT hoist Tcl_GetUniCodeFromObj
+	 * to above the switch as a common statement.
+	 */
+	switch (graphemeOp) {
+	case GRAPHEME_OP_COUNT:
+	    TRACE_APPEND(" => ");
+	    uniPtr = Tcl_GetUnicodeFromObj(valuePtr, &ulen);
+	    ulen = Tcl_GraphemeUniCount(uniPtr, ulen);
+	    TclNewIntObj(objResultPtr, ulen);
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 1, 1);
+	case GRAPHEME_OP_INDEX:
+	case GRAPHEME_OP_OFFSET:
+	    value2Ptr = OBJ_UNDER_TOS;
+	    TRACE_APPEND(" %.20s => ", O2S(value2Ptr));
+	    /*
+	     * Not sure DECACHE/CACHE required here but that is used
+	     * everywhere in calls to TclGetIntForIndexM which is called by
+	     * TclGraphemeIndexFromObj so we cargo cult.
+	     */
+	    DECACHE_STACK_INFO();
+	    code = TclGraphemeIndexFromObj(interp, valuePtr, value2Ptr, NULL,
+		    NULL, &grIndex, NULL);
+	    CACHE_STACK_INFO();
+	    if (code != TCL_OK) {
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    uniPtr = Tcl_GetUnicodeFromObj(valuePtr, &ulen);
+	    grPtr = Tcl_GraphemeUniIndex(uniPtr, ulen, grIndex, &ulen, NULL);
+	    if (graphemeOp == GRAPHEME_OP_INDEX) {
+		objResultPtr
+			= grPtr ? Tcl_NewUnicodeObj(grPtr, ulen) : Tcl_NewObj();
+	    } else {
+		objResultPtr = grPtr ? Tcl_NewWideIntObj(grPtr - uniPtr)
+				     : Tcl_NewWideIntObj(-1);
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 2, 1);
+	case GRAPHEME_OP_RANGE:
+	    TRACE_APPEND(" %.20s %.20s => ", O2S(OBJ_AT_DEPTH(2)),
+		    O2S(OBJ_UNDER_TOS));
+	    objResultPtr = TclGraphemeObjRange(interp, valuePtr,
+		    OBJ_AT_DEPTH(2), OBJ_UNDER_TOS);
+	    if (objResultPtr == NULL) {
+		code = TCL_ERROR;
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    /* NEXT_INST_F only supports up to 2 args */
+	    numArgs = 3;
+	    NEXT_INST_V(2, numArgs, 1);
+	case GRAPHEME_OP_REVERSE:
+	    /* TODO - use string internals rather than a temp buffer. */
+	    TRACE_APPEND(" => ");
+	    uniPtr = Tcl_GetUnicodeFromObj(valuePtr, &ulen);
+	    grPtr = (Tcl_UniChar *)Tcl_Alloc(ulen * sizeof(*grPtr));
+	    Tcl_GraphemeUniReverse(uniPtr, ulen, grPtr, ulen);
+	    objResultPtr = Tcl_NewUnicodeObj(grPtr, ulen);
+	    Tcl_Free(grPtr);
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 1, 1);
+	case GRAPHEME_OP_SPLIT:
+	    TRACE_APPEND(" => ");
+	    objResultPtr = TclGraphemeObjSplit(valuePtr);
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 1, 1);
+	case GRAPHEME_OP_NEXT:
+	    /* DECACHE - GraphemeObjNext may recurse through variable traces */
+	    DECACHE_STACK_INFO();
+	    value2Ptr = OBJ_UNDER_TOS;
+	    TRACE_APPEND(" %.20s => ", O2S(value2Ptr));
+	    objResultPtr = TclGraphemeObjNext(interp, valuePtr, value2Ptr);
+	    CACHE_STACK_INFO();
+	    if (objResultPtr == NULL) {
+		code = TCL_ERROR;
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 2, 1);
+	case GRAPHEME_OP_PREV:
+	    /* DECACHE - GraphemeObjNext may recurse through variable traces */
+	    DECACHE_STACK_INFO();
+	    value2Ptr = OBJ_UNDER_TOS;
+	    TRACE_APPEND(" %.20s => ", O2S(value2Ptr));
+	    objResultPtr = TclGraphemeObjPrev(interp, valuePtr, value2Ptr);
+	    CACHE_STACK_INFO();
+	    if (objResultPtr == NULL) {
+		code = TCL_ERROR;
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 2, 1);
+
+	default:
+	    Tcl_Panic("TEBCResume: unrecognized grapheme op %u", pc[1]);
+	}
+    }
+
     default:
 	Tcl_Panic("TclNRExecuteByteCode: unrecognized opCode %u", *pc);
     } /* end of switch on opCode */
