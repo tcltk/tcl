@@ -15,8 +15,10 @@ writing Tcl scripts.
    so the following subexpressions are renumbered, and REs with a backref inside a lookahead constraint no longer compile.
 
 # New commands and options
+- New command [`grapheme`](https://core.tcl-lang.org/tips/doc/trunk/tip/756.md) for grapheme clusters.
 
 # New public C API
+-  New C API [`Tcl_GraphemeNext`](https://core.tcl-lang.org/tips/doc/trunk/tip/756.md) etc. for grapheme clusters.
 
 # Bug fixes
  - [restrictions of lookahead constraints were not applied nested](https://core.tcl-lang.org/tcl/tktview/5ea71f)
