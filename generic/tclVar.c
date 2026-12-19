@@ -1490,7 +1490,8 @@ TclPtrGetVarIdx(
     if (arrayPtr && TclIsVarArray(arrayPtr) && TclGetArrayDefault(arrayPtr)) {
 	return TclGetArrayDefault(arrayPtr);
     }
-    if (TclIsVarArrayElement(varPtr) && !arrayPtr) {
+    if (TclIsVarArrayElement(varPtr) && !arrayPtr
+	    && !TclIsVarDeadHash(varPtr)) {
 	/*
 	 * UGLY! Peek inside the implementation of things. This lets us get
 	 * the default of an array even when we've been [upvar]ed to just an
@@ -4227,6 +4228,12 @@ ArraySetCmd(
 	    Tcl_SetErrorCode(interp, "TCL", "WRITE", "ARRAY", (char *)NULL);
 	    return TCL_ERROR;
 	}
+	if (TclIsVarDeadHash(varPtr)) {
+	    TclObjVarErrMsg(interp, arrayNameObj, NULL, "array set",
+		    DANGLINGVAR, -1);
+	    Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "VARNAME", (char *)NULL);
+	    return TCL_ERROR;
+	}
     }
     TclInitArrayVar(varPtr);
     return TCL_OK;
@@ -6948,6 +6955,13 @@ ArrayDefaultCmd(
 	}
 
 	if (!TclIsVarArray(varPtr)) {
+	    if (TclIsVarDeadHash(varPtr)) {
+		TclObjVarErrMsg(interp, arrayNameObj, NULL,
+			"array default set", DANGLINGVAR, -1);
+		Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "VARNAME",
+			(char *)NULL);
+		return TCL_ERROR;
+	    }
 	    TclInitArrayVar(varPtr);
 	}
 	defaultValueObj = objv[3];

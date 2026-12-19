@@ -2414,7 +2414,7 @@ Tcl_SetTimeProc(
     TCL_UNUSED(Tcl_ScaleTimeProc *),
     TCL_UNUSED(void *))
 {
-    Tcl_Panic("Tcl_SetTimeProc is not supported in TCL 9.1");
+    Tcl_Panic("Tcl_SetTimeProc is not supported in TCL 9.2");
 }
 #endif /* TCL_NO_DEPRECATED */
 
@@ -2442,7 +2442,7 @@ Tcl_QueryTimeProc(
     TCL_UNUSED(Tcl_ScaleTimeProc **),
     TCL_UNUSED(void **))
 {
-    Tcl_Panic("Tcl_QueryTimeProc is not supported in TCL 9.1");
+    Tcl_Panic("Tcl_QueryTimeProc is not supported in TCL 9.2");
 }
 #endif /* TCL_NO_DEPRECATED */
 

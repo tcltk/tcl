@@ -4497,9 +4497,6 @@ extern const TclStubs *tclStubsPtr;
 #endif
 #endif
 
-#if TCL_MINOR_VERSION < 1
-#   undef Tcl_IsEmpty
-#endif
 #ifdef TCL_NO_DEPRECATED
 #   undef Tcl_QueryTimeProc
 #   undef Tcl_ScaleTimeProc

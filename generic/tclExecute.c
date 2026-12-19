@@ -4342,6 +4342,19 @@ TEBCresume(
 		TRACE_ERROR(interp);
 		goto gotError;
 	    }
+	    if (TclIsVarDeadHash(varPtr)) {
+		/*
+		 * A link to a variable of a deleted namespace.
+		 */
+
+		TclObjVarErrMsg(interp, part1Ptr, NULL, "array set",
+			"upvar refers to variable in deleted namespace", varIdx);
+		DECACHE_STACK_INFO();
+		Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "VARNAME", (char *)NULL);
+		CACHE_STACK_INFO();
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
 	    TclInitArrayVar(varPtr);
 #ifdef TCL_COMPILE_DEBUG
 	    TRACE_APPEND("done\n");
