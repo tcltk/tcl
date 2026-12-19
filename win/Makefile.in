@@ -698,8 +698,8 @@ tclMainW.${OBJEXT}: tclMain.c
 
 # TIP #430, ZipFS Support
 tclZipfs.${OBJEXT}: $(GENERIC_DIR)/tclZipfs.c
-	$(CC) -c $(CC_SWITCHES) -DBUILD_tcl \
-	$(ZLIB_INCLUDE) -I$(MINIZIP_DIR_NATIVE)  @DEPARG@ $(CC_OBJNAME)
+	$(CC) -c -I$(MINIZIP_DIR_NATIVE) $(CC_SWITCHES) -DBUILD_tcl \
+	$(ZLIB_INCLUDE) @DEPARG@ $(CC_OBJNAME)
 
 
 # TIP #59, embedding of configuration information into the binary library.

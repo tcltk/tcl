@@ -27,6 +27,7 @@ to the userbase.
  - ["string match" reads past the end of a byte array pattern](https://core.tcl-lang.org/tcl/tktview/6170eb)
  - [upvar-11.4 memory leak](https://core.tcl-lang.org/tcl/tktview/4379c3)
  - [after an execution trace callback deletion, commands were no longer compiled inline](https://core.tcl-lang.org/tcl/tktview/21ba1d)
+ - [tclZipfs.c picks up the system crypt.h](https://core.tcl-lang.org/tcl/tktview/2f987a)
 
 Release Tcl 9.0.5 arises from the check-in with tag `core-9-0-5`.
 
