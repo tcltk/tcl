@@ -993,6 +993,18 @@ InstructionDesc const tclInstructionTable[] = {
 	 * of the opnd0'th list of variables.
 	 * Stack: ... listObjs... iterTracker info =>
 	 *			... listObjs... iterTracker info stepIdx */
+    TCL_INSTRUCTION_ENTRY1("grapheme", 2, 0, OPERAND_GRAPHEME_OP),
+	/* Execute the grapheme operation indicated by op1.
+	 * Note: different operations will have different stack effect
+	 * so set as 0 here, will be adjusted by the compiler proc
+	 * for that operation using TclAdjustStackDepth.
+	 */
+    TCL_INSTRUCTION_ENTRY(
+	"listRange",		-2),
+	/* Implements [lrange] when either index is not known at compile
+	 * time; the indices are index values as accepted by [lrange], not
+	 * encoded as for listRangeImm.
+	 * Stack: ... list first last => ... [lrange list first last] */
 
     {NULL, 0, 0, 0, {OPERAND_NONE}}
 };
@@ -2394,6 +2406,24 @@ CompileCommandTokens(
     /* Is this a command we should (try to) compile with a compileProc ? */
     if (cmdKnown && !(iPtr->flags & DONT_COMPILE_CMDS_INLINE)) {
 	cmdPtr = (Command *) Tcl_GetCommandFromObj(interp, cmdObj);
+	if (cmdPtr) {
+	    /*
+	     * An imported command is compiled as the command it refers to,
+	     * since that command can be redefined or reconfigured after the
+	     * import. [7b51dbf6ca] Keep the compileProc of the imported
+	     * command in sync, so that its deletion invalidates the bytecode.
+	     */
+	    Command *origPtr = (Command *)
+		    TclGetOriginalCommand((Tcl_Command) cmdPtr);
+
+	    if (origPtr) {
+		cmdPtr->compileProc = origPtr->compileProc;
+		if (cmdPtr->flags & CMD_HAS_EXEC_TRACES) {
+		    origPtr = NULL;
+		}
+		cmdPtr = origPtr;
+	    }
+	}
 	if (cmdPtr) {
 	    /*
 	     * Found a command.  Test the ways we can be told not to attempt

@@ -110,13 +110,19 @@ TclObjTest_Init(
 	return TCL_ERROR;
     }
 #endif
-    varPtr = (Tcl_Obj **)Tcl_Alloc(NUMBER_OF_OBJECT_VARS * sizeof(varPtr[0]));
-    if (!varPtr) {
-	return TCL_ERROR;
-    }
-    Tcl_SetAssocData(interp, VARPTR_KEY, VarPtrDeleteProc, varPtr);
-    for (i = 0;  i < NUMBER_OF_OBJECT_VARS;  i++) {
-	varPtr[i] = NULL;
+    /*
+     * Keep the variables if Tcltest is initialized twice.
+     */
+
+    if (GetVarPtr(interp) == NULL) {
+	varPtr = (Tcl_Obj **)Tcl_Alloc(NUMBER_OF_OBJECT_VARS * sizeof(varPtr[0]));
+	if (!varPtr) {
+	    return TCL_ERROR;
+	}
+	Tcl_SetAssocData(interp, VARPTR_KEY, VarPtrDeleteProc, varPtr);
+	for (i = 0;  i < NUMBER_OF_OBJECT_VARS;  i++) {
+	    varPtr[i] = NULL;
+	}
     }
 
     Tcl_CreateObjCommand2(interp, "testbignumobj", TestbignumobjCmd,
@@ -676,7 +682,7 @@ TestintobjCmd(
     Tcl_Obj *const *objv)	/* Argument objects. */
 {
     Tcl_Size varIndex;
-#if (INT_MAX != LONG_MAX)   /* int is not the same size as long */
+#if (INT_MAX != LONG_MAX)	/* int is not the same size as long */
     int i;
 #endif
     Tcl_WideInt wideValue;
@@ -791,7 +797,7 @@ TestintobjCmd(
 	if (objc != 3) {
 	    goto wrongNumArgs;
 	}
-#if (INT_MAX == LONG_MAX)   /* int is same size as long int */
+#if (INT_MAX == LONG_MAX)	/* int is same size as long int */
 	Tcl_AppendToObj(Tcl_GetObjResult(interp), "1", -1);
 #else
 	if ((varPtr[varIndex] != NULL) && !Tcl_IsShared(varPtr[varIndex])) {
@@ -1608,6 +1614,9 @@ TeststringobjCmd(
 	    Tcl_SetObjResult(interp, varPtr[varIndex]);
 	    break;
 	case 13:			/* newunicode*/
+	    if (objc < 4) {
+		goto wrongNumArgs;
+	    }
 	    unicode = (Tcl_UniChar *)Tcl_Alloc((objc - 3) * sizeof(Tcl_UniChar));
 	    for (i = 0; i < (objc - 3); ++i) {
 		int val;

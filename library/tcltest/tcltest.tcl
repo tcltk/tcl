@@ -21,7 +21,7 @@ namespace eval tcltest {
     # When the version number changes, be sure to update the pkgIndex.tcl file,
     # and the install directory in the Makefiles.  When the minor version
     # changes (new feature) be sure to update the man page as well.
-    variable Version 2.6.0
+    variable Version 2.6.2
 
     # Compatibility support for dumb variables defined in tcltest 1
     # Do not use these.  Call [package require] and [info patchlevel]
@@ -401,6 +401,12 @@ namespace eval tcltest {
 		set outputChannel $filename
 	    }
 	    default {
+		if {$filename in [chan names]} {
+		    # An already open channel, e.g. a reflected channel or a
+		    # socket [Bug 1528500].
+		    set outputChannel $filename
+		    return $outputChannel
+		}
 		set outputChannel [open $filename a]
 		if {$fullutf} {
 		    fconfigure $outputChannel -profile tcl8 -encoding utf-8
@@ -449,6 +455,12 @@ namespace eval tcltest {
 		set errorChannel $filename
 	    }
 	    default {
+		if {$filename in [chan names]} {
+		    # An already open channel, e.g. a reflected channel or a
+		    # socket [Bug 1528500].
+		    set errorChannel $filename
+		    return $errorChannel
+		}
 		set errorChannel [open $filename a]
 		if {$fullutf} {
 		    fconfigure $errorChannel -profile tcl8 -encoding utf-8
@@ -484,6 +496,9 @@ namespace eval tcltest {
     # Verification commands for those options
     variable Verify; array set Verify {}
 
+    # Variables tied to options that need their own read traces
+    variable OptionControlledVariables {}
+
     # Initialize the default values of the configurable options that are
     # historically associated with an exported variable.  If that variable
     # is already set, support compatibility by accepting its preset value.
@@ -516,11 +531,13 @@ namespace eval tcltest {
 	    }
 	    namespace eval [namespace current] \
 		    [list upvar 0 Option($option) $varName]
-	    # Workaround for Bug (now Feature Request) 572889.  Grrrr....
-	    # Track all the variables tied to options
-	    lappend OptionControlledVariables $varName
-	    # Later, set auto-configure read traces on all
-	    # of them, since a single trace on Option does not work.
+	    # Before Tcl 9.0, a read trace on Option does not fire when an
+	    # element is read through this upvar link [572889ffff], so track
+	    # the variables tied to options to set auto-configure read traces
+	    # on each of them.
+	    if {![package vsatisfies [package provide Tcl] 9.0-]} {
+		lappend OptionControlledVariables $varName
+	    }
 	    proc $varName {{value {}}} [subst -nocommands {
 		if {[llength [info level 0]] == 2} {
 		    Configure $option [set value]
@@ -624,14 +641,14 @@ namespace eval tcltest {
     proc AcceptVerbose { level } {
 	set level [AcceptList $level]
 	set levelMap {
-	    l list
-	    p pass
 	    b body
-	    s skip
-	    t start
+	    d desc
 	    e error
 	    l line
 	    m msec
+	    p pass
+	    s skip
+	    t start
 	    u usec
 	}
 	set levelRegexp "^([join [dict values $levelMap] |])\$"
@@ -657,12 +674,14 @@ namespace eval tcltest {
 
     # Default verbosity is to show bodies of failed tests
     Option -verbose {body error} {
-	Takes any combination of the values 'p', 's', 'b', 't', 'e' and 'l'.
-	Test suite will display all passed tests if 'p' is specified, all
-	skipped tests if 's' is specified, the bodies of failed tests if
-	'b' is specified, and when tests start if 't' is specified.
-	ErrorInfo is displayed if 'e' is specified. Source file line
-	information of failed tests is displayed if 'l' is specified.
+	Takes any combination of the values 'b', 'd', 'e', 'l', 'm', 'p',
+	's', 't' and 'u'. Test suite will display all passed tests if 'p'
+	is specified, all skipped tests if 's' is specified, the bodies
+	of failed tests if 'b' is specified, and when tests start if 't'
+	is specified. ErrorInfo is displayed if 'e' is specified. Source
+	file line information of failed tests is displayed if 'l' is
+	specified. Description is also displayed if 'd' is specified.
+	'm' and 'u' will add duration the testcase took (in ms/\xB5s).
     } AcceptVerbose verbose
 
     # Match and skip patterns default to the empty list, except for
@@ -1174,6 +1193,38 @@ proc tcltest::Asciify {s} {
 	}
     }
     return $print
+}
+
+# tcltest::ShortenMismatch --
+#
+#	Shortens the actual and expected values of a failed test.
+#
+# Arguments:
+#	what        - name of the compared values, used in the report
+#	match       - the matching mode
+#	actualVar   - name of the variable holding the actual value
+#	expectedVar - name of the variable holding the expected value
+#
+# Results:
+#	None.
+#
+# Side effects:
+#	Modifies the variables, may print the place of the first difference.
+
+proc tcltest::ShortenMismatch {what match actualVar expectedVar} {
+    variable Option
+    upvar 1 $actualVar actual $expectedVar expected
+    if {[string length $actual] > 1020 && [string length $expected] > 1020
+	    && [string range $actual 500 end-500] eq [string range $expected 500 end-500]} {
+	set actual [string cat \
+			      [string range $actual 0 499] \
+			      "(long output elided)" \
+			      [string range $actual end-499 end]]
+	set expected [string cat \
+			      [string range $expected 0 499] \
+			      "(long output elided)" \
+			      [string range $expected end-499 end]]
+    }
 }
 
 # tcltest::ConstraintInitializer --
@@ -1940,6 +1991,7 @@ proc tcltest::TestOnce {name description args} {
     variable testLevel
     variable coreModTime
     variable fullutf
+    variable xdesc
 
     DebugPuts 3 "test $name $args"
     DebugDo 1 {
@@ -2041,6 +2093,12 @@ proc tcltest::TestOnce {name description args} {
 	}
     }
 
+    if {[IsVerbose desc]} {
+	set xdesc " ([string trim $description])"
+    } else {
+	set xdesc ""
+    }
+
     if {[Skipped $name $constraints]} {
 	incr testLevel -1
 	return
@@ -2079,7 +2137,7 @@ proc tcltest::TestOnce {name description args} {
 
 	# Verbose notification of $body start
 	if {[IsVerbose start]} {
-	    puts [outputChannel] "---- $name start"
+	    puts [outputChannel] "---- $name start$xdesc"
 	    flush [outputChannel]
 	}
 
@@ -2219,7 +2277,7 @@ proc tcltest::TestOnce {name description args} {
 	if {$testLevel == 1} {
 	    incr numTests(Passed)
 	    if {[IsVerbose pass]} {
-		puts [outputChannel] "++++ $name PASSED"
+		puts [outputChannel] "++++ $name PASSED$xdesc"
 	    }
 	}
 	incr testLevel -1
@@ -2278,18 +2336,7 @@ proc tcltest::TestOnce {name description args} {
 	if {$scriptCompare} {
 	    puts [outputChannel] "---- Error testing result: $scriptMatch"
 	} else {
-	    if {[string length $actualAnswer] > 1000} {
-		set actualAnswer [string cat \
-				      [string range $actualAnswer 0 499] \
-				      "(long output elided)" \
-				      [string range $actualAnswer end-499 end]]
-	    }
-	    if {[string length $result] > 1000} {
-		set result [string cat \
-				      [string range $result 0 499] \
-				      "(long output elided)" \
-				      [string range $result end-499 end]]
-	    }
+	    ShortenMismatch Result $match actualAnswer result
 	    if {[catch {
 		puts [outputChannel] "---- Result was:\n[Asciify $actualAnswer]"
 	    } errMsg]} {
@@ -2326,6 +2373,7 @@ proc tcltest::TestOnce {name description args} {
 	if {$outputCompare} {
 	    puts [outputChannel] "---- Error testing output: $outputMatch"
 	} else {
+	    ShortenMismatch Output $match outData output
 	    puts [outputChannel] "---- Output was:\n$outData"
 	    puts [outputChannel] "---- Output should have been\
 		    ($match matching):\n$output"
@@ -2335,6 +2383,7 @@ proc tcltest::TestOnce {name description args} {
 	if {$errorCompare} {
 	    puts [outputChannel] "---- Error testing errorOutput: $errorMatch"
 	} else {
+	    ShortenMismatch "Error output" $match errData errorOutput
 	    puts [outputChannel] "---- Error output was:\n$errData"
 	    puts [outputChannel] "---- Error output should have\
 		    been ($match matching):\n$errorOutput"
@@ -2371,9 +2420,10 @@ proc tcltest::Skip {reason} {
 proc tcltest::_noticeSkipped {name reason} {
     variable testLevel
     variable numTests
+    variable xdesc
 
     if {[IsVerbose skip]} {
-	puts [outputChannel] "++++ $name SKIPPED: $reason"
+	puts [outputChannel] "++++ $name SKIPPED$xdesc: $reason"
     }
 
     if {$testLevel == 1} {
@@ -2394,12 +2444,15 @@ proc tcltest::Skipped {name constraints} {
     variable testLevel
     variable numTests
     variable testConstraints
+    variable Option
 
     if {$testLevel == 1} {
 	incr numTests(Total)
     }
-    # skip the test if it's name matches an element of skip
-    foreach pattern [skip] {
+    # skip the test if it's name matches an element of skip.
+    # -skip and -match select top-level tests only; tests nested in
+    # the body of a selected test always run (bug 773924).
+    foreach pattern [expr {$testLevel == 1 ? [skip] : {}}] {
 	if {[string match $pattern $name]} {
 	    if {$testLevel == 1} {
 		incr numTests(Skipped)
@@ -2409,7 +2462,7 @@ proc tcltest::Skipped {name constraints} {
 	}
     }
     # skip the test if it's name doesn't match any element of match
-    set ok 0
+    set ok [expr {$testLevel > 1}]
     foreach pattern [match] {
 	if {[string match $pattern $name]} {
 	    set ok 1
@@ -2427,10 +2480,7 @@ proc tcltest::Skipped {name constraints} {
 	# If we're limited to the listed constraints and there aren't
 	# any listed, then we shouldn't run the test.
 	if {[limitConstraints]} {
-	    AddToSkippedBecause userSpecifiedLimitConstraint
-	    if {$testLevel == 1} {
-		incr numTests(Skipped)
-	    }
+	    _noticeSkipped $name userSpecifiedLimitConstraint
 	    return 1
 	}
     } else {
@@ -2442,7 +2492,7 @@ proc tcltest::Skipped {name constraints} {
 	if {[string match {*[$\[]*} $constraints] != 0} {
 	    # full expression, e.g. {$foo > [info tclversion]}
 	    catch {set doTest [uplevel #0 [list expr $constraints]]}
-	} elseif {[regexp {[^.:_a-zA-Z0-9 \n\r\t]+} $constraints] != 0} {
+	} elseif {[regexp {[^.:_a-zA-Z0-9 \n\r\t]+} $constraints]} {
 	    # something like {a || b} should be turned into
 	    # $testConstraints(a) || $testConstraints(b).
 	    regsub -all {[.\w]+} $constraints {$testConstraints(&)} c
@@ -2458,6 +2508,18 @@ proc tcltest::Skipped {name constraints} {
 		    # store the constraint that kept the test from
 		    # running
 		    set constraints $constraint
+		    break
+		}
+	    }
+	}
+	if {$doTest && [limitConstraints]} {
+	    # A constraint expression is satisfied in limitConstraints mode
+	    # only if it refers to at least one of the selected constraints
+	    # (bug 572400).
+	    set doTest 0
+	    foreach c [regexp -all -inline {[.\w]+(?:-[.\w]+)*} $constraints] {
+		if {$c in $Option(-constraints)} {
+		    set doTest 1
 		    break
 		}
 	    }
@@ -2651,12 +2713,11 @@ proc tcltest::cleanupTests {{calledFromAllFile 0}} {
 	    set numTests($index) 0
 	}
 
-	# exit only if running Tk in non-interactive mode
-	# This should be changed to determine if an event
-	# loop is running, which is the real issue.
-	# Actually, this doesn't belong here at all.  A package
-	# really has no business [exit]-ing an application.
-	if {[info exists ::tk_version] && ![testConstraint interactive]} {
+	# Exit if the test file is the main script of Tk (see
+	# ExitAtEnd). When called from runAllTests, let it report the
+	# test files with errors and exit itself with its result
+	# [Bug 7abc1460c0].
+	if {!$calledFromAllFile && [ExitAtEnd]} {
 	    exit
 	}
     } else {
@@ -2883,6 +2944,23 @@ proc tcltest::GetMatchingDirectories {rootdir} {
 # Side effects:
 #	None.
 
+# tcltest::ExitAtEnd --
+#
+#	Whether a test file or an all file should exit the application at
+#	the end instead of returning: when running Tk in non-interactive mode
+#	with the file as the main script (e.g. "wish foo.test"), which would
+#	otherwise wait in the event loop. An application that merely sources
+#	a test file must not be terminated [Bug 8413e79232].
+#
+# Results:
+#	1 if the application should exit, 0 otherwise.
+
+proc tcltest::ExitAtEnd {} {
+    return [expr {[info exists ::tk_version] && ![testConstraint interactive]
+	    && [info exists ::argv0] && [info script] ne ""
+	    && [file normalize [info script]] eq [file normalize $::argv0]}]
+}
+
 proc tcltest::runAllTests { {shell ""} } {
     variable testSingleFile
     variable numTestFiles
@@ -3025,6 +3103,14 @@ proc tcltest::runAllTests { {shell ""} } {
 	    puts [outputChannel] "  [file tail $file]\n"
 	}
     }
+    set result [expr {[info exists testFileFailures] || [info exists failFilesSet]}]
+
+    # Under Tk with the all file as the main script, exit here, with the
+    # result as the exit status, instead of waiting in the event loop
+    # [Bug 7abc1460c0].
+    if {[ExitAtEnd]} {
+	exit $result
+    }
 
     # Checking for subdirectories in which to run tests
     foreach directory [GetMatchingDirectories [testsDirectory]] {
@@ -3039,7 +3125,7 @@ proc tcltest::runAllTests { {shell ""} } {
 	puts [outputChannel] ""
 	puts [outputChannel] [string repeat ~ 44]
     }
-    return [expr {[info exists testFileFailures] || [info exists failFilesSet]}]
+    return $result
 }
 
 #####################################################################

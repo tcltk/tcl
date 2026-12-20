@@ -1639,7 +1639,7 @@ Tcl_ExternalToUtfEx(
 	    /* else 3b continue loop */
 	} else {
 	    assert(result == TCL_CONVERT_SYNTAX ||
-		   result == TCL_CONVERT_UNKNOWN);
+		    result == TCL_CONVERT_UNKNOWN);
 	    break; /* 4, 5 */
 	}
     } /* End while (1) */
@@ -2217,7 +2217,7 @@ Tcl_UtfToExternalEx(
 	    /* else 3b continue loop */
 	} else {
 	    assert(result == TCL_CONVERT_SYNTAX ||
-		   result == TCL_CONVERT_UNKNOWN);
+		    result == TCL_CONVERT_UNKNOWN);
 	    break; /* 4, 5 */
 	}
     } /* End while (1) */
@@ -4066,7 +4066,7 @@ UtfToUtf16Proc(
     }
 
     dstStart = dst;
-    dstEnd   = dst + dstLen - 2; /* 2 -> sizeof a UTF-16 code unit */
+    dstEnd = dst + dstLen - 2;	/* 2 -> sizeof a UTF-16 code unit */
     flags |= PTR2INT(clientData);
 
     result = TCL_OK;
@@ -4180,7 +4180,7 @@ UtfToUcs2Proc(
     }
 
     dstStart = dst;
-    dstEnd   = dst + dstLen - 2; /* 2 - size of UCS code unit */
+    dstEnd = dst + dstLen - 2;	/* 2 - size of UCS code unit */
 
     result = TCL_OK;
     for (numChars = 0; src < srcEnd; numChars++) {
@@ -5491,23 +5491,23 @@ Utf8procErrorToTclError(
     switch (errcode) {
     case UTF8PROC_ERROR_NOMEM:
 	// Memory allocation failure can use the standard Tcl code.
-	Tcl_SetErrorCode(interp, "TCL", "MEMORY", NULL);
+	Tcl_SetErrorCode(interp, "TCL", "MEMORY", (char *)NULL);
 	break;
     case UTF8PROC_ERROR_OVERFLOW:
-	Tcl_SetErrorCode(interp, "TCL", "UNICODE", "OVERFLOW", NULL);
+	Tcl_SetErrorCode(interp, "TCL", "UNICODE", "OVERFLOW", (char *)NULL);
 	break;
     case UTF8PROC_ERROR_INVALIDUTF8:
-	Tcl_SetErrorCode(interp, "TCL", "UNICODE", "INVALIDUTF8", NULL);
+	Tcl_SetErrorCode(interp, "TCL", "UNICODE", "INVALIDUTF8", (char *)NULL);
 	break;
     case UTF8PROC_ERROR_NOTASSIGNED:
-	Tcl_SetErrorCode(interp, "TCL", "UNICODE", "NOTASSIGNED", NULL);
+	Tcl_SetErrorCode(interp, "TCL", "UNICODE", "NOTASSIGNED", (char *)NULL);
 	break;
     case UTF8PROC_ERROR_INVALIDOPTS:
-	Tcl_SetErrorCode(interp, "TCL", "UNICODE", "INVALIDOPTS", NULL);
+	Tcl_SetErrorCode(interp, "TCL", "UNICODE", "INVALIDOPTS", (char *)NULL);
 	break;
     default:
 	// Shouldn't happen...
-	Tcl_SetErrorCode(interp, "TCL", "UNICODE", "UNKNOWN", NULL);
+	Tcl_SetErrorCode(interp, "TCL", "UNICODE", "UNKNOWN", (char *)NULL);
 	break;
     }
 }
@@ -5673,7 +5673,7 @@ Tcl_UtfToNormalized(
     Tcl_Size numBytes,		/* Length of bytes[], or -1 if NUL terminated */
     Tcl_UnicodeNormalizationForm normForm, /* TCL_{NFC,NFD,NFKC,NFKC} */
     int profile,		/* TCL_ENCODING_PROFILE_{STRICT,REPLACE} */
-    char *bufPtr,		/* Pointer to output buffer. Must not be NULL.  */
+    char *bufPtr,		/* Pointer to output buffer. Must not be NULL. */
     Tcl_Size bufLen,		/* Size of bufPtr storage. */
     Tcl_Size *lengthPtr)	/* Length of the output string in bytes excluding
 				 * the trailing NUL byte. May be NULL */
@@ -5730,6 +5730,48 @@ Tcl_UtfToNormalized(
 
     utf8proc_free(normUtf8); /* NOT Tcl_Free! */
     return result;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * TclAddEncodingSubdir --
+ *
+ *	Appends the "encoding" subdirectory under the passed parent
+ *	to the list of directories searched for encoding tables.
+ *
+ *----------------------------------------------------------------------
+ */
+int
+TclAddEncodingSubdir(
+    Tcl_Obj *parentObj)		/* Parent of encoding subdirectory.
+				 * Caller should hold a reference */
+{
+    Tcl_Obj *subDirObj, *searchPathObj;
+    TclNewLiteralStringObj(subDirObj, "encoding");
+    Tcl_IncrRefCount(subDirObj);
+    searchPathObj = Tcl_GetEncodingSearchPath();
+    if (searchPathObj == NULL) {
+	TclNewObj(searchPathObj);
+    } else {
+	searchPathObj = Tcl_DuplicateObj(searchPathObj);
+    }
+    Tcl_Obj *fullPathObj = Tcl_FSJoinToPath(parentObj, 1, &subDirObj);
+    Tcl_IncrRefCount(fullPathObj);
+    Tcl_IncrRefCount(searchPathObj);
+
+    Tcl_Size oldLen, newLen;
+    TclListObjLength(NULL, searchPathObj, &oldLen);
+    TclListObjInsertIfAbsent(NULL, searchPathObj, fullPathObj, 0);
+    TclListObjLength(NULL, searchPathObj, &newLen);
+    Tcl_DecrRefCount(fullPathObj);
+    Tcl_DecrRefCount(subDirObj);
+    if (newLen > oldLen) {
+	Tcl_SetEncodingSearchPath(searchPathObj);
+    }
+    Tcl_DecrRefCount(searchPathObj);
+
+    return TCL_OK;
 }
 
 /*
