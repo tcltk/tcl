@@ -1074,10 +1074,11 @@ LrangeSlice(
 /*
  *------------------------------------------------------------------------
  *
- * Tcl_ListObjRange --
+ * Tcl_ListObjRange, TclListObjRangeFromIndexObjs --
  *
- *	Returns a Tcl_Obj containing a list of elements from a given range
- *	in a source list.
+ *	Creates a Tcl_Obj containing a list of elements from a given range
+ *	in a source list. The difference between the two functions is
+ *	only in how the range parameters are passed.
  *
  * Results:
  *	Standard Tcl result.
@@ -1150,7 +1151,27 @@ Tcl_ListObjRange(
     }
     return result;
 }
-
+
+int
+TclListObjRangeFromIndexObjs(
+    Tcl_Interp *interp,
+    Tcl_Obj *objPtr,		/* Source for the range */
+    Tcl_Obj *startPtr,		/* Start index */
+    Tcl_Obj *endPtr,		/* End index */
+    Tcl_Obj **resultPtrPtr)	/* Location to store result object */
+{
+    Tcl_Size listLen, start, end;
+    if (TclListObjLength(interp, objPtr, &listLen) == TCL_OK
+	    && TclGetIntForIndexM(interp, startPtr, listLen - 1, &start)
+		       == TCL_OK
+	    && TclGetIntForIndexM(interp, endPtr, listLen - 1, &end)
+		       == TCL_OK) {
+	return Tcl_ListObjRange(interp, objPtr, start, end, resultPtrPtr);
+    }
+
+    return TCL_ERROR;
+}
+
 /*
  * Local Variables:
  * mode: c

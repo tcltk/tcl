@@ -975,6 +975,8 @@ enum TclInstruction {
     INST_UPLEVEL,
     INST_FOREACH_INDEX,
 
+    /* New opcodes for 9.2 */
+
     /*
      * TIP 756 - grapheme operations. To save opcodes, define a single
      * opcode, rather than one per operation. The first operand
@@ -982,6 +984,7 @@ enum TclInstruction {
      */
     INST_GRAPHEME,
 
+    INST_LIST_RANGE,
     /* The last opcode */
     LAST_INST_OPCODE
 };
