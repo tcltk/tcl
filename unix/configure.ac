@@ -3,7 +3,7 @@ dnl	This file is an input file used by the GNU "autoconf" program to
 dnl	generate the file "configure", which is run during Tcl installation
 dnl	to configure the system for the local environment.
 
-AC_INIT([tcl],[9.1])
+AC_INIT([tcl],[9.2])
 AC_PREREQ([2.73])
 
 dnl This is only used when included from macosx/configure.ac
@@ -23,10 +23,10 @@ m4_ifdef([SC_USE_CONFIG_HEADERS], [
     #endif /* _TCLCONFIG */])
 ])
 
-TCL_VERSION=9.1
+TCL_VERSION=9.2
 TCL_MAJOR_VERSION=9
-TCL_MINOR_VERSION=1
-TCL_PATCH_LEVEL=".1"
+TCL_MINOR_VERSION=2
+TCL_PATCH_LEVEL="a0"
 VERSION=${TCL_VERSION}
 
 EXTRA_INSTALL_BINARIES=${EXTRA_INSTALL_BINARIES:-"@:"}
@@ -36,7 +36,10 @@ EXTRA_BUILD_HTML=${EXTRA_BUILD_HTML:-"@:"}
 # Setup configure arguments for bundled packages
 #------------------------------------------------------------------------
 
-PKG_CFG_ARGS="$ac_configure_args ${PKG_CFG_ARGS}"
+# Tcl's own --srcdir must not be passed on: the packages find their sources
+# from the (absolute) path used to run their configure scripts.
+PKG_CFG_ARGS="`echo "$ac_configure_args" | sed \
+    -e "s/'--*srcdir=[[^']]*'//g" -e "s/'--*srcdir' '[[^']]*'//g"` ${PKG_CFG_ARGS}"
 
 if test -r "$cache_file" -a -f "$cache_file"; then
     case $cache_file in
@@ -385,7 +388,6 @@ AC_CHECK_FUNC(fstatfs, , [AC_DEFINE(NO_FSTATFS, 1, [Do we have fstatfs()?])])
 
 AC_TYPE_MODE_T
 AC_TYPE_PID_T
-AC_TYPE_SIZE_T
 AC_TYPE_UID_T
 
 AC_CACHE_CHECK([for socklen_t], tcl_cv_type_socklen_t, [
@@ -457,22 +459,6 @@ AC_CACHE_CHECK([for gettimeofday declaration], tcl_cv_grep_gettimeofday, [
 	tcl_cv_grep_gettimeofday=present, tcl_cv_grep_gettimeofday=missing)])
 if test $tcl_cv_grep_gettimeofday = missing ; then
     AC_DEFINE(GETTOD_NOT_DECLARED, 1, [Is gettimeofday() actually declared in <sys/time.h>?])
-fi
-
-#--------------------------------------------------------------------
-#	The following code checks to see whether it is possible to get
-#	signed chars on this platform.  This is needed in order to
-#	properly generate sign-extended ints from character values.
-#--------------------------------------------------------------------
-
-AC_C_CHAR_UNSIGNED
-AC_CACHE_CHECK([signed char declarations], tcl_cv_char_signed, [
-    AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[]], [[
-	signed char *p;
-	p = 0;
-	]])],[tcl_cv_char_signed=yes],[tcl_cv_char_signed=no])])
-if test $tcl_cv_char_signed = yes; then
-    AC_DEFINE(HAVE_SIGNED_CHAR, 1, [Are characters signed?])
 fi
 
 #--------------------------------------------------------------------

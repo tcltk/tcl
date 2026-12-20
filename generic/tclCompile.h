@@ -975,10 +975,20 @@ enum TclInstruction {
     INST_UPLEVEL,
     INST_FOREACH_INDEX,
 
+    /* New opcodes for 9.2 */
+
+    /*
+     * TIP 756 - grapheme operations. To save opcodes, define a single
+     * opcode, rather than one per operation. The first operand
+     * will specify the operation.
+     */
+    INST_GRAPHEME,
+
+    INST_LIST_RANGE,
     /* The last opcode */
     LAST_INST_OPCODE
 };
-
+
 /*
  * Table describing the Tcl bytecode instructions: their name (for displaying
  * code), total number of code bytes required (including operand bytes), and a
@@ -1013,7 +1023,8 @@ typedef enum InstOperandType {
     OPERAND_SCLS1,		/* Index into tclStringClassTable. */
     OPERAND_UNSF1,		/* Flags for [unset] */
     OPERAND_CLK1,		/* Index into [clock] types. */
-    OPERAND_LRPL1		/* Combination of TCL_LREPLACE_* flags. */
+    OPERAND_LRPL1,		/* Combination of TCL_LREPLACE_* flags. */
+    OPERAND_GRAPHEME_OP,	/* Index into grapheme ops */
 } InstOperandType;
 
 typedef struct InstructionDesc {
@@ -1064,6 +1075,22 @@ typedef struct StringClassDesc {
 } StringClassDesc;
 
 MODULE_SCOPE StringClassDesc const tclStringClassTable[];
+
+/*
+ * Constants corresponding to grapheme operations implemented by
+ * INST_GRAPHEME. Order must match that of tclGraphemeImplMap for
+ * disassembly to be able to decode operation.
+ */
+typedef enum InstGraphemeOp {
+    GRAPHEME_OP_COUNT,
+    GRAPHEME_OP_INDEX,
+    GRAPHEME_OP_NEXT,
+    GRAPHEME_OP_OFFSET,
+    GRAPHEME_OP_PREV,
+    GRAPHEME_OP_RANGE,
+    GRAPHEME_OP_REVERSE,
+    GRAPHEME_OP_SPLIT,
+} InstGraphemeOp;
 
 /*
  * Compilation of some Tcl constructs such as if commands and the logical or
@@ -1814,25 +1841,11 @@ TclFixupForwardJumpToHere(
  * unsigned int TclGetUInt4AtPtr(unsigned char *p);
  */
 
-/*
- * The TclGetInt1AtPtr function is tricky because we want to do sign extension
- * on the 1-byte value. Unfortunately the "char" type isn't signed on all
- * platforms so sign-extension doesn't always happen automatically. Sometimes
- * we can explicitly declare the pointer to be signed, but other times we have
- * to explicitly sign-extend the value in software.
- */
-
 static inline int
 TclGetInt1AtPtr(
     const unsigned char *p)
 {
-#ifndef __CHAR_UNSIGNED__
-    return (int) *((char *) p);
-#elif defined(HAVE_SIGNED_CHAR)
     return (int) *((signed char *) p);
-#else
-    return (int) ((*((char *) p)) | ((*(p) & 0200) ? (-256) : 0));
-#endif
 }
 
 static inline unsigned int

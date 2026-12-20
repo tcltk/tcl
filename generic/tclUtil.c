@@ -2140,13 +2140,70 @@ Tcl_ConcatObj(
  *----------------------------------------------------------------------
  */
 
-int
-Tcl_StringCaseMatch(
+/*
+ * A "[" starts a set only if a closing "]" follows.  A "]" right after the
+ * "[" is a member of the set, not its end, so "[]" is not a set.  Otherwise
+ * the "[" is an ordinary character, as in POSIX.  The argument points right
+ * after the "[".
+ */
+
+static inline int
+SetIsClosed(
+    const char *pattern,	/* Points right after the "[". */
+    const char **lastClosePtr)	/* Last "]" in the pattern, computed when
+				 * first needed, so that a pattern with many
+				 * "[" is not scanned many times. */
+{
+    if (*lastClosePtr == NULL) {
+	const char *last = strrchr(pattern, ']');
+
+	*lastClosePtr = (last != NULL) ? last : pattern - 1;
+    }
+    if (*pattern == ']') {
+	pattern++;
+    }
+    return *lastClosePtr >= pattern;
+}
+
+static inline bool
+ByteSetIsClosed(
+    const unsigned char *pattern,	/* Points right after the "[". */
+    const unsigned char *patternEnd,
+    const unsigned char **lastClosePtr)
+				/* Last "]" in the pattern, computed when
+				 * first needed. */
+{
+    if (*lastClosePtr == NULL) {
+	const unsigned char *last = patternEnd;
+
+	while ((last > pattern) && (*--last != ']')) {
+	    /* Empty body */
+	}
+	*lastClosePtr = ((last >= pattern) && (last < patternEnd)
+		&& (*last == ']')) ? last : pattern - 1;
+    }
+    if ((pattern < patternEnd) && (*pattern == ']')) {
+	pattern++;
+    }
+    return *lastClosePtr >= pattern;
+}
+
+/*
+ * The static helpers return 1 for a match, 0 for no match and -1 if the
+ * string ran out before the pattern: then no outer '*' can do better by
+ * consuming more characters, so retrying stops. This keeps the matching time
+ * polynomial instead of exponential. [Bug a4a7f2abd3]
+ */
+
+static int
+StringCaseMatch(
     const char *str,		/* String. */
     const char *pattern,	/* Pattern, which may contain special
 				 * characters. */
-    int nocase)			/* 0 for case sensitive, 1 for insensitive */
+    int nocase,			/* 0 for case sensitive, 1 for insensitive */
+    const char **lastClosePtr)	/* For SetIsClosed(). */
 {
+    int result;
     Tcl_Size charLen;
     int p, ch1 = 0, ch2 = 0;
 
@@ -2163,7 +2220,7 @@ Tcl_StringCaseMatch(
 	    return *str == '\0';
 	}
 	if ((*str == '\0') && (p != '*')) {
-	    return 0;
+	    return -1;
 	}
 
 	/*
@@ -2232,11 +2289,12 @@ Tcl_StringCaseMatch(
 			}
 		    }
 		}
-		if (Tcl_StringCaseMatch(str, pattern, nocase)) {
-		    return 1;
+		result = StringCaseMatch(str, pattern, nocase, lastClosePtr);
+		if (result != 0) {
+		    return result;
 		}
 		if (*str == '\0') {
-		    return 0;
+		    return -1;
 		}
 		str += TclUtfToUniChar(str, &ch1);
 	    }
@@ -2256,13 +2314,14 @@ Tcl_StringCaseMatch(
 	/*
 	 * Check for a "[" as the next pattern character. It is followed by a
 	 * list of characters that are acceptable, or by a range (two
-	 * characters separated by "-").
+	 * characters separated by "-").  Without a closing "]" it is an
+	 * ordinary character.
 	 */
 
-	if (p == '[') {
+	if ((p == '[') && SetIsClosed(pattern + 1, lastClosePtr)) {
 	    int startChar = 0, endChar = 0;
+	    const char *setStart = ++pattern;
 
-	    pattern++;
 	    if (UCHAR(*str) < 0x80) {
 		ch1 = (int)
 			(nocase ? tolower(UCHAR(*str)) : UCHAR(*str));
@@ -2274,7 +2333,9 @@ Tcl_StringCaseMatch(
 		}
 	    }
 	    while (1) {
-		if ((*pattern == ']') || (*pattern == '\0')) {
+		/* A "]" first in the set is a literal character. */
+		if (((*pattern == ']') && (pattern != setStart))
+			|| (*pattern == '\0')) {
 		    return 0;
 		}
 		if (UCHAR(*pattern) < 0x80) {
@@ -2287,7 +2348,7 @@ Tcl_StringCaseMatch(
 			startChar = Tcl_UniCharToLower(startChar);
 		    }
 		}
-		if (*pattern == '-') {
+		if ((*pattern == '-') && (pattern[1] != ']')) {
 		    pattern++;
 		    if (*pattern == '\0') {
 			return 0;
@@ -2356,6 +2417,18 @@ Tcl_StringCaseMatch(
 	}
     }
 }
+
+int
+Tcl_StringCaseMatch(
+    const char *str,		/* String. */
+    const char *pattern,	/* Pattern, which may contain special
+				 * characters. */
+    int nocase)			/* 0 for case sensitive, 1 for insensitive */
+{
+    const char *lastClose = NULL;
+
+    return StringCaseMatch(str, pattern, nocase, &lastClose) == 1;
+}
 
 /*
  *----------------------------------------------------------------------
@@ -2367,7 +2440,8 @@ Tcl_StringCaseMatch(
  *	Parallels tclUtf.c:TclUniCharMatch, adjusted for char* and sans nocase.
  *
  * Results:
- *	The return value is true if string matches pattern, and false otherwise. The
+ *	The return value is 1 if string matches pattern, -1 if the string is
+ *	exhausted and the pattern is not fully matched, and 0 otherwise. The
  *	matching operation permits the following special characters in the
  *	pattern: *?\[] (see the manual entry for details on what these mean).
  *
@@ -2377,16 +2451,18 @@ Tcl_StringCaseMatch(
  *----------------------------------------------------------------------
  */
 
-bool
-TclByteArrayMatch(
+static int
+ByteArrayMatch(
     const unsigned char *string,/* String. */
     Tcl_Size strLen,		/* Length of String */
     const unsigned char *pattern,
 				/* Pattern, which may contain special
 				 * characters. */
     Tcl_Size ptnLen,		/* Length of Pattern */
-    TCL_UNUSED(int) /*flags*/)
+    const unsigned char **lastClosePtr)
+				/* For ByteSetIsClosed(). */
 {
+    int result;
     const unsigned char *stringEnd, *patternEnd;
     unsigned char p;
 
@@ -2405,7 +2481,7 @@ TclByteArrayMatch(
 	}
 	p = *pattern;
 	if ((string == stringEnd) && (p != '*')) {
-	    return false;
+	    return -1;
 	}
 
 	/*
@@ -2425,7 +2501,7 @@ TclByteArrayMatch(
 		/* empty body */
 	    }
 	    if (pattern == patternEnd) {
-		return true;
+		return 1;
 	    }
 	    p = *pattern;
 	    while (1) {
@@ -2440,12 +2516,13 @@ TclByteArrayMatch(
 			string++;
 		    }
 		}
-		if (TclByteArrayMatch(string, stringEnd - string,
-			pattern, patternEnd - pattern, 0)) {
-		    return true;
+		result = ByteArrayMatch(string, stringEnd - string,
+			pattern, patternEnd - pattern, lastClosePtr);
+		if (result != 0) {
+		    return result;
 		}
 		if (string == stringEnd) {
-		    return false;
+		    return -1;
 		}
 		string++;
 	    }
@@ -2468,22 +2545,26 @@ TclByteArrayMatch(
 	 * characters separated by "-").
 	 */
 
-	if (p == '[') {
+	if ((p == '[') && ByteSetIsClosed(pattern + 1, patternEnd,
+		lastClosePtr)) {
 	    unsigned char ch1, startChar, endChar;
+	    const unsigned char *setStart = ++pattern;
 
-	    pattern++;
 	    ch1 = *string;
 	    string++;
 	    while (1) {
-		if ((*pattern == ']') || (pattern == patternEnd)) {
-		    return false;
+		/* A "]" first in the set is a literal character. */
+		if ((pattern == patternEnd)
+			|| ((*pattern == ']') && (pattern != setStart))) {
+		    return 0;
 		}
 		startChar = *pattern;
 		pattern++;
-		if (*pattern == '-') {
+		if ((pattern < patternEnd) && (*pattern == '-')
+			&& ((pattern + 1 == patternEnd) || (pattern[1] != ']'))) {
 		    pattern++;
 		    if (pattern == patternEnd) {
-			return false;
+			return 0;
 		    }
 		    endChar = *pattern;
 		    pattern++;
@@ -2499,14 +2580,12 @@ TclByteArrayMatch(
 		    break;
 		}
 	    }
-	    while (*pattern != ']') {
-		if (pattern == patternEnd) {
-		    pattern--;
-		    break;
-		}
+	    while ((pattern < patternEnd) && (*pattern != ']')) {
 		pattern++;
 	    }
-	    pattern++;
+	    if (pattern < patternEnd) {
+		pattern++;
+	    }
 	    continue;
 	}
 
@@ -2517,7 +2596,7 @@ TclByteArrayMatch(
 
 	if (p == '\\') {
 	    if (++pattern == patternEnd) {
-		return false;
+		return 0;
 	    }
 	}
 
@@ -2527,11 +2606,26 @@ TclByteArrayMatch(
 	 */
 
 	if (*string != *pattern) {
-	    return false;
+	    return 0;
 	}
 	string++;
 	pattern++;
     }
+}
+
+int
+TclByteArrayMatch(
+    const unsigned char *string,/* String. */
+    Tcl_Size strLen,		/* Length of String */
+    const unsigned char *pattern,
+				/* Pattern, which may contain special
+				 * characters. */
+    Tcl_Size ptnLen,		/* Length of Pattern */
+    TCL_UNUSED(int) /*flags*/)
+{
+    const unsigned char *lastClose = NULL;
+
+    return ByteArrayMatch(string, strLen, pattern, ptnLen, &lastClose);
 }
 
 /*
@@ -2575,15 +2669,15 @@ TclStringMatchObj(
 	Tcl_UniChar *udata, *uptn;
 
 	udata = Tcl_GetUnicodeFromObj(strObj, &length);
-	uptn  = Tcl_GetUnicodeFromObj(ptnObj, &plen);
+	uptn = Tcl_GetUnicodeFromObj(ptnObj, &plen);
 	match = TclUniCharMatch(udata, length, uptn, plen, flags);
     } else if (TclIsPureByteArray(strObj) && TclIsPureByteArray(ptnObj)
 	    && !flags) {
 	unsigned char *data, *ptn;
 
 	data = Tcl_GetBytesFromObj(NULL, strObj, &length);
-	ptn  = Tcl_GetBytesFromObj(NULL, ptnObj, &plen);
-	match = TclByteArrayMatch(data, length, ptn, plen, 0);
+	ptn = Tcl_GetBytesFromObj(NULL, ptnObj, &plen);
+	match = TclByteArrayMatch(data, length, ptn, plen, 0) > 0;
     } else {
 	match = Tcl_StringCaseMatch(TclGetString(strObj),
 		TclGetString(ptnObj), flags);

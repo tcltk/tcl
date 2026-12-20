@@ -82,7 +82,7 @@ typedef struct GetsState {
     int charsWrote;		/* The corresponding number of UTF-8
 				 * characters appended to objPtr during the
 				 * last call to FilterInputBytes(). */
-    int totalChars;		/* The total number of UTF-8 characters
+    Tcl_Size totalChars;	/* The total number of UTF-8 characters
 				 * appended to objPtr so far, just before the
 				 * last call to FilterInputBytes(). */
 } GetsState;
@@ -210,7 +210,7 @@ static int		FilterInputBytes(Channel *chanPtr,
 			    GetsState *statePtr);
 static int		FlushChannel(Tcl_Interp *interp, Channel *chanPtr,
 			    int calledFromAsyncFlush);
-static int		TclGetsObjBinary(Tcl_Channel chan, Tcl_Obj *objPtr);
+static Tcl_Size	TclGetsObjBinary(Tcl_Channel chan, Tcl_Obj *objPtr);
 static Tcl_Encoding	GetBinaryEncoding(void);
 static void		FreeBinaryEncoding(void);
 static Tcl_HashTable *	GetChannelTable(Tcl_Interp *interp);
@@ -1588,7 +1588,7 @@ TclGetChannelFromObj(
     *channelPtr = (Tcl_Channel) statePtr->bottomChanPtr;
 
     if (modePtr != NULL) {
-	*modePtr = GotFlag(statePtr, TCL_READABLE|TCL_WRITABLE);
+	*modePtr = Tcl_GetChannelMode(*channelPtr);
     }
 
     return TCL_OK;
@@ -1638,7 +1638,7 @@ Tcl_CreateChannel(
 	Tcl_Panic("channel type %s must define inputProc when used for reader channel",
 		typePtr->typeName);
     }
-    if ((TCL_WRITABLE & mask) &&  (NULL == typePtr->outputProc)) {
+    if ((TCL_WRITABLE & mask) && (NULL == typePtr->outputProc)) {
 	Tcl_Panic("channel type %s must define outputProc when used for writer channel",
 		typePtr->typeName);
     }
@@ -1981,11 +1981,21 @@ Tcl_StackChannel(
     return (Tcl_Channel) chanPtr;
 }
 
+/*
+ * The reference count of a channel can be changed by two threads when a
+ * channel is transferred to another thread while one of its handlers runs,
+ * so it is protected by a mutex. [815e246806]
+ */
+
+TCL_DECLARE_MUTEX(channelRefMutex)
+
 void
 TclChannelPreserve(
     Tcl_Channel chan)
 {
+    Tcl_MutexLock(&channelRefMutex);
     ((Channel *)chan)->refCount++;
+    Tcl_MutexUnlock(&channelRefMutex);
 }
 
 void
@@ -1993,14 +2003,16 @@ TclChannelRelease(
     Tcl_Channel chan)
 {
     Channel *chanPtr = (Channel *) chan;
+    int doFree;
 
+    Tcl_MutexLock(&channelRefMutex);
     if (chanPtr->refCount == 0) {
+	Tcl_MutexUnlock(&channelRefMutex);
 	Tcl_Panic("Channel released more than preserved");
     }
-    if (--chanPtr->refCount) {
-	return;
-    }
-    if (chanPtr->typePtr == NULL) {
+    doFree = (--chanPtr->refCount == 0) && (chanPtr->typePtr == NULL);
+    Tcl_MutexUnlock(&channelRefMutex);
+    if (doFree) {
 	Tcl_Free(chanPtr);
     }
 }
@@ -2009,11 +2021,17 @@ static void
 ChannelFree(
     Channel *chanPtr)
 {
-    if (chanPtr->refCount == 0) {
-	Tcl_Free(chanPtr);
-	return;
+    int doFree;
+
+    Tcl_MutexLock(&channelRefMutex);
+    doFree = (chanPtr->refCount == 0);
+    if (!doFree) {
+	chanPtr->typePtr = NULL;
     }
-    chanPtr->typePtr = NULL;
+    Tcl_MutexUnlock(&channelRefMutex);
+    if (doFree) {
+	Tcl_Free(chanPtr);
+    }
 }
 
 /*
@@ -2366,8 +2384,17 @@ Tcl_GetChannelMode(
 {
     ChannelState *statePtr = ((Channel *) chan)->state;
 				/* State of actual channel. */
+    int mode = GotFlag(statePtr, TCL_READABLE|TCL_WRITABLE);
 
-    return GotFlag(statePtr, TCL_READABLE|TCL_WRITABLE);
+    /*
+     * After a non-blocking [chan close $chan write] TCL_WRITABLE stays set
+     * until the queued output is flushed, but the write side is closed.
+     */
+
+    if (GotFlag(statePtr, CHANNEL_CLOSEDWRITE)) {
+	mode &= ~TCL_WRITABLE;
+    }
+    return mode;
 }
 
 /*
@@ -4309,8 +4336,15 @@ WillWrite(
 	    && ((inputBuffered = Tcl_InputBuffered((Tcl_Channel) chanPtr)) > 0)){
 	int ignore;
 
-	DiscardInputQueued(chanPtr->state, 0);
-	ChanSeek(chanPtr, -inputBuffered, SEEK_CUR, &ignore);
+	/*
+	 * Only discard the buffered input if the seek back succeeded: a
+	 * transform has a seek proc even when the channel below it cannot
+	 * seek (e.g. a socket). [Bug 6141c15186]
+	 */
+
+	if (ChanSeek(chanPtr, -inputBuffered, SEEK_CUR, &ignore) != -1) {
+	    DiscardInputQueued(chanPtr->state, 0);
+	}
     }
 }
 
@@ -4628,8 +4662,10 @@ Tcl_GetsObj(
     ChannelState *statePtr = chanPtr->state;
 				/* State info for channel */
     ChannelBuffer *bufPtr;
-    int inEofChar, skip, copiedTotal, oldFlags, oldRemoved;
-    Tcl_Size oldLength;
+    int inEofChar, skip, oldFlags, oldRemoved;
+    bool skippedLF = false;	/* Was a "\n" after a "\r" from a previous
+				 * call skipped? */
+    Tcl_Size copiedTotal, oldLength;
     Tcl_Encoding encoding;
     char *dst, *dstEnd, *eol, *eof;
     Tcl_EncodingState oldState;
@@ -4809,8 +4845,15 @@ Tcl_GetsObj(
 	case TCL_TRANSLATE_AUTO:
 	    eol = dst;
 	    skip = 1;
-	    if (GotFlag(statePtr, INPUT_SAW_CR)) {
-		if ((eol < dstEnd) && (*eol == '\n')) {
+	    if (GotFlag(statePtr, INPUT_SAW_CR) && (eol < dstEnd)) {
+		/*
+		 * Only the first character after the "\r" may be skipped, so
+		 * reset the flag as soon as new data is seen, and set it again
+		 * if a skipped "\n" is pushed back below. [Bug 4c5a98f5a0]
+		 */
+
+		ResetFlag(statePtr, INPUT_SAW_CR);
+		if (*eol == '\n') {
 		    /*
 		     * Skip the raw bytes that make up the '\n'.
 		     */
@@ -4818,6 +4861,7 @@ Tcl_GetsObj(
 		    int rawRead;
 		    char tmp[TCL_UTF_MAX];
 
+		    skippedLF = true;
 		    bufPtr = gs.bufPtr;
 		    Tcl_ExternalToUtf(NULL, gs.encoding, RemovePoint(bufPtr),
 			    gs.rawRead, statePtr->inputEncodingFlags
@@ -4841,7 +4885,7 @@ Tcl_GetsObj(
 			 */
 
 			if (eol != eof) {
-			    int offset;
+			    Tcl_Size offset;
 
 			    offset = eol - objPtr->bytes;
 			    dst = dstEnd;
@@ -4992,6 +5036,9 @@ Tcl_GetsObj(
 
     statePtr->inputEncodingState = oldState;
     statePtr->inputEncodingFlags = oldFlags;
+    if (skippedLF) {
+	SetFlag(statePtr, INPUT_SAW_CR);
+    }
     Tcl_SetObjLength(objPtr, oldLength);
 
     /*
@@ -5068,7 +5115,7 @@ Tcl_GetsObj(
  *---------------------------------------------------------------------------
  */
 
-static int
+static Tcl_Size
 TclGetsObjBinary(
     Tcl_Channel chan,		/* Channel from which to read. */
     Tcl_Obj *objPtr)		/* The line read will be appended to this
@@ -5078,8 +5125,8 @@ TclGetsObjBinary(
     ChannelState *statePtr = chanPtr->state;
 				/* State info for channel */
     ChannelBuffer *bufPtr;
-    int inEofChar, skip, copiedTotal, oldFlags, oldRemoved;
-    Tcl_Size rawLen, byteLen = 0, oldLength;
+    int inEofChar, skip, oldFlags, oldRemoved;
+    Tcl_Size copiedTotal, rawLen, byteLen = 0, oldLength;
     int eolChar;
     unsigned char *dst, *dstEnd, *eol, *eof, *byteArray;
 
@@ -5392,7 +5439,8 @@ FilterInputBytes(
 				/* State info for channel */
     ChannelBuffer *bufPtr;
     char *raw, *dst;
-    int offset, toRead, dstNeeded, spaceLeft, result, rawLen;
+    int toRead, dstNeeded, result, rawLen;
+    Tcl_Size offset, spaceLeft;
     Tcl_Obj *objPtr;
 #define ENCODING_LINESIZE 20	/* Lower bound on how many bytes to convert at
 				 * a time. Since we don't know a priori how
@@ -5474,8 +5522,10 @@ FilterInputBytes(
     dstNeeded = toRead * TCL_UTF_MAX;
     spaceLeft = objPtr->length - offset;
     if (dstNeeded > spaceLeft) {
-	int length = offset + ((offset < dstNeeded) ? dstNeeded : offset);
+	Tcl_Size length = (offset < dstNeeded) ? dstNeeded : offset;
 
+	length = (length > TCL_SIZE_MAX - offset) ? TCL_SIZE_MAX
+		: offset + length;
 	if (Tcl_AttemptSetObjLength(objPtr, length) == 0) {
 	    length = offset + dstNeeded;
 	    if (Tcl_AttemptSetObjLength(objPtr, length) == 0) {

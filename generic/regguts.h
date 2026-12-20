@@ -416,6 +416,71 @@ struct guts {
 #ifndef FreeVars
 #define FreeVars(vPtr) ((void) 0)
 #endif
+
+/*
+ * Protection of the recursive functions against stack overflow.  The stack
+ * used by one compile or execution, measured from a local variable of
+ * compile() or exec(), is limited to the stack left in the current thread
+ * minus REG_STACK_MARGIN, or to REG_MAX_STACK_DEPTH when the size of the
+ * stack is not known.  [Bug 7d47ba7d94]
+ *
+ * Do not limit the depth further when the stack is known: the depth needed
+ * for a pattern depends on the size of the stack frames, which differs
+ * between platforms, and the compile space limit (REG_MAX_COMPILE_SPACE)
+ * already limits the size of the NFA.  [Bug 154e5e679a]
+ *
+ * REG_STACK_ADDR(local) gives a stack address of the current function.  With
+ * GCC and Clang it is the frame address: AddressSanitizer may move local
+ * variables whose address is taken into frames on the heap (its "fake
+ * stack"), and their addresses say nothing about the stack depth.
+ */
+
+#if defined(__GNUC__) || defined(__clang__)
+#define REG_STACK_ADDR(local) \
+    ((void) &(local), (const char *) __builtin_frame_address(0))
+#else
+#define REG_STACK_ADDR(local)	((const char *) &(local))
+#endif
+
+#ifndef REG_MAX_STACK_DEPTH
+#define REG_MAX_STACK_DEPTH	((size_t) 1024 * 1024)
+#endif
+#ifndef REG_STACK_MARGIN
+#define REG_STACK_MARGIN	((size_t) 64 * 1024)
+#endif
+
+static TCL_NOINLINE size_t
+stackdepthlimit(
+    const char *base)		/* stack address at entry */
+{
+    const char *limit = TclpGetCStackLimit();
+
+    if (limit != NULL && (uintptr_t) base > (uintptr_t) limit) {
+	size_t room = (size_t) ((uintptr_t) base - (uintptr_t) limit);
+
+	return (room > REG_STACK_MARGIN) ? room - REG_STACK_MARGIN : 0;
+    }
+    return REG_MAX_STACK_DEPTH;
+}
+
+static inline int
+stacktoodeep(
+    const char *base,		/* stack address at entry */
+    size_t *maxdepthPtr)	/* limit, computed when first needed */
+{
+    char here;
+    const char *addr = REG_STACK_ADDR(here);
+    size_t depth = ((uintptr_t) base > (uintptr_t) addr)
+	    ? (size_t) ((uintptr_t) base - (uintptr_t) addr)
+	    : (size_t) ((uintptr_t) addr - (uintptr_t) base);
+
+    if (*maxdepthPtr == 0) {
+	*maxdepthPtr = stackdepthlimit(base) + 1;
+    }
+    return depth >= *maxdepthPtr;
+}
+
+#define STACK_TOO_DEEP(vv)	stacktoodeep((vv)->stackbase, &(vv)->stackmax)
 
 /*
  * Local Variables:
