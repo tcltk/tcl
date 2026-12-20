@@ -124,12 +124,17 @@ TclUtfCount(
     if ((unsigned)(ch - 1) < (UNICODE_SELF - 1)) {
 	return 1;
     }
-    if (ch <= 0x7FF) {
+    if ((unsigned) ch <= 0x7FF) {
 	return 2;
     }
     if (((unsigned)(ch - 0x10000) <= 0xFFFFF)) {
 	return 4;
     }
+    /*
+     * In addition to valid code points that map to 3-byte UTF-8, also
+     * assumes invalid code points will be encoded as U+FFFD as is done
+     * in Tcl_UniCharToUtf.
+     */
     return 3;
 }
 
@@ -273,7 +278,7 @@ Tcl_UniCharToUtf(
 	    buf[3] = (char) (0x80 | (0x3F & ch));
 	    buf[2] = (char) (0x80 | (0x3F & (ch >> 6)));
 	    buf[1] = (char) (0x80 | (0x3F & (ch >> 12)));
-	    buf[0] = (char) (0xF0 |         (ch >> 18));
+	    buf[0] = (char) (0xF0 | (ch >> 18));
 	    return 4;
 	}
     } else if (ch == -1) {
@@ -295,7 +300,7 @@ Tcl_UniCharToUtf(
 three:
     buf[2] = (char) (0x80 | (0x3F & ch));
     buf[1] = (char) (0x80 | (0x3F & (ch >> 6)));
-    buf[0] = (char) (0xE0 |         (ch >> 12));
+    buf[0] = (char) (0xE0 | (ch >> 12));
     return 3;
 }
 
@@ -1722,9 +1727,9 @@ TclUtfCmp(
 
     /* Step through the largest common initial prefix of the two strings. */
     while (*s == *t) {
-        if (*s == '\0') return 0;
-        s++;
-        t++;
+	if (*s == '\0') return 0;
+	s++;
+	t++;
     }
 
     /*
@@ -1752,10 +1757,10 @@ TclUtfCmp(
      */
 
     if (*s == 0xC0 && s[1] == 0x80) {
-        return (*t == '\0') ? 1 : -1;
+	return (*t == '\0') ? 1 : -1;
     }
     if (*t == 0xC0 && t[1] == 0x80) {
-        return (*s == '\0') ? -1 : 1;
+	return (*s == '\0') ? -1 : 1;
     }
     return (int)*s - (int)*t;
 }
@@ -2310,6 +2315,37 @@ Tcl_UniCharIsWordChar(
  *----------------------------------------------------------------------
  */
 
+/*
+ * A "[" starts a set only if a closing "]" follows.  A "]" right after the
+ * "[" is a member of the set, not its end, so "[]" is not a set.  Otherwise
+ * the "[" is an ordinary character, as in POSIX.  The argument points right
+ * after the "[".
+ */
+
+static inline int
+UniSetIsClosed(
+    const Tcl_UniChar *pattern,	/* Points right after the "[". */
+    const Tcl_UniChar *patternEnd,
+    const Tcl_UniChar **lastClosePtr)
+				/* Last "]" in the pattern, computed when
+				 * first needed, so that a pattern with many
+				 * "[" is not scanned many times. */
+{
+    if (*lastClosePtr == NULL) {
+	const Tcl_UniChar *last = patternEnd;
+
+	while ((last > pattern) && (*--last != ']')) {
+	    /* Empty body */
+	}
+	*lastClosePtr = ((last >= pattern) && (last < patternEnd)
+		&& (*last == ']')) ? last : pattern - 1;
+    }
+    if ((pattern < patternEnd) && (*pattern == ']')) {
+	pattern++;
+    }
+    return *lastClosePtr >= pattern;
+}
+
 static int
 UniCharMatch(
     const Tcl_UniChar *string,	/* Unicode String. */
@@ -2317,7 +2353,9 @@ UniCharMatch(
     const Tcl_UniChar *pattern,	/* Pattern, which may contain special
 				 * characters. */
     Tcl_Size ptnLen,		/* Length of Pattern */
-    int nocase)			/* 0 for case sensitive, 1 for insensitive */
+    int nocase,			/* 0 for case sensitive, 1 for insensitive */
+    const Tcl_UniChar **lastClosePtr)
+				/* For UniSetIsClosed(). */
 {
     int result;
     const Tcl_UniChar *stringEnd, *patternEnd;
@@ -2384,7 +2422,8 @@ UniCharMatch(
 		    }
 		}
 		result = UniCharMatch(string, stringEnd - string,
-			pattern, patternEnd - pattern, nocase);
+			pattern, patternEnd - pattern, nocase,
+			lastClosePtr);
 		if (result != 0) {
 		    return result;
 		}
@@ -2412,19 +2451,23 @@ UniCharMatch(
 	 * characters separated by "-").
 	 */
 
-	if (p == '[') {
+	if ((p == '[')
+		&& UniSetIsClosed(pattern + 1, patternEnd, lastClosePtr)) {
 	    Tcl_UniChar ch1, startChar, endChar;
+	    const Tcl_UniChar *setStart = ++pattern;
 
-	    pattern++;
 	    ch1 = (nocase ? Tcl_UniCharToLower(*string) : *string);
 	    string++;
 	    while (1) {
-		if ((*pattern == ']') || (pattern == patternEnd)) {
+		/* A "]" first in the set is a literal character. */
+		if ((pattern == patternEnd)
+			|| ((*pattern == ']') && (pattern != setStart))) {
 		    return 0;
 		}
 		startChar = (nocase ? Tcl_UniCharToLower(*pattern) : *pattern);
 		pattern++;
-		if (*pattern == '-') {
+		if ((pattern < patternEnd) && (*pattern == '-')
+			&& ((pattern + 1 == patternEnd) || (pattern[1] != ']'))) {
 		    pattern++;
 		    if (pattern == patternEnd) {
 			return 0;
@@ -2443,14 +2486,12 @@ UniCharMatch(
 		    break;
 		}
 	    }
-	    while (*pattern != ']') {
-		if (pattern == patternEnd) {
-		    pattern--;
-		    break;
-		}
+	    while ((pattern < patternEnd) && (*pattern != ']')) {
 		pattern++;
 	    }
-	    pattern++;
+	    if (pattern < patternEnd) {
+		pattern++;
+	    }
 	    continue;
 	}
 
@@ -2491,7 +2532,10 @@ TclUniCharMatch(
     Tcl_Size ptnLen,		/* Length of Pattern */
     int nocase)			/* 0 for case sensitive, 1 for insensitive */
 {
-    return UniCharMatch(string, strLen, pattern, ptnLen, nocase) == 1;
+    const Tcl_UniChar *lastClose = NULL;
+
+    return UniCharMatch(string, strLen, pattern, ptnLen, nocase,
+	    &lastClose) == 1;
 }
 
 /*

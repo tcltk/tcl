@@ -11,7 +11,10 @@
  */
 
 #include "tclInt.h"
-#include "../utf8proc/utf8proc.h" /* Relative path to ignore system include */
+#include "tclStringRep.h"	/* Need to check if Unicode rep exists  */
+
+/* Specify relative path to ignore system include */
+#include "../utf8proc/utf8proc.h"
 
 /*
  * Implementation note:
@@ -38,7 +41,7 @@
  */
 
 static Tcl_ObjCmdProc2		GraphemeIndexCmd;
-static Tcl_ObjCmdProc2		GraphemeLengthCmd;
+static Tcl_ObjCmdProc2		GraphemeCountCmd;
 static Tcl_ObjCmdProc2		GraphemeNextCmd;
 static Tcl_ObjCmdProc2		GraphemeOffsetCmd;
 static Tcl_ObjCmdProc2		GraphemePrevCmd;
@@ -47,18 +50,21 @@ static Tcl_ObjCmdProc2		GraphemeReverseCmd;
 static Tcl_ObjCmdProc2		GraphemeSplitCmd;
 
 /*
- * Table of grapheme subcommand names and implementations.
+ * Table of grapheme subcommand names and implementations. Order must
+ * match order of InstGraphemeOp enumeration for disassembler to decode
+ * grapheme operation.
  */
 
 const EnsembleImplMap tclGraphemeImplMap[] = {
-    {"index",	GraphemeIndexCmd,	NULL, NULL, NULL, 0},
-    {"length",	GraphemeLengthCmd,	NULL, NULL, NULL, 0},
-    {"next",	GraphemeNextCmd,	NULL, NULL, NULL, 0},
-    {"offset",	GraphemeOffsetCmd,	NULL, NULL, NULL, 0},
-    {"prev",	GraphemePrevCmd,	NULL, NULL, NULL, 0},
-    {"range",	GraphemeRangeCmd,	NULL, NULL, NULL, 0},
-    {"reverse",	GraphemeReverseCmd,	NULL, NULL, NULL, 0},
-    {"split",	GraphemeSplitCmd,	NULL, NULL, NULL, 0},
+    {"count", GraphemeCountCmd, TclCompileGraphemeCountCmd, NULL, NULL, 0},
+    {"index", GraphemeIndexCmd, TclCompileGraphemeIndexCmd, NULL, NULL, 0},
+    {"next", GraphemeNextCmd, TclCompileGraphemeNextCmd, NULL, NULL, 0},
+    {"offset", GraphemeOffsetCmd, TclCompileGraphemeOffsetCmd, NULL, NULL, 0},
+    {"prev", GraphemePrevCmd, TclCompileGraphemePrevCmd, NULL, NULL, 0},
+    {"range", GraphemeRangeCmd, TclCompileGraphemeRangeCmd, NULL, NULL, 0},
+    {"reverse", GraphemeReverseCmd, TclCompileGraphemeReverseCmd, NULL,
+    	NULL, 0},
+    {"split", GraphemeSplitCmd, TclCompileGraphemeSplitCmd, NULL, NULL, 0},
     {NULL, NULL, NULL, NULL, NULL, 0}
 };
 
@@ -90,6 +96,7 @@ typedef struct GraphemeListRep {
     Tcl_Size refCount;		/* Shared amongst Tcl_Obj's */
     Tcl_Size graphemeIndex;	/* Cached grapheme index */
     Tcl_Size graphemeOffset;	/* Corresponding Tcl_UniChar offset */
+    Tcl_Size graphemeCount;	/* Count of graphemes in string */
 } GraphemeListRep;
 
 static Tcl_DupInternalRepProc	GraphemeListDupProc;
@@ -112,6 +119,71 @@ static const Tcl_ObjType tclGraphemeListType = {
 	NULL,			/* Replace */
 	NULL)			/* In */
 };
+
+/*
+ *------------------------------------------------------------------------
+ *
+ * TclGraphemeOpName --
+ *
+ *	Maps a grapheme operation code to its name.
+ *
+ * Results:
+ *	Pointer to a const string for the operation name or "?" if
+ *	unknown.
+ *
+ * Side effects:
+ *	None.
+ *
+ *------------------------------------------------------------------------
+ */
+const char *
+TclGraphemeOpName(
+    unsigned char graphemeOp
+)
+{
+    if (graphemeOp
+	    >= sizeof(tclGraphemeImplMap) / sizeof(tclGraphemeImplMap[0])) {
+	return "?";
+    }
+    return tclGraphemeImplMap[graphemeOp].name;
+}
+
+/*
+ *------------------------------------------------------------------------
+ *
+ * PrevCodePoint --
+ *
+ * Results:
+ *	Returns the start of the code point preceding endPtr.
+ *
+ * Side effects:
+ *	Stores the code point in *ucPtr
+ *
+ *------------------------------------------------------------------------
+ */
+static const char *
+PrevCodePoint(
+    const char *endPtr,	/* End of TUTF8 code point */
+    const char *startPtr,   /* Beginning of TUTF8 byte sequence */
+    utf8proc_int32_t *ucPtr)
+{
+    assert(endPtr > startPtr);
+    const char *prevPtr;
+    prevPtr = Tcl_UtfPrev(endPtr, startPtr);
+
+    if (utf8proc_iterate((utf8proc_uint8_t *)prevPtr, endPtr - prevPtr, ucPtr)
+	    < 0) {
+	if (UCHAR(prevPtr[0]) == 0xC0 && (endPtr - prevPtr) == 2
+		&& UCHAR(prevPtr[1]) == 0x80) {
+	    /* Tcl's nul representation */
+	    *ucPtr = 0;
+	} else {
+	    /* Invalid encoding */
+	    *ucPtr = -1;
+	}
+    }
+    return prevPtr;
+}
 
 /*
  *------------------------------------------------------------------------
@@ -193,54 +265,173 @@ IsPossiblePrefix(
 /*
  *------------------------------------------------------------------------
  *
- * GraphemeNext --
+ * GraphemeNext, GraphemeUniNext --
  *
- *	Returns the start of the next grapheme. uniLen must be positive!
+ *	Returns the start of the next grapheme. numBytes/uniLen must be > 0
  *
  * Results:
  *	Pointer to start of next grapheme.
  *
  * Side effects:
- *	None.
+ *	Stores number of code points in the grapheme in *grWidthPtr.
  *
  *------------------------------------------------------------------------
  */
-static const Tcl_UniChar *
+static char *
 GraphemeNext(
+    const char *tutf8Ptr,	/* Start of a grapheme */
+    Tcl_Size numBytes,		/* Number of bytes, > 0! */
+    Tcl_Size *grWidthPtr)	/* If not NULL, location to store grapheme
+	 			 * width in code point units */
+{
+    assert(numBytes > 0);
+    utf8proc_uint8_t *grPtr = (utf8proc_uint8_t *)tutf8Ptr;
+    const utf8proc_uint8_t *endPtr = numBytes + grPtr;
+    int state = 0;
+    utf8proc_ssize_t utf8len;
+    utf8proc_int32_t ucPre;
+    utf8len = utf8proc_iterate(grPtr, endPtr - grPtr, &ucPre);
+    if (utf8len < 0) {
+	/*
+	 * Invalid encoded sequence. Treat byte as individual grapheme except
+	 * the special C080 sequence which is Tcl's internal \0 encoding.
+	 */
+	if (*grPtr++ == 0xC0 && grPtr < endPtr && grPtr[0] == 0x80) {
+	    ++grPtr;
+	}
+	if (grWidthPtr) {
+	    *grWidthPtr = 1;
+	}
+	return (char *) grPtr;
+    }
+    grPtr += utf8len;
+    Tcl_Size grWidth = 1;
+    while (grPtr < endPtr) {
+	utf8proc_int32_t ucPost;
+	utf8len = utf8proc_iterate(grPtr, endPtr - grPtr, &ucPost);
+        if (utf8len < 0) {
+	    /*
+	     * Either invalid encoded sequence or C080. Either way
+	     * terminates grapheme cluster
+	     */
+	    break;
+	}
+	if (utf8proc_grapheme_break_stateful(ucPre, ucPost, &state)) {
+	    break;
+	}
+	++grWidth;
+	grPtr += utf8len;
+	ucPre = ucPost;
+    }
+    if (grWidthPtr) {
+	*grWidthPtr = grWidth;
+    }
+    return (char *) grPtr;
+}
+static Tcl_UniChar *
+GraphemeUniNext(
     const Tcl_UniChar *uniPtr,	/* Start of a grapheme */
-    Tcl_Size uniLen)		/* Number of Tcl_UniChar's, > 0! */
+    Tcl_Size uniLen,		/* Number of Tcl_UniChar's, > 0! */
+    Tcl_Size *grWidthPtr)	/* If not NULL, location to store grapheme
+	 			 * width in code point units */
 {
     assert(uniLen > 0);
     const Tcl_UniChar *uniEndPtr = uniPtr + uniLen;
     int state = 0;
+    Tcl_Size grWidth = 1;
     while (++uniPtr < uniEndPtr) {
 	if (utf8proc_grapheme_break_stateful(uniPtr[-1], uniPtr[0], &state)) {
 	    break;
 	}
+	++grWidth;
     }
-    return uniPtr;
+    if (grWidthPtr) {
+	*grWidthPtr = grWidth;
+    }
+    return (Tcl_UniChar *) uniPtr;
 }
 
 /*
  *------------------------------------------------------------------------
  *
- * GraphemePrev --
+ * GraphemePrev, GraphemeUniPrev --
  *
- *	Returns the start of the previous grapheme. uniLen must be positive!
+ *	Returns the start of the previous grapheme. numBytes/uniLen must be >0
  *
  * Results:
  *	Pointer to start of previous grapheme.
  *
  * Side effects:
- *	None.
+ *	Stores number of code points in the grapheme in *grWidthPtr.
  *
  *------------------------------------------------------------------------
  */
-static const Tcl_UniChar *
+static char *
 GraphemePrev(
-    const Tcl_UniChar *uniEndPtr,	/* Points beyond grapheme to return */
-    Tcl_Size uniLen)			/* Number of preceding Tcl_UniChar's,
-					 * must be > 0! */
+    const char *endPtr,	/* Points beyond byte sequence */
+    Tcl_Size numBytes,		/* Number of preceding valid bytes
+				 * must be > 0! */
+    Tcl_Size *grWidthPtr)	/* If not NULL, location to store grapheme
+	 			 * width in code point units */
+{
+    assert(numBytes > 0);
+
+    /*
+     * The utf8proc grapheme functions only maintain correct state when
+     * traversing in the forward direction. We have to therefore first go
+     * back to a place that is guaranteed to not be in the middle of a
+     * grapheme and work forward from there. The reason for having to work
+     * forward is that the backward scan is a conservative heuristic and
+     * may go further back than it needs to. Therefore we have to work
+     * forward again to skip over the extra scan.
+     */
+    const char *startPtr = endPtr - numBytes;
+    const char *grPtr = endPtr;
+    utf8proc_int32_t uc = -1; /* Code point at grPtr, -1 if invalid */
+
+    assert(grPtr > startPtr);	/* Since numBytes > 0 assert above */
+    grPtr = PrevCodePoint(grPtr, startPtr, &uc);
+    while (uc >= 0 && grPtr > startPtr) {
+	utf8proc_int32_t prevUc;
+	const char *prevPtr
+		= PrevCodePoint(grPtr, startPtr, &prevUc);
+
+	/*
+	 * Stop going back only if all following conditions met
+	 *   - current code point is not a continuation code point
+	 *   - current code point is not the LF in a CRLF pair
+	 *   - the preceding code point is not a prefix
+	 */
+	if (!IsPossibleContinuation(uc) && !(uc == '\n' && prevUc == '\r')
+		&& !(prevUc >= 0 && IsPossiblePrefix(prevUc))) {
+	    break;
+	}
+	grPtr = prevPtr;
+	uc = prevUc;
+    }
+
+    /* Now scan forward. */
+    const char *nextPtr = (char *) grPtr;
+    assert(endPtr > grPtr);
+    Tcl_Size grWidth;
+    do {
+	grPtr = nextPtr;
+	nextPtr = GraphemeNext(nextPtr, endPtr - nextPtr, &grWidth);
+    } while (nextPtr < endPtr);
+
+    if (grWidthPtr) {
+	*grWidthPtr = grWidth;
+    }
+    return (char *) grPtr;
+}
+
+static Tcl_UniChar *
+GraphemeUniPrev(
+    const Tcl_UniChar *endPtr,	/* Points beyond grapheme to return */
+    Tcl_Size uniLen,		/* Number of preceding Tcl_UniChar's,
+				 * must be > 0! */
+    Tcl_Size *grWidthPtr)	/* If not NULL, location to store grapheme
+	 			 * width in code point units */
 {
     assert(uniLen > 0);
 
@@ -253,8 +444,15 @@ GraphemePrev(
      * may go further back than it needs to. Therefore we have to work
      * forward again to skip over the extra scan.
      */
-    const Tcl_UniChar *uniStartPtr = uniEndPtr - uniLen;
-    const Tcl_UniChar *uniPtr = uniEndPtr - 1;
+    const Tcl_UniChar *uniStartPtr = endPtr - uniLen;
+    const Tcl_UniChar *uniPtr = endPtr - 1;
+    /*
+     * Keep going back if any of following conditions met
+     *   - current code point is the LF in a CRLF pair
+     *   - current code point is a continuation code point
+     *   - the preceding code point is a prefix
+     */
+
     while (uniPtr > uniStartPtr
 	    && ((*uniPtr == '\n' && uniPtr[-1] == '\r')
 		|| IsPossibleContinuation(*uniPtr)
@@ -262,33 +460,59 @@ GraphemePrev(
 	uniPtr--;
     }
 
-    /* Now scan forward. Note uniPtr may be < uniStartPtr if uniLen was 0 */
+    /* Now scan forward. */
     const Tcl_UniChar *grPtr;
-    assert(uniEndPtr > uniPtr);
+    assert(endPtr > uniPtr);
+    Tcl_Size grWidth;
     do {
 	grPtr = uniPtr;
-	uniPtr = GraphemeNext(uniPtr, uniEndPtr - uniPtr);
-    } while (uniPtr < uniEndPtr);
-    return grPtr;
+	uniPtr = GraphemeUniNext(uniPtr, endPtr - uniPtr, &grWidth);
+    } while (uniPtr < endPtr);
+
+    if (grWidthPtr) {
+	*grWidthPtr = grWidth;
+    }
+    return (Tcl_UniChar *) grPtr;
 }
 
 /*
  *------------------------------------------------------------------------
  *
- * GraphemeLength --
+ * Tcl_GraphemeCount, Tcl_GraphemeUniCount --
  *
- *	Counts the number of graphemes in the passed string.
+ *	Returns the number of graphemes
  *
  * Results:
- *	Number of graphemes in the string.
+ *	Count of graphemes in the sequence.
+ *
+ * Side effects:
+ *	None.
  *
  *------------------------------------------------------------------------
  */
-static Tcl_Size
-GraphemeLength(
-    const Tcl_UniChar *uniPtr,	/* Tcl_UniChar string */
-    Tcl_Size uniLen)		/* Number of Tcl_UniChar's in string. -1 if
-				 * nul terminated */
+Tcl_Size
+Tcl_GraphemeCount(
+    const char *tutf8Ptr,	/* TUTF8 sequence */
+    Tcl_Size numBytes)		/* Number of bytes in sequence.
+				 * If < 0, nul terminated sequence */
+{
+    if (numBytes < 0) {
+	numBytes = strlen(tutf8Ptr);
+    }
+    const char *endPtr = tutf8Ptr + numBytes;
+    Tcl_Size count = 0;
+    while (tutf8Ptr < endPtr) {
+	tutf8Ptr = GraphemeNext(tutf8Ptr, endPtr - tutf8Ptr, NULL);
+	++count;
+    }
+    return count;
+}
+
+Tcl_Size
+Tcl_GraphemeUniCount(
+    const Tcl_UniChar *uniPtr,	/* Tcl_UniChar sequence */
+    Tcl_Size uniLen)		/* Number of Tcl_UniChar's in sequence.
+				 * If < 0, nul terminated sequence */
 {
     if (uniLen < 0) {
 	uniLen = Tcl_UniCharLen(uniPtr);
@@ -296,7 +520,7 @@ GraphemeLength(
     const Tcl_UniChar *uniEndPtr = uniPtr + uniLen;
     Tcl_Size count = 0;
     while (uniPtr < uniEndPtr) {
-	uniPtr = GraphemeNext(uniPtr, uniEndPtr - uniPtr);
+	uniPtr = GraphemeUniNext(uniPtr, uniEndPtr - uniPtr, NULL);
 	++count;
     }
     return count;
@@ -305,7 +529,7 @@ GraphemeLength(
 /*
  *------------------------------------------------------------------------
  *
- * GraphemeIndex --
+ * Tcl_GraphemeIndex, Tcl_GraphemeUniIndex --
  *
  *	Locates the grapheme at an index and returns a pointer to it.
  *	If grWidthPtr is not NULL, the number of code points in the
@@ -317,13 +541,55 @@ GraphemeLength(
  *
  *------------------------------------------------------------------------
  */
-static const Tcl_UniChar *
-GraphemeIndex(
+char *
+Tcl_GraphemeIndex(
+    const char *tutf8Ptr,	/* TUTF-8 sequence */
+    Tcl_Size numBytes,		/* Number of bytes in sequence. -1 if
+				 * nul terminated */
+    Tcl_Size grIndex,		/* Index of desired grapheme */
+    Tcl_Size *grWidthPtr,	/* Location for grapheme width, may be NULL */
+    Tcl_Size *grNumBytesPtr)	/* If not NULL, location to number of bytes
+	 			 * comprising the grapheme*/
+{
+    if (grIndex >= 0) {
+	if (numBytes < 0) {
+	    numBytes = strlen(tutf8Ptr);
+	}
+	const char *endPtr = tutf8Ptr + numBytes;
+	const char *grPtr;
+	Tcl_Size i, grWidth;
+	for (i = 0, grPtr = tutf8Ptr; grPtr < endPtr; ++i) {
+	    tutf8Ptr = GraphemeNext(grPtr, endPtr - grPtr, &grWidth);
+	    if (i == grIndex) {
+		if (grWidthPtr != NULL) {
+		    *grWidthPtr = grWidth;
+		}
+		if (grNumBytesPtr != NULL) {
+		    *grNumBytesPtr = tutf8Ptr - grPtr;
+		}
+		return (char *) grPtr;
+	    }
+	    grPtr = tutf8Ptr;
+	}
+    }
+    if (grWidthPtr != NULL) {
+	*grWidthPtr = 0;
+    }
+    if (grNumBytesPtr) {
+	*grNumBytesPtr = 0;
+    }
+    return NULL;
+}
+
+Tcl_UniChar *
+Tcl_GraphemeUniIndex(
     const Tcl_UniChar *uniPtr,	/* Tcl_UniChar string */
     Tcl_Size uniLen,		/* Number of Tcl_UniChar's in string. -1 if
 				 * nul terminated */
     Tcl_Size grIndex,		/* Index of desired grapheme */
-    Tcl_Size *grWidthPtr)	/* Location for grapheme width, may be NULL */
+    Tcl_Size *grWidthPtr,	/* Location for grapheme width, may be NULL */
+    Tcl_Size *grNumBytesPtr)	/* If not NULL, location to number of bytes
+	 			 * comprising the grapheme*/
 {
     if (grIndex >= 0) {
 	if (uniLen < 0) {
@@ -331,14 +597,17 @@ GraphemeIndex(
 	}
 	const Tcl_UniChar *uniEndPtr = uniPtr + uniLen;
 	const Tcl_UniChar *grPtr;
-	Tcl_Size i;
+	Tcl_Size i, grWidth;
 	for (i = 0, grPtr = uniPtr; grPtr < uniEndPtr; ++i) {
-	    uniPtr = GraphemeNext(grPtr, uniEndPtr - grPtr);
+	    uniPtr = GraphemeUniNext(grPtr, uniEndPtr - grPtr, &grWidth);
 	    if (i == grIndex) {
 		if (grWidthPtr != NULL) {
-		    *grWidthPtr = uniPtr - grPtr;
+		    *grWidthPtr = grWidth;
 		}
-		return grPtr;
+		if (grNumBytesPtr) {
+		    *grNumBytesPtr = sizeof(Tcl_UniChar) * grWidth;
+		}
+		return (Tcl_UniChar *) grPtr;
 	    }
 	    grPtr = uniPtr;
 	}
@@ -346,9 +615,338 @@ GraphemeIndex(
     if (grWidthPtr != NULL) {
 	*grWidthPtr = 0;
     }
+    if (grNumBytesPtr) {
+	*grNumBytesPtr = 0;
+    }
     return NULL;
 }
 
+/*
+ *------------------------------------------------------------------------
+ *
+ * Tcl_GraphemeRange, Tcl_GraphemeUniRange --
+ *
+ *	Returns pointers delimiting a range of graphemes.
+ *
+ * Results:
+ *	Pointer to the first grapheme in range. If the entire range is
+ *	outside the sequence extent, returns pointer to location beyond
+ *	the sequence.
+ *
+ * Side effects:
+ *	Stores pointer to the location after the last grapheme in range
+ *	in *endPtrPtr.
+ *
+ *------------------------------------------------------------------------
+ */
+char *
+Tcl_GraphemeRange(
+    const char *tutf8Ptr,	/* TUTF8 byte sequence */
+    Tcl_Size numBytes,		/* Number of bytes in sequence. < 0 if
+				 * nul terminated */
+    Tcl_Size grFirst,		/* Starting index of grapheme range */
+    Tcl_Size grLast,		/* Ending index of grapheme range */
+    char **endPtrPtr)		/* Output location for pointer beyond range */
+{
+    if (numBytes < 0) {
+	numBytes = strlen(tutf8Ptr);
+    }
+    if (grFirst < 0) {
+	grFirst = 0;
+    }
+    /* Negative grLast -> end of string, for consistency with Tcl_GetRange */
+    if (grLast < 0) {
+	grLast = TCL_SIZE_MAX;
+    }
+
+    char *endPtr;
+    if (endPtrPtr == NULL) {
+	endPtrPtr = &endPtr;
+    }
+
+    char *rangeFirstPtr;
+    rangeFirstPtr
+	    = Tcl_GraphemeIndex(tutf8Ptr, numBytes, grFirst, NULL, NULL);
+    if (rangeFirstPtr == NULL) {
+	/* Range lies outside passed sequence length */
+	*endPtrPtr = numBytes + (char *) tutf8Ptr;
+	return *endPtrPtr;
+    }
+    assert(rangeFirstPtr >= tutf8Ptr);
+    assert((rangeFirstPtr - tutf8Ptr) < numBytes);
+    if (grLast < grFirst) {
+	*endPtrPtr = rangeFirstPtr;
+	return rangeFirstPtr;
+    }
+
+    char *rangeLastPtr;
+    Tcl_Size lastNumBytes;
+    rangeLastPtr = Tcl_GraphemeIndex(rangeFirstPtr,
+	    numBytes - (rangeFirstPtr - tutf8Ptr), grLast - grFirst, NULL,
+	    &lastNumBytes);
+    if (rangeLastPtr == NULL) {
+	*endPtrPtr = numBytes + (char *) tutf8Ptr;
+	return rangeFirstPtr;
+    }
+
+    *endPtrPtr = rangeLastPtr + lastNumBytes;
+    return rangeFirstPtr;
+}
+
+Tcl_UniChar *
+Tcl_GraphemeUniRange(
+    const Tcl_UniChar *uniPtr,	/* Tcl_UniChar string */
+    Tcl_Size uniLen,		/* Number of Tcl_UniChar's in string. -1 if
+				 * nul terminated */
+    Tcl_Size grFirst,		/* Starting index of grapheme range */
+    Tcl_Size grLast,		/* Ending index of grapheme range */
+    Tcl_UniChar **endPtrPtr)	/* Location to store pointer beyond range */
+{
+    if (uniLen < 0) {
+	uniLen = Tcl_UniCharLen(uniPtr);
+    }
+    if (grFirst < 0) {
+	grFirst = 0;
+    }
+    /* Negative grLast -> end of string, for consistency with Tcl_GetRange */
+    if (grLast < 0) {
+	grLast = TCL_SIZE_MAX;
+    }
+
+    Tcl_UniChar *endPtr;
+    if (endPtrPtr == NULL) {
+	endPtrPtr = &endPtr;
+    }
+
+    Tcl_UniChar *rangeFirstPtr;
+    rangeFirstPtr = Tcl_GraphemeUniIndex(uniPtr, uniLen, grFirst, NULL, NULL);
+    if (rangeFirstPtr == NULL) {
+	/* Range lies outside passed sequence length */
+	*endPtrPtr = uniLen + (Tcl_UniChar *) uniPtr;
+	return *endPtrPtr;
+    }
+    assert(rangeFirstPtr >= uniPtr);
+    assert((rangeFirstPtr - uniPtr) < uniLen);
+    if (grLast < grFirst) {
+	*endPtrPtr = rangeFirstPtr;
+	return rangeFirstPtr;
+    }
+
+    Tcl_UniChar *rangeLastPtr;
+    Tcl_Size lastWidth;
+    rangeLastPtr = Tcl_GraphemeUniIndex(rangeFirstPtr,
+	    uniLen - (rangeFirstPtr - uniPtr), grLast - grFirst, &lastWidth,
+	    NULL);
+    if (rangeLastPtr == NULL) {
+	*endPtrPtr = uniLen + (Tcl_UniChar *) uniPtr;
+	return rangeFirstPtr;
+    }
+
+    *endPtrPtr = rangeLastPtr + lastWidth;
+    return rangeFirstPtr;
+}
+
+/*
+ *------------------------------------------------------------------------
+ *
+ * Tcl_GraphemeReverse, Tcl_GraphemeUniReverse --
+ *
+ *	Stores graphemes in reverse order into the output buffer.
+ *
+ * Results:
+ *	Number of graphemes stored in output buffer or -1 if the
+ *	the output buffer is not large enough.
+ *
+ * Side effects:
+ *	Modifies the output buffer.
+ *
+ *------------------------------------------------------------------------
+ */
+Tcl_Size
+Tcl_GraphemeReverse(
+    const char *tutf8Ptr,	/* TUTF8 sequence */
+    Tcl_Size numBytes,		/* Number of bytes in sequence. < 0 if
+    				 * nul terminated */
+    char *outPtr,		/* Output buffer */ 
+    Tcl_Size outCapacity)	/* Size of output buffer in bytes */
+{
+    if (numBytes < 0) {
+	numBytes = strlen(tutf8Ptr);
+    }
+    if (numBytes == 0) {
+	return 0;
+    }
+    if (outCapacity < numBytes) {
+	return -1;
+    }
+    const char *endPtr = tutf8Ptr + numBytes;
+    char *toPtr = outPtr + numBytes;
+    Tcl_Size grCount;
+    for (grCount = 0; tutf8Ptr < endPtr; ++grCount) {
+	const char *grPtr = GraphemeNext(tutf8Ptr, endPtr - tutf8Ptr, NULL);
+	assert(tutf8Ptr < grPtr);
+	Tcl_Size grNumBytes = grPtr - tutf8Ptr;
+	toPtr -= grNumBytes;
+	assert(toPtr >= outPtr);
+	memcpy(toPtr, tutf8Ptr, grNumBytes);
+	tutf8Ptr = grPtr;
+    }
+    assert(toPtr == outPtr);
+    return grCount;
+}
+
+Tcl_Size
+Tcl_GraphemeUniReverse(
+    const Tcl_UniChar *uniPtr,	/* Tcl_UniChar string */
+    Tcl_Size uniLen,		/* Number of Tcl_UniChar's in string. -1 if
+    				 * nul terminated */
+    Tcl_UniChar *outPtr,	/* Output buffer */
+    Tcl_Size outCapacity)	/* Size of output buffer in Tcl_UniChar's */
+{
+    if (uniLen < 0) {
+	uniLen = Tcl_UniCharLen(uniPtr);
+    }
+    if (uniLen == 0) {
+	return 0;
+    }
+    if (outCapacity < uniLen) {
+	return -1;
+    }
+    const Tcl_UniChar *uniEndPtr = uniPtr + uniLen;
+    Tcl_UniChar *toPtr = outPtr + uniLen;
+    Tcl_Size grCount = 0;
+    for (const Tcl_UniChar *grPtr = uniPtr; uniPtr < uniEndPtr; ++grCount) {
+	Tcl_Size grWidth;
+	uniPtr = GraphemeUniNext(uniPtr, uniEndPtr - uniPtr, &grWidth);
+	toPtr -= grWidth;
+	assert(toPtr >= outPtr);
+	memcpy(toPtr, grPtr, sizeof(Tcl_UniChar) * grWidth);
+	grPtr = uniPtr;
+    }
+    assert(toPtr == outPtr);
+    return grCount;
+}
+
+/*
+ *------------------------------------------------------------------------
+ *
+ * TclGraphemeIndexFromObj --
+ *
+ *      Parses an index expression and returns the numeric index. This
+ *      is a wrapper around TclGetIntForIndexM that avoids getting the
+ *      grapheme count (an expensive operation) unless necessary
+ *	for calculation of the expression.
+ *
+ * Results:
+ *	TCL_OK on success, else TCL_ERROR on parse error.
+ *
+ * Side effects:
+ *	Passed arguments may shimmer. Output arguments may be modified
+ *	even on error returns.
+ *
+ *------------------------------------------------------------------------
+ */
+int
+TclGraphemeIndexFromObj(
+    Tcl_Interp *interp,		/* Interpreter, may be NULL */
+    Tcl_Obj *objPtr,		/* The string the index applies to */
+    Tcl_Obj *firstIndexObjPtr,	/* The first index argument */
+    Tcl_Obj *secondIndexObjPtr,	/* The second index argument - may be NULL */
+    Tcl_Size *grCountPtr,	/* Output for grapheme count or NULL */
+    Tcl_Size *grFirstIndexPtr,	/* Output for first index. NOT NULL */
+    Tcl_Size *grSecondIndexPtr)	/* Output for second index - may be NULL only
+				 * if secondIndexObjPtr is NULL */
+{
+    if (grCountPtr == NULL) {
+	/* Don't need count so try for pure numeric indices. */
+	if (Tcl_GetSizeIntFromObj(NULL, firstIndexObjPtr, grFirstIndexPtr)
+			== TCL_OK
+		&& (secondIndexObjPtr == NULL
+			|| Tcl_GetSizeIntFromObj(NULL, secondIndexObjPtr,
+				   grSecondIndexPtr)
+				   == TCL_OK)) {
+	    return TCL_OK;
+	}
+    }
+    Tcl_Size len, grCount;
+    Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(objPtr, &len);
+    grCount = Tcl_GraphemeUniCount(uniPtr, len);
+    int result = TclGetIntForIndexM(interp, firstIndexObjPtr, grCount - 1,
+	    grFirstIndexPtr);
+    if (result == TCL_OK) {
+	if (secondIndexObjPtr) {
+	    result = TclGetIntForIndexM(interp, secondIndexObjPtr, grCount - 1,
+		    grSecondIndexPtr);
+	}
+	if (result == TCL_OK) {
+	    if (grCountPtr != NULL) {
+		*grCountPtr = grCount;
+	    }
+	}
+    }
+    return result;
+}
+
+/*
+ *------------------------------------------------------------------------
+ *
+ * TclGraphemeObjNext --
+ *
+ *	Retrieves the grapheme at a code point offset stored in the
+ *	variable named in *idxVarObjPtr. If the variable does not
+ *	exist, the offset is treated as 0.
+ *
+ * Results:
+ *	A Tcl_Obj with refcount 0 containing the grapheme or NULL on error.
+ *	An empty Tcl_Obj is returned if at end of string.
+ *
+ * Side effects:
+ *	The variable idxVarObjPtr is updated with the offset to the
+ *	code point following the grapheme.
+ *
+ *------------------------------------------------------------------------
+ */
+Tcl_Obj *
+TclGraphemeObjNext(
+	Tcl_Interp *interp,	/* Interpreter to resolve variables. */
+	Tcl_Obj *objPtr,	/* String containing grapheme */
+	Tcl_Obj *idxVarObjPtr)	/* Name of variable holding codepoint offset */
+{
+    Tcl_Size grWidth = 0;
+    Tcl_Obj *indexObj = Tcl_ObjGetVar2(interp, idxVarObjPtr, NULL, 0);
+    Tcl_Size uniLen = Tcl_GetCharLength(objPtr);
+    Tcl_Size strIndex;
+
+    if (indexObj == NULL) {
+	strIndex = 0;
+    } else {
+	if (TclGetIntForIndexM(interp, indexObj, uniLen, &strIndex) != TCL_OK) {
+	    return NULL;
+	}
+	if (strIndex < 0) {
+	    strIndex = 0;
+	}
+    }
+
+    Tcl_Obj *resultObjPtr;
+    if (strIndex < uniLen) {
+	const Tcl_UniChar *grStartPtr = Tcl_GetUnicodeFromObj(objPtr, &uniLen);
+	grStartPtr += strIndex;
+	(void)GraphemeUniNext(grStartPtr, uniLen - strIndex, &grWidth);
+	resultObjPtr = Tcl_NewUnicodeObj(grStartPtr, grWidth);
+    } else {
+	TclNewObj(resultObjPtr);
+	strIndex = uniLen;
+    }
+    if (Tcl_ObjSetVar2(interp, idxVarObjPtr, NULL,
+		Tcl_NewWideIntObj(strIndex + grWidth), TCL_LEAVE_ERR_MSG)
+	    == NULL) {
+	Tcl_DecrRefCount(resultObjPtr);
+	return NULL;
+    }
+    return resultObjPtr;
+}
+
 /*
  *------------------------------------------------------------------------
  *
@@ -368,43 +966,87 @@ GraphemeIndex(
  *------------------------------------------------------------------------
  */
 static int
-GraphemeNextCmd(
-    TCL_UNUSED(void *),
-    Tcl_Interp *interp,		/* Current interpreter. */
-    Tcl_Size objc,		/* Number of arguments. */
-    Tcl_Obj *const objv[])	/* Argument objects. */
+GraphemeNextCmd(TCL_UNUSED(void *),
+	Tcl_Interp *interp,    /* Current interpreter. */
+	Tcl_Size objc,         /* Number of arguments. */
+	Tcl_Obj *const objv[]) /* Argument objects. */
 {
     if (objc != 3) {
 	Tcl_WrongNumArgs(interp, 1, objv, "string indexVar");
 	return TCL_ERROR;
     }
 
-    Tcl_Size strIndex = 0;
-    Tcl_Size uniLen;
-    Tcl_UniChar *uniStartPtr = Tcl_GetUnicodeFromObj(objv[1], &uniLen);
-    Tcl_Obj *indexObj = Tcl_ObjGetVar2(interp, objv[2], NULL, 0);
+    Tcl_Obj *objPtr = TclGraphemeObjNext(interp, objv[1], objv[2]);
+    if (objPtr != NULL) {
+	Tcl_SetObjResult(interp, objPtr);
+	return TCL_OK;
+    } else {
+	return TCL_ERROR;
+    }
+}
 
-    if (indexObj) {
+/*
+ *------------------------------------------------------------------------
+ *
+ * TclGraphemeObjPrev --
+ *
+ *	Retrieves the grapheme preceding code point index stored in
+ *	variable named in *idxVarObjPtr. If the variable does not
+ *	exist, the index is treated as end of the string.
+ *
+ * Results:
+ *	A Tcl_Obj with refcount 0 containing the grapheme or NULL on error.
+ *	An empty Tcl_Obj is returned if index is at beginning of string.
+ *
+ * Side effects:
+ *	The variable idxVarObjPtr is updated with the index to the
+ *	code point that starts the returned grapheme.
+ *
+ *------------------------------------------------------------------------
+ */
+Tcl_Obj *
+TclGraphemeObjPrev(
+	Tcl_Interp *interp,	/* Interpreter to resolve variables. */
+	Tcl_Obj *objPtr,	/* String containing grapheme */
+	Tcl_Obj *idxVarObjPtr)	/* Name of variable holding codepoint offset */
+{
+    Tcl_Size grWidth = 0;
+    Tcl_Obj *indexObj = Tcl_ObjGetVar2(interp, idxVarObjPtr, NULL, 0);
+    Tcl_Size uniLen = Tcl_GetCharLength(objPtr);
+    Tcl_Size strIndex;
+
+    if (indexObj == NULL) {
+	strIndex = uniLen;
+    } else {
 	if (TclGetIntForIndexM(interp, indexObj, uniLen, &strIndex) != TCL_OK) {
-	    return TCL_ERROR;
+	    return NULL;
 	}
 	if (strIndex < 0) {
 	    strIndex = 0;
+	} else if (strIndex > uniLen) {
+	    strIndex = uniLen;
 	}
     }
 
-    Tcl_Size grWidth = 0;
-    if (strIndex < uniLen) {
-	const Tcl_UniChar *grStartPtr = uniStartPtr + strIndex;
-	const Tcl_UniChar *grEndPtr = GraphemeNext(grStartPtr, uniLen - strIndex);
-	grWidth = grEndPtr - grStartPtr;
-	Tcl_SetObjResult(interp, Tcl_NewUnicodeObj(grStartPtr, grWidth));
+    Tcl_Obj *resultObjPtr;
+    if (strIndex > 0) {
+	const Tcl_UniChar *startPtr = Tcl_GetUnicodeFromObj(objPtr, &uniLen);
+	Tcl_UniChar *grPtr
+		= GraphemeUniPrev(startPtr + strIndex, strIndex, &grWidth);
+	resultObjPtr = Tcl_NewUnicodeObj(grPtr, grWidth);
+    } else {
+	TclNewObj(resultObjPtr);
     }
-    Tcl_ObjSetVar2(interp, objv[2], NULL,
-	    Tcl_NewWideIntObj(strIndex + grWidth), 0);
-    return TCL_OK;
+
+    if (Tcl_ObjSetVar2(interp, idxVarObjPtr, NULL,
+		Tcl_NewWideIntObj(strIndex - grWidth), TCL_LEAVE_ERR_MSG)
+	    == NULL) {
+	Tcl_DecrRefCount(resultObjPtr);
+	return NULL;
+    }
+    return resultObjPtr;
 }
-
+
 /*
  *------------------------------------------------------------------------
  *
@@ -435,64 +1077,19 @@ GraphemePrevCmd(
 	return TCL_ERROR;
     }
 
-    Tcl_Size uniLen;
-    const Tcl_UniChar *uniStartPtr = Tcl_GetUnicodeFromObj(objv[1], &uniLen);
-    Tcl_Size strIndex = uniLen;
-
-    Tcl_Obj *indexObj = Tcl_ObjGetVar2(interp, objv[2], NULL, 0);
-    if (indexObj) {
-	if (TclGetIntForIndexM(interp, indexObj, uniLen, &strIndex) != TCL_OK) {
-	    return TCL_ERROR;
-	}
+    Tcl_Obj *objPtr = TclGraphemeObjPrev(interp, objv[1], objv[2]);
+    if (objPtr != NULL) {
+	Tcl_SetObjResult(interp, objPtr);
+	return TCL_OK;
+    } else {
+	return TCL_ERROR;
     }
-    if (strIndex < 0) {
-	strIndex = 0;
-    } else if (strIndex > uniLen) {
-	strIndex = uniLen;
-    }
-
-    /*
-     * The utf8proc grapheme functions only maintain correct state when
-     * traversing in the forward direction. We have to therefore first go
-     * back to a place that is guaranteed to not be in the middle of a
-     * grapheme and work forward from there. The reason for having to work
-     * forward is that the backward scan is a conservative heuristic and
-     * may go further back than it needs to. Therefore we have to work
-     * forward again to skip over the extra scan.
-     */
-
-    /* Scan backward to a safe starting point for the forward scan */
-    const Tcl_UniChar *uniEndPtr = uniStartPtr + strIndex;
-    const Tcl_UniChar *uniPtr = uniEndPtr - 1;
-
-    while (uniPtr > uniStartPtr
-	    && ((*uniPtr == '\n' && uniPtr[-1] == '\r')
-		|| IsPossibleContinuation(*uniPtr)
-		|| IsPossiblePrefix(uniPtr[-1]))) {
-	uniPtr--;
-    }
-
-    /* Now scan forward. Note uniPtr may be < uniStartPtr if uniLen was 0 */
-    Tcl_Size grLen = 0;
-    if (uniPtr >= uniStartPtr) {
-	const Tcl_UniChar *grStartPtr;
-	assert(uniEndPtr > uniPtr);
-	do {
-	    grStartPtr = uniPtr;
-	    uniPtr = GraphemeNext(uniPtr, uniEndPtr - uniPtr);
-	} while (uniPtr < uniEndPtr);
-	grLen = uniEndPtr - grStartPtr;
-	Tcl_SetObjResult(interp, Tcl_NewUnicodeObj(grStartPtr, grLen));
-    }
-
-    Tcl_ObjSetVar2(interp, objv[2], NULL, Tcl_NewWideIntObj(strIndex-grLen), 0);
-    return TCL_OK;
 }
 
 /*
  *------------------------------------------------------------------------
  *
- * GraphemeLengthCmd --
+ * GraphemeCountCmd --
  *
  *	Implements the Tcl "grapheme length" command. Stores the number
  *	of graphemes in the passed string into the interpreter result.
@@ -506,7 +1103,7 @@ GraphemePrevCmd(
  *------------------------------------------------------------------------
  */
 static int
-GraphemeLengthCmd(
+GraphemeCountCmd(
     TCL_UNUSED(void *),
     Tcl_Interp *interp,		/* Current interpreter. */
     Tcl_Size objc,		/* Number of arguments. */
@@ -516,10 +1113,11 @@ GraphemeLengthCmd(
 	Tcl_WrongNumArgs(interp, 1, objv, "string");
 	return TCL_ERROR;
     }
+    Tcl_Size len;
+    Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(objv[1], &len);
+    Tcl_SetObjResult(interp,
+	    Tcl_NewWideIntObj(Tcl_GraphemeUniCount(uniPtr, len)));
 
-    Tcl_Size uniLen;
-    Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(objv[1], &uniLen);
-    Tcl_SetObjResult(interp, Tcl_NewWideIntObj(GraphemeLength(uniPtr, uniLen)));
     return TCL_OK;
 }
 
@@ -551,24 +1149,27 @@ GraphemeIndexCmd(
 	return TCL_ERROR;
     }
 
-    Tcl_Size grIndex, grLen, uniLen;
-    Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(objv[1], &uniLen);
-    grLen = GraphemeLength(uniPtr, uniLen); /* Need for end, end-1 etc. */
-    if (TclGetIntForIndexM(interp, objv[2], grLen - 1, &grIndex) != TCL_OK) {
+    Tcl_Size grIndex;
+    if (TclGraphemeIndexFromObj(interp, objv[1], objv[2], NULL, NULL, &grIndex, NULL)
+	    != TCL_OK) {
 	return TCL_ERROR;
     }
 
-    if (grIndex < 0 || grIndex >= grLen) {
+    Tcl_Size grWidth;
+    Tcl_Size uniLen;
+    const Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(objv[1], &uniLen);
+
+    if (grIndex < 0) {
 	return TCL_OK;
     }
-    Tcl_Size grWidth;
-    const Tcl_UniChar *grPtr = GraphemeIndex(uniPtr, uniLen, grIndex, &grWidth);
-    assert(grPtr);	/* Since we already checked length above */
-    Tcl_SetObjResult(interp, Tcl_NewUnicodeObj(grPtr, grWidth));
-
+    const Tcl_UniChar *grPtr
+	    = Tcl_GraphemeUniIndex(uniPtr, uniLen, grIndex, &grWidth, NULL);
+    if (grPtr) {
+	Tcl_SetObjResult(interp, Tcl_NewUnicodeObj(grPtr, grWidth));
+    }
     return TCL_OK;
 }
-
+
 /*
  *------------------------------------------------------------------------
  *
@@ -597,25 +1198,72 @@ GraphemeOffsetCmd(
 	return TCL_ERROR;
     }
 
-    Tcl_Size grIndex, grLen, uniLen;
-    Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(objv[1], &uniLen);
-    grLen = GraphemeLength(uniPtr, uniLen); /* Need for end, end-1 etc. */
-    if (TclGetIntForIndexM(interp, objv[2], grLen - 1, &grIndex) != TCL_OK) {
+    Tcl_Size grIndex;
+    if (TclGraphemeIndexFromObj(interp, objv[1], objv[2], NULL, NULL, &grIndex, NULL)
+	    != TCL_OK) {
 	return TCL_ERROR;
     }
+    if (grIndex < 0) {
+	Tcl_SetObjResult(interp, Tcl_NewIntObj(-1));
+    }
 
-    if (grIndex < 0 || grIndex >= grLen) {
+    Tcl_Size uniLen;
+    Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(objv[1], &uniLen);
+    const Tcl_UniChar *grPtr;
+    grPtr = Tcl_GraphemeUniIndex(uniPtr, uniLen, grIndex, NULL, NULL);
+    if (grPtr == NULL) {
 	Tcl_SetObjResult(interp, Tcl_NewIntObj(-1));
     } else {
-	const Tcl_UniChar *grPtr;
-	grPtr = GraphemeIndex(uniPtr, uniLen, grIndex, NULL);
-	assert(grPtr); /* Since we already checked length above */
 	Tcl_SetObjResult(interp, Tcl_NewWideIntObj(grPtr - uniPtr));
     }
 
     return TCL_OK;
 }
 
+/*
+ *------------------------------------------------------------------------
+ *
+ * TclGraphemeObjRange --
+ *
+ *	Returns code points included within two grapheme indices (inclusive)
+ *
+ * Results:
+ *	A Tcl_Obj containing the string comprising graphemes in the range.
+ *	Returns NULL on error with error message in interpreter.
+ *
+ * Side effects:
+ *	None.
+ *
+ *------------------------------------------------------------------------
+ */
+Tcl_Obj *
+TclGraphemeObjRange(
+    Tcl_Interp *interp,		/* Current interpreter. May be NULL */
+    Tcl_Obj *stringPtr,		/* String whose range is to be returned */
+    Tcl_Obj *firstIndexPtr,	/* First grapheme index */
+    Tcl_Obj *lastIndexPtr)	/* Last grapheme index */
+{
+    Tcl_Size grFirst, grLast;
+    if (TclGraphemeIndexFromObj(interp, stringPtr, firstIndexPtr, lastIndexPtr,
+		NULL, &grFirst, &grLast)
+	    != TCL_OK) {
+	return NULL;
+    }
+
+    Tcl_Size uniLen;
+    Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(stringPtr, &uniLen);
+
+    if (grLast < 0) {
+	return Tcl_NewObj();
+    } else {
+	Tcl_UniChar *rangeFirstPtr;
+	Tcl_UniChar *rangeEndPtr;
+	rangeFirstPtr = Tcl_GraphemeUniRange(uniPtr, uniLen, grFirst, grLast,
+		&rangeEndPtr);
+	assert(rangeEndPtr >= rangeFirstPtr);
+	return Tcl_NewUnicodeObj(rangeFirstPtr, rangeEndPtr - rangeFirstPtr);
+    }
+}
 /*
  *------------------------------------------------------------------------
  *
@@ -644,38 +1292,12 @@ GraphemeRangeCmd(
 	return TCL_ERROR;
     }
 
-    Tcl_Size grFirst, grLast, grLen, uniLen;
-    Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(objv[1], &uniLen);
-    grLen = GraphemeLength(uniPtr, uniLen); /* Need for end, end-1 etc. */
-    if (TclGetIntForIndexM(interp, objv[2], grLen-1, &grFirst) != TCL_OK ||
-	    TclGetIntForIndexM(interp, objv[3], grLen-1, &grLast) != TCL_OK) {
-	return TCL_ERROR;
+    Tcl_Obj *objPtr = TclGraphemeObjRange(interp, objv[1], objv[2], objv[3]);
+    if (objPtr != NULL) {
+	Tcl_SetObjResult(interp, objPtr);
+	return TCL_OK;
     }
-
-    if (grFirst < 0) {
-	grFirst = 0;
-    }
-    if (grLast >= grLen) {
-	grLast = grLen - 1;
-    }
-    if (grFirst >= grLen || grLast < grFirst) {
-	return TCL_OK;		/* Empty result */
-    }
-
-    const Tcl_UniChar *rangeFirstPtr;
-    const Tcl_UniChar *rangeLastPtr;
-    Tcl_Size lastWidth;
-    Tcl_Obj *resultObj;
-    rangeFirstPtr = GraphemeIndex(uniPtr, uniLen, grFirst, NULL);
-    assert(rangeFirstPtr);
-    rangeLastPtr = GraphemeIndex(rangeFirstPtr,
-	    uniLen - (rangeFirstPtr - uniPtr), grLast - grFirst, &lastWidth);
-    assert(rangeLastPtr);
-
-    resultObj = Tcl_NewUnicodeObj(rangeFirstPtr,
-	    rangeLastPtr - rangeFirstPtr + lastWidth);
-    Tcl_SetObjResult(interp, resultObj);
-    return TCL_OK;
+    return TCL_ERROR;
 }
 
 /*
@@ -707,34 +1329,22 @@ GraphemeReverseCmd(
     }
 
     /*
-     * Graphemes can vary in size with no theoritical limit so reversing in
+     * Graphemes can vary in size with no theoretical limit so reversing in
      * place in unshared object case is not straightforward. Just allocate a
      * new object.
      *
-     * TODO - use Tcl unicode string internals rather than appending
-     * one at a time with a temporary buffer.
+     * TODO - use Tcl unicode string internals rather using a temp buffer.
      */
 
     Tcl_Size uniLen;
     const Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(objv[1], &uniLen);
-    if (uniLen == 0) {
-	return TCL_OK;
+    if (uniLen > 0) {
+	Tcl_UniChar *tempBufPtr
+		= (Tcl_UniChar *)Tcl_Alloc(uniLen * sizeof(*tempBufPtr));
+	Tcl_GraphemeUniReverse(uniPtr, uniLen, tempBufPtr, uniLen);
+	Tcl_SetObjResult(interp, Tcl_NewUnicodeObj(tempBufPtr, uniLen));
+	Tcl_Free(tempBufPtr);
     }
-    const Tcl_UniChar *uniEndPtr = uniPtr + uniLen;
-    Tcl_UniChar *tempBufPtr = (Tcl_UniChar *)
-	    Tcl_Alloc(uniLen * sizeof(*tempBufPtr));
-    Tcl_UniChar *tempPtr = tempBufPtr + uniLen;
-    for (const Tcl_UniChar *grPtr = uniPtr; uniPtr < uniEndPtr; ) {
-	uniPtr = GraphemeNext(uniPtr, uniEndPtr - uniPtr);
-	Tcl_Size grWidth = uniPtr - grPtr;
-	tempPtr -= grWidth;
-	assert(tempPtr >= tempBufPtr);
-	memcpy(tempPtr, grPtr, sizeof(Tcl_UniChar) * grWidth);
-	grPtr = uniPtr;
-    }
-    assert(tempPtr == tempBufPtr);
-    Tcl_SetObjResult(interp, Tcl_NewUnicodeObj(tempBufPtr, uniLen));
-    Tcl_Free(tempBufPtr);
     return TCL_OK;
 }
 
@@ -762,6 +1372,7 @@ GraphemeListRepNew(
     glrPtr->refCount = 0;
     glrPtr->graphemeIndex = 0;
     glrPtr->graphemeOffset = 0;
+    glrPtr->graphemeCount = -1;
     return glrPtr;
 }
 
@@ -903,11 +1514,14 @@ GraphemeListLengthProc(
     Tcl_Obj *objPtr)
 {
     GraphemeListRep *glrPtr = GetGraphemeListRep(objPtr);
-    Tcl_Size uniLen;
-    Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(glrPtr->objPtr, &uniLen);
-    return GraphemeLength(uniPtr, uniLen);
+    if (glrPtr->graphemeCount < 0) {
+	Tcl_Size uniLen;
+	Tcl_UniChar *uniPtr = Tcl_GetUnicodeFromObj(glrPtr->objPtr, &uniLen);
+	glrPtr->graphemeCount = Tcl_GraphemeUniCount(uniPtr, uniLen);
+    }
+    return glrPtr->graphemeCount;
 }
-
+
 /*
  *------------------------------------------------------------------------
  *
@@ -946,9 +1560,9 @@ GraphemeListIndexProc(
     assert(glrPtr->graphemeOffset <= uniLen);
     if (index >= glrPtr->graphemeIndex) {
 	/* Move forward from the cached index */
-	grPtr = GraphemeIndex(glrPtr->graphemeOffset + uniStartPtr,
+	grPtr = Tcl_GraphemeUniIndex(glrPtr->graphemeOffset + uniStartPtr,
 		uniLen - glrPtr->graphemeOffset, index - glrPtr->graphemeIndex,
-		&grWidth);
+		&grWidth, NULL);
     } else if (index > 2*(glrPtr->graphemeIndex - index)) {
 	/* index is sufficiently closer to cached index */
 	assert(glrPtr->graphemeOffset > 0);
@@ -957,17 +1571,18 @@ GraphemeListIndexProc(
 	Tcl_Size currentIndex = glrPtr->graphemeIndex;
 	while (uniEndPtr > uniStartPtr) {
 	    const Tcl_UniChar *uniPtr;
-	    uniPtr = GraphemePrev(uniEndPtr, uniEndPtr - uniStartPtr);
+	    uniPtr = GraphemeUniPrev(uniEndPtr, uniEndPtr - uniStartPtr,
+		    &grWidth);
 	    if (--currentIndex == index) {
 		grPtr = uniPtr;
-		grWidth = uniEndPtr - uniPtr;
 		break;
 	    }
 	    uniEndPtr = uniPtr;
 	}
     } else {
 	/* Start from the beginning */
-	grPtr = GraphemeIndex(uniStartPtr, uniLen, index, &grWidth);
+	grPtr = Tcl_GraphemeUniIndex(uniStartPtr, uniLen, index, &grWidth,
+		NULL);
     }
     if (grPtr != NULL) {
 	/* Update the cached values */
@@ -984,6 +1599,35 @@ GraphemeListIndexProc(
     return TCL_OK;
 }
 
+/*
+ *------------------------------------------------------------------------
+ *
+ * TclGraphemeObjSplit --
+ *
+ *	Splits the passed Tcl_Obj value into a list of graphemes.
+ *
+ * Results:
+ *	An abstract list Tcl_Obj containing the graphemes as elements.
+ *	The function has no failure mode and never returns NULL.
+ *
+ * Side effects:
+ *	None.
+ *
+ *------------------------------------------------------------------------
+ */
+Tcl_Obj *
+TclGraphemeObjSplit(
+    Tcl_Obj *stringPtr)		/* String to be split */
+{
+    Tcl_Obj *objPtr;
+    TclNewObj(objPtr);
+    GraphemeListRep *glrPtr = GraphemeListRepNew(stringPtr);
+    glrPtr->refCount = 1;
+    SetGraphemeListRep(objPtr, glrPtr);
+    Tcl_InvalidateStringRep(objPtr);
+    return objPtr;
+}
+
 /*
  *------------------------------------------------------------------------
  *
@@ -1013,17 +1657,112 @@ GraphemeSplitCmd(
 	Tcl_WrongNumArgs(interp, 1, objv, "string");
 	return TCL_ERROR;
     }
-
-    Tcl_Obj *objPtr;
-    TclNewObj(objPtr);
-    GraphemeListRep *glrPtr = GraphemeListRepNew(objv[1]);
-    glrPtr->refCount = 1;
-    SetGraphemeListRep(objPtr, glrPtr);
-    Tcl_InvalidateStringRep(objPtr);
-    Tcl_SetObjResult(interp, objPtr);
+    Tcl_SetObjResult(interp, TclGraphemeObjSplit(objv[1]));
     return TCL_OK;
 }
 
+/*
+ *------------------------------------------------------------------------
+ *
+ * Tcl_GraphemeNext, Tcl_GraphemeUniNext --
+ *
+ *	Locate start of next grapheme
+ *
+ * Results:
+ *	Returns a pointer to the location following the grapheme at
+ *	uniPtr. If numBytes/uniLen is 0, a null pointer is returned.
+ *
+ * Side effects:
+ *	Stores number of code points in the grapheme in *grWidthPtr.
+ *
+ *------------------------------------------------------------------------
+ */
+char *
+Tcl_GraphemeNext(
+    const char *tutf8Ptr,	/* TUTF8 byte sequence */
+    Tcl_Size numBytes,		/* Length, nul-terminated if < 0 */
+    Tcl_Size *grWidthPtr)	/* If not NULL, location to store grapheme
+	 			 * width in code point units */
+{
+    if (numBytes < 0) {
+	numBytes = strlen(tutf8Ptr);
+    }
+    if (numBytes == 0) {
+	if (grWidthPtr) {
+	    *grWidthPtr = 0;
+	}
+	return NULL;
+    }
+    return GraphemeNext(tutf8Ptr, numBytes, grWidthPtr);
+}
+
+Tcl_UniChar *
+Tcl_GraphemeUniNext(
+    const Tcl_UniChar *uniPtr,	/* Sequence of Unicode code points */
+    Tcl_Size uniLen,		/* Length, nul-terminated if < 0 */
+    Tcl_Size *grWidthPtr)	/* If not NULL, location to store grapheme
+	 			 * width in code point units */
+{
+    if (uniLen < 0) {
+	uniLen = Tcl_UniCharLen(uniPtr);
+    }
+    if (uniLen == 0) {
+	if (grWidthPtr) {
+	    *grWidthPtr = 0;
+	}
+	return NULL;
+    }
+    return GraphemeUniNext(uniPtr, uniLen, grWidthPtr);
+}
+
+/*
+ *------------------------------------------------------------------------
+ *
+ * Tcl_GraphemePrev, Tcl_GraphemeUniPrev --
+ *
+ *	Locate start of previous grapheme
+ *
+ * Results:
+ *	Returns a pointer to the start of the preceding grapheme.
+ *	If numBytes/uniLen is <= 0, a null pointer is returned.
+ *
+ * Side effects:
+ *	Stores number of code points in the grapheme in *grWidthPtr.
+ *
+ *------------------------------------------------------------------------
+ */
+char *
+Tcl_GraphemePrev(
+    const char *tutf8Ptr,	/* Sequence of TUTF8 bytes */
+    Tcl_Size numBytes,		/* Length, must be > 0 */
+    Tcl_Size *grWidthPtr)	/* If not NULL, location to store grapheme
+	 			 * width in code point units */
+{
+    if (numBytes <= 0) {
+	if (grWidthPtr) {
+	    *grWidthPtr = 0;
+	}
+	return NULL;
+    }
+    return GraphemePrev(tutf8Ptr, numBytes, grWidthPtr);
+}
+
+Tcl_UniChar *
+Tcl_GraphemeUniPrev(
+    const Tcl_UniChar *uniPtr,	/* Sequence of Unicode code points */
+    Tcl_Size uniLen,		/* Length, must be > 0 */
+    Tcl_Size *grWidthPtr)	/* If not NULL, location to store grapheme
+	 			 * width in code point units */
+{
+    if (uniLen <= 0) {
+	if (grWidthPtr) {
+	    *grWidthPtr = 0;
+	}
+	return NULL;
+    }
+    return GraphemeUniPrev(uniPtr, uniLen, grWidthPtr);
+}
+
 /*
  * Local Variables:
  * mode: c

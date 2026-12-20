@@ -787,9 +787,14 @@ libraries:
 
 doc:
 
+# The files and directories of the library, so that the zip file is rebuilt
+# when any of them changes, or a file is added or removed.
+TCL_LIBRARY_FILES = $(wildcard $(TOP_DIR)/library/* $(TOP_DIR)/library/*/* \
+	$(TOP_DIR)/library/*/*/* $(TOP_DIR)/library/*/*/*/*)
+
 tclzipfile: ${TCL_ZIP_FILE}
 
-${TCL_ZIP_FILE}: ${ZIP_INSTALL_OBJS}
+${TCL_ZIP_FILE}: ${ZIP_INSTALL_OBJS} ${TCL_LIBRARY_FILES}
 	@rm -rf ${TCL_VFS_ROOT}
 	@mkdir -p ${TCL_VFS_PATH}
 	@echo "creating ${TCL_VFS_PATH} (prepare compression)"
@@ -1089,9 +1094,9 @@ install-libraries: libraries
 	@echo "Installing package msgcat 1.7.2 as a Tcl Module"
 	@$(INSTALL_DATA) $(TOP_DIR)/library/msgcat/msgcat.tcl \
 		"$(MODULE_INSTALL_DIR)/9.0/msgcat-1.7.2.tm"
-	@echo "Installing package tcltest 2.6.1 as a Tcl Module"
+	@echo "Installing package tcltest 2.6.2 as a Tcl Module"
 	@$(INSTALL_DATA) $(TOP_DIR)/library/tcltest/tcltest.tcl \
-		"$(MODULE_INSTALL_DIR)/9.0/tcltest-2.6.1.tm"
+		"$(MODULE_INSTALL_DIR)/9.0/tcltest-2.6.2.tm"
 	@echo "Installing package platform 1.2.0 as a Tcl Module"
 	@$(INSTALL_DATA) $(TOP_DIR)/library/platform/platform.tcl \
 		"$(MODULE_INSTALL_DIR)/9.0/platform-1.2.0.tm"
@@ -1601,11 +1606,10 @@ tclZlib.o: $(GENERIC_DIR)/tclZlib.c
 	$(CC) -c $(CC_SWITCHES) $(ZLIB_INCLUDE) $(GENERIC_DIR)/tclZlib.c
 
 tclZipfs.o: $(GENERIC_DIR)/tclZipfs.c
-	$(CC) -c $(CC_SWITCHES) -D_GNU_SOURCE \
+	$(CC) -c -I$(ZLIB_DIR)/contrib/minizip $(CC_SWITCHES) -D_GNU_SOURCE \
 		-DCFG_RUNTIME_DLLFILE="\"$(TCL_LIB_FILE)\"" \
 		-DCFG_RUNTIME_LIBDIR="\"$(libdir)\"" \
-		-I$(ZLIB_DIR) -I$(ZLIB_DIR)/contrib/minizip \
-		$(GENERIC_DIR)/tclZipfs.c
+		-I$(ZLIB_DIR) $(GENERIC_DIR)/tclZipfs.c
 
 tclTest.o: $(GENERIC_DIR)/tclTest.c $(IOHDR) $(TCLREHDRS) tclUuid.h
 	$(CC) -c $(APP_CC_SWITCHES) $(GENERIC_DIR)/tclTest.c

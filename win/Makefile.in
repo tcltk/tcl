@@ -557,9 +557,15 @@ libraries:
 
 doc:
 
+# The files and directories of the library, so that the zip file is rebuilt
+# when any of them changes, or a file is added or removed. ROOT_DIR, not
+# TOP_DIR: the latter can contain a drive letter.
+TCL_LIBRARY_FILES = $(wildcard $(ROOT_DIR)/library/* $(ROOT_DIR)/library/*/* \
+	$(ROOT_DIR)/library/*/*/* $(ROOT_DIR)/library/*/*/*/*)
+
 tclzipfile: ${TCL_ZIP_FILE}
 
-${TCL_ZIP_FILE}:  ${ZIP_INSTALL_OBJS} ${DDE_DLL_FILE}
+${TCL_ZIP_FILE}:  ${ZIP_INSTALL_OBJS} ${TCL_LIBRARY_FILES}
 	@rm -rf ${TCL_VFS_ROOT}
 	@mkdir -p ${TCL_VFS_PATH}
 	@echo "creating ${TCL_VFS_PATH} (prepare compression)"
@@ -685,8 +691,8 @@ tclMainW.${OBJEXT}: tclMain.c
 
 # TIP #430, ZipFS Support
 tclZipfs.${OBJEXT}: $(GENERIC_DIR)/tclZipfs.c
-	$(CC) -c $(CC_SWITCHES) -DBUILD_tcl \
-	$(ZLIB_INCLUDE) -I$(MINIZIP_DIR_NATIVE) @DEPARG@ $(CC_OBJNAME)
+	$(CC) -c -I$(MINIZIP_DIR_NATIVE) $(CC_SWITCHES) -DBUILD_tcl \
+	$(ZLIB_INCLUDE) @DEPARG@ $(CC_OBJNAME)
 
 utf8proc.${OBJEXT}: $(UTF8PROC_DIR)/utf8proc.c
 	$(CC) -c $(CC_SWITCHES) -DUNICODE -D_UNICODE @DEPARG@ $(CC_OBJNAME)
@@ -944,8 +950,8 @@ endif
 	done
 	@echo "Installing package msgcat 1.7.2 as a Tcl Module"
 	@$(COPY) $(ROOT_DIR)/library/msgcat/msgcat.tcl "$(MODULE_INSTALL_DIR)/9.0/msgcat-1.7.2.tm"
-	@echo "Installing package tcltest 2.6.1 as a Tcl Module"
-	@$(COPY) $(ROOT_DIR)/library/tcltest/tcltest.tcl "$(MODULE_INSTALL_DIR)/9.0/tcltest-2.6.1.tm"
+	@echo "Installing package tcltest 2.6.2 as a Tcl Module"
+	@$(COPY) $(ROOT_DIR)/library/tcltest/tcltest.tcl "$(MODULE_INSTALL_DIR)/9.0/tcltest-2.6.2.tm"
 	@echo "Installing package platform 1.2.0 as a Tcl Module"
 	@$(COPY) $(ROOT_DIR)/library/platform/platform.tcl "$(MODULE_INSTALL_DIR)/9.0/platform-1.2.0.tm"
 	@echo "Installing package platform::shell 1.1.4 as a Tcl Module"

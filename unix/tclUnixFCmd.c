@@ -688,18 +688,14 @@ static int
 DoCreateDirectory(
     const char *path)		/* Pathname of directory to create (native). */
 {
-    mode_t mode;
-
-    mode = umask(0);
-    umask(mode);
-
     /*
-     * umask return value is actually the inverse of the permissions.
+     * Leave applying the umask to mkdir(). Masking the mode here as well
+     * made it override a default ACL of the parent directory [Bug 623585],
+     * and umask(0) + umask(mode) changed the umask for the whole process,
+     * so that threads could leave it at 0 [Bug cd609219f5].
      */
 
-    mode = (0777 & ~mode) | S_IRUSR | S_IWUSR | S_IXUSR;
-
-    if (mkdir(path, mode) != 0) {			/* INTL: Native. */
+    if (mkdir(path, 0777) != 0) {			/* INTL: Native. */
 	return TCL_ERROR;
     }
     return TCL_OK;
@@ -811,6 +807,30 @@ TclpObjRemoveDirectory(
     Tcl_DString pathString;
     int ret;
     Tcl_Obj *transPtr = Tcl_FSGetTranslatedPath(NULL, pathPtr);
+
+    if (transPtr != NULL) {
+	/*
+	 * Refuse to remove a path ending in "." or "..", as rm(1) does.
+	 * On POSIX, "a/b/.." is not always "a". [Bug 1827008]
+	 */
+
+	Tcl_Size len;
+	const char *str = TclGetStringFromObj(transPtr, &len);
+
+	while (len > 1 && str[len - 1] == '/') {
+	    len--;
+	}
+	if ((len >= 1 && str[len - 1] == '.'
+		&& (len == 1 || str[len - 2] == '/'))
+		|| (len >= 2 && str[len - 1] == '.' && str[len - 2] == '.'
+		&& (len == 2 || str[len - 3] == '/'))) {
+	    Tcl_DecrRefCount(transPtr);
+	    Tcl_SetErrno(EINVAL);
+	    *errorPtr = pathPtr;
+	    Tcl_IncrRefCount(*errorPtr);
+	    return TCL_ERROR;
+	}
+    }
 
     ret = Tcl_UtfToExternalDStringEx(NULL, NULL,
 	    (transPtr != NULL ? TclGetString(transPtr) : NULL),

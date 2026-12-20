@@ -1,4 +1,4 @@
-Tcl 9.1 for Windows
+Tcl 9.2 for Windows
 
 1. Introduction
 ---------------
@@ -12,7 +12,7 @@ that are specific to Microsoft Windows.
 
 In order to compile Tcl for Windows, you need the following:
 
-	Tcl 9.1 Source Distribution (plus any patches)
+	Tcl 9.2 Source Distribution (plus any patches)
 
 	and
 
@@ -74,7 +74,7 @@ Note that in order to run tclsh90.exe, you must ensure that tcl91.dll,
 libtommath.dll and zlib1.dll are on your path, in the system
 directory, or in the directory containing tclsh91.exe.
 
-Note: Tcl 9.1 does not support systems earlier than Windows 10.
+Note: Tcl 9.2 does not support systems earlier than Windows 10.
 
 3. Test suite
 -------------

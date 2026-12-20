@@ -73,7 +73,7 @@ typedef struct {
  * TCL_TRACE_LEAVE_DURING_EXEC  - Trace each command inside the command
  *				  currently being traced, after execution.
  * TCL_TRACE_ANY_EXEC		- OR'd combination of all EXEC flags.
- * TCL_TRACE_EXEC_IN_PROGRESS   - The callback function on this trace is
+ * TCL_TRACE_EXEC_IN_PROGRESS	- The callback function on this trace is
  *				  currently executing. Therefore we don't let
  *				  further traces execute.
  * TCL_TRACE_EXEC_DIRECT	- This execution trace is triggered directly
@@ -1356,13 +1356,22 @@ TclCheckExecutionTraces(
 
 	    if (tcmdPtr->flags != 0) {
 		tcmdPtr->curFlags = traceFlags | TCL_TRACE_EXEC_DIRECT;
-		tcmdPtr->curCode  = code;
+		tcmdPtr->curCode = code;
 		tcmdPtr->refCount++;
 		if (state == NULL) {
 		    state = Tcl_SaveInterpState(interp, code);
 		}
 		traceCode = TraceExecutionProc(tcmdPtr, interp, curLevel,
 			command, (Tcl_Command) cmdPtr, objc, objv);
+		if (traceCode == TCL_OK) {
+		    /*
+		     * Each trace sees the result of the traced command, not
+		     * that of the previous trace. [Bug 2811381]
+		     */
+
+		    (void) Tcl_RestoreInterpState(interp, state);
+		    state = NULL;
+		}
 		if (tcmdPtr->refCount-- <= 1) {
 		    Tcl_Free(tcmdPtr);
 		}
@@ -1504,6 +1513,11 @@ TclCheckInterpTraces(
 		    traceCode = tracePtr->proc(tracePtr->clientData, interp,
 			    curLevel, command, (Tcl_Command) cmdPtr, objc,
 			    objv);
+		    if (traceCode == TCL_OK) {
+			/* Don't pass this result to the next trace. */
+			Tcl_RestoreInterpState(interp, state);
+			state = NULL;
+		    }
 		}
 	    } else {
 		/*
@@ -1786,10 +1800,13 @@ TraceExecutionProc(
 
 	    /*
 	     * Restore the interp tracing flag to prevent cmd traces from
-	     * affecting interp traces.
+	     * affecting interp traces. Only that flag: the callback may have
+	     * changed others, e.g. DONT_COMPILE_CMDS_INLINE by deleting or
+	     * creating a trace.
 	     */
 
-	    iPtr->flags = saveInterpFlags;
+	    iPtr->flags = (iPtr->flags & ~INTERP_TRACE_IN_PROGRESS)
+		    | (saveInterpFlags & INTERP_TRACE_IN_PROGRESS);
 	    if (tcmdPtr->flags == 0) {
 		flags |= TCL_TRACE_DESTROYED;
 	    }

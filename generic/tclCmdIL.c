@@ -2724,31 +2724,14 @@ Tcl_LrangeObjCmd(
     Tcl_Obj *const *objv)	/* Argument objects. */
 {
     int result;
-    Tcl_Size listLen, first, last;
     if (objc != 4) {
 	Tcl_WrongNumArgs(interp, 1, objv, "list first last");
 	return TCL_ERROR;
     }
 
-    result = TclListObjLength(interp, objv[1], &listLen);
-    if (result != TCL_OK) {
-	return result;
-    }
-
-    result = TclGetIntForIndexM(interp, objv[2], /*endValue*/ listLen - 1,
-	    &first);
-    if (result != TCL_OK) {
-	return result;
-    }
-
-    result = TclGetIntForIndexM(interp, objv[3], /*endValue*/ listLen - 1,
-	    &last);
-    if (result != TCL_OK) {
-	return result;
-    }
-
     Tcl_Obj *resultObj;
-    result = Tcl_ListObjRange(interp, objv[1], first, last, &resultObj);
+    result = TclListObjRangeFromIndexObjs(interp, objv[1], objv[2], objv[3],
+	    &resultObj);
     if (result == TCL_OK) {
 	Tcl_SetObjResult(interp, resultObj);
     }

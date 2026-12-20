@@ -4342,6 +4342,19 @@ TEBCresume(
 		TRACE_ERROR(interp);
 		goto gotError;
 	    }
+	    if (TclIsVarDeadHash(varPtr)) {
+		/*
+		 * A link to a variable of a deleted namespace.
+		 */
+
+		TclObjVarErrMsg(interp, part1Ptr, NULL, "array set",
+			"upvar refers to variable in deleted namespace", varIdx);
+		DECACHE_STACK_INFO();
+		Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "VARNAME", (char *)NULL);
+		CACHE_STACK_INFO();
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
 	    TclInitArrayVar(varPtr);
 #ifdef TCL_COMPILE_DEBUG
 	    TRACE_APPEND("done\n");
@@ -4544,7 +4557,7 @@ TEBCresume(
 	if (b) {
 	    if ((*pc == INST_JUMP_TRUE)
 #ifndef REMOVE_DEPRECATED_OPCODES
-		    ||  (*pc == INST_JUMP_TRUE1)
+		    || (*pc == INST_JUMP_TRUE1)
 #endif
 		    ) {
 		TRACE_APPEND("%.20s true, new pc %" SIZEd "\n", O2S(valuePtr),
@@ -5069,7 +5082,7 @@ TEBCresume(
 	    if (TclListObjIsNative(value2Ptr)) {
 		ListObjLength(value2Ptr, value2Len);
 	    } else if ((lenProc = TclObjTypeHasProc(value2Ptr, lengthProc))
-		       != NULL) {
+		    != NULL) {
 		value2Len = lenProc(value2Ptr);
 	    } else {
 		/*
@@ -5081,7 +5094,7 @@ TEBCresume(
 		/* Condition (b) met */
 		if (TclListObjLength(NULL, valuePtr, &valueLen) == TCL_OK
 			&& TclGetIntForIndexM(NULL, value2Ptr, valueLen - 1,
-				   &index) == TCL_OK) {
+				&index) == TCL_OK) {
 		    /* Valid scalar index */
 		    if (TclListObjIsNative(valuePtr)) {
 			ListObjGetElements(valuePtr, objc, objv);
@@ -5092,8 +5105,7 @@ TEBCresume(
 			goto lindexFastPath;
 		    } else if (TclObjTypeHasProc(valuePtr, indexProc)) {
 			if (TclObjTypeIndex(NULL, valuePtr, index,
-				    &objResultPtr)
-				== TCL_OK) {
+				&objResultPtr) == TCL_OK) {
 			    CACHE_STACK_INFO();
 			    if (objResultPtr == NULL) {
 				/* Index out of range, return empty result. */
@@ -5397,6 +5409,33 @@ TEBCresume(
 
 	TRACE_APPEND_OBJ(objResultPtr);
 	NEXT_INST_F(9, 1, 1);
+
+    case INST_LIST_RANGE: {	/* lrange with objc==4 and at least one index
+				 * not known at compile time */
+
+	/*
+	 * Stack: ... list first last. Mirrors Tcl_LrangeObjCmd, including the
+	 * order in which arguments are validated, so that error messages are
+	 * the same as for the uncompiled command.
+	 */
+
+	valuePtr = OBJ_AT_DEPTH(2);
+	value2Ptr = OBJ_UNDER_TOS;
+	tmpPtr = OBJ_AT_TOS;
+	TRACE("\"%.30s\" \"%.30s\" \"%.30s\" => ",
+		O2S(valuePtr), O2S(value2Ptr), O2S(tmpPtr));
+
+	DECACHE_STACK_INFO();
+	if (TclListObjRangeFromIndexObjs(interp, valuePtr, value2Ptr, tmpPtr, &objResultPtr) != TCL_OK) {
+	    CACHE_STACK_INFO();
+	    TRACE_ERROR(interp);
+	    goto gotError;
+	}
+	CACHE_STACK_INFO();
+
+	TRACE_APPEND_OBJ(objResultPtr);
+	NEXT_INST_V(1, 3, 1);
+    }
 
     case INST_LIST_IN:
     case INST_LIST_NOT_IN:	/* Basic list containment operators. */
@@ -7855,6 +7894,120 @@ TEBCresume(
 	NEXT_INST_F(2, 0, 1);
     }
 
+    /*
+     * Start of grapheme-related instructions
+     *
+     */
+    case INST_GRAPHEME: {
+	Tcl_UniChar *uniPtr, *grPtr;
+	Tcl_Size ulen, grIndex;
+	int code;
+	unsigned int graphemeOp = TclGetUInt1AtPtr(pc + 1);
+	valuePtr = OBJ_AT_TOS;
+	TRACE("%s \"%.30s\"", TclGraphemeOpName(graphemeOp), O2S(valuePtr));
+	/*
+	 * Note: to avoid shimmering crashes, do NOT hoist Tcl_GetUniCodeFromObj
+	 * to above the switch as a common statement.
+	 */
+	switch (graphemeOp) {
+	case GRAPHEME_OP_COUNT:
+	    TRACE_APPEND(" => ");
+	    uniPtr = Tcl_GetUnicodeFromObj(valuePtr, &ulen);
+	    ulen = Tcl_GraphemeUniCount(uniPtr, ulen);
+	    TclNewIntObj(objResultPtr, ulen);
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 1, 1);
+	case GRAPHEME_OP_INDEX:
+	case GRAPHEME_OP_OFFSET:
+	    value2Ptr = OBJ_UNDER_TOS;
+	    TRACE_APPEND(" %.20s => ", O2S(value2Ptr));
+	    /*
+	     * Not sure DECACHE/CACHE required here but that is used
+	     * everywhere in calls to TclGetIntForIndexM which is called by
+	     * TclGraphemeIndexFromObj so we cargo cult.
+	     */
+	    DECACHE_STACK_INFO();
+	    code = TclGraphemeIndexFromObj(interp, valuePtr, value2Ptr, NULL,
+		    NULL, &grIndex, NULL);
+	    CACHE_STACK_INFO();
+	    if (code != TCL_OK) {
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    uniPtr = Tcl_GetUnicodeFromObj(valuePtr, &ulen);
+	    grPtr = Tcl_GraphemeUniIndex(uniPtr, ulen, grIndex, &ulen, NULL);
+	    if (graphemeOp == GRAPHEME_OP_INDEX) {
+		objResultPtr
+			= grPtr ? Tcl_NewUnicodeObj(grPtr, ulen) : Tcl_NewObj();
+	    } else {
+		objResultPtr = grPtr ? Tcl_NewWideIntObj(grPtr - uniPtr)
+				     : Tcl_NewWideIntObj(-1);
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 2, 1);
+	case GRAPHEME_OP_RANGE:
+	    TRACE_APPEND(" %.20s %.20s => ", O2S(OBJ_AT_DEPTH(2)),
+		    O2S(OBJ_UNDER_TOS));
+	    objResultPtr = TclGraphemeObjRange(interp, valuePtr,
+		    OBJ_AT_DEPTH(2), OBJ_UNDER_TOS);
+	    if (objResultPtr == NULL) {
+		code = TCL_ERROR;
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    /* NEXT_INST_F only supports up to 2 args */
+	    numArgs = 3;
+	    NEXT_INST_V(2, numArgs, 1);
+	case GRAPHEME_OP_REVERSE:
+	    /* TODO - use string internals rather than a temp buffer. */
+	    TRACE_APPEND(" => ");
+	    uniPtr = Tcl_GetUnicodeFromObj(valuePtr, &ulen);
+	    grPtr = (Tcl_UniChar *)Tcl_Alloc(ulen * sizeof(*grPtr));
+	    Tcl_GraphemeUniReverse(uniPtr, ulen, grPtr, ulen);
+	    objResultPtr = Tcl_NewUnicodeObj(grPtr, ulen);
+	    Tcl_Free(grPtr);
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 1, 1);
+	case GRAPHEME_OP_SPLIT:
+	    TRACE_APPEND(" => ");
+	    objResultPtr = TclGraphemeObjSplit(valuePtr);
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 1, 1);
+	case GRAPHEME_OP_NEXT:
+	    /* DECACHE - GraphemeObjNext may recurse through variable traces */
+	    DECACHE_STACK_INFO();
+	    value2Ptr = OBJ_UNDER_TOS;
+	    TRACE_APPEND(" %.20s => ", O2S(value2Ptr));
+	    objResultPtr = TclGraphemeObjNext(interp, valuePtr, value2Ptr);
+	    CACHE_STACK_INFO();
+	    if (objResultPtr == NULL) {
+		code = TCL_ERROR;
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 2, 1);
+	case GRAPHEME_OP_PREV:
+	    /* DECACHE - GraphemeObjNext may recurse through variable traces */
+	    DECACHE_STACK_INFO();
+	    value2Ptr = OBJ_UNDER_TOS;
+	    TRACE_APPEND(" %.20s => ", O2S(value2Ptr));
+	    objResultPtr = TclGraphemeObjPrev(interp, valuePtr, value2Ptr);
+	    CACHE_STACK_INFO();
+	    if (objResultPtr == NULL) {
+		code = TCL_ERROR;
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 2, 1);
+
+	default:
+	    Tcl_Panic("TEBCResume: unrecognized grapheme op %u", pc[1]);
+	}
+    }
+
     default:
 	Tcl_Panic("TclNRExecuteByteCode: unrecognized opCode %u", *pc);
     } /* end of switch on opCode */
@@ -8016,7 +8169,7 @@ TEBCresume(
 		    bytes ? xxx1length : 0, pcBeg, tosPtr);
 	    CACHE_STACK_INFO();
 	}
-	iPtr->flags &= ~ERR_ALREADY_LOGGED;
+	iPtr->flags &= ~(ERR_ALREADY_LOGGED | ERR_STACK_LOGGED);
 
 	/*
 	 * Clear all expansions that may have started after the last
@@ -9372,13 +9525,13 @@ GenerateArithSeries(
     void *ptr;
 
     // Hold explicit references.
-    if (from)  {
+    if (from) {
 	Tcl_IncrRefCount(from);
     }
-    if (to)    {
+    if (to) {
 	Tcl_IncrRefCount(to);
     }
-    if (step)  {
+    if (step) {
 	Tcl_IncrRefCount(step);
     }
     if (count) {
@@ -9452,7 +9605,17 @@ GenerateArithSeries(
 	switch (type) {
 	case TCL_NUMBER_DOUBLE: {
 	    double dCount = *((const double *) ptr);
-	    Tcl_WideInt wCount = (Tcl_WideInt) dCount;
+
+	    /*
+	     * Casting an out of range double (including Inf) to an integer
+	     * is undefined behavior, and compilers may fold the check below
+	     * into a plain "is integral" test, so do the range check first.
+	     */
+	    if (!(dCount > (double)WIDE_MIN && dCount < (double)WIDE_MAX)) {
+		break;
+	    }
+
+	    Tcl_WideInt wCount = (Tcl_WideInt)dCount;
 	    if (dCount - wCount == 0.0) {
 		Tcl_DecrRefCount(count);
 		// Switch to the object holding integer version of the count.
@@ -9479,13 +9642,13 @@ GenerateArithSeries(
     if (count) {
 	Tcl_DecrRefCount(count);
     }
-    if (step)  {
+    if (step) {
 	Tcl_DecrRefCount(step);
     }
-    if (to)    {
+    if (to) {
 	Tcl_DecrRefCount(to);
     }
-    if (from)  {
+    if (from) {
 	Tcl_DecrRefCount(from);
     }
     return result;
