@@ -263,15 +263,13 @@ test util-5.13 {Tcl_StringMatch: UTF-8} {
     Wrapper_Tcl_StringMatch "\[乏xy\]bc" "乏bc"
 } 1
 test util-5.14 {Tcl_StringMatch} {
-    # if ((*pattern == ']') || (*pattern == '\x00'))
-    # badly formed pattern
+    # "[" without a closing "]" is an ordinary character [Bug 6170eb88ae]
     Wrapper_Tcl_StringMatch {[]} {[]}
-} 0
+} 1
 test util-5.15 {Tcl_StringMatch} {
-    # if ((*pattern == ']') || (*pattern == '\x00'))
-    # badly formed pattern
+    # "[" without a closing "]" is an ordinary character [Bug 6170eb88ae]
     Wrapper_Tcl_StringMatch {[} {[}
-} 0
+} 1
 test util-5.16 {Tcl_StringMatch} {
     Wrapper_Tcl_StringMatch {a[abc]c} abc
 } 1
@@ -352,24 +350,23 @@ test util-5.39 {Tcl_StringMatch: reverse range} {
 } 0
 test util-5.40 {Tcl_StringMatch: skip correct number of ']'} {
     Wrapper_Tcl_StringMatch {[A-]x} Ax
-} 0
+} 1
 test util-5.41 {Tcl_StringMatch: skip correct number of ']'} {
     Wrapper_Tcl_StringMatch {[A-]]x} Ax
-} 1
+} 0
 test util-5.42 {Tcl_StringMatch: skip correct number of ']'} {
     Wrapper_Tcl_StringMatch {[A-]]x} \xE1x
 } 0
 test util-5.43 {Tcl_StringMatch: skip correct number of ']'} {
     Wrapper_Tcl_StringMatch \[A-]\xE1]x \xE1x
-} 1
+} 0
 test util-5.44 {Tcl_StringMatch: skip correct number of ']'} {
     Wrapper_Tcl_StringMatch {[A-]h]x} hx
-} 1
+} 0
 test util-5.45 {Tcl_StringMatch} {
-    # if (*pattern == '\x00')
-    # badly formed pattern, still treats as a set
-    Wrapper_Tcl_StringMatch {[a} a
-} 1
+    # "[" without a closing "]" is an ordinary character [Bug 6170eb88ae]
+    list [Wrapper_Tcl_StringMatch {[a} a] [Wrapper_Tcl_StringMatch {[a} {[a}]
+} {0 1}
 test util-5.46 {Tcl_StringMatch} {
     Wrapper_Tcl_StringMatch {a\*b} a*b
 } 1

@@ -1340,9 +1340,9 @@ test string-11.27.$noComp {string match} {
 test string-11.28.$noComp {string match} {
     run {string match "" ""}
 } 1
-test string-11.29.$noComp {string match} {
-    run {string match \[a a}
-} 1
+test string-11.29.$noComp {string match, "[" without "]" is literal: bug 6170eb88ae} {
+    list [run {string match \[a a}] [run {string match \[a \[a}]
+} {0 1}
 test string-11.30.$noComp {string match, bad args} {
     list [catch {run {string match - b c}} msg] $msg
 } {1 {bad option "-": must be -nocase}}
@@ -1465,7 +1465,64 @@ test string-11.54.$noComp {string match, failure} {
 test string-11.55.$noComp {string match, invalid binary optimization} {
     [format string] match \u0141 [binary format c 65]
 } 0
+test string-11.56.$noComp {string match, no exponential backtracking: bug a4a7f2abd3} -body {
+    set res {}
+    foreach {c nocase} {a 0 a 1 \u0141 0 \u0141 1 \U1F600 0} {
+	set s [string repeat $c 30]
+	set p [string repeat $c* 30]b
+	string length $s; string length $p
+	set t [lindex [time {lappend res [run {string match {*}[expr {$nocase ? "-nocase" : ""}] $p $s}]}] 0]
+	lappend res [expr {$t < 1000000}]
+    }
+    set s [binary format a* [string repeat a 30]]
+    set p [binary format a* [string repeat a* 30]b]
+    set t [lindex [time {lappend res [run {string match $p $s}]}] 0]
+    lappend res [expr {$t < 1000000}]
+    lappend res [run {string match [string repeat a* 30] [string repeat a 30]}]
+    lappend res [run {string match *a*b*c* xxaxxbxxcxx}] [run {string match *a*b*c* xxaxxcxxbxx}]
+} -cleanup {
+    unset -nocomplain res s p t c nocase
+} -result {0 1 0 1 0 1 0 1 0 1 0 1 1 1 0}
 
+test string-11.57.$noComp {string match, "-" before "]" is literal: bug 219233ffff} -body {
+    set res {}
+    foreach {p str} {{[.-]} - {[.-]} A {*[.-]*} 2.1-Beta {[a-z_/-]} \\
+	    {[a-]} \] {[A-]]} -\] {[A-]]} B {[]-]} -} {
+	lappend res [run {string match $p $str}]
+	lappend res [run {string match [binary format a* $p] [binary format a* $str]}]
+    }
+    set u \u0141
+    lappend res [run {string match "\[$u-\]" -}] [run {string match "\[$u-\]" \u0140}] \
+	[run {string match -nocase {[.-]} -}]
+} -cleanup {
+    unset -nocomplain res p str u
+} -result {1 1 0 0 1 1 0 0 0 0 1 1 0 0 1 1 1 0 1}
+test string-11.58.$noComp {string match, "]" first in a set is literal: bug 3556218fff} -body {
+    set res {}
+    foreach {p str} {{[]a]} \] {[]a]} a {[]a]} b {x[]]y} x\]y {[]-a]} ^ {[]-a]} b} {
+	lappend res [run {string match $p $str}]
+	lappend res [run {string match [binary format a* $p] [binary format a* $str]}]
+    }
+    set u \u0141
+    lappend res [run {string match "\[\]$u\]" $u}] [run {string match "\[\]$u\]" \]}] \
+	[run {string match -nocase {[]A]} a}]
+} -cleanup {
+    unset -nocomplain res p str u
+} -result {1 1 1 1 0 0 1 1 1 1 0 0 1 1 1}
+test string-11.59.$noComp {string match, unterminated set: bug 6170eb88ae} -body {
+    # A "[" without a closing "]" is an ordinary character, as in POSIX.
+    set res {}
+    foreach {p str} {{[} [ {[} a {[]} \] {[]} {[]} {[a} a {[a} {[a}
+	    {[ab} b {[ab} {[ab} {[a-} a {[a-} {[a-} {[a-z} b {[a-z} {[a-z}
+	    {x[a} xa {x[a} {x[a} {*[a} {y[a} {*[ab} {y[ab} {[[]} [ {a]b[} {a]b[}
+	    {[a]b[} {ab[} {[a]b[} ab} {
+	lappend res [run {string match $p $str}]
+	lappend res [run {string match [binary format a* $p] [binary format a* $str]}]
+    }
+    lappend res [run {string match -nocase {[A} {[a}}] [run {string match -nocase {[A} a}]
+} -cleanup {
+    unset -nocomplain res p str
+} -result {1 1 0 0 0 0 1 1 0 0 1 1 0 0 1 1 0 0 1 1 0 0 1 1 0 0 1 1 1 1 1 1 1 1 1 1 1 1 0 0 1 0}
 test stringComp-12.1.0.$noComp {Bug 3588366: end-offsets before start} {
     apply {s {
 	string range $s 0 end-5

@@ -727,6 +727,11 @@ FormatInstruction(
 		break;
 	    }
 	    break;
+	case OPERAND_GRAPHEME_OP:
+	    opnd = TclGetUInt1AtPtr(pc+numBytes);
+	    numBytes++;
+	    Tcl_AppendToObj(bufferObj, TclGraphemeOpName(opnd), -1);
+	    break;
 	case OPERAND_NONE:
 	default:
 	    break;
@@ -863,7 +868,7 @@ TclGetInnerContext(
 	}
 	if ((objPtr->refCount <= 0)
 #ifdef TCL_MEM_DEBUG
-		|| (objPtr->refCount == 0x61616161)
+		|| (objPtr->refCount == (Tcl_Size)TCL_FREED_REFCOUNT)
 #endif
 	) {
 	    Tcl_Panic("InnerContext: bad tos -- appending freed object %p",
@@ -1187,6 +1192,12 @@ DisassembleByteCodeAsDicts(
 		Tcl_ListObjAppendElement(NULL, inst, Tcl_ObjPrintf(
 			"=%s", tclStringClassTable[val].name));
 		break;
+	    case OPERAND_GRAPHEME_OP:
+		val = TclGetUInt1AtPtr(opnd);
+		opnd++;
+		Tcl_ListObjAppendElement(NULL, inst,
+			Tcl_NewStringObj(TclGraphemeOpName(val), -1));
+		break;
 	    case OPERAND_NONE:
 		Tcl_Panic("opcode %d with more than zero 'no' operands", *pc);
 	    }
@@ -1250,6 +1261,8 @@ DisassembleByteCodeAsDicts(
 		    rangePtr->codeOffset + rangePtr->numCodeBytes - 1,
 		    rangePtr->catchOffset));
 	    break;
+	default:
+	    TCL_UNREACHABLE();
 	}
     }
 

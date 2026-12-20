@@ -4342,6 +4342,19 @@ TEBCresume(
 		TRACE_ERROR(interp);
 		goto gotError;
 	    }
+	    if (TclIsVarDeadHash(varPtr)) {
+		/*
+		 * A link to a variable of a deleted namespace.
+		 */
+
+		TclObjVarErrMsg(interp, part1Ptr, NULL, "array set",
+			"upvar refers to variable in deleted namespace", varIdx);
+		DECACHE_STACK_INFO();
+		Tcl_SetErrorCode(interp, "TCL", "LOOKUP", "VARNAME", (char *)NULL);
+		CACHE_STACK_INFO();
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
 	    TclInitArrayVar(varPtr);
 #ifdef TCL_COMPILE_DEBUG
 	    TRACE_APPEND("done\n");
@@ -4544,7 +4557,7 @@ TEBCresume(
 	if (b) {
 	    if ((*pc == INST_JUMP_TRUE)
 #ifndef REMOVE_DEPRECATED_OPCODES
-		    ||  (*pc == INST_JUMP_TRUE1)
+		    || (*pc == INST_JUMP_TRUE1)
 #endif
 		    ) {
 		TRACE_APPEND("%.20s true, new pc %" SIZEd "\n", O2S(valuePtr),
@@ -5030,56 +5043,97 @@ TEBCresume(
 	valuePtr = OBJ_UNDER_TOS;
 	TRACE("\"%.30s\" \"%.30s\" => ", O2S(valuePtr), O2S(value2Ptr));
 
-	/* special case for AbstractList */
-	if (TclObjTypeHasProc(valuePtr, indexProc)) {
+	/*
+	 * The TclLindexList function handles the general case. Here we
+	 * optimize for very specific cases where the following conditions
+	 * are applicable.
+	 * (a) valuePtr (source list) != value2Ptr (index list)
+	 * (b) value2Ptr is not a list type or is list of a single element
+	 * (c) obtaining an array of list elements is cheap. This is the
+	 *     case for native lists and presumably for abstract lists
+	 *     that define the indexProc or getElementsProc methods.
+	 * Conditions (a) and (b) is to avoid shimmering related bugs. See
+	 * [b24becc2ab] or [0c82728f85]. (c) is to avoid memory bloat. While
+	 * shimmering issues can be worked around here, it is not worthwhile
+	 * to complicate the code (as was earlier attempted) because those
+	 * cases almost never occur in practice AND performance gains are
+	 * anyways lost by having to duplicate and release the index object
+	 * as TclLindexList does.
+	 */
+	if ((valuePtr != value2Ptr)
+		&& (TclListObjIsNative(valuePtr)
+			|| TclObjTypeHasProc(valuePtr, indexProc)
+			|| TclObjTypeHasProc(valuePtr, getElementsProc))) {
+	    /* Condition (a) and (c) met. */
+	    Tcl_ObjTypeLengthProc *lenProc;
+	    Tcl_Size value2Len = 1;
+	    Tcl_Size valueLen;
+
+	    /*
+	     * Avoid TclListObjLength etc. as we do not want to shimmer
+	     * values that are not already lists. Conversely, for values
+	     * that are already lists of size 1, we do not mind shimmering
+	     * as that will be cheaper than extracting the first element.
+	     * Remember also that integer internal reps also have lengthProc
+	     * so extracting the first element will needlessly create an
+	     * extra object. Better to use it as is.
+	     */
 	    DECACHE_STACK_INFO();
-	    length = TclObjTypeLength(valuePtr);
-	    if (TclGetIntForIndexM(NULL, value2Ptr, length-1, &index)!=TCL_OK) {
-		CACHE_STACK_INFO();
-		/* Could be list of indices. Let TclLindexList handle it below */
+	    if (TclListObjIsNative(value2Ptr)) {
+		ListObjLength(value2Ptr, value2Len);
+	    } else if ((lenProc = TclObjTypeHasProc(value2Ptr, lengthProc))
+		    != NULL) {
+		value2Len = lenProc(value2Ptr);
 	    } else {
-		if (TclObjTypeIndex(interp, valuePtr, index, &objResultPtr) !=
-			TCL_OK) {
-		    CACHE_STACK_INFO();
-		    TRACE_ERROR(interp);
-		    goto gotError;
-		}
-		CACHE_STACK_INFO();
-		if (objResultPtr == NULL) {
-		    /* Index is out of range, return empty result. */
-		    TclNewObj(objResultPtr);
-		}
-		Tcl_IncrRefCount(objResultPtr); // reference held here
-		goto lindexDone;
-	    }
-	} else {
-	    /* Non-abstract list */
-	    Tcl_Size value2Length;
-	    Tcl_Obj *indexListPtr = value2Ptr;
-
-	    if ((TclListObjGetElements(interp, valuePtr, &objc, &objv) == TCL_OK)
-		    && (!TclHasInternalRep(value2Ptr, &tclListType)
-		    || (Tcl_ListObjLength(interp, value2Ptr, &value2Length),
-			value2Length == 1
-			    ? (indexListPtr = TclListObjGetElement(value2Ptr, 0), 1)
-			    : 0))) {
-		/* increment the refCount of value2Ptr because TclListObjGetElement may
-		 * have just extracted it from a list in the condition for this block.
+		/*
+		 * Not a list, so ok to treat as length of 1. Code below will
+		 * abort and fall down to TclLindexList if not the case.
 		 */
-		Tcl_IncrRefCount(indexListPtr);
-
-		DECACHE_STACK_INFO();
-		int code = TclGetIntForIndexM(interp, indexListPtr, objc - 1, &index);
-		TclDecrRefCount(indexListPtr);
-		CACHE_STACK_INFO();
-		if (code == TCL_OK) {
-		    Tcl_DecrRefCount(value2Ptr);
-		    tosPtr--;
-		    pcAdjustment = 1;
-		    goto lindexFastPath;
-		}
-		Tcl_ResetResult(interp);
 	    }
+	    if (value2Len == 1) {
+		/* Condition (b) met */
+		if (TclListObjLength(NULL, valuePtr, &valueLen) == TCL_OK
+			&& TclGetIntForIndexM(NULL, value2Ptr, valueLen - 1,
+				&index) == TCL_OK) {
+		    /* Valid scalar index */
+		    if (TclListObjIsNative(valuePtr)) {
+			ListObjGetElements(valuePtr, objc, objv);
+			CACHE_STACK_INFO();
+			Tcl_DecrRefCount(value2Ptr);
+			tosPtr--;
+			pcAdjustment = 1;
+			goto lindexFastPath;
+		    } else if (TclObjTypeHasProc(valuePtr, indexProc)) {
+			if (TclObjTypeIndex(NULL, valuePtr, index,
+				&objResultPtr) == TCL_OK) {
+			    CACHE_STACK_INFO();
+			    if (objResultPtr == NULL) {
+				/* Index out of range, return empty result. */
+				TclNewObj(objResultPtr);
+			    }
+			    Tcl_IncrRefCount(objResultPtr);
+			    goto lindexDone;
+			}
+			/* Fall through to TclLindexList */
+		    } else if (TclObjTypeHasProc(valuePtr, getElementsProc)) {
+			if (TclObjTypeGetElements(NULL, valuePtr, &objc, &objv)
+				== TCL_OK) {
+			    CACHE_STACK_INFO();
+			    Tcl_DecrRefCount(value2Ptr);
+			    tosPtr--;
+			    pcAdjustment = 1;
+			    goto lindexFastPath;
+			}
+			/* Fall through to TclLindexList */
+		    } else {
+			/*
+			 * Should never happen because of the earlier
+			 * checks for condition (c) but no harm to fall through.
+			 */
+		    }
+		}
+	    }
+	    CACHE_STACK_INFO();
 	}
 
 	DECACHE_STACK_INFO();
@@ -5215,10 +5269,13 @@ TEBCresume(
 	 */
 
 	DECACHE_STACK_INFO();
-	if (TclObjTypeHasProc(valuePtr, setElementProc)) {
+	if (numIndices > 0 && TclObjTypeHasProc(valuePtr, setElementProc)) {
 	    objResultPtr = TclObjTypeSetElement(interp,
 		    valuePtr, numIndices,
 		    &OBJ_AT_DEPTH(numIndices), OBJ_AT_TOS);
+	    if (objResultPtr) {
+		Tcl_IncrRefCount(objResultPtr);
+	    }
 	} else {
 	    objResultPtr = TclLsetFlat(interp, valuePtr, numIndices,
 		    &OBJ_AT_DEPTH(numIndices), OBJ_AT_TOS);
@@ -5353,6 +5410,33 @@ TEBCresume(
 	TRACE_APPEND_OBJ(objResultPtr);
 	NEXT_INST_F(9, 1, 1);
 
+    case INST_LIST_RANGE: {	/* lrange with objc==4 and at least one index
+				 * not known at compile time */
+
+	/*
+	 * Stack: ... list first last. Mirrors Tcl_LrangeObjCmd, including the
+	 * order in which arguments are validated, so that error messages are
+	 * the same as for the uncompiled command.
+	 */
+
+	valuePtr = OBJ_AT_DEPTH(2);
+	value2Ptr = OBJ_UNDER_TOS;
+	tmpPtr = OBJ_AT_TOS;
+	TRACE("\"%.30s\" \"%.30s\" \"%.30s\" => ",
+		O2S(valuePtr), O2S(value2Ptr), O2S(tmpPtr));
+
+	DECACHE_STACK_INFO();
+	if (TclListObjRangeFromIndexObjs(interp, valuePtr, value2Ptr, tmpPtr, &objResultPtr) != TCL_OK) {
+	    CACHE_STACK_INFO();
+	    TRACE_ERROR(interp);
+	    goto gotError;
+	}
+	CACHE_STACK_INFO();
+
+	TRACE_APPEND_OBJ(objResultPtr);
+	NEXT_INST_V(1, 3, 1);
+    }
+
     case INST_LIST_IN:
     case INST_LIST_NOT_IN:	/* Basic list containment operators. */
 	value2Ptr = OBJ_AT_TOS;
@@ -5466,7 +5550,7 @@ TEBCresume(
 
 	/* haveSecondIndex==0 => pure insert */
 	int haveSecondIndex = (flags & TCL_LREPLACE_SINGLE_INDEX) == 0;
-	size_t numNewElems = numArgs - 2 - haveSecondIndex;
+	Tcl_Size numNewElems = numArgs - 2 - haveSecondIndex;
 
 	/* end_indicator==1 => "end" is last element's index, 0=>index beyond */
 	int endIndicator = (flags & TCL_LREPLACE_END_IS_LAST) != 0;
@@ -5941,7 +6025,7 @@ TEBCresume(
 	    Tcl_Size wlen1 = 0, wlen2 = 0;
 	    unsigned char *bytes1 = Tcl_GetBytesFromObj(NULL, valuePtr, &wlen1);
 	    unsigned char *bytes2 = Tcl_GetBytesFromObj(NULL, value2Ptr, &wlen2);
-	    match = TclByteArrayMatch(bytes1, wlen1, bytes2, wlen2, 0);
+	    match = TclByteArrayMatch(bytes1, wlen1, bytes2, wlen2, 0) > 0;
 	} else {
 	    match = Tcl_StringCaseMatch(TclGetString(valuePtr),
 		    TclGetString(value2Ptr), nocase);
@@ -6829,7 +6913,7 @@ TEBCresume(
 	pc += 5 - infoPtr->loopCtTemp;
 	TCL_FALLTHROUGH();
 
-    case INST_FOREACH_STEP: /* TODO: address abstract list indexing here! */
+    case INST_FOREACH_STEP:
 	/*
 	 * "Step" a foreach loop (i.e., begin its next iteration) by assigning
 	 * the next value list element to each loop var.
@@ -6862,23 +6946,25 @@ TEBCresume(
 	    for (i = 0;  i < numLists;  i++) {
 		varListPtr = infoPtr->varLists[i];
 		numVars = varListPtr->numVars;
-		int hasAbstractList;
+		Tcl_ObjTypeIndexProc *indexProc;
 
 		listPtr = OBJ_AT_DEPTH(listTmpDepth);
-		hasAbstractList = TclObjTypeHasProc(listPtr, indexProc) != 0;
+		indexProc = TclObjTypeHasProc(listPtr, indexProc);
 		DECACHE_STACK_INFO();
-		if (hasAbstractList) {
-		    status = Tcl_ListObjLength(interp, listPtr, &listLen);
+		/* Avoid shimmering abstract lists */
+		if (indexProc != NULL) {
+		    assert(TclObjTypeHasProc(listPtr, lengthProc));
+		    listLen = TclObjTypeLength(listPtr);
 		    elements = NULL;
+		    status = TCL_OK;
 		} else {
 		    status = TclListObjGetElements(interp, listPtr,
 			    &listLen, &elements);
 		}
+		CACHE_STACK_INFO();
 		if (status != TCL_OK) {
-		    CACHE_STACK_INFO();
 		    goto gotError;
 		}
-		CACHE_STACK_INFO();
 
 		valIndex = (iterNum * numVars);
 		for (j = 0;  j < numVars;  j++) {
@@ -6889,8 +6975,9 @@ TEBCresume(
 			if (elements) {
 			    valuePtr = elements[valIndex];
 			} else {
-			    status = Tcl_ListObjIndex(interp,
-				    listPtr, valIndex, &valuePtr);
+			    assert(indexProc);
+			    status = indexProc(interp, listPtr, valIndex,
+				    &valuePtr);
 			    if (status != TCL_OK) {
 				/* Could happen for abstract lists */
 				CACHE_STACK_INFO();
@@ -7807,6 +7894,120 @@ TEBCresume(
 	NEXT_INST_F(2, 0, 1);
     }
 
+    /*
+     * Start of grapheme-related instructions
+     *
+     */
+    case INST_GRAPHEME: {
+	Tcl_UniChar *uniPtr, *grPtr;
+	Tcl_Size ulen, grIndex;
+	int code;
+	unsigned int graphemeOp = TclGetUInt1AtPtr(pc + 1);
+	valuePtr = OBJ_AT_TOS;
+	TRACE("%s \"%.30s\"", TclGraphemeOpName(graphemeOp), O2S(valuePtr));
+	/*
+	 * Note: to avoid shimmering crashes, do NOT hoist Tcl_GetUniCodeFromObj
+	 * to above the switch as a common statement.
+	 */
+	switch (graphemeOp) {
+	case GRAPHEME_OP_COUNT:
+	    TRACE_APPEND(" => ");
+	    uniPtr = Tcl_GetUnicodeFromObj(valuePtr, &ulen);
+	    ulen = Tcl_GraphemeUniCount(uniPtr, ulen);
+	    TclNewIntObj(objResultPtr, ulen);
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 1, 1);
+	case GRAPHEME_OP_INDEX:
+	case GRAPHEME_OP_OFFSET:
+	    value2Ptr = OBJ_UNDER_TOS;
+	    TRACE_APPEND(" %.20s => ", O2S(value2Ptr));
+	    /*
+	     * Not sure DECACHE/CACHE required here but that is used
+	     * everywhere in calls to TclGetIntForIndexM which is called by
+	     * TclGraphemeIndexFromObj so we cargo cult.
+	     */
+	    DECACHE_STACK_INFO();
+	    code = TclGraphemeIndexFromObj(interp, valuePtr, value2Ptr, NULL,
+		    NULL, &grIndex, NULL);
+	    CACHE_STACK_INFO();
+	    if (code != TCL_OK) {
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    uniPtr = Tcl_GetUnicodeFromObj(valuePtr, &ulen);
+	    grPtr = Tcl_GraphemeUniIndex(uniPtr, ulen, grIndex, &ulen, NULL);
+	    if (graphemeOp == GRAPHEME_OP_INDEX) {
+		objResultPtr
+			= grPtr ? Tcl_NewUnicodeObj(grPtr, ulen) : Tcl_NewObj();
+	    } else {
+		objResultPtr = grPtr ? Tcl_NewWideIntObj(grPtr - uniPtr)
+				     : Tcl_NewWideIntObj(-1);
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 2, 1);
+	case GRAPHEME_OP_RANGE:
+	    TRACE_APPEND(" %.20s %.20s => ", O2S(OBJ_AT_DEPTH(2)),
+		    O2S(OBJ_UNDER_TOS));
+	    objResultPtr = TclGraphemeObjRange(interp, valuePtr,
+		    OBJ_AT_DEPTH(2), OBJ_UNDER_TOS);
+	    if (objResultPtr == NULL) {
+		code = TCL_ERROR;
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    /* NEXT_INST_F only supports up to 2 args */
+	    numArgs = 3;
+	    NEXT_INST_V(2, numArgs, 1);
+	case GRAPHEME_OP_REVERSE:
+	    /* TODO - use string internals rather than a temp buffer. */
+	    TRACE_APPEND(" => ");
+	    uniPtr = Tcl_GetUnicodeFromObj(valuePtr, &ulen);
+	    grPtr = (Tcl_UniChar *)Tcl_Alloc(ulen * sizeof(*grPtr));
+	    Tcl_GraphemeUniReverse(uniPtr, ulen, grPtr, ulen);
+	    objResultPtr = Tcl_NewUnicodeObj(grPtr, ulen);
+	    Tcl_Free(grPtr);
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 1, 1);
+	case GRAPHEME_OP_SPLIT:
+	    TRACE_APPEND(" => ");
+	    objResultPtr = TclGraphemeObjSplit(valuePtr);
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 1, 1);
+	case GRAPHEME_OP_NEXT:
+	    /* DECACHE - GraphemeObjNext may recurse through variable traces */
+	    DECACHE_STACK_INFO();
+	    value2Ptr = OBJ_UNDER_TOS;
+	    TRACE_APPEND(" %.20s => ", O2S(value2Ptr));
+	    objResultPtr = TclGraphemeObjNext(interp, valuePtr, value2Ptr);
+	    CACHE_STACK_INFO();
+	    if (objResultPtr == NULL) {
+		code = TCL_ERROR;
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 2, 1);
+	case GRAPHEME_OP_PREV:
+	    /* DECACHE - GraphemeObjNext may recurse through variable traces */
+	    DECACHE_STACK_INFO();
+	    value2Ptr = OBJ_UNDER_TOS;
+	    TRACE_APPEND(" %.20s => ", O2S(value2Ptr));
+	    objResultPtr = TclGraphemeObjPrev(interp, valuePtr, value2Ptr);
+	    CACHE_STACK_INFO();
+	    if (objResultPtr == NULL) {
+		code = TCL_ERROR;
+		TRACE_ERROR(interp);
+		goto gotError;
+	    }
+	    TRACE_APPEND_OBJ(objResultPtr);
+	    NEXT_INST_F(2, 2, 1);
+
+	default:
+	    Tcl_Panic("TEBCResume: unrecognized grapheme op %u", pc[1]);
+	}
+    }
+
     default:
 	Tcl_Panic("TclNRExecuteByteCode: unrecognized opCode %u", *pc);
     } /* end of switch on opCode */
@@ -7968,7 +8169,7 @@ TEBCresume(
 		    bytes ? xxx1length : 0, pcBeg, tosPtr);
 	    CACHE_STACK_INFO();
 	}
-	iPtr->flags &= ~ERR_ALREADY_LOGGED;
+	iPtr->flags &= ~(ERR_ALREADY_LOGGED | ERR_STACK_LOGGED);
 
 	/*
 	 * Clear all expansions that may have started after the last
@@ -9324,13 +9525,13 @@ GenerateArithSeries(
     void *ptr;
 
     // Hold explicit references.
-    if (from)  {
+    if (from) {
 	Tcl_IncrRefCount(from);
     }
-    if (to)    {
+    if (to) {
 	Tcl_IncrRefCount(to);
     }
-    if (step)  {
+    if (step) {
 	Tcl_IncrRefCount(step);
     }
     if (count) {
@@ -9404,7 +9605,17 @@ GenerateArithSeries(
 	switch (type) {
 	case TCL_NUMBER_DOUBLE: {
 	    double dCount = *((const double *) ptr);
-	    Tcl_WideInt wCount = (Tcl_WideInt) dCount;
+
+	    /*
+	     * Casting an out of range double (including Inf) to an integer
+	     * is undefined behavior, and compilers may fold the check below
+	     * into a plain "is integral" test, so do the range check first.
+	     */
+	    if (!(dCount > (double)WIDE_MIN && dCount < (double)WIDE_MAX)) {
+		break;
+	    }
+
+	    Tcl_WideInt wCount = (Tcl_WideInt)dCount;
 	    if (dCount - wCount == 0.0) {
 		Tcl_DecrRefCount(count);
 		// Switch to the object holding integer version of the count.
@@ -9431,13 +9642,13 @@ GenerateArithSeries(
     if (count) {
 	Tcl_DecrRefCount(count);
     }
-    if (step)  {
+    if (step) {
 	Tcl_DecrRefCount(step);
     }
-    if (to)    {
+    if (to) {
 	Tcl_DecrRefCount(to);
     }
-    if (from)  {
+    if (from) {
 	Tcl_DecrRefCount(from);
     }
     return result;

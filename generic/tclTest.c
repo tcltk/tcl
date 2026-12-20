@@ -37,6 +37,11 @@
  */
 #include "tclIO.h"
 
+/*
+ * Required for Unicode shimmering checks.
+ */
+#include "tclStringRep.h"
+
 #include "tclUuid.h"
 
 /*
@@ -141,6 +146,13 @@ typedef struct {
 } TclEncoding;
 
 /*
+ * The counter below is used to determine if the TestsaveresultFree routine
+ * was called for a result.
+ */
+
+static int freeCount;
+
+/*
  * Boolean flag used by the "testsetmainloop" and "testexitmainloop" commands.
  */
 
@@ -156,6 +168,18 @@ typedef struct {
     Tcl_Obj *command;		/* Command to evaluate when the event occurs */
     Tcl_Obj *tag;		/* Tag for this event used to delete it */
 } TestEvent;
+
+/*
+ * State of "testevent deletesource": a source that deletes itself and
+ * another source from its setup or check proc.
+ */
+
+typedef struct {
+    int inCheck;		/* Delete from the check proc, not setup. */
+    int deleted;		/* The sources have been deleted. */
+    int callsAfter;		/* Calls of the other source's procs after
+				 * it was deleted. */
+} TestEventSource;
 
 /*
  * Simple detach/attach facility for testchannel cut|splice. Allow testing of
@@ -229,6 +253,7 @@ static Tcl_ObjCmdProc2	TestdelCmd;
 static Tcl_ObjCmdProc2	TestdelassocdataCmd;
 static Tcl_ObjCmdProc2	TestdoubledigitsCmd;
 static Tcl_ObjCmdProc2	TestdstringCmd;
+static Tcl_ObjCmdProc2	Testdup2Cmd;
 static Tcl_ObjCmdProc2	TestencodingCmd;
 static Tcl_ObjCmdProc2	TestevalexCmd;
 static Tcl_ObjCmdProc2	TestevalobjvCmd;
@@ -236,6 +261,12 @@ static Tcl_ObjCmdProc2	TesteventCmd;
 static int		TesteventProc(Tcl_Event *event, int flags);
 static int		TesteventDeleteProc(Tcl_Event *event,
 			    void *clientData);
+static void		TestEventSourceVictimProc(void *clientData,
+			    int flags);
+static void		TestEventSourceSetupProc(void *clientData,
+			    int flags);
+static void		TestEventSourceCheckProc(void *clientData,
+			    int flags);
 static Tcl_ObjCmdProc2	TestexithandlerCmd;
 static Tcl_ObjCmdProc2	TestexprlongCmd;
 static Tcl_ObjCmdProc2	TestexprlongobjCmd;
@@ -273,6 +304,8 @@ static Tcl_ObjCmdProc2	TestregexpCmd;
 static Tcl_ObjCmdProc2	TestreturnCmd;
 static void		TestregexpXflags(const char *string,
 			    size_t length, int *cflagsPtr, int *eflagsPtr);
+static Tcl_ObjCmdProc2	TestsaveinterpstateCmd;
+static Tcl_FreeProc	TestsaveresultFree;
 static Tcl_ObjCmdProc2	TestsetassocdataCmd;
 static Tcl_ObjCmdProc2	TestsetCmd;
 static Tcl_ObjCmdProc2	Testset2Cmd;
@@ -281,6 +314,7 @@ static Tcl_ObjCmdProc2	TestsetobjerrorcodeCmd;
 static Tcl_ObjCmdProc2	TestsetplatformCmd;
 static Tcl_ObjCmdProc2	TestSizeCmd;
 static Tcl_ObjCmdProc2	TeststaticlibraryCmd;
+static Tcl_ObjCmdProc2	TestintrepCmd;
 static Tcl_ObjCmdProc2	TesttranslatefilenameCmd;
 static Tcl_ObjCmdProc2	TestfstildeexpandCmd;
 static Tcl_ObjCmdProc2	TestuniClassCmd;
@@ -334,6 +368,7 @@ static Tcl_ObjCmdProc2	TestUtfToNormalizedDStringCmd;
 static Tcl_ObjCmdProc2	TestUtfToNormalizedCmd;
 static Tcl_ObjCmdProc2	TestNumUtfCharsCmd;
 static Tcl_ObjCmdProc2	TestGetUniCharCmd;
+static Tcl_ObjCmdProc2	TestGraphemeCmd;
 static Tcl_ObjCmdProc2	TestFindFirstCmd;
 static Tcl_ObjCmdProc2	TestFindLastCmd;
 static Tcl_ObjCmdProc2	TestHashSystemHashCmd;
@@ -592,7 +627,7 @@ Tcltest_Init(
     Tcl_CreateObjCommand2(interp, "testchannelevent", TestChannelEventCmd,
 	    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "testchancreate", TestChanCreateCmd,
-	     NULL, NULL);
+	    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "testcmdtoken", TestcmdtokenCmd, NULL,
 	    NULL);
     Tcl_CreateObjCommand2(interp, "testcmdinfo", TestcmdinfoCmd, NULL,
@@ -612,6 +647,7 @@ Tcltest_Init(
     Tcl_DStringInit(&dstring);
     Tcl_CreateObjCommand2(interp, "testdstring", TestdstringCmd, NULL,
 	    NULL);
+    Tcl_CreateObjCommand2(interp, "testdup2", Testdup2Cmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "testencoding", TestencodingCmd, NULL,
 	    NULL);
     Tcl_CreateObjCommand2(interp, "testevalex", TestevalexCmd,
@@ -679,6 +715,8 @@ Tcltest_Init(
 	    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "testreturn", TestreturnCmd,
 	    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "testsaveinterpstate", TestsaveinterpstateCmd,
+	    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "testservicemode", TestServiceModeCmd,
 	    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "testsetassocdata", TestsetassocdataCmd,
@@ -714,6 +752,8 @@ Tcltest_Init(
 	    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "teststaticlibrary", TeststaticlibraryCmd,
 	    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "testintrep", TestintrepCmd,
+	    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "testtranslatefilename",
 	    TesttranslatefilenameCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "testfstildeexpand",
@@ -744,6 +784,9 @@ Tcltest_Init(
 	    TestUtfToNormalizedCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "testutftonormalizeddstring",
 	    TestUtfToNormalizedDStringCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "testgrapheme",
+	    TestGraphemeCmd, NULL, NULL);
+
 #if defined(_WIN32)
     Tcl_CreateObjCommand2(interp, "testhandlecount", TestHandleCountCmd,
 	    NULL, NULL);
@@ -1053,20 +1096,22 @@ AsyncHandlerProc(
 	return TCL_OK;
     }
 
+    if (interp == NULL) {
+	/*
+	 * Invoked from the event loop, there is no interpreter to run the
+	 * command in.
+	 */
+
+	return code;
+    }
+
     TclFormatInt(string, code);
     listArgv[0] = asyncPtr->command;
     listArgv[1] = Tcl_GetStringResult(interp);
     listArgv[2] = string;
     listArgv[3] = NULL;
     cmd = Tcl_Merge(3, listArgv);
-    if (interp != NULL) {
-	code = Tcl_EvalEx(interp, cmd, TCL_INDEX_NONE, 0);
-    } else {
-	/*
-	 * this should not happen, but by definition of how async handlers are
-	 * invoked, it's possible.  Better error checking is needed here.
-	 */
-    }
+    code = Tcl_EvalEx(interp, cmd, TCL_INDEX_NONE, 0);
     Tcl_Free(cmd);
     return code;
 }
@@ -2114,6 +2159,65 @@ SpecialFree(
 }
 
 /*
+ *----------------------------------------------------------------------
+ *
+ * Testdup2Cmd --
+ *
+ *	This procedure implements the "testdup2" command.  It opens a file
+ *	for writing and makes the file descriptor fd refer to it with dup2(),
+ *	behind Tcl's back, like "pytest --capture=fd" does.  The new file
+ *	stays open.
+ *
+ * Usage:
+ *	testdup2 path fd
+ *
+ * Results:
+ *	A standard Tcl result.
+ *
+ * Side effects:
+ *	dup2() closes what fd referred to before.
+ *
+ *----------------------------------------------------------------------
+ */
+
+static int
+Testdup2Cmd(
+    TCL_UNUSED(void *),
+    Tcl_Interp *interp,		/* Current interpreter. */
+    Tcl_Size objc,		/* Number of arguments. */
+    Tcl_Obj *const objv[])	/* Argument objects. */
+{
+    int fd, newFd;
+    const void *native;
+
+    if (objc != 3) {
+	Tcl_WrongNumArgs(interp, 1, objv, "path fd");
+	return TCL_ERROR;
+    }
+    if (Tcl_GetIntFromObj(interp, objv[2], &fd) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    native = Tcl_FSGetNativePath(objv[1]);
+    if (native == NULL) {
+	Tcl_SetObjResult(interp, Tcl_NewStringObj("bad path", TCL_INDEX_NONE));
+	return TCL_ERROR;
+    }
+#ifdef _WIN32
+    newFd = _wopen((const WCHAR *)native, _O_WRONLY|_O_CREAT|_O_TRUNC,
+	    _S_IREAD|_S_IWRITE);
+    if (newFd < 0 || _dup2(newFd, fd) != 0) {
+#else
+    newFd = open((const char *)native, O_WRONLY|O_CREAT|O_TRUNC, 0666);
+    if (newFd < 0 || dup2(newFd, fd) < 0) {
+#endif
+	Tcl_SetObjResult(interp, Tcl_ObjPrintf("dup2 failed: %s",
+		Tcl_PosixError(interp)));
+	return TCL_ERROR;
+    }
+    return TCL_OK;
+}
+
+/*
  *------------------------------------------------------------------------
  *
  * UtfTransformFn --
@@ -2295,7 +2399,7 @@ static int UtfExtWrapper(
     bufLen = dstLen + 4; /* 4 -> overflow detection */
     dstBufPtr = (char *)Tcl_Alloc(bufLen);
     memset(dstBufPtr, 0xFF, dstLen); /* Need to check nul terminator */
-    memmove(dstBufPtr + dstLen, "\xAB\xCD\xEF\xAB", 4);   /* overflow detection */
+    memmove(dstBufPtr + dstLen, "\xAB\xCD\xEF\xAB", 4); /* overflow detection */
     Tcl_Size srcNumBytes;
 
     /* Set up input buffer, including prefix if one has been specified */
@@ -2742,6 +2846,11 @@ TestevalobjvCmd(
  *	- testevent delete name
  *		Deletes any events associated with the given name from
  *		the queue.
+ *	- testevent deletesource setup|check ?serviceall?
+ *		Creates two event sources; the setup or check proc of the
+ *		first one deletes both. Runs one pass of Tcl_DoOneEvent
+ *		(or Tcl_ServiceAll) and returns the number of times the
+ *		procs of the second source were called after its deletion.
  *
  * Return value:
  *	Returns a standard Tcl result.
@@ -2760,7 +2869,7 @@ TesteventCmd(
     Tcl_Obj *const *objv)	/* Parameter vector */
 {
     static const char *const subcommands[] = { /* Possible subcommands */
-	"queue", "delete", NULL
+	"queue", "delete", "deletesource", NULL
     };
     int subCmdIndex;		/* Index of the chosen subcommand */
     static const char *const positions[] = { /* Possible queue positions */
@@ -2811,9 +2920,100 @@ TesteventCmd(
 	}
 	Tcl_DeleteEvents(TesteventDeleteProc, objv[2]);
 	break;
+
+    case 2: {			/* deletesource */
+	static const char *const whens[] = {"setup", "check", NULL};
+	TestEventSource src = {0, 0, 0};
+
+	if (objc < 3 || objc > 4 || (objc == 4
+		&& strcmp(Tcl_GetString(objv[3]), "serviceall") != 0)) {
+	    Tcl_WrongNumArgs(interp, 2, objv, "setup|check ?serviceall?");
+	    return TCL_ERROR;
+	}
+	if (Tcl_GetIndexFromObj(interp, objv[2], whens, "proc", TCL_EXACT,
+		&src.inCheck) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+
+	/*
+	 * New sources go to the head of the list, so the deleting source
+	 * comes first.
+	 */
+
+	Tcl_CreateEventSource(TestEventSourceVictimProc,
+		TestEventSourceVictimProc, &src);
+	Tcl_CreateEventSource(TestEventSourceSetupProc,
+		TestEventSourceCheckProc, &src);
+	if (objc == 4) {
+	    int oldMode = Tcl_SetServiceMode(TCL_SERVICE_ALL);
+
+	    Tcl_ServiceAll();
+	    Tcl_SetServiceMode(oldMode);
+	} else {
+	    Tcl_DoOneEvent(TCL_ALL_EVENTS | TCL_DONT_WAIT);
+	}
+	Tcl_DeleteEventSource(TestEventSourceVictimProc,
+		TestEventSourceVictimProc, &src);
+	Tcl_DeleteEventSource(TestEventSourceSetupProc,
+		TestEventSourceCheckProc, &src);
+	if (!src.deleted) {
+	    Tcl_SetObjResult(interp, Tcl_NewStringObj(
+		    "the event source was not called", -1));
+	    return TCL_ERROR;
+	}
+	Tcl_SetObjResult(interp, Tcl_NewIntObj(src.callsAfter));
+	break;
+    }
     }
 
     return TCL_OK;
+}
+
+static void
+TestEventSourceDelete(
+    TestEventSource *srcPtr)
+{
+    srcPtr->deleted = 1;
+    Tcl_DeleteEventSource(TestEventSourceSetupProc,
+	    TestEventSourceCheckProc, srcPtr);
+    Tcl_DeleteEventSource(TestEventSourceVictimProc,
+	    TestEventSourceVictimProc, srcPtr);
+}
+
+static void
+TestEventSourceSetupProc(
+    void *clientData,
+    TCL_UNUSED(int) /*flags*/)
+{
+    TestEventSource *srcPtr = (TestEventSource *)clientData;
+
+    if (!srcPtr->inCheck && !srcPtr->deleted) {
+	TestEventSourceDelete(srcPtr);
+    }
+}
+
+static void
+TestEventSourceCheckProc(
+    void *clientData,
+    TCL_UNUSED(int) /*flags*/)
+{
+    TestEventSource *srcPtr = (TestEventSource *)clientData;
+
+    if (srcPtr->inCheck && !srcPtr->deleted) {
+	TestEventSourceDelete(srcPtr);
+    }
+}
+
+static void
+TestEventSourceVictimProc(
+    void *clientData,
+    TCL_UNUSED(int) /*flags*/)
+{
+    TestEventSource *srcPtr = (TestEventSource *)clientData;
+
+    if (srcPtr->deleted) {
+	srcPtr->callsAfter++;
+    }
 }
 
 /*
@@ -6366,7 +6566,138 @@ Testset2Cmd(
 /*
  *----------------------------------------------------------------------
  *
- * TestmainthreadCmd  --
+ * TestsaveinterpstateCmd --
+ *
+ *	Implements the "testsaveinterpstate" cmd that is used when testing the
+ *	Tcl_SaveInterpState, Tcl_RestoreInterpState, and Tcl_DiscardInterpState interfaces.
+ *
+ * Results:
+ *	A standard Tcl result.
+ *
+ * Side effects:
+ *	None.
+ *
+ *----------------------------------------------------------------------
+ */
+
+static int
+TestsaveinterpstateCmd(
+    TCL_UNUSED(void *),		/* Not used. */
+    Tcl_Interp *interp,		/* Current interpreter. */
+    Tcl_Size objc,		/* Number of arguments. */
+    Tcl_Obj *const objv[])	/* The argument objects. */
+{
+    int discard, result, index;
+    Tcl_InterpState state;
+    Tcl_Obj *objPtr;
+    static const char *const optionStrings[] = {
+	"append", "dynamic", "free", "object", "small", NULL
+    };
+    enum options {
+	RESULT_APPEND, RESULT_DYNAMIC, RESULT_FREE, RESULT_OBJECT, RESULT_SMALL
+    };
+
+    /*
+     * Parse arguments
+     */
+
+    if (objc != 4) {
+	Tcl_WrongNumArgs(interp, 1, objv, "type script discard");
+	return TCL_ERROR;
+    }
+    if (Tcl_GetIndexFromObj(interp, objv[1], optionStrings, "option", 0,
+	    &index) != TCL_OK) {
+	return TCL_ERROR;
+    }
+    if (Tcl_GetBooleanFromObj(interp, objv[3], &discard) != TCL_OK) {
+	return TCL_ERROR;
+    }
+
+    objPtr = NULL;		/* Lint. */
+    switch ((enum options) index) {
+    case RESULT_SMALL:
+	Tcl_SetResult(interp, "small result", TCL_VOLATILE);
+	break;
+    case RESULT_APPEND:
+	Tcl_AppendResult(interp, "append result", NULL);
+	break;
+    case RESULT_FREE: {
+	char *buf = (char *)Tcl_Alloc(200);
+
+	strcpy(buf, "free result");
+	Tcl_SetResult(interp, buf, TCL_DYNAMIC);
+	break;
+    }
+    case RESULT_DYNAMIC:
+	Tcl_SetResult(interp, (char *)"dynamic result", TestsaveresultFree);
+	break;
+    case RESULT_OBJECT:
+	objPtr = Tcl_NewStringObj("object result", -1);
+	Tcl_SetObjResult(interp, objPtr);
+	break;
+    }
+
+    freeCount = 0;
+    state = Tcl_SaveInterpState(interp, TCL_OK);
+
+    if (((enum options) index) == RESULT_OBJECT) {
+	result = Tcl_EvalObjEx(interp, objv[2], 0);
+    } else {
+	result = Tcl_Eval(interp, Tcl_GetString(objv[2]));
+    }
+
+    if (discard) {
+	Tcl_DiscardInterpState(state);
+    } else {
+	Tcl_RestoreInterpState(interp, state);
+	result = TCL_OK;
+    }
+
+    switch ((enum options) index) {
+    case RESULT_DYNAMIC: {
+	int called = freeCount;
+
+	Tcl_AppendElement(interp, called ? "called" : "notCalled");
+
+	break;
+    }
+    case RESULT_OBJECT:
+	Tcl_AppendElement(interp, Tcl_GetObjResult(interp) == objPtr
+		? "same" : "different");
+	break;
+    default:
+	break;
+    }
+    return result;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * TestsaveresultFree --
+ *
+ *	Special purpose freeProc used by TestsaveinterpstateCmd.
+ *
+ * Results:
+ *	None.
+ *
+ * Side effects:
+ *	Increments the freeCount.
+ *
+ *----------------------------------------------------------------------
+ */
+
+static void
+TestsaveresultFree(
+    TCL_UNUSED(void *))
+{
+    freeCount++;
+}
+
+/*
+ *----------------------------------------------------------------------
+ *
+ * TestmainthreadCmd --
  *
  *	Implements the "testmainthread" cmd that is used to test the
  *	'Tcl_GetCurrentThread' API.
@@ -6427,7 +6758,7 @@ MainLoop(void)
 /*
  *----------------------------------------------------------------------
  *
- * TestsetmainloopCmd  --
+ * TestsetmainloopCmd --
  *
  *	Implements the "testsetmainloop" cmd that is used to test the
  *	'Tcl_SetMainLoop' API.
@@ -6456,7 +6787,7 @@ TestsetmainloopCmd(
 /*
  *----------------------------------------------------------------------
  *
- * TestexitmainloopCmd  --
+ * TestexitmainloopCmd --
  *
  *	Implements the "testexitmainloop" cmd that is used to test the
  *	'Tcl_SetMainLoop' API.
@@ -9337,7 +9668,7 @@ TestChanSinkWatch(
 typedef struct TestChanSourceState {
     Tcl_Size numSourced;	/* How many bytes returned so far */
     Tcl_Size contentLength;	/* Total number of bytes in channel. */
-    size_t   dataLength;	/* Size of data[] */
+    size_t dataLength;		/* Size of data[] */
     unsigned char data[TCLFLEXARRAY];
 } TestChanSourceState;
 
@@ -9610,10 +9941,10 @@ TestChanCreateCmd(
     char channelName[100];
     static int nameCounter;
     snprintf(channelName,
-	     sizeof(channelName) / sizeof(channelName[0]),
-	     "%s%d",
-	     cmds[cmd],
-	     ++nameCounter);/* don't bother about race conditions */
+	    sizeof(channelName) / sizeof(channelName[0]),
+	    "%s%d",
+	    cmds[cmd],
+	    ++nameCounter);/* don't bother about race conditions */
 
     chan = Tcl_CreateChannel(dispatchPtr, channelName, instancePtr, flags);
     if (chan == NULL) {
@@ -9781,6 +10112,116 @@ TestUtfToNormalizedDStringCmd(
     return result;
 }
 
+/*
+ *------------------------------------------------------------------------
+ *
+ * TestintrepCmd --
+ *
+ *	Implements the teststringrep command. In all cases except "pure",
+ *	the returned Tcl_Obj only has the internal rep, not string rep.
+ *
+ *      testintrep type VALUE
+ *	    Returns the type name of internal representation of VALUE. This
+ *	    differs from the "testobj objtype" command in that it further
+ *	    distinguishes between variants of a type. In particular,
+ *	    the "string" type is separated into "string" and "unichars"
+ *	    where the former does not have internal Tcl_UniChar array and
+ &	    the latter does.
+ *	testintrep pure VALUE
+ *	    Returns a Tcl_Obj without an internal representation
+ *	testintrep unichars VALUE
+ *	    Returns a Tcl_Obj with Tcl_UniChar string internal representation.
+ *	testintrep bytes VALUE
+ *	    Returns a Tcl_Obj containing a byte array internal representation
+ *	testintrep list VALUE
+ *	    Returns a Tcl_Obj containing a native list internal representation
+ *	testintrep dict VALUE
+ *	    Returns a Tcl_Obj containing a dict internal representation
+ *
+ * Results:
+ *	None.
+ *
+ * Side effects:
+ *	None.
+ *
+ *------------------------------------------------------------------------
+ */
+static int
+TestintrepCmd(
+    TCL_UNUSED(void *),
+    Tcl_Interp *interp,		/* Current interpreter. */
+    Tcl_Size objc,		/* Number of arguments. */
+    Tcl_Obj *const *objv)	/* Arguments. */
+{
+    if (objc != 3) {
+	Tcl_WrongNumArgs(interp, 1, objv, "bytes|dict|list|pure|unichars STRING");
+	return TCL_ERROR;
+    }
+    enum InternalRepEnum { BYTES, DICT, LIST, NONE, TYPE, UNICHARS } optIndex;
+    static const char *const internalRepType[] = {
+	   "bytes", "dict", "list", "none", "type", "unichars", NULL
+    };
+    Tcl_Size count;
+    Tcl_Obj **objs;
+
+    if (Tcl_GetIndexFromObj(interp, objv[1], internalRepType, "representation",
+		0, &optIndex)
+	    != TCL_OK) {
+	return TCL_ERROR;
+    }
+
+    if (optIndex == TYPE) {
+	const char *typeName;
+	if (objv[2]->typePtr == NULL || objv[2]->typePtr->name == NULL) {
+	    typeName = "none";
+	} else {
+	    typeName = objv[2]->typePtr->name;
+	    if (!strcmp(typeName, "string")) {
+		String *stringPtr = GET_STRING(objv[2]);
+		if (stringPtr->hasUnicode) {
+		    typeName = "unichars";
+		}
+	    }
+	}
+	Tcl_SetObjResult(interp, Tcl_NewStringObj(typeName, -1));
+	return TCL_OK;
+    }
+    Tcl_Obj *objPtr = Tcl_DuplicateObj(objv[2]);
+    TclGetString(objPtr);
+    Tcl_FreeInternalRep(objPtr);
+    switch (optIndex) {
+    case BYTES:
+	if (Tcl_GetBytesFromObj(interp, objPtr, &count) == NULL) {
+	    return TCL_ERROR;
+	}
+	break;
+    case DICT:
+	if (Tcl_DictObjSize(interp, objPtr, &count) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	break;
+    case LIST:
+	if (Tcl_ListObjGetElements(interp, objPtr, &count, &objs) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+	break;
+    case NONE:
+	break;
+    case UNICHARS:
+	Tcl_GetUnicode(objPtr);
+	break;
+    default:
+	Tcl_Panic("Unexpected testintrep command enum.");
+	break;
+    }
+
+    if (optIndex != NONE) {
+	Tcl_InvalidateStringRep(objPtr);
+    }
+    Tcl_SetObjResult(interp, objPtr);
+    return TCL_OK;
+}
+
 /***************************************************************************
  * TIP 755 test routines.
  *
@@ -9812,8 +10253,8 @@ PostInitEvalProc(
 static int
 PostInitAddProc(
     Tcl_Interp *interp,
-    void *clientData
-) {
+    void *clientData)
+{
     int value = (int)(intptr_t)clientData;
     Tcl_Obj *objPtr;
     objPtr = Tcl_ObjPrintf("proc add%d arg {incr arg %d}", value, value);
@@ -9827,8 +10268,8 @@ PostInitAddProc(
 static int
 PostInitSafeCheckProc(
     Tcl_Interp *interp,
-    TCL_UNUSED(void *)
-) {
+    TCL_UNUSED(void *))
+{
     Tcl_Obj *objPtr;
     objPtr = Tcl_ObjPrintf("proc isSafe {} {return %d}", Tcl_IsSafe(interp));
     Tcl_IncrRefCount(objPtr);
@@ -9862,8 +10303,7 @@ MultiplyCmd(
 
 static int
 Postinitpackage_Init(
-	Tcl_Interp *interp
-)
+    Tcl_Interp *interp)
 {
     Tcl_CreateObjCommand2(interp, "multiply", MultiplyCmd, NULL, NULL);
     Tcl_PkgProvideEx(interp, "postinitpackage", TCL_PATCH_LEVEL, NULL);
@@ -9873,8 +10313,8 @@ Postinitpackage_Init(
 static int
 PostInitStaticPackageProc(
     Tcl_Interp *interp,
-    TCL_UNUSED(void *)
-) {
+    TCL_UNUSED(void *))
+{
     Tcl_StaticLibrary(NULL, "postinitpackage", Postinitpackage_Init, NULL);
     return Tcl_Eval(interp, "package ifneeded postinitpackage [info patchlevel] [list load {} postinitpackage]");
 }
@@ -9883,8 +10323,8 @@ PostInitStaticPackageProc(
 static int
 PostInitInterpCreateProc(
     Tcl_Interp *interp,
-    void *clientData
-) {
+    void *clientData)
+{
     if (clientData) {
 	Tcl_Interp *child = Tcl_CreateInterp();
 	int result = Tcl_Init(child);
@@ -9913,8 +10353,8 @@ PostInitInterpDeleteProc(
 static int
 PostInitRaiseErrorProc(
     Tcl_Interp *interp,
-    TCL_UNUSED(void *)
-) {
+    TCL_UNUSED(void *))
+{
     Tcl_SetResult(interp, "PostInit test error raised", TCL_STATIC);
     return TCL_ERROR;
 }
@@ -9923,8 +10363,7 @@ PostInitRaiseErrorProc(
 static int
 PostInitRegisterInCbProc(
     TCL_UNUSED(Tcl_Interp *),
-    void *clientData
-)
+    void *clientData)
 {
     Tcl_RegisterPostInitProc(PostInitAddProc, clientData);
     return TCL_OK;
@@ -9934,8 +10373,7 @@ PostInitRegisterInCbProc(
 static int
 PostInitUnregisterInCbProc(
     TCL_UNUSED(Tcl_Interp *),
-    void *clientData
-)
+    void *clientData)
 {
     Tcl_UnregisterPostInitProc(PostInitAddProc, clientData);
     return TCL_OK;
@@ -10079,6 +10517,383 @@ TestpostinitCmd(
 }
 
 /******************* End of TIP 755 Test routines *********************/
+
+
+/******************* Start of TIP 756 Test routines *********************/
+
+/*
+ *------------------------------------------------------------------------
+ *
+ * TestGraphemeCmd --
+ *
+ *      Implements the testgrapheme command.
+ *          testgrapheme FUNCTION BYTES LENGTH ?options?
+ *          testgrapheme Tcl_Grapheme[Uni]Count BYTES LENGTH
+ *              -> graphemeCount
+ *          testgrapheme Tcl_Grapheme[Uni]Next BYTES LENGTH ?-nowidthptr?
+ *              -> grapheme graphemeWidth bytesConsumed
+ *          testgrapheme Tcl_Grapheme[Uni]Prev BYTES LENGTH ?-nowidthptr?
+ *              -> grapheme graphemeWidth bytesConsumed
+ *          testgrapheme Tcl_Grapheme[Uni]Index BYTES LENGTH INDEX \
+ *                    ?-nowidthptr? ?-nonumbytesptr?
+ *              -> grapheme graphemeWidth bytesConsumed
+ *          testgrapheme Tcl_Grapheme[Uni]Range BYTES LENGTH FIRST LAST \
+ *                    ?-noendptrptr?
+ *              -> string
+ *          testgrapheme Tcl_Grapheme[Uni]Reverse BYTES LENGTH CAPACITY
+ *              -> string graphemeCount
+ *      objv[1] - name of the API function being tested.
+ *      objv[2] - byte array in TUTF-8 or Tcl_UniChar's depending on the API.
+ *                A byte array so we can pass invalid encoded data.
+ *      objv[3] - length argument to pass to the API. Note this is explicitly
+ *                passed and not based on objv[2]. If passed as negative,
+ *                caller must ensure objv[2] is properly nul terminated !!!
+ *      objv[4..] - arguments or options to commands. Irrelevant options
+ *                are ignored without an error being raised.
+ *
+ * Results:
+ *	Standard Tcl result code.
+ *
+ * Side effects:
+ *	None.
+ *
+ *------------------------------------------------------------------------
+ */
+static int
+TestGraphemeCmd(
+    TCL_UNUSED(void *),
+    Tcl_Interp *interp,
+    Tcl_Size objc,
+    Tcl_Obj *const objv[])
+{
+    if (objc < 4) {
+	Tcl_WrongNumArgs(interp, 1, objv, "function string length ?arg ...?");
+	return TCL_ERROR;
+    }
+
+    struct {
+	const char *fnName;
+	int numIntArgs;
+    } commands[] = {{"Tcl_GraphemeCount", 0}, {"Tcl_GraphemeUniCount", 0},
+	{"Tcl_GraphemeNext", 0}, {"Tcl_GraphemeUniNext", 0},
+	{"Tcl_GraphemePrev", 0}, {"Tcl_GraphemeUniPrev", 0},
+	{"Tcl_GraphemeIndex", 1}, {"Tcl_GraphemeUniIndex", 1},
+	{"Tcl_GraphemeRange", 2}, {"Tcl_GraphemeUniRange", 2},
+	{"Tcl_GraphemeReverse", 1}, {"Tcl_GraphemeUniReverse", 1},
+	{NULL, 0}
+    };
+
+    enum {
+	COUNT, UNICOUNT,
+	NEXT, UNINEXT,
+	PREV, UNIPREV,
+	INDEX, UNIINDEX,
+	RANGE, UNIRANGE,
+	REVERSE, UNIREVERSE
+    };
+    int cmd;
+
+    static const char *const opts[] = {
+	"-nowidthptr", "-nonumbytesptr", "-noendptrptr", NULL
+    };
+    enum {
+	NOWIDTHPTR, NONUMBYTESPTR, NOENDPTRPTR
+    };
+    int opt;
+
+    if (Tcl_GetIndexFromObjStruct(interp, objv[1], commands,
+		sizeof(commands[0]), "command", 0, &cmd)
+	    != TCL_OK) {
+	return TCL_ERROR;
+    }
+    Tcl_Size lengthArg;
+    if (Tcl_GetSizeIntFromObj(interp, objv[3], &lengthArg) != TCL_OK) {
+	return TCL_ERROR;
+    }
+
+    Tcl_Size numBytes = 0;
+    Tcl_Size uniLen = 0;
+    Tcl_Size intArgs[2] = {0, TCL_SIZE_MAX};
+    Tcl_Size grWidth = -1;
+    const char *bytes;
+    Tcl_Size *grWidthPtr = &grWidth;
+    Tcl_Size *numBytesPtr = &numBytes;
+    bool noEndPtr = false;
+    int i;
+
+    /* Parse mandatory integer arguments */
+    assert(commands[cmd].numIntArgs <= (Tcl_Size) (sizeof(intArgs) / sizeof(intArgs[0])));
+    for (i = 0; i < commands[cmd].numIntArgs; ++i) {
+	if (objc <= (4 + i)) {
+	    Tcl_SetResult(interp, "Missing integer argument", TCL_STATIC);
+	    return TCL_ERROR;
+	}
+	if (Tcl_GetSizeIntFromObj(interp, objv[4+i], &intArgs[i]) != TCL_OK) {
+	    return TCL_ERROR;
+	}
+    }
+
+    /* Parse options. Don't care if invalid for a particular command */
+    for (i = 4+commands[cmd].numIntArgs; i < objc; ++i) {
+	if (Tcl_GetIndexFromObj(interp, objv[i], opts, "option", 0, &opt)
+		!= TCL_OK) {
+	    return TCL_ERROR;
+	}
+	switch (opt) {
+	case NOWIDTHPTR:
+	    grWidthPtr = NULL;
+	    break;
+	case NONUMBYTESPTR:
+	    numBytesPtr = NULL;
+	    break;
+	case NOENDPTRPTR:
+	    noEndPtr = true;
+	    break;
+	}
+    }
+
+    /* Get bytes last to avoid shimmering issues */
+    bytes = (char *) Tcl_GetBytesFromObj(interp, objv[2], &numBytes);
+    if (bytes == NULL) {
+	return TCL_ERROR;
+    }
+
+    if (lengthArg != -1) {
+	switch (cmd) {
+	case COUNT:
+	case NEXT:
+	case PREV:
+	case INDEX:
+	case RANGE:
+	case REVERSE:
+	    if (lengthArg > numBytes) {
+		Tcl_SetObjResult(interp,
+			Tcl_ObjPrintf(
+				"length argument value %" TCL_SIZE_MODIFIER
+				"d is greater "
+				"than the length %" TCL_SIZE_MODIFIER
+				"d of passed byte sequence",
+				lengthArg, numBytes));
+		return TCL_ERROR;
+	    }
+	    break;
+	case UNICOUNT:
+	case UNINEXT:
+	case UNIPREV:
+	case UNIINDEX:
+	case UNIREVERSE:
+	    uniLen = numBytes / sizeof(Tcl_UniChar);
+	    if (lengthArg > uniLen) {
+		Tcl_SetObjResult(interp,
+			Tcl_ObjPrintf(
+				"length argument value %" TCL_SIZE_MODIFIER
+				"d * sizeof(Tcl_UniChar) is greater "
+				"than the length %" TCL_SIZE_MODIFIER
+				"d of passed byte sequence",
+				lengthArg, numBytes));
+		return TCL_ERROR;
+	    }
+	    break;
+	}
+    }
+
+    Tcl_Size len = 0;
+    Tcl_Size count = -1;
+    char *tutf8Ptr = NULL;
+    Tcl_UniChar *uniPtr;
+    char *tutf8EndPtr = NULL;
+    Tcl_UniChar *uniEndPtr = NULL;
+    Tcl_Obj *resultObj = NULL;
+    void *outBufPtr = NULL;
+    switch (cmd) {
+    case COUNT:
+	count = Tcl_GraphemeCount(bytes, lengthArg);
+	resultObj = Tcl_NewWideIntObj(count);
+	break;
+    case UNICOUNT:
+	count = Tcl_GraphemeUniCount((Tcl_UniChar *)bytes, lengthArg);
+	resultObj = Tcl_NewWideIntObj(count);
+	break;
+    case NEXT:
+	tutf8Ptr = Tcl_GraphemeNext(bytes, lengthArg, grWidthPtr);
+	resultObj = Tcl_NewListObj(3, NULL);
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		tutf8Ptr ? Tcl_NewStringObj(bytes, tutf8Ptr - bytes)
+			 : Tcl_NewObj());
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		Tcl_NewWideIntObj(grWidthPtr ? *grWidthPtr : 0));
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		Tcl_NewWideIntObj(tutf8Ptr ? tutf8Ptr - bytes : 0));
+	break;
+    case UNINEXT:
+	uniPtr = Tcl_GraphemeUniNext((Tcl_UniChar *)bytes, lengthArg,
+		grWidthPtr);
+	resultObj = Tcl_NewListObj(3, NULL);
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		uniPtr ? Tcl_NewUnicodeObj((Tcl_UniChar *)bytes,
+				 uniPtr - (Tcl_UniChar *)bytes)
+		       : Tcl_NewObj());
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		Tcl_NewWideIntObj(grWidthPtr ? *grWidthPtr : 0));
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		Tcl_NewWideIntObj(uniPtr ? ((char *)uniPtr) - bytes : 0));
+	break;
+    case PREV:
+	tutf8Ptr = Tcl_GraphemePrev(lengthArg + bytes, lengthArg, grWidthPtr);
+	resultObj = Tcl_NewListObj(3, NULL);
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		tutf8Ptr ? Tcl_NewStringObj(tutf8Ptr, (lengthArg + bytes) - tutf8Ptr)
+			 : Tcl_NewObj());
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		Tcl_NewWideIntObj(grWidthPtr ? *grWidthPtr : 0));
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		Tcl_NewWideIntObj(
+			tutf8Ptr ? (lengthArg + bytes) - tutf8Ptr : 0));
+	break;
+    case UNIPREV:
+	uniPtr = Tcl_GraphemeUniPrev(lengthArg + (Tcl_UniChar *)bytes,
+		lengthArg, grWidthPtr);
+	resultObj = Tcl_NewListObj(3, NULL);
+	if (uniPtr) {
+	    /* We could use grWidthPtr but that may have been passed as NULL */
+	    uniEndPtr = lengthArg + (Tcl_UniChar *)bytes;
+	    grWidth = uniEndPtr - uniPtr;
+	    Tcl_ListObjAppendElement(NULL, resultObj,
+		    Tcl_NewUnicodeObj(uniPtr, grWidth));
+	    numBytes = (uniEndPtr - uniPtr) * sizeof(Tcl_UniChar);
+	} else {
+	    Tcl_ListObjAppendElement(NULL, resultObj, Tcl_NewObj());
+	    numBytes = 0;
+	}
+	/*
+	 * Note: do not use grWidth here because if grWidthPtr is NULL, we
+	 * want to return 0 for testing purposes even though it could be
+	 * calculated
+	 */
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		Tcl_NewWideIntObj(grWidthPtr ? *grWidthPtr : 0));
+	Tcl_ListObjAppendElement(NULL, resultObj, Tcl_NewWideIntObj(numBytes));
+	break;
+    case INDEX:
+	tutf8Ptr = Tcl_GraphemeIndex(bytes, lengthArg, intArgs[0], grWidthPtr,
+		numBytesPtr);
+	resultObj = Tcl_NewListObj(3, NULL);
+	if (tutf8Ptr == NULL) {
+	    Tcl_ListObjAppendElement(NULL, resultObj, Tcl_NewObj());
+	} else {
+	    if (numBytesPtr) {
+		len = *numBytesPtr;
+	    } else {
+		if (numBytes) {
+		    /* Originally caller passed empty string */
+		    len = 0;
+		} else {
+		    if (!Tcl_UtfCharComplete(tutf8Ptr, numBytes - intArgs[0])) {
+			Tcl_SetResult(interp, "Incomplete UTF-8 sequence.",
+				TCL_STATIC);
+			return TCL_ERROR;
+		    }
+		    /*
+		     * If we did not pass numBytesPtr, it was primarily to
+		     * ensure no crashes on NULL. Just return the first UTF8
+		     * character
+		     */
+		    const char *endPtr = Tcl_UtfNext(tutf8Ptr);
+		    len = endPtr - tutf8Ptr;
+		}
+	    }
+	    Tcl_ListObjAppendElement(NULL, resultObj,
+		    Tcl_NewStringObj(tutf8Ptr, len));
+	}
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		Tcl_NewWideIntObj(grWidthPtr ? *grWidthPtr : 0));
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		Tcl_NewWideIntObj(numBytesPtr ? *numBytesPtr : 0));
+	break;
+    case UNIINDEX:
+	uniPtr = Tcl_GraphemeUniIndex((Tcl_UniChar *)bytes, lengthArg,
+		intArgs[0], grWidthPtr, numBytesPtr);
+	resultObj = Tcl_NewListObj(3, NULL);
+	if (uniPtr == NULL) {
+	    Tcl_ListObjAppendElement(NULL, resultObj, Tcl_NewObj());
+	} else {
+	    if (grWidthPtr) {
+		len = *grWidthPtr;
+	    } else if (numBytesPtr) {
+		len = *numBytesPtr / sizeof(Tcl_UniChar);
+	    } else {
+		/* Just return the first character */
+		len = lengthArg ? 1 : 0;
+	    }
+	    Tcl_ListObjAppendElement(NULL, resultObj,
+		    Tcl_NewUnicodeObj(uniPtr, len));
+	}
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		Tcl_NewWideIntObj(grWidthPtr ? *grWidthPtr : 0));
+	Tcl_ListObjAppendElement(NULL, resultObj,
+		Tcl_NewWideIntObj(numBytesPtr ? *numBytesPtr : 0));
+	break;
+    case RANGE:
+	tutf8Ptr = Tcl_GraphemeRange(bytes, lengthArg, intArgs[0], intArgs[1],
+		noEndPtr ? NULL : &tutf8EndPtr);
+	if (noEndPtr) {
+	    /*
+	     * We did not ask for the end so only return the first */
+	    if (!Tcl_UtfCharComplete(tutf8Ptr, numBytes - (tutf8Ptr-bytes))) {
+		Tcl_SetResult(interp, "Incomplete UTF-8 sequence.", TCL_STATIC);
+		return TCL_ERROR;
+	    }
+	    tutf8EndPtr = (char *) Tcl_UtfNext(tutf8Ptr);
+	}
+	resultObj = Tcl_NewStringObj(tutf8Ptr, tutf8EndPtr - tutf8Ptr);
+	break;
+    case UNIRANGE:
+	uniPtr = Tcl_GraphemeUniRange((Tcl_UniChar *)bytes, lengthArg,
+		intArgs[0], intArgs[1], noEndPtr ? NULL : &uniEndPtr);
+	if (noEndPtr) {
+	    /* We did not ask for the end so only return the first */
+	    len = uniPtr < (uniLen + (Tcl_UniChar *)bytes) ? 1 : 0;
+	} else {
+	    len = uniEndPtr - uniPtr;
+	}
+	resultObj = Tcl_NewUnicodeObj(uniPtr, len);
+	break;
+    case REVERSE:
+	outBufPtr = Tcl_Alloc(intArgs[0] > 0 ? intArgs[0] : 1);
+	count = Tcl_GraphemeReverse(bytes, lengthArg, (char *)outBufPtr,
+		intArgs[0]);
+	resultObj = Tcl_NewListObj(2, NULL);
+	Tcl_ListObjAppendElement(NULL, resultObj, Tcl_NewWideIntObj(count));
+	if (count >= 0) {
+	    Tcl_ListObjAppendElement(NULL, resultObj,
+		    Tcl_NewStringObj((char *)outBufPtr,
+			    lengthArg >= 0 ? lengthArg
+					   : (Tcl_Size)strlen(bytes)));
+	}
+	Tcl_Free(outBufPtr);
+	break;
+    case UNIREVERSE:
+	outBufPtr = Tcl_Alloc(
+		(intArgs[0] > 0 ? intArgs[0] : 1) * sizeof(Tcl_UniChar));
+	count = Tcl_GraphemeUniReverse((Tcl_UniChar *)bytes, lengthArg,
+		(Tcl_UniChar *)outBufPtr, intArgs[0]);
+	resultObj = Tcl_NewListObj(2, NULL);
+	Tcl_ListObjAppendElement(NULL, resultObj, Tcl_NewWideIntObj(count));
+	if (count >= 0) {
+	    Tcl_ListObjAppendElement(NULL, resultObj,
+		    Tcl_NewUnicodeObj((Tcl_UniChar *)outBufPtr,
+			    lengthArg >= 0
+				    ? lengthArg
+				    : Tcl_UniCharLen((Tcl_UniChar *)bytes)));
+	}
+	Tcl_Free(outBufPtr);
+	break;
+    }
+    Tcl_SetObjResult(interp, resultObj);
+    return TCL_OK;
+}
+
+/******************* End of TIP 756 Test routines *********************/
 
 #ifdef _WIN32
 /*

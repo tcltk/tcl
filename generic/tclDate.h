@@ -79,6 +79,17 @@ enum DateInfoFlags {
 #define TCL_INV_SECONDS		(TCL_MIN_SECONDS - 1)
 
 /*
+ * Relative counts (months, days, seconds and day ordinals) are clamped to
+ * +-REL_MAX, so that adding them up and the calculations in
+ * ClockCalcRelTime() cannot overflow. Any count that large gives a date out
+ * of range anyway. [f894a85b9a]
+ */
+
+#define REL_MAX			((Tcl_WideInt)1 << 60)
+#define RelClamp(n) \
+    ((n) > REL_MAX ? REL_MAX : (n) < -REL_MAX ? -REL_MAX : (n))
+
+/*
  * Enumeration of the string literals used in [clock]
  */
 
@@ -183,8 +194,8 @@ typedef struct {
     int dayOfWeek;		/* Day of the week */
     int hour;			/* Hours of day (in-between time only calculation) */
     int minutes;		/* Minutes of hour (in-between time only calculation) */
-    Tcl_WideInt secondOfMin;	/* Seconds of minute (in-between time only calculation) */
-    Tcl_WideInt secondOfDay;	/* Seconds of day (in-between time only calculation) */
+    int secondOfMin;	/* Seconds of minute (in-between time only calculation) */
+    int secondOfDay;	/* Seconds of day (in-between time only calculation) */
 
     int flags;			/* 0 or some of TclDateFieldsFlags */
 
@@ -231,7 +242,10 @@ typedef struct DateInfo {
     int dateMonthOrdinalIncr;
     int dateMonthOrdinal;
 
-    int dateDayOrdinal;
+    Tcl_WideInt dateDayOrdinal;
+
+    Tcl_WideInt dateYear;	/* Year as parsed by the free-form parser,
+				 * until it is checked to fit into date.year */
 
     Tcl_WideInt *dateRelPointer;
 
@@ -287,7 +301,9 @@ enum ClockFmtScnCmdArgsFlags {
     CLF_VALIDATE = (CLF_VALIDATE_S1|CLF_VALIDATE_S2),
     CLF_EXTENDED = (1 << 4),
     CLF_STRICT = (1 << 8),
-    CLF_LOCALE_USED = (1 << 15)
+    CLF_LOCALE_USED = (1 << 15),
+    CLF_CLOCK_ADD = (1 << 16),	/* Doing [clock add] */
+    CLF_TZ_HELD = (1 << 17)
 };
 
 /* Last-period cache for fast UTC to local and backwards conversion */
@@ -364,12 +380,35 @@ typedef struct ClockFmtScnCmdArgs {
     ClockClientData *dataPtr;	/* Pointer to literal pool, etc. */
     Tcl_Interp *interp;		/* Tcl interpreter */
     Tcl_Obj *formatObj;		/* Format */
-    Tcl_Obj *localeObj;		/* Name of the locale where the time will be expressed. */
-    Tcl_Obj *timezoneObj;	/* Default time zone in which the time will be expressed */
+    Tcl_Obj *localeObj;		/* Name of the locale where the time will be expressed.
+				 * Holds a reference once CLF_LOCALE_USED is set. */
+    Tcl_Obj *timezoneObj;	/* Default time zone in which the time will be expressed.
+				 * Holds a reference once CLF_TZ_HELD is set. */
     Tcl_Obj *baseObj;		/* Base (scan and add) or clockValue (format) */
     int flags;			/* Flags control scanning */
-    Tcl_Obj *mcDictObj;		/* Current dictionary of tcl::clock package for given localeObj*/
+    Tcl_Obj *mcDictObj;		/* Current dictionary of tcl::clock package for given
+				 * localeObj. Holds a reference while not NULL, so
+				 * that callbacks cannot free it. */
 } ClockFmtScnCmdArgs;
+
+/*
+ * Sets the time zone of the command to a set up (normalized) zone. That
+ * object may be owned by the clock caches only, and callbacks may clear
+ * them, so the command holds a reference until ClockFreeFmtScnArgs.
+ */
+
+static inline void
+ClockSetOptsTimezone(
+    ClockFmtScnCmdArgs *opts,
+    Tcl_Obj *timezoneObj)
+{
+    Tcl_IncrRefCount(timezoneObj);
+    if (opts->flags & CLF_TZ_HELD) {
+	Tcl_DecrRefCount(opts->timezoneObj);
+    }
+    opts->timezoneObj = timezoneObj;
+    opts->flags |= CLF_TZ_HELD;
+}
 
 #define ClockDefaultYearCentury 2000
 #define ClockDefaultCenturySwitch 38
@@ -392,8 +431,8 @@ typedef int (ClockScanTokenProc)(ClockFmtScnCmdArgs *opts,
 	DateInfo *info, const ClockScanToken *tok);
 
 typedef enum {
-   CTOKT_INT = 1, CTOKT_WIDE, CTOKT_PARSER, CTOKT_SPACE, CTOKT_WORD, CTOKT_CHAR,
-   CFMTT_PROC
+    CTOKT_INT = 1, CTOKT_WIDE, CTOKT_PARSER, CTOKT_SPACE, CTOKT_WORD, CTOKT_CHAR,
+    CFMTT_PROC
 } CLCKTOK_TYPE;
 
 typedef struct ClockScanTokenMap {
@@ -510,7 +549,7 @@ typedef struct ClockFmtScnStorage {
  * Prototypes of module functions.
  */
 
-MODULE_SCOPE int	TclToSeconds(int Hours, int Minutes,
+MODULE_SCOPE Tcl_WideInt TclToSeconds(int Hours, int Minutes,
 			    int Seconds, MERIDIAN Meridian);
 MODULE_SCOPE int	TclIsGregorianLeapYear(TclDateFields *);
 MODULE_SCOPE void	TclGetJulianDayFromEraYearDay(
@@ -525,10 +564,12 @@ MODULE_SCOPE int	TclClockFreeScan(Tcl_Interp *interp, DateInfo *info);
 
 MODULE_SCOPE Tcl_Obj *	TclClockSetupTimeZone(ClockClientData *dataPtr,
 			    Tcl_Interp *interp, Tcl_Obj *timezoneObj);
-MODULE_SCOPE Tcl_Obj *	TclClockMCDict(ClockFmtScnCmdArgs *opts);
+MODULE_SCOPE bool	TclClockMCDict(ClockFmtScnCmdArgs *opts);
+MODULE_SCOPE int	TclClockMCDictPut(ClockFmtScnCmdArgs *opts,
+			    Tcl_Obj *keyObj, Tcl_Obj *valObj);
 MODULE_SCOPE Tcl_Obj *	TclClockMCGet(ClockFmtScnCmdArgs *opts, int mcKey);
 MODULE_SCOPE Tcl_Obj *	TclClockMCGetIdx(ClockFmtScnCmdArgs *opts, int mcKey);
-MODULE_SCOPE int	TclClockMCSetIdx(ClockFmtScnCmdArgs *opts, int mcKey,
+MODULE_SCOPE void	TclClockMCSetIdx(ClockFmtScnCmdArgs *opts, int mcKey,
 			    Tcl_Obj *valObj);
 
 /* tclClockFmt.c module declarations */

@@ -1376,9 +1376,8 @@ TclInfoFrame(
 	    Tcl_GetCommandFullName(interp, (Tcl_Command) cmdPtr,
 		    procNameObj);
 	    ADD_PAIR("proc", procNameObj);
-	} else if ((procPtr->flags & PROC_CMD_OWNED) && !cmdPtr->objProc2 &&
-		   cmdPtr->objClientData2
-	) {
+	} else if ((procPtr->flags & PROC_CMD_OWNED) && !cmdPtr->objProc2
+		&& cmdPtr->objClientData2) {
 	    ADD_PAIR("lambda", (Tcl_Obj *)cmdPtr->objClientData2);
 	} else if (cmdPtr->clientData) {
 	    ExtraFrameInfo *efiPtr = (ExtraFrameInfo *)cmdPtr->clientData;
@@ -2170,7 +2169,7 @@ Tcl_JoinObjCmd(
     } else if (TclObjTypeHasProc(objv[1], getElementsProc)) {
 	/* Has a getElementsProc, use it */
 	listLen = TclObjTypeLength(objv[1]);
-	if (listLen > 1 && TclObjTypeGetElements(interp, objv[1],
+	if (listLen > 0 && TclObjTypeGetElements(interp, objv[1],
 		&listLen, &elemPtrs) != TCL_OK) {
 	    return TCL_ERROR;
 	}
@@ -2675,6 +2674,9 @@ Tcl_LpopObjCmd(
 	Tcl_ObjTypeSetElement *proc = TclObjTypeHasProc(listPtr, setElementProc);
 	if (proc) {
 	    newListPtr = proc(interp, listPtr, objc-2, objv+2, NULL);
+	    if (newListPtr) {
+		Tcl_IncrRefCount(newListPtr);
+	    }
 	} else {
 	    newListPtr = TclLsetFlat(interp, listPtr, objc-2, objv+2, NULL);
 	}
@@ -2722,31 +2724,14 @@ Tcl_LrangeObjCmd(
     Tcl_Obj *const *objv)	/* Argument objects. */
 {
     int result;
-    Tcl_Size listLen, first, last;
     if (objc != 4) {
 	Tcl_WrongNumArgs(interp, 1, objv, "list first last");
 	return TCL_ERROR;
     }
 
-    result = TclListObjLength(interp, objv[1], &listLen);
-    if (result != TCL_OK) {
-	return result;
-    }
-
-    result = TclGetIntForIndexM(interp, objv[2], /*endValue*/ listLen - 1,
-	    &first);
-    if (result != TCL_OK) {
-	return result;
-    }
-
-    result = TclGetIntForIndexM(interp, objv[3], /*endValue*/ listLen - 1,
-	    &last);
-    if (result != TCL_OK) {
-	return result;
-    }
-
     Tcl_Obj *resultObj;
-    result = Tcl_ListObjRange(interp, objv[1], first, last, &resultObj);
+    result = TclListObjRangeFromIndexObjs(interp, objv[1], objv[2], objv[3],
+	    &resultObj);
     if (result == TCL_OK) {
 	Tcl_SetObjResult(interp, resultObj);
     }
@@ -4296,7 +4281,7 @@ Tcl_LsetObjCmd(
     if (objc == 4) {
 	finalValuePtr = TclLsetList(interp, listPtr, objv[2], objv[3]);
     } else {
-	if (TclObjTypeHasProc(listPtr, setElementProc)) {
+	if (objc > 3 && TclObjTypeHasProc(listPtr, setElementProc)) {
 	    finalValuePtr = TclObjTypeSetElement(interp, listPtr,
 		    objc-3, objv+2, objv[objc-1]);
 	    if (finalValuePtr) {
