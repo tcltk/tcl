@@ -52,12 +52,12 @@ extern "C" {
 #if TCL_MAJOR_VERSION != 9
 #   error "This header-file is for Tcl 9 only"
 #endif
-#define TCL_MINOR_VERSION   1
-#define TCL_RELEASE_LEVEL   TCL_FINAL_RELEASE
-#define TCL_RELEASE_SERIAL  1
+#define TCL_MINOR_VERSION   2
+#define TCL_RELEASE_LEVEL   TCL_ALPHA_RELEASE
+#define TCL_RELEASE_SERIAL  0
 
-#define TCL_VERSION	    "9.1"
-#define TCL_PATCH_LEVEL	    "9.1.1"
+#define TCL_VERSION	    "9.2"
+#define TCL_PATCH_LEVEL	    "9.2a0"
 
 #if defined(RC_INVOKED)
 /*
@@ -2324,7 +2324,7 @@ EXTERN const char *	TclZipfs_AppHook(int *argc, char ***argv);
 #   define Tcl_FindExecutable(arg) ((Tcl_FindExecutable)((const char *)(arg)))
 #endif
 #   define Tcl_MainEx Tcl_MainExW
-    EXTERN TCL_NORETURN void Tcl_MainExW(Tcl_Size argc, unsigned short **argv,
+    EXTERN TCL_NORETURN void Tcl_MainExW(Tcl_Size argc, const void *argv,
 	    Tcl_AppInitProc *appInitProc, Tcl_Interp *interp);
 #endif
 #if defined(USE_TCL_STUBS)

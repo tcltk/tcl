@@ -727,6 +727,11 @@ FormatInstruction(
 		break;
 	    }
 	    break;
+	case OPERAND_GRAPHEME_OP:
+	    opnd = TclGetUInt1AtPtr(pc+numBytes);
+	    numBytes++;
+	    Tcl_AppendToObj(bufferObj, TclGraphemeOpName(opnd), -1);
+	    break;
 	case OPERAND_NONE:
 	default:
 	    break;
@@ -1186,6 +1191,12 @@ DisassembleByteCodeAsDicts(
 		opnd++;
 		Tcl_ListObjAppendElement(NULL, inst, Tcl_ObjPrintf(
 			"=%s", tclStringClassTable[val].name));
+		break;
+	    case OPERAND_GRAPHEME_OP:
+		val = TclGetUInt1AtPtr(opnd);
+		opnd++;
+		Tcl_ListObjAppendElement(NULL, inst,
+			Tcl_NewStringObj(TclGraphemeOpName(val), -1));
 		break;
 	    case OPERAND_NONE:
 		Tcl_Panic("opcode %d with more than zero 'no' operands", *pc);

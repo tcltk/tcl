@@ -316,7 +316,7 @@ compile(
      */
 
     v->re = re;
-    v->stackbase = &stackmarker;
+    v->stackbase = REG_STACK_ADDR(stackmarker);
     v->stackmax = 0;
     v->now = string;
     v->stop = v->now + len;
@@ -975,7 +975,7 @@ parseqatom(
 	EMPTYARC(lp, s);
 	EMPTYARC(s2, rp);
 	NOERR();
-	atom = parse(v, ')', PLAIN, s, s2);
+	atom = parse(v, ')', type, s, s2);
 	assert(SEE(')') || ISERR());
 	NEXT();
 	NOERR();

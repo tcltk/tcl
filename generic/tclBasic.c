@@ -432,6 +432,7 @@ static const EnsembleSetup ensembleCommands[] = {
     {"dict",		tclDictImplMap,		NULL, CMD_IS_SAFE},
     {"encoding",	tclEncodingImplMap,	NULL, 0},
     {"file",		tclFileImplMap,		NULL, 0},
+    {"grapheme",	tclGraphemeImplMap,	NULL, CMD_IS_SAFE},
     {"info",		tclInfoImplMap,		NULL, CMD_IS_SAFE},
     {"namespace",	tclNamespaceImplMap,	NULL, CMD_IS_SAFE},
     {"string",		tclStringImplMap,	NULL, CMD_IS_SAFE},
@@ -441,7 +442,6 @@ static const EnsembleSetup ensembleCommands[] = {
     {"unicode",		tclUnicodeImplMap,	NULL, CMD_IS_SAFE},
     {"zipfs",		tclZipfsImplMap,	NULL, 0},
     {"zlib",		tclZlibImplMap,		NULL, CMD_IS_SAFE},
-    {"::tcl::unsupported::grapheme", tclGraphemeImplMap, NULL, CMD_IS_SAFE},
     {NULL, NULL, NULL, 0}
 };
 
@@ -2032,6 +2032,9 @@ DeleteInterpProc(
 	Tcl_DeleteHashTable(hTablePtr);
 	Tcl_Free(hTablePtr);
 	iPtr->assocData = NULL;
+    }
+    if (iPtr->interpInfo != NULL) {
+	TclInterpInfoDelete(interp);
     }
 
     /*
@@ -4888,7 +4891,7 @@ TEOV_Error(
 	Tcl_LogCommandInfo(interp, cmdString, cmdString, cmdLen);
 	Tcl_DecrRefCount(listPtr);
     }
-    iPtr->flags &= ~ERR_ALREADY_LOGGED;
+    iPtr->flags &= ~(ERR_ALREADY_LOGGED | ERR_STACK_LOGGED);
     return result;
 }
 
@@ -5059,7 +5062,7 @@ TEOV_RunEnterTraces(
 	    Tcl_AppendLimitedToObj(info, command, length, 55, "...");
 	    Tcl_AppendToObj(info, "\")", 2);
 	    Tcl_AppendObjToErrorInfo(interp, info);
-	    iPtr->flags |= ERR_ALREADY_LOGGED;
+	    iPtr->flags |= ERR_STACK_LOGGED;
 	}
 	return traceCode;
     }
@@ -5111,7 +5114,7 @@ TEOV_RunLeaveTraces(
 	    Tcl_AppendLimitedToObj(info, command, length, 55, "...");
 	    Tcl_AppendToObj(info, "\")", 2);
 	    Tcl_AppendObjToErrorInfo(interp, info);
-	    iPtr->flags |= ERR_ALREADY_LOGGED;
+	    iPtr->flags |= ERR_STACK_LOGGED;
 	}
 	result = traceCode;
     }
@@ -5337,11 +5340,13 @@ TclEvalEx(
 
 	    if (norm == NULL) {
 		/*
-		 * Error message in the interp result.
+		 * The path cannot be normalized, e.g. because the current
+		 * directory was deleted. It is only used for the location
+		 * information, so use it as is. [4d3f213029]
 		 */
 
-		code = TCL_ERROR;
-		goto error;
+		Tcl_ResetResult(interp);
+		norm = iPtr->scriptFile;
 	    }
 	    eeFramePtr->data.eval.path = norm;
 	} else {
@@ -5626,7 +5631,7 @@ TclEvalEx(
 		commandLength);
     }
   posterror:
-    iPtr->flags &= ~ERR_ALREADY_LOGGED;
+    iPtr->flags &= ~(ERR_ALREADY_LOGGED | ERR_STACK_LOGGED);
 
     /*
      * Then free resources that had been allocated to the command.
@@ -8463,7 +8468,7 @@ DivModObjCmd(
     }
     if (typeX != TCL_NUMBER_INT && typeX != TCL_NUMBER_BIG) {
 	Tcl_SetObjResult(interp, Tcl_ObjPrintf("dividend must be an integer"));
-	Tcl_SetErrorCode(interp, "TCL", "VALUE", "INTEGER", NULL);
+	Tcl_SetErrorCode(interp, "TCL", "VALUE", "INTEGER", (char *)NULL);
 	return TCL_ERROR;
     }
 
@@ -8472,7 +8477,7 @@ DivModObjCmd(
     }
     if (typeY != TCL_NUMBER_INT && typeY != TCL_NUMBER_BIG) {
 	Tcl_SetObjResult(interp, Tcl_ObjPrintf("divisor must be an integer"));
-	Tcl_SetErrorCode(interp, "TCL", "VALUE", "INTEGER", NULL);
+	Tcl_SetErrorCode(interp, "TCL", "VALUE", "INTEGER", (char *)NULL);
 	return TCL_ERROR;
     }
 
@@ -8554,11 +8559,11 @@ DivModObjCmd(
 
   divZero:
     Tcl_SetObjResult(interp, Tcl_ObjPrintf("divide by zero"));
-    Tcl_SetErrorCode(interp, "ARITH", "DIVZERO", "divide by zero", NULL);
+    Tcl_SetErrorCode(interp, "ARITH", "DIVZERO", "divide by zero", (char *)NULL);
     return TCL_ERROR;
   outOfMemory:
     Tcl_SetObjResult(interp, Tcl_ObjPrintf("cannot allocate"));
-    Tcl_SetErrorCode(interp, "TCL", "MEMORY", NULL);
+    Tcl_SetErrorCode(interp, "TCL", "MEMORY", (char *)NULL);
     return TCL_ERROR;
 }
 
