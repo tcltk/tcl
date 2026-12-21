@@ -28,6 +28,7 @@ to the userbase.
  - [upvar-11.4 memory leak](https://core.tcl-lang.org/tcl/tktview/4379c3)
  - [after an execution trace callback deletion, commands were no longer compiled inline](https://core.tcl-lang.org/tcl/tktview/21ba1d)
  - [tclZipfs.c picks up the system crypt.h](https://core.tcl-lang.org/tcl/tktview/2f987a)
+ - [Wrong macro check for C23 unreachable and fallthrough](https://core.tcl-lang.org/tcl/tktview/318838)
 
 Release Tcl 9.0.5 arises from the check-in with tag `core-9-0-5`.
 

@@ -146,7 +146,7 @@
 
 // A way to mark a code path as unreachable.
 #ifndef TCL_UNREACHABLE
-#if defined(__STDC__) && __STDC__ >= 202311L
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
 #include <stddef.h>
 #define TCL_UNREACHABLE()	unreachable()
 #elif defined(__GNUC__) && ((__GNUC__ == 4 && __GNUC_MINOR__ >= 5) || __GNUC__ >= 5 || defined(__clang__))
@@ -159,7 +159,7 @@
 #endif // TCL_UNREACHABLE
 
 #ifndef TCL_FALLTHROUGH
-#if defined(__STDC__) && __STDC__ >= 202311L
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
 #define TCL_FALLTHROUGH()	[[fallthrough]]
 #elif defined(__GNUC__)
 #define TCL_FALLTHROUGH()	__attribute__((fallthrough))
