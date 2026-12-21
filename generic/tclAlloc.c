@@ -72,9 +72,9 @@ union overhead {
 #define RMAGIC		0x5555	/* magic # on range info */
 
 #ifndef NDEBUG
-#define	RSLOP		sizeof(unsigned short)
+#define RSLOP		sizeof(unsigned short)
 #else
-#define	RSLOP		0
+#define RSLOP		0
 #endif
 
 #define OVERHEAD (sizeof(union overhead) + RSLOP)
@@ -138,10 +138,10 @@ static	size_t numMallocs[NBUCKETS+1];
 #endif
 
 #if !defined(NDEBUG)
-#define	ASSERT(p)	if (!(p)) Tcl_Panic(# p)
+#define ASSERT(p)	if (!(p)) Tcl_Panic(# p)
 #define RANGE_ASSERT(p) if (!(p)) Tcl_Panic(# p)
 #else
-#define	ASSERT(p)
+#define ASSERT(p)
 #define RANGE_ASSERT(p)
 #endif
 
@@ -150,6 +150,10 @@ static	size_t numMallocs[NBUCKETS+1];
  */
 
 static void		MoreCore(size_t bucket);
+#if TCL_THREADS && defined(HAVE_PTHREAD_ATFORK)
+static void		AtForkPrepare(void);
+static void		AtForkRelease(void);
+#endif
 
 /*
  *-------------------------------------------------------------------------
@@ -174,9 +178,38 @@ TclInitAlloc(void)
 	allocInit = 1;
 #if TCL_THREADS
 	allocMutexPtr = Tcl_GetAllocMutex();
+#ifdef HAVE_PTHREAD_ATFORK
+	pthread_atfork(AtForkPrepare, AtForkRelease, AtForkRelease);
+#endif
 #endif
     }
 }
+
+#if TCL_THREADS && defined(HAVE_PTHREAD_ATFORK)
+/*
+ *-------------------------------------------------------------------------
+ *
+ * AtForkPrepare, AtForkRelease --
+ *
+ *	Hold the lock of the allocator across fork(), so that the child
+ *	process does not inherit it locked by another thread, which would
+ *	never release it. [be38540b32]
+ *
+ *-------------------------------------------------------------------------
+ */
+
+static void
+AtForkPrepare(void)
+{
+    Tcl_MutexLock(allocMutexPtr);
+}
+
+static void
+AtForkRelease(void)
+{
+    Tcl_MutexUnlock(allocMutexPtr);
+}
+#endif /* TCL_THREADS && HAVE_PTHREAD_ATFORK */
 
 /*
  *-------------------------------------------------------------------------
@@ -666,7 +699,7 @@ mstats(
     }
 
     fprintf(stderr, "\n\tTotal small in use: %" TCL_Z_MODIFIER "u, total free: %" TCL_Z_MODIFIER "u\n",
-	totalUsed, totalFree);
+	    totalUsed, totalFree);
     fprintf(stderr, "\n\tNumber of big (>%" TCL_Z_MODIFIER "u) blocks in use: %" TCL_Z_MODIFIER "u\n",
 	    MAXMALLOC, numMallocs[NBUCKETS]);
 
@@ -695,7 +728,7 @@ mstats(
 #undef TclpAlloc
 void *
 TclpAlloc(
-    size_t numBytes)	/* Number of bytes to allocate. */
+    size_t numBytes)		/* Number of bytes to allocate. */
 {
     return malloc(numBytes);
 }
