@@ -33,6 +33,7 @@ to the userbase.
  - [after an execution trace callback deletion, commands were no longer compiled inline](https://core.tcl-lang.org/tcl/tktview/21ba1d)
  - [tclZipfs.c picks up the system crypt.h](https://core.tcl-lang.org/tcl/tktview/2f987a)
  - [Wrong macro check for C23 unreachable and fallthrough](https://core.tcl-lang.org/tcl/tktview/318838)
+ - [http/pkgIndex.tcl is missing some autoload entries](https://core.tcl-lang.org/tcl/tktview/923bf7)
 
 # Updated bundled packages, libraries, standards, data
  - http 2.10.3

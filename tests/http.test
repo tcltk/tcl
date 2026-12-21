@@ -19,6 +19,22 @@ if {"::tcltest" ni [namespace children]} {
 package require http 2.10
 #http::register http 80 ::socket
 
+if {![info exists ThreadLevel]} {
+    test http-0.1 {package require http defines all commands, bug [923bf7ac55]} -setup {
+	set i [interp create]
+    } -body {
+	$i eval {
+	    package require http
+	    list [namespace exists ::http] \
+		[llength [info commands ::http::responseBody]] \
+		[http::quoteString { }]
+	}
+    } -cleanup {
+	interp delete $i
+	unset i
+    } -result {1 1 %20}
+}
+
 # To write a separate summary for each value of ThreadLevel, set constraint ThreadLevelSummary.
 #testConstraint ThreadLevelSummary 0
 
