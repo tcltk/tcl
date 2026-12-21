@@ -150,6 +150,10 @@ static	size_t numMallocs[NBUCKETS+1];
  */
 
 static void		MoreCore(size_t bucket);
+#if TCL_THREADS && defined(HAVE_PTHREAD_ATFORK)
+static void		AtForkPrepare(void);
+static void		AtForkRelease(void);
+#endif
 
 /*
  *-------------------------------------------------------------------------
@@ -174,9 +178,38 @@ TclInitAlloc(void)
 	allocInit = true;
 #if TCL_THREADS
 	allocMutexPtr = Tcl_GetAllocMutex();
+#ifdef HAVE_PTHREAD_ATFORK
+	pthread_atfork(AtForkPrepare, AtForkRelease, AtForkRelease);
+#endif
 #endif
     }
 }
+
+#if TCL_THREADS && defined(HAVE_PTHREAD_ATFORK)
+/*
+ *-------------------------------------------------------------------------
+ *
+ * AtForkPrepare, AtForkRelease --
+ *
+ *	Hold the lock of the allocator across fork(), so that the child
+ *	process does not inherit it locked by another thread, which would
+ *	never release it. [be38540b32]
+ *
+ *-------------------------------------------------------------------------
+ */
+
+static void
+AtForkPrepare(void)
+{
+    Tcl_MutexLock(allocMutexPtr);
+}
+
+static void
+AtForkRelease(void)
+{
+    Tcl_MutexUnlock(allocMutexPtr);
+}
+#endif /* TCL_THREADS && HAVE_PTHREAD_ATFORK */
 
 /*
  *-------------------------------------------------------------------------
