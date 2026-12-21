@@ -6588,22 +6588,15 @@ TEBCresume(
 	    /*
 	     * Fall through with INST_EXPON, INST_DIV and large multiplies.
 	     */
-	}
-
-	/*
-	 * Floating-point fast path: both operands are doubles, or one is a
-	 * double and the other a wide integer. Computes the result here rather
-	 * than going out to ExecuteExtendedBinaryMathOp.
-	 *
-	 * This code is reached only if the integer path above did not finish
-	 * the operation. Integer operands that fall out of it (exponentiation,
-	 * large multiplies) have no double operand and fail the test below,
-	 * so they continue to overflow.
-	 */
-
-	if (((type1 == TCL_NUMBER_DOUBLE)
+	} else if (((type1 == TCL_NUMBER_DOUBLE)
 		&& ((type2 == TCL_NUMBER_DOUBLE) || (type2 == TCL_NUMBER_INT)))
 		|| ((type1 == TCL_NUMBER_INT) && (type2 == TCL_NUMBER_DOUBLE))) {
+	    /*
+	     * Floating-point fast path: both operands are doubles, or one is a
+	     * double and the other a wide integer. Computes the result here
+	     * rather than going out to ExecuteExtendedBinaryMathOp.
+	     */
+
 	    double fd1 = (type1 == TCL_NUMBER_DOUBLE)
 		    ? *((const double *)ptr1)
 		    : (double)*((const Tcl_WideInt *)ptr1);
