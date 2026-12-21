@@ -767,7 +767,7 @@ Tcl_GraphemeReverse(
     const char *tutf8Ptr,	/* TUTF8 sequence */
     Tcl_Size numBytes,		/* Number of bytes in sequence. < 0 if
     				 * nul terminated */
-    char *outPtr,		/* Output buffer */ 
+    char *outPtr,		/* Output buffer */
     Tcl_Size outCapacity)	/* Size of output buffer in bytes */
 {
     if (numBytes < 0) {

@@ -3569,7 +3569,7 @@ TclCompileGraphemeTwoArgCmd(
     OP1(GRAPHEME, graphemeOp);
     /*
      * Need to adjust stack for the grapheme commands that take an
-     * additional argument 
+     * additional argument
      */
     TclAdjustStackDepth(-1, envPtr);
     return TCL_OK;
