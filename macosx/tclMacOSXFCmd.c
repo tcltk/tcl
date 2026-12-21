@@ -398,7 +398,7 @@ TclMacOSXCopyFileAttributes(
 				/* Stat info for source file */
 {
     /*
-     * FIFOs do not have attributes, moreover calling copyfile() 
+     * FIFOs do not have attributes, moreover calling copyfile()
      * could cause a blocking deadlock in the macOS VFS layer,
      * see [7b4a819535231639].
      */
