@@ -7563,6 +7563,14 @@ set dblfastRows(ID) {
     {-9223372036854775808 3.0 c3e0000000000000 c3e0000000000000 c3f8000000000000 c3c5555555555555}
     {9007199254740991 1.0 4340000000000000 433ffffffffffffe 433fffffffffffff 433fffffffffffff}
 }
+# On x87 (32-bit x86) builds, a quotient computed in 80-bit registers and
+# then rounded to double can differ in the last bit from the correctly
+# rounded quotient (double rounding). The stock code does the same, so the
+# few expected values affected are only checked where this probe shows
+# true double arithmetic.
+testConstraint dblfastExact [expr {
+    [binary encode hex [binary format Q [expr {1.0 / 9007199254740991}]]]
+    eq "3ca0000000000001"}]
 proc dblfastEval {a b op form} {
     switch -- $form {
 	str   {set x $a; set y $b; return [expr "\$x $op \$y"]}
@@ -7580,6 +7588,7 @@ proc dblfastCheck {combo op form} {
     foreach row $dblfastRows($combo) {
 	lassign $row a b
 	set want [lindex $row [expr {2 + $col}]]
+	if {$op eq "/" && $a eq "1.0" && $b eq "9007199254740991" && ![testConstraint dblfastExact]} continue
 	if {$form eq "lit" && ([string match *Inf* $a] || [string match *Inf* $b])} continue
 	set r [catch {dblfastEval $a $b $op $form} got]
 	if {$want eq "NaN"} {
@@ -7800,7 +7809,7 @@ test expr-dblfast-loop-4 {
 } -result {3ff6a09e667f3bcc}
 test expr-dblfast-loop-5 {
     20000-step recurrence s = s*0.999 + 1
-} -body {
+} -constraints dblfastExact -body {
     set s 0.0; for {set i 0} {$i < 20000} {incr i} {set s [expr {$s*0.999 + 1.0}]}; binary encode hex [binary format Q $s]
 } -result {408f3ffffeee1c70}
 

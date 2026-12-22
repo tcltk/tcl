@@ -6597,13 +6597,29 @@ TEBCresume(
 	     * rather than going out to ExecuteExtendedBinaryMathOp.
 	     */
 
-	    double fd1 = (type1 == TCL_NUMBER_DOUBLE)
-		    ? *((const double *)ptr1)
-		    : (double)*((const Tcl_WideInt *)ptr1);
-	    double fd2 = (type2 == TCL_NUMBER_DOUBLE)
-		    ? *((const double *)ptr2)
-		    : (double)*((const Tcl_WideInt *)ptr2);
-	    double fdr;
+	    double fd1, fd2, fdr;
+	    volatile double fdw;	/* See below. */
+
+	    /*
+	     * An integer operand is converted through a volatile double so that it
+	     * is rounded to double precision before use. Without this, a compiler
+	     * using the x87 FPU (32-bit x86) may keep the converted value in an
+	     * 80-bit register, and the result would differ from the general path,
+	     * which stores it in memory.
+	     */
+
+	    if (type1 == TCL_NUMBER_DOUBLE) {
+		fd1 = *((const double *)ptr1);
+	    } else {
+		fdw = (double)*((const Tcl_WideInt *)ptr1);
+		fd1 = fdw;
+	    }
+	    if (type2 == TCL_NUMBER_DOUBLE) {
+		fd2 = *((const double *)ptr2);
+	    } else {
+		fdw = (double)*((const Tcl_WideInt *)ptr2);
+		fd2 = fdw;
+	    }
 
 	    switch (*pc) {
 	    case INST_ADD:
@@ -6629,11 +6645,11 @@ TEBCresume(
 	    if (Tcl_IsShared(valuePtr)) {
 		TclNewDoubleObj(objResultPtr, fdr);
 		TRACE_APPEND_NUM_OBJ(objResultPtr);
-		NEXT_INST_F(1, 2, 1);
+		NEXT_INST_F(1, 2, 1);	/* jumps away; no fall-through */
 	    }
 	    Tcl_SetDoubleObj(valuePtr, fdr);
 	    TRACE_APPEND_NUM_OBJ(valuePtr);
-	    NEXT_INST_F0(1, 1);
+	    NEXT_INST_F0(1, 1);		/* jumps away; no fall-through */
 	}
 
     overflow:
