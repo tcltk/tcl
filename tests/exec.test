@@ -23,8 +23,12 @@ source [file join [file dirname [info script]] tcltests.tcl]
 # Some skips when running in a macOS CI environment
 testConstraint noosxCI [expr {![info exists ::env(MAC_CI)]}]
 
-
 testConstraint testhandlecount [expr {[llength [info commands testhandlecount]] != 0}]
+testConstraint englishLocale 0
+catch {
+    package require msgcat
+    testConstraint englishLocale [string match en_* [msgcat::mclocale]]
+}
 
 unset -nocomplain path
 
@@ -1114,13 +1118,13 @@ namespace eval tcl::test::exec {
 	} -result [nativeTestPath testApp.bat]
 
     test exec-win-6.3 "exec - verify execution of exe in path masquerading as .com" \
-	-constraints win \
+	-constraints {win englishLocale} \
 	-body {
 	    exec chcp
 	} -result "Active code*" -match glob
 
     test exec-win-7.1 "exec - verify Windows directory checked before PATH" \
-	-constraints haveTestApp \
+	-constraints {win haveTestApp englishLocale} \
 	-setup {
 	    set dir [makeDirectory exec-win-7.1]
 	    # copy to a name that is present in the Windows dir
@@ -1207,7 +1211,7 @@ namespace eval tcl::test::exec {
     # We really want to test an empty path but Tcl is broken with unsetting
     # PATH to empty. Bug b492c33154.
     test exec-win-7.3 "exec - verify Windows program with dummy PATH" \
-	-constraints win \
+	-constraints {win englishLocale} \
 	-setup {
 	    pushEnv PATH
 	    set ::env(PATH) "C:\\NoSuchDir"
