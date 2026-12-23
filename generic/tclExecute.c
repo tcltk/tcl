@@ -6588,6 +6588,68 @@ TEBCresume(
 	    /*
 	     * Fall through with INST_EXPON, INST_DIV and large multiplies.
 	     */
+	} else if (((type1 == TCL_NUMBER_DOUBLE)
+		&& ((type2 == TCL_NUMBER_DOUBLE) || (type2 == TCL_NUMBER_INT)))
+		|| ((type1 == TCL_NUMBER_INT) && (type2 == TCL_NUMBER_DOUBLE))) {
+	    /*
+	     * Floating-point fast path: both operands are doubles, or one is a
+	     * double and the other a wide integer. Computes the result here
+	     * rather than going out to ExecuteExtendedBinaryMathOp.
+	     */
+
+	    double fd1, fd2, fdr;
+	    volatile double fdw;	/* See below. */
+
+	    /*
+	     * An integer operand is converted through a volatile double so that it
+	     * is rounded to double precision before use. Without this, a compiler
+	     * using the x87 FPU (32-bit x86) may keep the converted value in an
+	     * 80-bit register, and the result would differ from the general path,
+	     * which stores it in memory.
+	     */
+
+	    if (type1 == TCL_NUMBER_DOUBLE) {
+		fd1 = *((const double *)ptr1);
+	    } else {
+		fdw = (double)*((const Tcl_WideInt *)ptr1);
+		fd1 = fdw;
+	    }
+	    if (type2 == TCL_NUMBER_DOUBLE) {
+		fd2 = *((const double *)ptr2);
+	    } else {
+		fdw = (double)*((const Tcl_WideInt *)ptr2);
+		fd2 = fdw;
+	    }
+
+	    switch (*pc) {
+	    case INST_ADD:
+		fdr = fd1 + fd2;
+		break;
+	    case INST_SUB:
+		fdr = fd1 - fd2;
+		break;
+	    case INST_MULT:
+		fdr = fd1 * fd2;
+		break;
+#ifdef IEEE_FLOATING_POINT
+	    case INST_DIV:
+		fdr = fd1 / fd2;
+		break;
+#endif
+	    default:
+		goto overflow;	/* EXPON etc: general path */
+	    }
+	    if (isnan(fdr)) {
+		goto overflow;	/* general path reports the error */
+	    }
+	    if (Tcl_IsShared(valuePtr)) {
+		TclNewDoubleObj(objResultPtr, fdr);
+		TRACE_APPEND_NUM_OBJ(objResultPtr);
+		NEXT_INST_F(1, 2, 1);	/* jumps away; no fall-through */
+	    }
+	    Tcl_SetDoubleObj(valuePtr, fdr);
+	    TRACE_APPEND_NUM_OBJ(valuePtr);
+	    NEXT_INST_F0(1, 1);		/* jumps away; no fall-through */
 	}
 
     overflow:
