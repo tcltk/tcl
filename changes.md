@@ -34,6 +34,7 @@ to the userbase.
  - [tclZipfs.c picks up the system crypt.h](https://core.tcl-lang.org/tcl/tktview/2f987a)
  - [Wrong macro check for C23 unreachable and fallthrough](https://core.tcl-lang.org/tcl/tktview/318838)
  - [http/pkgIndex.tcl is missing some autoload entries](https://core.tcl-lang.org/tcl/tktview/923bf7)
+ - [Why does FileCloseProc preserve standard descriptors during thread exit, but TcpCloseProc does not?](https://core.tcl-lang.org/tcl/tktview/f739b9)
 
 # Updated bundled packages, libraries, standards, data
  - http 2.10.3

@@ -2728,6 +2728,27 @@ test socket-bug-31fc36fe47 "Crash listening in multiple threads" \
 	thread::release $tid
     } -result 0
 
+testConstraint testthread [llength [info commands testthread]]
+test socket-bug-f739b95fdb "Thread exit does not close stderr that is a socket" \
+    -constraints {unix exec testthread} -setup {
+	set server [socket -server {apply {{s args} {set ::peer $s}}} \
+		-myaddr 127.0.0.1 0]
+	set client [socket 127.0.0.1 [lindex [fconfigure $server -sockname] 2]]
+	vwait ::peer
+	set script [makeFile {
+	    testthread join [testthread create -joinable {puts stderr a}]
+	    puts [catch {puts stderr b} msg]$msg
+	} socketstderr.tcl]
+    } -body {
+	exec [interpreter] $script 2>@ $client
+    } -cleanup {
+	close $client
+	close $::peer
+	close $server
+	removeFile socketstderr.tcl
+	unset -nocomplain server client ::peer script
+    } -result 0
+
 ::tcltest::cleanupTests
 flush stdout
 return
