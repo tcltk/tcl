@@ -595,6 +595,15 @@ TcpCloseProc(
 	    continue;
 	}
 	Tcl_DeleteFileHandler(fds->fd);
+
+	/*
+	 * Do not close standard channels while in thread-exit, as
+	 * FileCloseProc does. [f739b95fdb]
+	 */
+
+	if (TclInThreadExit() && (fds->fd <= 2)) {
+	    continue;
+	}
 	if (close(fds->fd) < 0) {
 	    errorCode = errno;
 	}

@@ -23,5 +23,6 @@ writing Tcl scripts.
 # Bug fixes
  - [restrictions of lookahead constraints were not applied nested](https://core.tcl-lang.org/tcl/tktview/5ea71f)
  - [http/pkgIndex.tcl is missing some autoload entries](https://core.tcl-lang.org/tcl/tktview/923bf7)
+ - [Why does FileCloseProc preserve standard descriptors during thread exit, but TcpCloseProc does not?](https://core.tcl-lang.org/tcl/tktview/f739b9)
 
 # Updated bundled packages, libraries, standards, data
