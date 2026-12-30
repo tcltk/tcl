@@ -8481,7 +8481,13 @@ DivModObjCmd(
 	return TCL_ERROR;
     }
 
-    if (typeX == TCL_NUMBER_BIG || typeY == TCL_NUMBER_BIG) {
+    /*
+     * WIDE_MIN / -1 overflows a Tcl_WideInt, so use bignums for it.
+     */
+
+    if (typeX == TCL_NUMBER_BIG || typeY == TCL_NUMBER_BIG
+	    || (*(Tcl_WideInt *)dataX == WIDE_MIN
+	    && *(Tcl_WideInt *)dataY == -1)) {
 	mp_int x, y, quotientVal, remainderVal;
 
 	Tcl_GetBignumFromObj(NULL, objv[1], &x);
@@ -8534,20 +8540,17 @@ DivModObjCmd(
 	}
 
 	quotientVal = x / y;
+	remainderVal = x % y;
 
 	/*
-	 * Force Tcl's integer division rules.
-	 * TODO: examine for logic simplification
+	 * Force Tcl's integer division rules: the remainder has the sign
+	 * of the divisor.
 	 */
 
-	if (((quotientVal < 0) || ((quotientVal == 0) &&
-		((x < 0 && y > 0) || (x > 0 && y < 0)))) &&
-		((quotientVal * y) != y)) {
+	if (remainderVal != 0 && ((remainderVal < 0) != (y < 0))) {
 	    quotientVal -= 1;
+	    remainderVal += y;
 	}
-
-	remainderVal = (Tcl_WideInt)((Tcl_WideUInt)x -
-		(Tcl_WideUInt)y * (Tcl_WideUInt)quotientVal);
 
 	Tcl_Obj *result[] = {
 	    Tcl_NewWideIntObj(quotientVal),
