@@ -22,7 +22,7 @@ namespace eval ::tcl::clock {
         "11月"\
         "12月"\
         ""]
-    ::msgcat::mcset zh_HK DATE_FORMAT "%Y年%m月%e日"
+    ::msgcat::mcset zh_HK DATE_FORMAT "%Y年%m月%d日"
     ::msgcat::mcset zh_HK TIME_FORMAT_12 "%P%I:%M:%S"
-    ::msgcat::mcset zh_HK DATE_TIME_FORMAT "%Y年%m月%e日 %P%I:%M:%S %z"
+    ::msgcat::mcset zh_HK DATE_TIME_FORMAT "%Y年%m月%d日 %P%I:%M:%S %z"
 }

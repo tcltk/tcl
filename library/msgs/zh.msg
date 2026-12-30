@@ -52,4 +52,5 @@ namespace eval ::tcl::clock {
     ::msgcat::mcset zh LOCALE_DATE_FORMAT "公元%Y年%B%Od日"
     ::msgcat::mcset zh LOCALE_TIME_FORMAT "%OH时%OM分%OS秒"
     ::msgcat::mcset zh LOCALE_DATE_TIME_FORMAT "%A %Y年%B%Od日%OH时%OM分%OS秒 %z"
+    ::msgcat::mcset zh DATE_FORMAT "%Y/%m/%d"
 }

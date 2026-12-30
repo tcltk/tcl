@@ -46,4 +46,5 @@ namespace eval ::tcl::clock {
         ""]
     ::msgcat::mcset af AM "VM"
     ::msgcat::mcset af PM "NM"
+    ::msgcat::mcset af DATE_FORMAT "%d/%m/%Y"
 }

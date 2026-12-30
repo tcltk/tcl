@@ -44,4 +44,5 @@ namespace eval ::tcl::clock {
         "november"\
         "desember"\
         ""]
+    ::msgcat::mcset fo DATE_FORMAT "%d/%m-%Y"
 }

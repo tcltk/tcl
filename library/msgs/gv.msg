@@ -44,4 +44,5 @@ namespace eval ::tcl::clock {
         "Mee Houney"\
         "Mee ny Nollick"\
         ""]
+    ::msgcat::mcset gv DATE_FORMAT "%d/%m/%Y"
 }

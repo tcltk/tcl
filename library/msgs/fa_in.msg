@@ -47,6 +47,6 @@ namespace eval ::tcl::clock {
     ::msgcat::mcset fa_IN AM "صبح"
     ::msgcat::mcset fa_IN PM "عصر"
     ::msgcat::mcset fa_IN DATE_FORMAT "%A %d %B %Y"
-    ::msgcat::mcset fa_IN TIME_FORMAT_12 "%I:%M:%S  %z"
-    ::msgcat::mcset fa_IN DATE_TIME_FORMAT "%A %d %B %Y %I:%M:%S  %z %z"
+    ::msgcat::mcset fa_IN TIME_FORMAT_12 "%I:%M:%S %P"
+    ::msgcat::mcset fa_IN DATE_TIME_FORMAT "%A %d %B %Y %I:%M:%S %P %z"
 }

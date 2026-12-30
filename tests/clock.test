@@ -39166,7 +39166,7 @@ test clock-82.1 {LocalizeFormat callback clears the clock caches} -setup {
     }
 } -cleanup {
     interp delete $i
-} -result { 1 janvier 1970 clock-82.1}
+} -result {01/01/1970 clock-82.1}
 test clock-82.2 {mcget callback clears the clock caches} -setup {
     set i [interp create]
 } -body {
@@ -39181,7 +39181,7 @@ test clock-82.2 {mcget callback clears the clock caches} -setup {
     }
 } -cleanup {
     interp delete $i
-} -result { 1 janvier 1970 clock-82.2}
+} -result {01/01/1970 clock-82.2}
 test clock-82.3 {TZData read trace in scan %Z frees the scan format storage} -setup {
     set i [interp create]
 } -body {
@@ -39241,7 +39241,7 @@ test clock-82.5 {LocalizeFormat callback in format frees the time zone object} -
     }
 } -cleanup {
     interp delete $i
-} -result { 1 janvier 1970 CET clock-82.5}
+} -result {01/01/1970 CET clock-82.5}
 test clock-82.6 {LocalizeFormat callback in scan frees the time zone object} -setup {
     set i [interp create]
 } -body {
@@ -39279,6 +39279,53 @@ test clock-82.7 {scan with month names containing U+023A and U+2C65} -setup {
 } -cleanup {
     interp delete $i
 } -result {error 946684800 949363200 949363200}
+
+# Locale data
+test clock-83.1 {all locales have complete month and weekday names} -body {
+    set result {}
+    foreach f [glob -directory [file join [info library] msgs] *.msg] {
+	set loc [file rootname [file tail $f]]
+	for {set m 1} {$m <= 12} {incr m} {
+	    set t [clock scan 2026-$m-01 -format %Y-%m-%d -gmt 1]
+	    for {set d 0} {$d < 7} {incr d} {
+		if {[catch {
+		    clock format [expr {$t + $d * 86400}] \
+			-format {%a %A %b %B %c %x %X %Ec %Ex} -locale $loc -gmt 1
+		} msg]} {
+		    lappend result $loc $m $d $msg
+		}
+	    }
+	}
+    }
+    set result
+} -result {}
+test clock-83.2 {locale date formats} -body {
+    lmap loc {
+	bg es_do es_hn fa fa_ir hi hi_in hr lt lv sl sr uk zh zh_cn zh_hk zh_tw
+    } {
+	list $loc [clock format 1767604023 -format %x -locale $loc -gmt 1]
+    }
+} -result [list {bg 05.01.2026} {es_do 05/01/2026} {es_hn 05/01/2026} \
+	{fa 2026/01/05} {fa_ir 2026/01/05} {hi 05/01/2026} \
+	{hi_in 05/01/2026} {hr 05.01.2026} {lt 2026-01-05} \
+	{lv 2026.01.05.} {sl {05. 01. 2026}} {sr 05.01.2026.} \
+	{uk 05.01.2026} {zh 2026/01/05} {zh_cn 2026/01/05} \
+	{zh_hk 2026年01月05日} {zh_tw 2026/01/05}]
+test clock-83.3 {locale time formats} -body {
+    lmap loc {fa_ir mk} {
+	list $loc [clock format 1767604023 -format %X -locale $loc -gmt 1]
+    }
+} -result {{fa_ir 09:07:03} {mk 09:07:03}}
+test clock-83.4 {locale AM/PM and era names} -body {
+    lmap loc {hi kok mr ta} {
+	clock format 1767604023 -format {%P %EE} -locale $loc -gmt 1
+    }
+} -result {{पूर्वाह्न ईस्वी} {म.पू. क्रि.श.} {म.पू. इ. स.} {காலை கிபி}}
+test clock-83.5 {locale weekday names} -body {
+    list [clock format 1767744000 -format %A -locale mr -gmt 1] \
+	[clock format 1767484800 -format {%A %a} -locale fa -gmt 1] \
+	[clock format 1767398400 -format {%A %a} -locale mt -gmt 1]
+} -result {बुधवार {یکشنبه ی} {Is-Sibt Sib}}
 
 # cleanup
 

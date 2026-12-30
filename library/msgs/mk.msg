@@ -47,6 +47,6 @@ namespace eval ::tcl::clock {
     ::msgcat::mcset mk BCE "пр.н.е."
     ::msgcat::mcset mk CE "ае."
     ::msgcat::mcset mk DATE_FORMAT "%e.%m.%Y"
-    ::msgcat::mcset mk TIME_FORMAT "%H:%M:%S %z"
-    ::msgcat::mcset mk DATE_TIME_FORMAT "%e.%m.%Y %H:%M:%S %z %z"
+    ::msgcat::mcset mk TIME_FORMAT "%H:%M:%S"
+    ::msgcat::mcset mk DATE_TIME_FORMAT "%e.%m.%Y %H:%M:%S %z"
 }

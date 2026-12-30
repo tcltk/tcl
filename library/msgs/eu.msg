@@ -44,4 +44,5 @@ namespace eval ::tcl::clock {
         "azaroa"\
         "abendua"\
         ""]
+    ::msgcat::mcset eu DATE_FORMAT "%Y/%m/%d"
 }

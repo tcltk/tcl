@@ -46,4 +46,5 @@ namespace eval ::tcl::clock {
         ""]
     ::msgcat::mcset bn AM "পূর্বাহ্ণ"
     ::msgcat::mcset bn PM "অপরাহ্ণ"
+    ::msgcat::mcset bn DATE_FORMAT "%d/%m/%Y"
 }

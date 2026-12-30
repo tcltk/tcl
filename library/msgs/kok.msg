@@ -34,6 +34,9 @@ namespace eval ::tcl::clock {
         "ओक्टोबर"\
         "नोव्हेंबर"\
         "डिसेंबर"]
-    ::msgcat::mcset kok AM "क्रिस्तपूर्व"
-    ::msgcat::mcset kok PM "क्रिस्तशखा"
+    ::msgcat::mcset kok BCE "क्रिस्तपूर्व"
+    ::msgcat::mcset kok CE "क्रि.श."
+    ::msgcat::mcset kok AM "म.पू."
+    ::msgcat::mcset kok PM "म.नं."
+    ::msgcat::mcset kok DATE_FORMAT "%d-%m-%Y"
 }

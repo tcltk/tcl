@@ -49,6 +49,6 @@ namespace eval ::tcl::clock {
     ::msgcat::mcset hu AM "DE"
     ::msgcat::mcset hu PM "DU"
     ::msgcat::mcset hu DATE_FORMAT "%Y.%m.%d."
-    ::msgcat::mcset hu TIME_FORMAT "%k:%M:%S"
-    ::msgcat::mcset hu DATE_TIME_FORMAT "%Y.%m.%d. %k:%M:%S %z"
+    ::msgcat::mcset hu TIME_FORMAT "%H:%M:%S"
+    ::msgcat::mcset hu DATE_TIME_FORMAT "%Y.%m.%d. %H:%M:%S %z"
 }

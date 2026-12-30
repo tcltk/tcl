@@ -49,6 +49,6 @@ namespace eval ::tcl::clock {
     ::msgcat::mcset th AM "ก่อนเที่ยง"
     ::msgcat::mcset th PM "หลังเที่ยง"
     ::msgcat::mcset th DATE_FORMAT "%e/%m/%Y"
-    ::msgcat::mcset th TIME_FORMAT "%k:%M:%S"
-    ::msgcat::mcset th DATE_TIME_FORMAT "%e/%m/%Y %k:%M:%S %z"
+    ::msgcat::mcset th TIME_FORMAT "%H:%M:%S"
+    ::msgcat::mcset th DATE_TIME_FORMAT "%e/%m/%Y %H:%M:%S %z"
 }

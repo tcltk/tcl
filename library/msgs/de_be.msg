@@ -48,6 +48,5 @@ namespace eval ::tcl::clock {
     ::msgcat::mcset de_BE PM "nachm"
     ::msgcat::mcset de_BE DATE_FORMAT "%Y-%m-%d"
     ::msgcat::mcset de_BE TIME_FORMAT "%T"
-    ::msgcat::mcset de_BE TIME_FORMAT_12 "%T"
     ::msgcat::mcset de_BE DATE_TIME_FORMAT "%a %d %b %Y %T %z"
 }

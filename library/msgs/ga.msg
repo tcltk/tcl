@@ -44,4 +44,5 @@ namespace eval ::tcl::clock {
         "Mí na Samhna"\
         "Mí na Nollag"\
         ""]
+    ::msgcat::mcset ga DATE_FORMAT "%d/%m/%Y"
 }

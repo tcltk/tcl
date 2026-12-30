@@ -44,4 +44,5 @@ namespace eval ::tcl::clock {
         "Mys Du"\
         "Mys Kevardhu"\
         ""]
+    ::msgcat::mcset kw DATE_FORMAT "%d/%m/%Y"
 }

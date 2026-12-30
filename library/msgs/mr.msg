@@ -4,7 +4,7 @@ namespace eval ::tcl::clock {
         "रविवार"\
         "सोमवार"\
         "मंगळवार"\
-        "मंगळवार"\
+        "बुधवार"\
         "गुरुवार"\
         "शुक्रवार"\
         "शनिवार"]
@@ -34,6 +34,9 @@ namespace eval ::tcl::clock {
         "ओक्टोबर"\
         "नोव्हेंबर"\
         "डिसेंबर"]
-    ::msgcat::mcset mr AM "BC"
-    ::msgcat::mcset mr PM "AD"
+    ::msgcat::mcset mr BCE "ई. स. पू."
+    ::msgcat::mcset mr CE "इ. स."
+    ::msgcat::mcset mr AM "म.पू."
+    ::msgcat::mcset mr PM "म.नं."
+    ::msgcat::mcset mr DATE_FORMAT "%d/%m/%Y"
 }
