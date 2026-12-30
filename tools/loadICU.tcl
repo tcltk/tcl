@@ -1,24 +1,27 @@
 #----------------------------------------------------------------------
 #
-# loadICU,tcl --
+# loadICU.tcl --
 #
-#	Extracts locale strings from a distribution of ICU
-#	(http://oss.software.ibm.com/developerworks/opensource/icu/project/)
+#	Extracts locale strings from the ICU4C locale data
+#	(https://github.com/unicode-org/icu, icu4c/source/data/locales)
 #	and makes Tcl message catalogs for the 'clock' command.
 #
 # Usage:
-#	loadICU.tcl sourceDir destDir
+#	tclsh loadICU.tcl sourceDir destDir ?locale ...?
 #
 # Parameters:
-#	sourceDir -- Path name of the 'data' directory of your ICU4C
-#		     distribution.
+#	sourceDir -- Path name of the icu4c/source/data/locales directory
+#		     of an ICU source tree.
 #	destDir -- Directory into which the Tcl message catalogs should go.
+#	locale -- Tcl names of the locales to generate (e.g. uk, de_at).
+#		  By default, the locales that already have a message
+#		  catalog in destDir.
 #
 # Results:
 #	None.
 #
 # Side effects:
-#	Creates the message catalogs.
+#	Creates the message catalogs, in UTF-8.
 #
 #----------------------------------------------------------------------
 #
@@ -27,577 +30,652 @@
 # of this file, and for a DISCLAIMER OF ALL WARRANTIES.
 #----------------------------------------------------------------------
 
-puts stdout "TODO: output in UTF-8 in stead of using \\uhhhh sequences"
-exit; # Remove those two lines after modifying this tool.
+namespace eval loadICU {
+    variable icuDir
+    variable cache {}
 
-# Calculate the Chinese numerals from zero to ninety-nine.
+    # The message catalog of the root locale, as defined in clock.tcl.
+    # Catalogs of languages contain only what differs from it, catalogs
+    # of countries only what differs from their language.
 
-set zhDigits [list {} \u4e00 \u4e8c \u4e09 \u56db \
-		  \u4e94 \u516d \u4e03 \u516b \u4e5d]
-set t 0
-foreach zt $zhDigits {
-    if { $t == 0 } {
-	set zt {}
-    } elseif { $t == 10 } {
-	set zt \u5341
-    } else {
-	append zt \u5341
+    variable root {
+	DAYS_OF_WEEK_ABBREV {Sun Mon Tue Wed Thu Fri Sat}
+	DAYS_OF_WEEK_FULL {Sunday Monday Tuesday Wednesday Thursday Friday
+	    Saturday}
+	MONTHS_ABBREV {Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec}
+	MONTHS_FULL {January February March April May June July August
+	    September October November December}
+	BCE B.C.E.
+	CE C.E.
+	AM am
+	PM pm
+	DATE_FORMAT %m/%d/%Y
+	TIME_FORMAT %H:%M:%S
+	TIME_FORMAT_12 {%I:%M:%S %P}
+	DATE_TIME_FORMAT {%a %b %e %H:%M:%S %Y}
+	LOCALE_DATE_FORMAT %m/%d/%Y
+	LOCALE_TIME_FORMAT %H:%M:%S
+	LOCALE_DATE_TIME_FORMAT {%a %b %e %H:%M:%S %Y}
+	LOCALE_ERAS {}
+	LOCALE_YEAR_FORMAT %EC%Ey
     }
-    set d 0
-    foreach zd $zhDigits {
-	if { $t == 0 && $d == 0 } {
-	    set zd \u3007
-	} elseif { $t == 20 && $d != 0 } {
-	    set zt \u5eff
-	} elseif { $t == 30 && $d != 0 } {
-	    set zt \u5345
-	}
-	lappend zhNumbers $zt$zd
-	incr d
+    set t {}
+    for {set i 0} {$i < 100} {incr i} {
+	lappend t [format %02d $i]
     }
-    incr t 10
-}
+    dict set root LOCALE_NUMERALS $t
+    unset t i
 
-# Set format overrides for various locales.
+    # Keys in the order they are written; the lists are written one
+    # element per line.
 
-set format(zh,LOCALE_NUMERALS) $zhNumbers
-set format(ja,LOCALE_ERAS) [list \
-				[list -9223372036854775808 \u897f\u66a6 0 ] \
-				[list -3061011600 \u660e\u6cbb 1867] \
-				[list -1812186000 \u5927\u6b63 1911] \
-				[list -1357635600 \u662d\u548c 1925] \
-				[list 600220800 \u5e73\u6210 1988]]
-set format(zh,LOCALE_DATE_FORMAT) "\u516c\u5143%Y\u5e74%B%Od\u65E5"
-set format(ja,LOCALE_DATE_FORMAT) "%EY\u5e74%m\u6708%d\u65E5"
-set format(ko,LOCALE_DATE_FORMAT) "%Y\ub144%B%Od\uc77c"
-set format(zh,LOCALE_TIME_FORMAT) "%OH\u65f6%OM\u5206%OS\u79d2"
-set format(ja,LOCALE_TIME_FORMAT) "%H\u6642%M\u5206%S\u79d2"
-set format(ko,LOCALE_TIME_FORMAT) "%H\uc2dc%M\ubd84%S\ucd08"
-set format(zh,LOCALE_DATE_TIME_FORMAT) "%A %Y\u5e74%B%Od\u65E5%OH\u65f6%OM\u5206%OS\u79d2 %z"
-set format(ja,LOCALE_DATE_TIME_FORMAT) "%EY\u5e74%m\u6708%d\u65E5 (%a) %H\u6642%M\u5206%S\u79d2 %z"
-set format(ko,LOCALE_DATE_TIME_FORMAT) "%A %Y\ub144%B%Od\uc77c%H\uc2dc%M\ubd84%S\ucd08 %z"
-set format(ja,TIME_FORMAT_12) {%P %I:%M:%S}
-
-# The next set of format overrides were obtained from the glibc
-# localization strings.
-
-set format(cs_CZ,DATE_FORMAT) %d.%m.%Y
-set format(cs_CZ,DATE_TIME_FORMAT) {%a %e. %B %Y, %H:%M:%S %z}
-set format(cs_CZ,TIME_FORMAT) %H:%M:%S
-set format(cs_CZ,TIME_FORMAT_12) %I:%M:%S
-set format(da_DK,DATE_FORMAT) %d-%m-%Y
-set format(da_DK,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(da_DK,TIME_FORMAT) %T
-set format(da_DK,TIME_FORMAT_12) %T
-set format(de_AT,DATE_FORMAT) %Y-%m-%d
-set format(de_AT,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(de_AT,TIME_FORMAT) %T
-set format(de_AT,TIME_FORMAT_12) %T
-set format(de_BE,DATE_FORMAT) %Y-%m-%d
-set format(de_BE,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(de_BE,TIME_FORMAT) %T
-set format(de_BE,TIME_FORMAT_12) %T
-set format(de_CH,DATE_FORMAT) %Y-%m-%d
-set format(de_CH,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(de_CH,TIME_FORMAT) %T
-set format(de_CH,TIME_FORMAT_12) %T
-set format(de_DE,DATE_FORMAT) %Y-%m-%d
-set format(de_DE,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(de_DE,TIME_FORMAT) %T
-set format(de_DE,TIME_FORMAT_12) %T
-set format(de_LU,DATE_FORMAT) %Y-%m-%d
-set format(de_LU,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(de_LU,TIME_FORMAT) %T
-set format(de_LU,TIME_FORMAT_12) %T
-set format(en_CA,DATE_FORMAT) %d/%m/%y
-set format(en_CA,DATE_TIME_FORMAT) {%a %d %b %Y %r %z}
-set format(en_CA,TIME_FORMAT) %r
-set format(en_CA,TIME_FORMAT_12) {%I:%M:%S %p}
-set format(en_DK,DATE_FORMAT) %Y-%m-%d
-set format(en_DK,DATE_TIME_FORMAT) {%Y-%m-%dT%T %z}
-set format(en_DK,TIME_FORMAT) %T
-set format(en_DK,TIME_FORMAT_12) %T
-set format(en_GB,DATE_FORMAT) %d/%m/%y
-set format(en_GB,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(en_GB,TIME_FORMAT) %T
-set format(en_GB,TIME_FORMAT_12) %T
-set format(en_IE,DATE_FORMAT) %d/%m/%y
-set format(en_IE,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(en_IE,TIME_FORMAT) %T
-set format(en_IE,TIME_FORMAT_12) %T
-set format(en_US,DATE_FORMAT) %m/%d/%y
-set format(en_US,DATE_TIME_FORMAT) {%a %d %b %Y %r %z}
-set format(en_US,TIME_FORMAT) %r
-set format(en_US,TIME_FORMAT_12) {%I:%M:%S %p}
-set format(es_ES,DATE_FORMAT) %d/%m/%y
-set format(es_ES,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(es_ES,TIME_FORMAT) %T
-set format(es_ES,TIME_FORMAT_12) %T
-set format(et_EE,DATE_FORMAT) %d.%m.%Y
-set format(et_EE,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(et_EE,TIME_FORMAT) %T
-set format(et_EE,TIME_FORMAT_12) %T
-set format(eu_ES,DATE_FORMAT) {%a, %Yeko %bren %da}
-set format(eu_ES,DATE_TIME_FORMAT) {%y-%m-%d %T %z}
-set format(eu_ES,TIME_FORMAT) %T
-set format(eu_ES,TIME_FORMAT_12) %T
-set format(fi_FI,DATE_FORMAT) %d.%m.%Y
-set format(fi_FI,DATE_TIME_FORMAT) {%a %e %B %Y %T}
-set format(fi_FI,TIME_FORMAT) %T
-set format(fi_FI,TIME_FORMAT_12) %T
-set format(fo_FO,DATE_FORMAT) %d/%m-%Y
-set format(fo_FO,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(fo_FO,TIME_FORMAT) %T
-set format(fo_FO,TIME_FORMAT_12) %T
-set format(fr_BE,DATE_FORMAT) %d/%m/%y
-set format(fr_BE,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(fr_BE,TIME_FORMAT) %T
-set format(fr_BE,TIME_FORMAT_12) %T
-set format(fr_CA,DATE_FORMAT) %Y-%m-%d
-set format(fr_CA,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(fr_CA,TIME_FORMAT) %T
-set format(fr_CA,TIME_FORMAT_12) %T
-set format(fr_CH,DATE_FORMAT) {%d. %m. %y}
-set format(fr_CH,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(fr_CH,TIME_FORMAT) %T
-set format(fr_CH,TIME_FORMAT_12) %T
-set format(fr_FR,DATE_FORMAT) %d.%m.%Y
-set format(fr_FR,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(fr_FR,TIME_FORMAT) %T
-set format(fr_FR,TIME_FORMAT_12) %T
-set format(fr_LU,DATE_FORMAT) %d.%m.%Y
-set format(fr_LU,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(fr_LU,TIME_FORMAT) %T
-set format(fr_LU,TIME_FORMAT_12) %T
-set format(ga_IE,DATE_FORMAT) %d.%m.%y
-set format(ga_IE,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(ga_IE,TIME_FORMAT) %T
-set format(ga_IE,TIME_FORMAT_12) %T
-set format(gr_GR,DATE_FORMAT) %d/%m/%Y
-set format(gr_GR,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(gr_GR,TIME_FORMAT) %T
-set format(gr_GR,TIME_FORMAT_12) %T
-set format(hr_HR,DATE_FORMAT) %d.%m.%y
-set format(hr_HR,DATE_TIME_FORMAT) {%a %d %b %Y %T}
-set format(hr_HR,TIME_FORMAT) %T
-set format(hr_HR,TIME_FORMAT_12) %T
-set format(hu_HU,DATE_FORMAT) %Y-%m-%d
-set format(hu_HU,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(hu_HU,TIME_FORMAT) %T
-set format(hu_HU,TIME_FORMAT_12) %T
-set format(is_IS,DATE_FORMAT) {%a %e.%b %Y}
-set format(is_IS,DATE_TIME_FORMAT) {%a %e.%b %Y, %T %z}
-set format(is_IS,TIME_FORMAT) %T
-set format(is_IS,TIME_FORMAT_12) %T
-set format(it_IT,DATE_FORMAT) %d/%m/%Y
-set format(it_IT,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(it_IT,TIME_FORMAT) %T
-set format(it_IT,TIME_FORMAT_12) %T
-set format(iw_IL,DATE_FORMAT) %d/%m/%y
-set format(iw_IL,DATE_TIME_FORMAT) {%z %H:%M:%S %Y %b %d %a}
-set format(iw_IL,TIME_FORMAT) %H:%M:%S
-set format(iw_IL,TIME_FORMAT_12) {%I:%M:%S %P}
-set format(kl_GL,DATE_FORMAT) {%d %b %Y}
-set format(kl_GL,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(kl_GL,TIME_FORMAT) %T
-set format(kl_GL,TIME_FORMAT_12) %T
-set format(lt_LT,DATE_FORMAT) %Y.%m.%d
-set format(lt_LT,DATE_TIME_FORMAT) {%Y m. %B %d d. %T}
-set format(lt_LT,TIME_FORMAT) %T
-set format(lt_LT,TIME_FORMAT_12) %T
-set format(lv_LV,DATE_FORMAT) %Y.%m.%d.
-set format(lv_LV,DATE_TIME_FORMAT) {%A, %Y. gada %e. %B, plkst. %H un %M}
-set format(lv_LV,TIME_FORMAT) %T
-set format(lv_LV,TIME_FORMAT_12) %T
-set format(nl_BE,DATE_FORMAT) %d-%m-%y
-set format(nl_BE,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(nl_BE,TIME_FORMAT) %T
-set format(nl_BE,TIME_FORMAT_12) %T
-set format(nl_NL,DATE_FORMAT) %d-%m-%y
-set format(nl_NL,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(nl_NL,TIME_FORMAT) %T
-set format(nl_NL,TIME_FORMAT_12) %T
-set format(no_NO,DATE_FORMAT) %d-%m-%Y
-set format(no_NO,DATE_TIME_FORMAT) {%a %d-%m-%Y %T %z}
-set format(no_NO,TIME_FORMAT) %T
-set format(no_NO,TIME_FORMAT_12) %T
-set format(pl_PL,DATE_FORMAT) %Y-%m-%d
-set format(pl_PL,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(pl_PL,TIME_FORMAT) %T
-set format(pl_PL,TIME_FORMAT_12) %T
-set format(pt_BR,DATE_FORMAT) %d-%m-%Y
-set format(pt_BR,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(pt_BR,TIME_FORMAT) %T
-set format(pt_BR,TIME_FORMAT_12) %T
-set format(pt_PT,DATE_FORMAT) %d-%m-%Y
-set format(pt_PT,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(pt_PT,TIME_FORMAT) %T
-set format(pt_PT,TIME_FORMAT_12) %T
-set format(ro_RO,DATE_FORMAT) %Y-%m-%d
-set format(ro_RO,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(ro_RO,TIME_FORMAT) %T
-set format(ro_RO,TIME_FORMAT_12) %T
-set format(ru_RU,DATE_FORMAT) %d.%m.%Y
-set format(ru_RU,DATE_TIME_FORMAT) {%a %d %b %Y %T}
-set format(ru_RU,TIME_FORMAT) %T
-set format(ru_RU,TIME_FORMAT_12) %T
-set format(sl_SI,DATE_FORMAT) %d.%m.%Y
-set format(sl_SI,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(sl_SI,TIME_FORMAT) %T
-set format(sl_SI,TIME_FORMAT_12) %T
-set format(sv_FI,DATE_FORMAT) %Y-%m-%d
-set format(sv_FI,DATE_TIME_FORMAT) {%a %e %b %Y %H.%M.%S}
-set format(sv_FI,TIME_FORMAT) %H.%M.%S
-set format(sv_FI,TIME_FORMAT_12) %H.%M.%S
-set format(sv_SE,DATE_FORMAT) %Y-%m-%d
-set format(sv_SE,DATE_TIME_FORMAT) {%a %e %b %Y %H.%M.%S}
-set format(sv_SE,TIME_FORMAT) %H.%M.%S
-set format(sv_SE,TIME_FORMAT_12) %H.%M.%S
-set format(tr_TR,DATE_FORMAT) %Y-%m-%d
-set format(tr_TR,DATE_TIME_FORMAT) {%a %d %b %Y %T %z}
-set format(tr_TR,TIME_FORMAT) %T
-set format(tr_TR,TIME_FORMAT_12) %T
-
-#----------------------------------------------------------------------
-#
-# handleLocaleFile --
-#
-#	Extracts strings from an ICU locale definition.
-#
-# Parameters:
-#	localeName - Name of the locale (e.g., de_AT_euro)
-#	fileName - Name of the file containing the data
-#	msgFileName - Name of the file containing the Tcl message catalog
-#
-# Results:
-#	None.
-#
-# Side effects:
-#	Writes the Tcl message catalog.
-#
-#----------------------------------------------------------------------
-
-proc handleLocaleFile { localeName fileName msgFileName } {
-    variable format
-
-    # Get the content of the ICU file
-
-    set f [open $fileName r]
-    fconfigure $f -encoding utf-8
-    set data [read $f]
-    close $f
-
-    # Parse the ICU data
-
-    set state {}
-    foreach line [split $data \n] {
-	switch -exact -- $state {
-	    {} {
-
-		# Look for the beginnings of data blocks
-
-		switch -regexp -- $line {
-		    {^[[:space:]]*AmPmMarkers[[:space:]]+[\{]} {
-			set state data
-			set key AmPmMarkers
-		    }
-		    {^[[:space:]]*DateTimePatterns[[:space:]]+[\{]} {
-			set state data
-			set key DateTimePatterns
-		    }
-		    {^[[:space:]]*DayAbbreviations[[:space:]]+[\{]} {
-			set state data
-			set key DayAbbreviations
-		    }
-		    {^[[:space:]]*DayNames[[:space:]]+[\{]} {
-			set state data
-			set key DayNames
-		    }
-		    {^[[:space:]]*Eras[[:space:]]+[\{]} {
-			set state data
-			set key Eras
-		    }
-		    {^[[:space:]]*MonthAbbreviations[[:space:]]+[\{]} {
-			set state data
-			set key MonthAbbreviations
-		    }
-		    {^[[:space:]]*MonthNames[[:space:]]+[\{]} {
-			set state data
-			set key MonthNames
-		    }
-		}
-	    }
-	    data {
-		# Inside a data block, collect the strings, doing backslash
-		# expansion to pick up the Unicodes
-
-		if { [regexp {"(.*)",} $line -> item] } {
-		    lappend items($key) [subst -nocommands -novariables $item]
-		} elseif { [regexp {^[[:space:]]*[\}][[:space:]]*$} $line] } {
-		    set state {}
-		}
-	    }
-	}
+    variable listKeys {
+	DAYS_OF_WEEK_ABBREV DAYS_OF_WEEK_FULL MONTHS_ABBREV MONTHS_FULL
     }
-
-    # Skip locales that don't change time strings.
-
-    if {![array exists items]} return
-
-    # Write the Tcl message catalog
-
-    set f [open $msgFileName w]
-
-    # Write a header
-
-    puts $f "\# created by $::argv0 -- do not edit"
-    puts $f "namespace eval ::tcl::clock \{"
-
-    # Do ordinary sets of strings (weekday and month names)
-
-    foreach key {
-	DayAbbreviations DayNames MonthAbbreviations MonthNames
-    } tkey {
-	DAYS_OF_WEEK_ABBREV DAYS_OF_WEEK_FULL
-	MONTHS_ABBREV MONTHS_FULL
-    } {
-	if { [info exists items($key)] } {
-	    set itemList $items($key)
-	    set cmd1 "    ::msgcat::mcset "
-	    append cmd1 $localeName " " $tkey " \[list "
-	    foreach item $itemList {
-		append cmd1 \\\n {        } \" [backslashify $item] \"
-	    }
-	    append cmd1 \]
-	    puts $f $cmd1
-	}
-    }
-
-    # Do the eras, B.C.E., and C.E.
-
-    if { [info exists items(Eras)] } {
-	foreach { bce ce } $items(Eras) break
-	set cmd "    ::msgcat::mcset "
-	append cmd $localeName " " BCE " \"" [backslashify $bce] \"
-	puts $f $cmd
-	set cmd "    ::msgcat::mcset "
-	append cmd $localeName " " CE " \"" [backslashify $ce] \"
-	puts $f $cmd
-    }
-
-    # Do the AM and PM markers
-
-    if { [info exists items(AmPmMarkers)] } {
-	foreach { am pm } $items(AmPmMarkers) break
-	set cmd "    ::msgcat::mcset "
-	append cmd $localeName " " AM " \"" [backslashify $am] \"
-	puts $f $cmd
-	set cmd "    ::msgcat::mcset "
-	append cmd $localeName " " PM " \"" [backslashify $pm] \"
-	puts $f $cmd
-    }
-
-    # Do the date/time patterns. First date...
-
-    if { [info exists format($localeName,DATE_FORMAT)]
-	 || [info exists items(DateTimePatterns)] } {
-
-	# Find the shortest date format that includes a 4-digit year.
-
-	if { ![info exists format($localeName,DATE_FORMAT)] } {
-	    for { set i 7 } { $i >= 4 } { incr i -1 } {
-		if { [regexp yyyy [lindex $items(DateTimePatterns) $i]] } {
-		    break
-		}
-	    }
-	    set fmt \
-		[backslashify \
-		     [percentify [lindex $items(DateTimePatterns) $i]]]
-	    set format($localeName,DATE_FORMAT) $fmt
-	}
-
-	# Put it to the message catalog
-
-	set cmd "    ::msgcat::mcset "
-	append cmd $localeName " DATE_FORMAT \"" \
-	    $format($localeName,DATE_FORMAT) "\""
-	puts $f $cmd
-    }
-
-    # Time
-
-    if { [info exists format($localeName,TIME_FORMAT)]
-	 || [info exists items(DateTimePatterns)] } {
-
-	# Find the shortest time pattern that includes the seconds
-
-	if { ![info exists format($localeName,TIME_FORMAT)] } {
-	    for { set i 3 } { $i >= 0 } { incr i -1 } {
-		if { [regexp H [lindex $items(DateTimePatterns) $i]]
-		     && [regexp s [lindex $items(DateTimePatterns) $i]] } {
-		    break
-		}
-	    }
-	    if { $i >= 0 } {
-		set fmt \
-		    [backslashify \
-			 [percentify [lindex $items(DateTimePatterns) $i]]]
-		regsub { %Z} $fmt {} format($localeName,TIME_FORMAT)
-	    }
-	}
-
-	# Put it to the message catalog
-
-	if { [info exists format($localeName,TIME_FORMAT)] } {
-	    set cmd "    ::msgcat::mcset "
-	    append cmd $localeName " TIME_FORMAT \"" \
-		$format($localeName,TIME_FORMAT) "\""
-	    puts $f $cmd
-	}
-    }
-
-    # 12-hour time...
-
-    if { [info exists format($localeName,TIME_FORMAT_12)]
-	 || [info exists items(DateTimePatterns)] } {
-
-	# Shortest patterm with 12-hour time that includes seconds
-
-	if { ![info exists format($localeName,TIME_FORMAT_12)] } {
-	    for { set i 3 } { $i >= 0 } { incr i -1 } {
-		if { [regexp h [lindex $items(DateTimePatterns) $i]]
-		     && [regexp s [lindex $items(DateTimePatterns) $i]] } {
-		    break
-		}
-	    }
-	    if { $i >= 0 } {
-		set fmt \
-		    [backslashify \
-			 [percentify [lindex $items(DateTimePatterns) $i]]]
-		regsub { %Z} $fmt {} format($localeName,TIME_FORMAT_12)
-	    }
-	}
-
-	# Put it to the catalog
-
-	if { [info exists format($localeName,TIME_FORMAT_12)] } {
-	    set cmd "    ::msgcat::mcset "
-	    append cmd $localeName " TIME_FORMAT_12 \"" \
-		$format($localeName,TIME_FORMAT_12) "\""
-	    puts $f $cmd
-	}
-    }
-
-    # Date and time... Prefer 24-hour format to 12-hour format.
-
-    if { ![info exists format($localeName,DATE_TIME_FORMAT)]
-	 && [info exists format($localeName,DATE_FORMAT)]
-	 && [info exists format($localeName,TIME_FORMAT)]} {
-	set format($localeName,DATE_TIME_FORMAT) \
-	    $format($localeName,DATE_FORMAT)
-	append format($localeName,DATE_TIME_FORMAT) \
-	    " " $format($localeName,TIME_FORMAT) " %z"
-    }
-    if { ![info exists format($localeName,DATE_TIME_FORMAT)]
-	 && [info exists format($localeName,DATE_FORMAT)]
-	 && [info exists format($localeName,TIME_FORMAT_12)]} {
-	set format($localeName,DATE_TIME_FORMAT) \
-	    $format($localeName,DATE_FORMAT)
-	append format($localeName,DATE_TIME_FORMAT) \
-	    " " $format($localeName,TIME_FORMAT_12) " %z"
-    }
-
-    # Write date/time format to the file
-
-    if { [info exists format($localeName,DATE_TIME_FORMAT)] } {
-	set cmd "    ::msgcat::mcset "
-	append cmd $localeName " DATE_TIME_FORMAT \"" \
-	    $format($localeName,DATE_TIME_FORMAT) "\""
-	puts $f $cmd
-    }
-
-    # Write the string sets to the file.
-
-    foreach key {
+    variable keys {
+	DAYS_OF_WEEK_ABBREV DAYS_OF_WEEK_FULL MONTHS_ABBREV MONTHS_FULL
+	BCE CE AM PM DATE_FORMAT TIME_FORMAT TIME_FORMAT_12 DATE_TIME_FORMAT
 	LOCALE_NUMERALS LOCALE_DATE_FORMAT LOCALE_TIME_FORMAT
 	LOCALE_DATE_TIME_FORMAT LOCALE_ERAS LOCALE_YEAR_FORMAT
+    }
+
+    # Values that differ from ICU: data ICU does not provide in a form Tcl
+    # can use (Chinese numerals, Japanese eras, the CJK LOCALE_* formats),
+    # and the decisions made for the Tcl catalogs, such as date and time
+    # formats on which ICU disagrees with glibc and FreeBSD.  They are
+    # kept in loadICU.overrides next to this script, as a dictionary
+    # {locale {key value ...} ...}; lines starting with "#" are comments.
+
+    variable overrides {}
+
+    # Locales being generated, and their computed catalogs.
+
+    variable locales {}
+    variable catalogs {}
+}
+
+#----------------------------------------------------------------------
+#
+# loadICU::Tokenize --
+#
+#	Splits an ICU resource bundle source into tokens: quoted strings,
+#	braces, commas and bare words.  Comments are dropped.
+#
+#----------------------------------------------------------------------
+
+proc loadICU::Tokenize {data} {
+    set re {"(?:[^"\\]|\\.)*"|[{},]|//[^\n]*|/\*(?:[^*]|\*+[^*/])*\*+/|[^\s{},"]+}
+    set tokens {}
+    foreach t [regexp -all -inline $re $data] {
+	if {![string match //* $t] && ![string match /\\** $t]} {
+	    lappend tokens $t
+	}
+    }
+    return $tokens
+}
+
+#----------------------------------------------------------------------
+#
+# loadICU::Parse --
+#
+#	Parses an ICU resource bundle source.  Values are tagged lists:
+#	{T dict} for a table, {A list} for an array, {S string} for a
+#	string, {L path} for an alias and {X tokens} for anything else
+#	(integers, binary data).
+#
+#----------------------------------------------------------------------
+
+proc loadICU::Parse {data} {
+    variable toks [Tokenize [string trimleft $data \uFEFF]]
+    variable pos 0
+    set result {}
+    while {$pos < [llength $toks]} {
+	lassign [ParseResource] key value
+	dict set result $key $value
+    }
+    return $result
+}
+
+proc loadICU::Peek {{n 0}} {
+    variable toks
+    variable pos
+    lindex $toks [expr {$pos + $n}]
+}
+
+proc loadICU::Next {} {
+    variable toks
+    variable pos
+    set t [lindex $toks $pos]
+    incr pos
+    return $t
+}
+
+proc loadICU::Expect {tok} {
+    set t [Next]
+    if {$t ne $tok} {
+	variable pos
+	error "expected \"$tok\", got \"$t\" at token $pos"
+    }
+}
+
+proc loadICU::IsString {tok} {
+    string match {"*} $tok
+}
+
+proc loadICU::Unquote {tok} {
+    subst -nocommands -novariables [string range $tok 1 end-1]
+}
+
+proc loadICU::ParseResource {} {
+    set key [Next]
+    if {[IsString $key]} {
+	set key [Unquote $key]
+    }
+    set type {}
+    regexp {^(.*):([a-z]+)$} $key -> key type
+    Expect "\{"
+    set value [ParseBody $type]
+    Expect "\}"
+    return [list $key $value]
+}
+
+proc loadICU::ParseStrings {} {
+    set s {}
+    while {[IsString [Peek]]} {
+	append s [Unquote [Next]]
+    }
+    return $s
+}
+
+proc loadICU::ParseBody {type} {
+    set t [Peek]
+    if {$t eq "\}"} {
+	return {T {}}
+    }
+    switch -- $type {
+	alias {
+	    return [list L [ParseStrings]]
+	}
+	int - intvector - bin - import {
+	    set x {}
+	    while {[Peek] ne "\}"} {
+		lappend x [Next]
+	    }
+	    return [list X $x]
+	}
+    }
+    if {([IsString $t] && [Peek 1] ne "\{") || $t eq "\{"} {
+	# A string, or an array of strings and nested arrays/tables.
+	set items {}
+	set comma 0
+	while {[Peek] ne "\}"} {
+	    if {[Peek] eq "\{"} {
+		Next
+		lappend items [ParseBody {}]
+		Expect "\}"
+	    } else {
+		lappend items [list S [ParseStrings]]
+	    }
+	    if {[Peek] eq ","} {
+		Next
+		set comma 1
+	    }
+	}
+	if {[llength $items] == 1 && !$comma && [IsString $t]} {
+	    return [lindex $items 0]
+	}
+	return [list A $items]
+    }
+    if {[Peek 1] eq "\{"} {
+	set table {}
+	while {[Peek] ne "\}"} {
+	    lassign [ParseResource] key value
+	    dict set table $key $value
+	}
+	return [list T $table]
+    }
+    set x {}
+    while {[Peek] ne "\}"} {
+	lappend x [Next]
+    }
+    return [list X $x]
+}
+
+#----------------------------------------------------------------------
+#
+# loadICU::Load --
+#
+#	Returns the top-level table of an ICU locale, or {} if there is
+#	no such locale.
+#
+#----------------------------------------------------------------------
+
+proc loadICU::Load {loc} {
+    variable cache
+    variable icuDir
+    if {![dict exists $cache $loc]} {
+	set fileName [file join $icuDir $loc.txt]
+	if {![file exists $fileName]} {
+	    dict set cache $loc {}
+	} else {
+	    set f [open $fileName r]
+	    fconfigure $f -encoding utf-8
+	    set data [Parse [read $f]]
+	    close $f
+	    dict set cache $loc [lindex [dict get $data $loc] 1]
+	}
+    }
+    dict get $cache $loc
+}
+
+# Follows "%%ALIAS" (e.g. zh_CN -> zh_Hans_CN, sh -> sr_Latn).
+
+proc loadICU::Resolve {loc} {
+    set table [Load $loc]
+    if {[dict exists $table %%ALIAS]} {
+	return [Resolve [lindex [dict get $table %%ALIAS] 1]]
+    }
+    return $loc
+}
+
+proc loadICU::Parent {loc} {
+    set table [Load $loc]
+    if {[dict exists $table %%Parent]} {
+	return [lindex [dict get $table %%Parent] 1]
+    }
+    if {$loc eq "root"} {
+	return {}
+    }
+    set i [string last _ $loc]
+    if {$i < 0} {
+	return root
+    }
+    return [string range $loc 0 [expr {$i - 1}]]
+}
+
+#----------------------------------------------------------------------
+#
+# loadICU::Get --
+#
+#	Looks up a resource of a locale by path, following the parent
+#	chain and aliases as ICU does.  Returns the tagged value, or
+#	throws an error if there is none.
+#
+#----------------------------------------------------------------------
+
+proc loadICU::Get {reqLoc path} {
+    set loc [Resolve $reqLoc]
+    while {$loc ne ""} {
+	set node [list T [Load $loc]]
+	set found 1
+	for {set i 0} {$i < [llength $path]} {incr i} {
+	    lassign $node tag value
+	    if {$tag ne "T" || ![dict exists $value [lindex $path $i]]} {
+		set found 0
+		break
+	    }
+	    set node [dict get $value [lindex $path $i]]
+	    if {[lindex $node 0] eq "L"} {
+		set target [lindex $node 1]
+		if {![string match /LOCALE/* $target]} {
+		    error "unsupported alias \"$target\""
+		}
+		set target [split [string range $target 8 end] /]
+		return [Get $reqLoc \
+			[concat $target [lrange $path [expr {$i + 1}] end]]]
+	    }
+	}
+	if {$found} {
+	    return $node
+	}
+	set loc [Parent $loc]
+    }
+    error "no resource [join $path /] in $reqLoc"
+}
+
+# Returns a list of strings.
+
+proc loadICU::GetStrings {loc path} {
+    lassign [Get $loc $path] tag value
+    if {$tag eq "A"} {
+	return [lmap item $value {lindex $item 1}]
+    }
+    if {$tag eq "T"} {
+	# Eras are tables indexed by number
+	set result {}
+	for {set i 0} {[dict exists $value $i]} {incr i} {
+	    lappend result [lindex [dict get $value $i] 1]
+	}
+	return $result
+    }
+    error "[join $path /] in $loc is not a list"
+}
+
+#----------------------------------------------------------------------
+#
+# loadICU::Percentify --
+#
+#	Converts an ICU date/time pattern to a Tcl [clock format] format.
+#	Numeric fields are zero-padded, because [clock format] has no
+#	unpadded form; "fullYear" makes two-digit years four-digit.
+#
+#----------------------------------------------------------------------
+
+proc loadICU::Percentify {pattern {fullYear 0}} {
+    set result {}
+    set n [string length $pattern]
+    for {set i 0} {$i < $n} {} {
+	set c [string index $pattern $i]
+	if {$c eq "'"} {
+	    # Quoted literal; '' is a single quote.
+	    if {[string index $pattern [expr {$i + 1}]] eq "'"} {
+		append result '
+		incr i 2
+		continue
+	    }
+	    incr i
+	    while {$i < $n} {
+		set c [string index $pattern $i]
+		if {$c eq "'"} {
+		    if {[string index $pattern [expr {$i + 1}]] eq "'"} {
+			append result '
+			incr i 2
+			continue
+		    }
+		    incr i
+		    break
+		}
+		append result [string map {% %%} $c]
+		incr i
+	    }
+	    continue
+	}
+	if {![regexp {[A-Za-z]} $c]} {
+	    append result [string map {% %%} $c]
+	    incr i
+	    continue
+	}
+	set j $i
+	while {$j < $n && [string index $pattern $j] eq $c} {
+	    incr j
+	}
+	set count [expr {$j - $i}]
+	set i $j
+	switch -- $c {
+	    G {append result %EE}
+	    y - u {
+		if {$count == 2 && !$fullYear} {
+		    append result %y
+		} else {
+		    append result %Y
+		}
+	    }
+	    M - L {
+		append result [lindex {- %m %m %b %B %b} [expr {min($count, 5)}]]
+	    }
+	    d {append result %d}
+	    E - c - e {
+		if {$count < 3 && $c ne "E"} {
+		    append result %u
+		} elseif {$count == 4} {
+		    append result %A
+		} else {
+		    append result %a
+		}
+	    }
+	    H - k {append result %H}
+	    h - K {append result %I}
+	    m {append result %M}
+	    s {append result %S}
+	    a - b - B {append result %P}
+	    z - Z - O - v - V - X - x {append result %z}
+	    default {
+		error "unsupported pattern field \"$c\" in \"$pattern\""
+	    }
+	}
+    }
+    return $result
+}
+
+#----------------------------------------------------------------------
+#
+# loadICU::Values --
+#
+#	Returns the complete message catalog of an ICU locale as a dict.
+#
+#----------------------------------------------------------------------
+
+proc loadICU::Values {loc} {
+    set g {calendar gregorian}
+    set v {}
+    foreach {key path} {
+	DAYS_OF_WEEK_ABBREV {dayNames format abbreviated}
+	DAYS_OF_WEEK_FULL {dayNames format wide}
+	MONTHS_ABBREV {monthNames format abbreviated}
+	MONTHS_FULL {monthNames format wide}
     } {
-	if { [info exists format($localeName,$key)] } {
-	    set cmd "    ::msgcat::mcset "
-	    append cmd $localeName " " $key " \"" \
-		[backslashify $format($localeName,$key)] "\""
-	    puts $f $cmd
+	dict set v $key [GetStrings $loc [concat $g $path]]
+    }
+    lassign [GetStrings $loc [concat $g {eras abbreviated}]] bce ce
+    dict set v BCE $bce
+    dict set v CE $ce
+    lassign [GetStrings $loc [concat $g AmPmMarkersAbbr]] am pm
+    dict set v AM $am
+    dict set v PM $pm
+
+    # DateTimePatterns: full, long, medium and short time, then full,
+    # long, medium and short date.  An entry may be a list of the
+    # pattern and its numbering system.
+
+    set patterns [lmap item [lindex [Get $loc [concat $g DateTimePatterns]] 1] {
+	lassign $item tag value
+	if {$tag eq "A"} {
+	    lindex $value 0 1
+	} else {
+	    set value
+	}
+    }]
+    set date [Percentify [lindex $patterns 7] 1]
+    dict set v DATE_FORMAT $date
+    set time [lindex $patterns 2]
+    if {[regexp {[hK]} [regsub -all {'[^']*'} $time {}]]} {
+	set key TIME_FORMAT_12
+    } else {
+	set key TIME_FORMAT
+    }
+    set time [Percentify $time]
+    dict set v $key $time
+    dict set v DATE_TIME_FORMAT "$date $time %z"
+    return $v
+}
+
+#----------------------------------------------------------------------
+#
+# loadICU::IcuName, TclParent --
+#
+#	Locale name conversions: uk_ua -> uk_UA.
+#
+#----------------------------------------------------------------------
+
+proc loadICU::IcuName {loc} {
+    set parts [split $loc _]
+    if {[llength $parts] == 1} {
+	return $loc
+    }
+    return [lindex $parts 0]_[string toupper [join [lrange $parts 1 end] _]]
+}
+
+proc loadICU::TclParent {loc} {
+    set i [string last _ $loc]
+    if {$i < 0} {
+	return {}
+    }
+    return [string range $loc 0 [expr {$i - 1}]]
+}
+
+#----------------------------------------------------------------------
+#
+# loadICU::Quote --
+#
+#	Quotes a string for a message catalog.
+#
+#----------------------------------------------------------------------
+
+proc loadICU::Quote {s} {
+    return \"[string map {\\ \\\\ \" \\\" \[ \\\[ \$ \\\$} $s]\"
+}
+
+#----------------------------------------------------------------------
+#
+# loadICU::Catalog --
+#
+#	Computes the message catalog of a Tcl locale.
+#
+# Parameters:
+#	loc - Tcl locale name, such as uk or de_at.
+#
+# Results:
+#	Returns a dictionary of the keys that the catalog must set:
+#	the ICU values with the overrides applied, without the values
+#	that the locale inherits anyway.
+#
+# The inherited values are those of the parent locale if a catalog is
+# generated for it, and the defaults in clock.tcl otherwise, since that
+# is what the clock command falls back to.
+#
+#----------------------------------------------------------------------
+
+proc loadICU::Catalog {loc} {
+    variable catalogs
+    variable overrides
+    variable keys
+
+    if {[dict exists $catalogs $loc]} {
+	return [dict get $catalogs $loc]
+    }
+    set values {}
+    set icuLoc [IcuName $loc]
+    if {[file exists [file join $::loadICU::icuDir $icuLoc.txt]]} {
+	set values [Values $icuLoc]
+    }
+    if {[dict exists $overrides $loc]} {
+	set values [dict merge $values [dict get $overrides $loc]]
+    }
+    set base [Inherited $loc]
+    set result {}
+    foreach key $keys {
+	if {[dict exists $values $key]
+		&& [dict get $values $key] ne [dict get $base $key]} {
+	    dict set result $key [dict get $values $key]
+	}
+    }
+    dict set catalogs $loc $result
+    return $result
+}
+
+#----------------------------------------------------------------------
+#
+# loadICU::Inherited --
+#
+#	Returns the values that a Tcl locale inherits from its parents.
+#
+#----------------------------------------------------------------------
+
+proc loadICU::Inherited {loc} {
+    variable root
+    variable locales
+
+    set parent [TclParent $loc]
+    if {$parent eq ""} {
+	return $root
+    }
+    set base [Inherited $parent]
+    if {$parent in $locales} {
+	set base [dict merge $base [Catalog $parent]]
+    }
+    return $base
+}
+
+#----------------------------------------------------------------------
+#
+# loadICU::Generate --
+#
+#	Writes the message catalog of a Tcl locale.
+#
+# Parameters:
+#	loc - Tcl locale name, such as uk or de_at.
+#	msgFileName - Name of the file to write.
+#
+# Results:
+#	Returns 1 if the file was written, 0 if the locale has nothing
+#	to set.
+#
+#----------------------------------------------------------------------
+
+proc loadICU::Generate {loc msgFileName} {
+    variable keys
+    variable listKeys
+    variable overrides
+
+    set icuLoc [IcuName $loc]
+    if {![file exists [file join $::loadICU::icuDir $icuLoc.txt]]
+	    && ![dict exists $overrides $loc]} {
+	puts stderr "$loc: no ICU locale $icuLoc, skipped"
+	return 0
+    }
+    set values [Catalog $loc]
+    if {![dict size $values]} {
+	set parent [TclParent $loc]
+	puts stderr "$loc: no differences from [expr {$parent eq {} ? {root} : $parent}], skipped"
+	return 0
+    }
+
+    set lines {}
+    dict for {key value} $values {
+	if {$key in $listKeys} {
+	    if {[string match MONTHS_* $key]} {
+		lappend value {}
+	    }
+	    set cmd "    ::msgcat::mcset $icuLoc $key \[list \\"
+	    append cmd \n [join [lmap item $value {
+		string cat "        " [Quote $item]
+	    }] \\\n] \]
+	    lappend lines $cmd
+	} else {
+	    lappend lines "    ::msgcat::mcset $icuLoc $key [Quote $value]"
 	}
     }
 
-    # Footer
-
+    set f [open $msgFileName w]
+    fconfigure $f -encoding utf-8 -translation lf
+    puts $f "# created by tools/loadICU.tcl -- do not edit"
+    puts $f "namespace eval ::tcl::clock \{"
+    puts $f [join $lines \n]
     puts $f "\}"
     close $f
+    return 1
 }
 
 #----------------------------------------------------------------------
 #
-# percentify --
+# loadICU::LoadOverrides --
 #
-#	Converts a Java/ICU-style time format to a C/Tcl style one.
-#
-# Parameters:
-#	string -- Format to convert
-#
-# Results:
-#	Returns the converted format.
-#
-# Side effects:
-#	None.
+#	Reads the overrides file.
 #
 #----------------------------------------------------------------------
 
-proc percentify { string } {
-    set retval {}
-    foreach { unquoted quoted } [split $string '] {
-	append retval [string map {
-	    EEEE %A MMMM %B yyyy %Y
-	    MMM %b EEE %a
-	    dd %d hh %I HH %H mm %M MM %m ss %S yy %y
-	    a %P d %e h %l H %k M %m z %z
-	} $unquoted]
-	append retval $quoted
-    }
-    return $retval
-}
-
-#----------------------------------------------------------------------
-#
-# backslashify --
-#
-#	Converts a UTF-8 string to a plain ASCII one with escapes.
-#
-# Parameters:
-#	string -- String to convert
-#
-# Results:
-#	Returns the converted string
-#
-# Side effects:
-#	None.
-#
-#----------------------------------------------------------------------
-
-proc backslashify { string } {
-
-    set retval {}
-    foreach char [split $string {}] {
-	scan $char %c ccode
-	if { $ccode >= 0x20 && $ccode < 0x7F && $char ne "\""
-	     && $char ne "\{" && $char ne "\}" && $char ne "\["
-	     && $char ne "\]" && $char ne "\\" && $char ne "\$" } {
-	    append retval $char
-	} else {
-	    append retval \\u [format %04x $ccode]
+proc loadICU::LoadOverrides {fileName} {
+    variable overrides
+    set f [open $fileName r]
+    fconfigure $f -encoding utf-8
+    set data {}
+    foreach line [split [read $f] \n] {
+	if {![string match #* [string trimleft $line]]} {
+	    append data $line \n
 	}
     }
-    return $retval
+    close $f
+    set overrides [dict create {*}$data]
 }
 
 #----------------------------------------------------------------------
@@ -606,15 +684,34 @@ proc backslashify { string } {
 #
 #----------------------------------------------------------------------
 
-# Extract directories from command line
-
-foreach { icudir msgdir } $argv break
-
-# Walk the ICU files and create corresponding Tcl message catalogs
-
-foreach fileName [glob -directory $icudir *.txt] {
-    set n [file rootname [file tail $fileName]]
-    if { [regexp {^[a-z]{2,3}(_[A-Z]{2,3}(_.*)?)?$} $n] } {
-	handleLocaleFile $n $fileName [file join $msgdir [string tolower $n].msg]
+proc loadICU::Main {argv} {
+    variable icuDir
+    if {[llength $argv] < 2} {
+	puts stderr "usage: [info script] sourceDir destDir ?locale ...?"
+	exit 1
     }
+    set locales [lassign $argv icuDir msgDir]
+    LoadOverrides [file join [file dirname [info script]] loadICU.overrides]
+    if {![file exists [file join $icuDir root.txt]]} {
+	puts stderr "$icuDir is not an ICU locale data directory"
+	exit 1
+    }
+    if {![llength $locales]} {
+	set locales [lmap f [lsort [glob -directory $msgDir *.msg]] {
+	    file rootname [file tail $f]
+	}]
+    }
+    set locales [lmap loc $locales {string tolower $loc}]
+    set ::loadICU::locales $locales
+    foreach loc $locales {
+	if {[catch {
+	    Generate $loc [file join $msgDir $loc.msg]
+	} msg]} {
+	    puts stderr "$loc: $msg"
+	}
+    }
+}
+
+if {[info exists argv0] && [file tail $argv0] eq [file tail [info script]]} {
+    loadICU::Main $argv
 }
