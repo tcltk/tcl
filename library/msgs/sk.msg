@@ -6,10 +6,10 @@ namespace eval ::tcl::clock {
         "Ut"\
         "St"\
         "Št"\
-        "Pa"\
+        "Pi"\
         "So"]
     ::msgcat::mcset sk DAYS_OF_WEEK_FULL [list \
-        "Nedeľe"\
+        "Nedeľa"\
         "Pondelok"\
         "Utorok"\
         "Streda"\

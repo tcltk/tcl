@@ -36,7 +36,7 @@ namespace eval ::tcl::clock {
         "Márta"\
         "Aibreán"\
         "Mí na Bealtaine"\
-        "Meith"\
+        "Meitheamh"\
         "Iúil"\
         "Lúnasa"\
         "Meán Fómhair"\

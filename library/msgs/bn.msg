@@ -3,7 +3,7 @@ namespace eval ::tcl::clock {
     ::msgcat::mcset bn DAYS_OF_WEEK_ABBREV [list \
         "রবি"\
         "সোম"\
-        "মঙগল"\
+        "মঙ্গল"\
         "বুধ"\
         "বৃহস্পতি"\
         "শুক্র"\
@@ -11,7 +11,7 @@ namespace eval ::tcl::clock {
     ::msgcat::mcset bn DAYS_OF_WEEK_FULL [list \
         "রবিবার"\
         "সোমবার"\
-        "মঙগলবার"\
+        "মঙ্গলবার"\
         "বুধবার"\
         "বৃহস্পতিবার"\
         "শুক্রবার"\

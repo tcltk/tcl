@@ -44,7 +44,7 @@ namespace eval ::tcl::clock {
         "พฤศจิกายน"\
         "ธันวาคม"\
         ""]
-    ::msgcat::mcset th BCE "ลที่"
+    ::msgcat::mcset th BCE "ก่อน ค.ศ."
     ::msgcat::mcset th CE "ค.ศ."
     ::msgcat::mcset th AM "ก่อนเที่ยง"
     ::msgcat::mcset th PM "หลังเที่ยง"

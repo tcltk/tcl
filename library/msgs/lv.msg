@@ -13,7 +13,7 @@ namespace eval ::tcl::clock {
         "pirmdiena"\
         "otrdiena"\
         "trešdiena"\
-        "ceturdien"\
+        "ceturtdiena"\
         "piektdiena"\
         "sestdiena"]
     ::msgcat::mcset lv MONTHS_ABBREV [list \

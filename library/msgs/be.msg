@@ -3,7 +3,7 @@ namespace eval ::tcl::clock {
     ::msgcat::mcset be DAYS_OF_WEEK_ABBREV [list \
         "нд"\
         "пн"\
-        "ат"\
+        "аў"\
         "ср"\
         "чц"\
         "пт"\
@@ -36,16 +36,16 @@ namespace eval ::tcl::clock {
         "сакавіка"\
         "красавіка"\
         "мая"\
-        "чрвеня"\
+        "чэрвеня"\
         "ліпеня"\
         "жніўня"\
         "верасня"\
         "кастрычніка"\
-        "листапада"\
+        "лістапада"\
         "снежня"\
         ""]
-    ::msgcat::mcset be BCE "да н.е."
-    ::msgcat::mcset be CE "н.е."
+    ::msgcat::mcset be BCE "да н.э."
+    ::msgcat::mcset be CE "н.э."
     ::msgcat::mcset be DATE_FORMAT "%d.%m.%Y"
     ::msgcat::mcset be TIME_FORMAT "%H:%M:%S"
     ::msgcat::mcset be DATE_TIME_FORMAT "%d.%m.%Y %H:%M:%S %z"

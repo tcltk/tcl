@@ -1,15 +1,15 @@
 # created by tools/loadICU.tcl -- do not edit
 namespace eval ::tcl::clock {
     ::msgcat::mcset fa_IN DAYS_OF_WEEK_ABBREV [list \
-        "ی∔"\
-        "د∔"\
-        "س∔"\
-        "چ∔"\
-        "پ∔"\
-        "ج∔"\
-        "ش∔"]
+        "ی"\
+        "د"\
+        "س"\
+        "چ"\
+        "پ"\
+        "ج"\
+        "ش"]
     ::msgcat::mcset fa_IN DAYS_OF_WEEK_FULL [list \
-        "یی‌شنبه"\
+        "یکشنبه"\
         "دوشنبه"\
         "سه‌شنبه"\
         "چهارشنبه"\
@@ -32,7 +32,7 @@ namespace eval ::tcl::clock {
         ""]
     ::msgcat::mcset fa_IN MONTHS_FULL [list \
         "ژانویه"\
-        "فورویه"\
+        "فوریه"\
         "مارس"\
         "آوریل"\
         "مه"\

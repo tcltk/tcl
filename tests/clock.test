@@ -39326,6 +39326,15 @@ test clock-83.5 {locale weekday names} -body {
 	[clock format 1767484800 -format {%A %a} -locale fa -gmt 1] \
 	[clock format 1767398400 -format {%A %a} -locale mt -gmt 1]
 } -result {बुधवार {یکشنبه ی} {Is-Sibt Sib}}
+test clock-83.6 {locale names and 12-hour formats} -body {
+    list [clock format 1767484800 -format %A -locale vi -gmt 1] \
+	[clock format -62200000000 -format %EE -locale ro -gmt 1] \
+	[clock format 0 -format %EE -locale ro -gmt 1] \
+	[clock format 1767744000 -format %A -locale ms -gmt 1] \
+	[clock format 1767647223 -format %r -locale en_za -gmt 1] \
+	[clock format 1767647223 -format %r -locale en_au -gmt 1] \
+	[clock format 1767647223 -format %p -locale zh_sg -gmt 1]
+} -result {{Chủ nhật} î.d.C. d.C. Rabu {09:07:03 pm} {09:07:03 pm} 下午}
 
 # cleanup
 

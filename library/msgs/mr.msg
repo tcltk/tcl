@@ -10,7 +10,7 @@ namespace eval ::tcl::clock {
         "शनिवार"]
     ::msgcat::mcset mr MONTHS_ABBREV [list \
         "जानेवारी"\
-        "फेबृवारी"\
+        "फेब्रुवारी"\
         "मार्च"\
         "एप्रिल"\
         "मे"\
@@ -23,7 +23,7 @@ namespace eval ::tcl::clock {
         "डिसेंबर"]
     ::msgcat::mcset mr MONTHS_FULL [list \
         "जानेवारी"\
-        "फेबृवारी"\
+        "फेब्रुवारी"\
         "मार्च"\
         "एप्रिल"\
         "मे"\

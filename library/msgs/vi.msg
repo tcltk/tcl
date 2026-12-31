@@ -1,21 +1,21 @@
 # created by tools/loadICU.tcl -- do not edit
 namespace eval ::tcl::clock {
     ::msgcat::mcset vi DAYS_OF_WEEK_ABBREV [list \
+        "CN"\
         "Th 2"\
         "Th 3"\
         "Th 4"\
         "Th 5"\
         "Th 6"\
-        "Th 7"\
-        "CN"]
+        "Th 7"]
     ::msgcat::mcset vi DAYS_OF_WEEK_FULL [list \
+        "Chủ nhật"\
         "Thứ hai"\
         "Thứ ba"\
         "Thứ tư"\
         "Thứ năm"\
         "Thứ sáu"\
-        "Thứ bảy"\
-        "Chủ nhật"]
+        "Thứ bảy"]
     ::msgcat::mcset vi MONTHS_ABBREV [list \
         "Thg 1"\
         "Thg 2"\

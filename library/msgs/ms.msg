@@ -3,7 +3,7 @@ namespace eval ::tcl::clock {
     ::msgcat::mcset ms DAYS_OF_WEEK_ABBREV [list \
         "Aha"\
         "Isn"\
-        "Sei"\
+        "Sel"\
         "Rab"\
         "Kha"\
         "Jum"\
@@ -12,7 +12,7 @@ namespace eval ::tcl::clock {
         "Ahad"\
         "Isnin"\
         "Selasa"\
-        "Rahu"\
+        "Rabu"\
         "Khamis"\
         "Jumaat"\
         "Sabtu"]

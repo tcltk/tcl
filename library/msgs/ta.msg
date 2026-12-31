@@ -20,7 +20,7 @@ namespace eval ::tcl::clock {
         "செப்டம்பர்"\
         "அக்டோபர்"\
         "நவம்பர்"\
-        "டிசம்பர்r"]
+        "டிசம்பர்"]
     ::msgcat::mcset ta MONTHS_FULL [list \
         "ஜனவரி"\
         "பெப்ரவரி"\
@@ -33,7 +33,7 @@ namespace eval ::tcl::clock {
         "செப்டம்பர்"\
         "அக்டோபர்"\
         "நவம்பர்"\
-        "டிசம்பர்r"]
+        "டிசம்பர்"]
     ::msgcat::mcset ta BCE "கிமு"
     ::msgcat::mcset ta CE "கிபி"
     ::msgcat::mcset ta AM "காலை"

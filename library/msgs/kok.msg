@@ -10,7 +10,7 @@ namespace eval ::tcl::clock {
         "शनिवार"]
     ::msgcat::mcset kok MONTHS_ABBREV [list \
         "जानेवारी"\
-        "फेबृवारी"\
+        "फेब्रुवारी"\
         "मार्च"\
         "एप्रिल"\
         "मे"\

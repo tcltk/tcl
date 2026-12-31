@@ -44,8 +44,8 @@ namespace eval ::tcl::clock {
         "noiembrie"\
         "decembrie"\
         ""]
-    ::msgcat::mcset ro BCE "d.C."
-    ::msgcat::mcset ro CE "î.d.C."
+    ::msgcat::mcset ro BCE "î.d.C."
+    ::msgcat::mcset ro CE "d.C."
     ::msgcat::mcset ro DATE_FORMAT "%d.%m.%Y"
     ::msgcat::mcset ro TIME_FORMAT "%H:%M:%S"
     ::msgcat::mcset ro DATE_TIME_FORMAT "%d.%m.%Y %H:%M:%S %z"
