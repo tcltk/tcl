@@ -362,6 +362,12 @@ proc loadICU::GetStrings {loc path} {
 #----------------------------------------------------------------------
 
 proc loadICU::Percentify {pattern {fullYear 0}} {
+    # ICU puts no-break spaces before AM/PM and in some dates, and
+    # direction marks in right-to-left dates; use plain spaces and no
+    # marks, as the C libraries do, so that [clock scan] accepts them.
+    set pattern [string map {
+	\u202F { } \u00A0 { } \u200E {} \u200F {} \u061C {}
+    } $pattern]
     set result {}
     set n [string length $pattern]
     for {set i 0} {$i < $n} {} {
@@ -485,6 +491,14 @@ proc loadICU::Values {loc} {
     }
     set time [Percentify $time]
     dict set v $key $time
+    if {$key eq "TIME_FORMAT"} {
+	# The locale uses the 24-hour clock; take the 12-hour format from
+	# the pattern for hours, minutes and seconds.
+	if {![catch {Get $loc [concat $g availableFormats hms]} hms]
+		&& [lindex $hms 0] eq "S"} {
+	    dict set v TIME_FORMAT_12 [Percentify [lindex $hms 1]]
+	}
+    }
     dict set v DATE_TIME_FORMAT "$date $time %z"
     return $v
 }
@@ -558,10 +572,28 @@ proc loadICU::Catalog {loc} {
     if {[file exists [file join $::loadICU::icuDir $icuLoc.txt]]} {
 	set values [Values $icuLoc]
     }
+    set own {}
     if {[dict exists $overrides $loc]} {
-	set values [dict merge $values [dict get $overrides $loc]]
+	set own [dict get $overrides $loc]
+	set values [dict merge $values $own]
     }
     set base [Inherited $loc]
+
+    # The date and time format is the date format followed by the time
+    # format, so that it follows the overrides of either of them.
+
+    if {![dict exists $own DATE_TIME_FORMAT]
+	    && ([dict exists $own DATE_FORMAT] || [dict exists $own TIME_FORMAT]
+	    || [dict exists $own TIME_FORMAT_12])} {
+	set all [dict merge $base $values]
+	if {[dict exists $values TIME_FORMAT_12]
+		&& ![dict exists $values TIME_FORMAT]} {
+	    set time [dict get $all TIME_FORMAT_12]
+	} else {
+	    set time [dict get $all TIME_FORMAT]
+	}
+	dict set values DATE_TIME_FORMAT "[dict get $all DATE_FORMAT] $time %z"
+    }
     set result {}
     foreach key $keys {
 	if {[dict exists $values $key]
